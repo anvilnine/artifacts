@@ -31,7 +31,7 @@ import {
   validateCredentials,
   parseKeyInput,
 } from './lib/auth.js';
-import { SOURCE_EXT, dropOrphanObjects, dropStaleObjects } from './lib/artifact-files.js';
+import { SOURCE_EXT, appBuildFiles, dropOrphanObjects, dropStaleObjects } from './lib/artifact-files.js';
 import {
   APP_MIME,
   appDownloadName,
@@ -43,6 +43,7 @@ import {
   isAppType,
 } from './lib/app-build.js';
 import { appPageSlots, guessPlatform } from './lib/app-page.js';
+import { buildUniversalApk } from './lib/universal-apk.js';
 import { prepareBpmn } from './lib/bpmn.js';
 import { readZipEntry } from './lib/zip-entry.js';
 import { createConfigStore } from './lib/config.js';
@@ -484,6 +485,7 @@ function withInstallToken(urlPath, token) {
 // install token, so the links on the page always have hours left on them.
 function buildAppHtml(meta, req) {
   const token = needsInstallToken(meta) ? signInstallToken(meta) : '';
+  const { universalApk } = appBuildFiles(meta);
   const manifestUrl = `${BASE_URL}${withInstallToken(`/a/${meta.slug}/manifest.plist`, token)}`;
   // What the QR code opens on the phone. A private build gets its capability link, which the
   // reader of this page already holds. A password build gets the bare link and asks the phone
@@ -492,6 +494,7 @@ function buildAppHtml(meta, req) {
   const slots = appPageSlots(meta, {
     urls: {
       download: withInstallToken(appFilePath(meta), token),
+      universalApk: universalApk ? withInstallToken(`/a/${meta.slug}/universal.apk`, token) : undefined,
       install: `itms-services://?action=download-manifest&url=${encodeURIComponent(manifestUrl)}`,
     },
     qrSvg: qrSvg(qrTarget, { scale: 4, margin: 0 }),
@@ -519,9 +522,14 @@ async function serveAppFile(req, res, meta) {
       title: meta.title,
     }));
   }
+  const files = appBuildFiles(meta);
+  if (files.universalApk && rel === 'universal.apk') {
+    res.set('Content-Disposition', `attachment; filename="${appDownloadName({ ...meta, type: 'apk' })}"`);
+    return serveObject(req, res, files.universalApk);
+  }
   if (rel === appDownloadName(meta) || rel === `app.${meta.type}`) {
     res.set('Content-Disposition', `attachment; filename="${appDownloadName(meta)}"`);
-    return serveObject(req, res, `${meta.slug}/source.${meta.type}`);
+    return serveObject(req, res, files.source);
   }
   return notFound(res);
 }
@@ -883,7 +891,8 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, replace) {
     throw new ApiError(400, `slug "${finalSlug}" is a ${existing.type} artifact; only an apk, aab or ipa can be replaced with a new build`);
   }
 
-  await storage.put(`${finalSlug}/source.${type}`, buffer, { contentType: APP_MIME[type] });
+  const universal = type === 'aab' ? await buildUniversalApk(buffer) : undefined;
+  if (universal) app.universalApk = { size: universal.size, sha256: universal.sha256 };
   const now = new Date().toISOString();
   const meta = {
     ...existing,
@@ -916,11 +925,14 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, replace) {
     delete meta.password;
   }
   seedTokenEpoch(meta);
+  const files = appBuildFiles(meta);
+  // Keep both files from the previous bundle available until the new record lands.
+  if (universal) await storage.put(files.universalApk, universal.bytes, { contentType: APP_MIME.apk });
+  await storage.put(files.source, buffer, { contentType: APP_MIME[type] });
   await storage.put(`${finalSlug}/meta.json`, JSON.stringify(meta, null, 2), {
     contentType: 'application/json',
   });
-  // An ipa replaced by an apk leaves source.ipa behind otherwise.
-  await dropStaleObjects(storage, finalSlug, existing?.type, type);
+  await dropStaleObjects(storage, finalSlug, existing?.type, type, { oldApp: existing?.app, newApp: app });
   await storage.flush?.();
   if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
   return {
@@ -928,7 +940,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, replace) {
     url: tokenedUrl(meta),
     type,
     visibility: meta.visibility || 'public',
-    app: { name: app.name, id: app.id, version: app.version, build: app.build, size: app.size },
+    app: { name: app.name, id: app.id, version: app.version, build: app.build, size: app.size, universalApk: app.universalApk },
   };
 }
 
@@ -1192,7 +1204,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null }
   // The old type's objects are unreachable now that meta names the new one, so drop them. After
   // the meta write and before flush; the ordering and the swallowed failure are explained in
   // lib/artifact-files.js.
-  await dropStaleObjects(storage, finalSlug, existing?.type, type);
+  await dropStaleObjects(storage, finalSlug, existing?.type, type, { oldApp: existing?.app });
   await storage.flush?.(); // durably commit the completed write (git); no-op elsewhere
   dropMdRender(finalSlug);
   // A non-public artifact needs the session secret resident to mint its capability token;
@@ -2025,7 +2037,7 @@ app.get('/a/:slug', async (req, res) => {
   // window (itms-services:// does nothing inside an iframe on iOS), and the page carries its own
   // header, so the toolbar would only stack a second title over the first.
   if (isAppType(meta.type)) {
-    if (!(await storage.head(`${slug}/source.${meta.type}`).catch(() => null))) return notFound(res);
+    if (!(await storage.head(appBuildFiles(meta).source).catch(() => null))) return notFound(res);
     res.set(ARTIFACT_HEADERS);
     return res.type('html').send(buildAppHtml(meta, req));
   }
@@ -2120,7 +2132,7 @@ async function serveSource(req, res, next, authenticated) {
   if (isAppType(meta.type)) {
     res.set(ARTIFACT_HEADERS);
     res.set('Content-Disposition', `attachment; filename="${appDownloadName(meta)}"`);
-    return serveObject(req, res, `${slug}/source.${meta.type}`);
+    return serveObject(req, res, appBuildFiles(meta).source);
   }
   // meta.type comes off disk unvalidated, and a bare SOURCE_EXT lookup walks the prototype, so a
   // hand-edited "constructor" built a key out of a function body. Same guard ownedKeys uses.

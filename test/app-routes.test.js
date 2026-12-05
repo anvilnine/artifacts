@@ -3,6 +3,11 @@
 // from being lost to a JSON publish.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import AdmZip from 'adm-zip';
 
 import { parsePlist } from '../lib/plist.js';
 import { startServer } from './helpers/server.js';
@@ -146,4 +151,67 @@ test('app builds: APP_MAX_MB caps the body with a 413 that names the limit', asy
   const res = await srv.api('POST', '/api/artifacts/app', Buffer.alloc(2 * 1024 * 1024, 1));
   assert.equal(res.status, 413);
   assert.match((await res.json()).error, /limit on this request is 1 mb/i);
+});
+
+test('app builds: an AAB can publish a gated universal APK alongside the bundle', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'dropkiln-bundletool-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const aab = fixture('sample.aab');
+  const apk = fixture('sample.apk');
+  const output = new AdmZip();
+  output.addFile('universal.apk', apk);
+  await writeFile(path.join(dir, 'bundletool.jar'), output.toBuffer());
+  await writeFile(path.join(dir, 'test.p12'), 'test keystore');
+  await writeFile(path.join(dir, 'password'), 'test password');
+  await writeFile(path.join(dir, 'java'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const value = (flag) => args.find((arg) => arg.startsWith(flag + '='))?.slice(flag.length + 1);
+if (!args.includes('build-apks') || value('--mode') !== 'universal' || value('--ks-key-alias') !== 'test') process.exit(1);
+if (!fs.readFileSync(value('--bundle')).equals(Buffer.from('${aab.toString('base64')}', 'base64'))) process.exit(1);
+fs.copyFileSync(args[args.indexOf('-jar') + 1], value('--output'));
+`, { mode: 0o700 });
+
+  const srv = await startServer({
+    PATH: `${dir}${path.delimiter}${process.env.PATH}`,
+    BUNDLETOOL_JAR: path.join(dir, 'bundletool.jar'),
+    AAB_KEYSTORE: path.join(dir, 'test.p12'),
+    AAB_KEY_ALIAS: 'test',
+    AAB_KEYSTORE_PASSWORD_FILE: path.join(dir, 'password'),
+  });
+  t.after(() => srv.stop());
+
+  const root = `${srv.base}/a/bundle`;
+  const upload = await srv.api('POST', '/api/artifacts/app?slug=bundle&type=aab&visibility=private', aab);
+  assert.equal(upload.status, 201);
+  const { url, type } = await upload.json();
+  assert.equal(type, 'aab');
+  assert.equal((await fetch(`${root}/universal.apk`)).status, 404);
+  const unlocked = await fetch(url, { redirect: 'manual' });
+  const cookie = unlocked.headers.get('set-cookie').split(';')[0];
+  const headers = { Cookie: cookie, 'User-Agent': 'Mozilla/5.0 (Android)' };
+  const page = await (await fetch(root, { headers })).text();
+  assert.match(page, /Download APK/);
+  const apkUrl = page.match(/href="(\/a\/bundle\/universal\.apk\?t=[^"]+)"/)?.[1];
+  assert.ok(apkUrl);
+  const download = await fetch(`${srv.base}${apkUrl}`);
+  assert.equal(download.headers.get('content-type'), 'application/vnd.android.package-archive');
+  assert.equal(download.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()), apk);
+  assert.deepEqual(Buffer.from(await (await fetch(`${root}/source`, { headers })).arrayBuffer()), aab);
+  assert.deepEqual(Buffer.from(await (await fetch(`${root}/app.aab`, { headers })).arrayBuffer()), aab);
+
+  const rejected = new AdmZip(aab);
+  rejected.addFile('broken.txt', Buffer.from('invalid bundle'));
+  const failed = await srv.api('PUT', '/api/artifacts/bundle/app', rejected.toBuffer());
+  assert.equal(failed.status, 422);
+  assert.deepEqual(Buffer.from(await (await fetch(`${srv.base}${apkUrl}`)).arrayBuffer()), apk);
+  assert.deepEqual(Buffer.from(await (await fetch(`${root}/source`, { headers })).arrayBuffer()), aab);
+
+  const copy = await srv.api('POST', '/api/artifacts/bundle/duplicate', { slug: 'bundle-copy', visibility: 'public' });
+  assert.equal(copy.status, 201);
+  assert.deepEqual(Buffer.from(await (await fetch(`${srv.base}/a/bundle-copy/universal.apk`)).arrayBuffer()), apk);
+  assert.equal((await srv.api('PUT', '/api/artifacts/bundle/app', apk)).status, 200);
+  assert.equal((await fetch(`${srv.base}${apkUrl}`)).status, 404);
+  assert.equal((await fetch(`${root}/app.apk`, { headers })).status, 200);
 });

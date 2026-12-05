@@ -34,6 +34,29 @@ ARTIFACTS_API_KEY=$(openssl rand -hex 32) BASE_URL=https://artifacts.example.com
 
 Or keep the configuration in a file: `cp .env.example .env`, edit it, then `npm run dev` (uses Node's built-in `--env-file`).
 
+## Universal APK conversion
+
+Install Java 17 or later on `PATH` and download the `bundletool-all` JAR from
+[Google's bundletool releases](https://github.com/google/bundletool/releases).
+For Docker, build the `android` target to include Java.
+
+```bash
+docker build --target android -t dropkiln-android .
+```
+
+Mount the JAR, keystore and password file read-only outside `/data` when running in Docker.
+Set these variables in the server process or container.
+
+| Env var | Value |
+|---|---|
+| `BUNDLETOOL_JAR` | Path to the release JAR. Set this to enable conversion. |
+| `AAB_KEYSTORE` | Path to a dedicated testing keystore. |
+| `AAB_KEY_ALIAS` | Alias of the signing key in the keystore. |
+| `AAB_KEYSTORE_PASSWORD_FILE` | Path to a file containing the password. Use the same password for the keystore and the key. |
+
+Keep the signing key across uploads so Android can update earlier copies signed with that key.
+Upload or replace an `.aab` after setup to get a universal APK on its install page.
+
 ## Configuration
 
 | Env var | Required | Default | Purpose |

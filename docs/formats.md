@@ -433,8 +433,10 @@ desktop mode reports itself as a Mac.
 - **A computer**: a QR code that opens the page on a phone, and a plain download link. The code
   carries the capability link for a private build, which the reader already holds, and the bare
   link for a password build, so the phone asks for the password.
-- **Any device, AAB**: an App Bundle is what Google Play takes and no phone installs it. The page
-  says that and shows the two `bundletool` commands that turn it into an installable APK set.
+- **Any device, AAB**: the page offers a signed universal APK when
+  [conversion is enabled](deploy.md#universal-apk-conversion). The original bundle stays available.
+  Bundle pages without an APK show the `bundletool` commands for local conversion. The universal
+  APK includes dynamic feature modules configured for fusing.
 
 An IPA that cannot install from a link shows the reason in place of the button:
 
@@ -461,6 +463,7 @@ page carries its own header.
 | `/a/{slug}` | the install page |
 | `/a/{slug}/{Name}-{version}.{ext}` | the build, as an attachment under that name (what the page links to) |
 | `/a/{slug}/app.{ext}` | the same file at a name that never changes, for scripts |
+| `/a/{slug}/universal.apk` | AAB only, when conversion is enabled at upload |
 | `/a/{slug}/manifest.plist` | IPA only: the manifest iOS fetches after an Install tap |
 | `/a/{slug}/source` | the build, the same as every other type's `/source` |
 
