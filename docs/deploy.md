@@ -41,7 +41,7 @@ Install Java 17 or later on `PATH` and download the `bundletool-all` JAR from
 For Docker, build the `android` target to include Java.
 
 ```bash
-docker build --target android -t dropkiln-android .
+docker build --platform linux/amd64 --target android -t dropkiln-android .
 ```
 
 Mount the JAR, keystore and password file read-only outside `/data` when running in Docker.

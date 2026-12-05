@@ -690,6 +690,7 @@ jobs:
       contents: read
     env:
       IMAGE: artifacts-host:ci-${{ github.run_id }}
+      ANDROID_IMAGE: artifacts-host:android-ci-${{ github.run_id }}
       CONTAINER: artifacts-ci-${{ github.run_id }}
       # The same credentials the container is seeded with below, in the job shell as well, so
       # smoke.sh can log in here too. Without them its session block skips, and this is the one
@@ -700,6 +701,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build image
         run: docker build -t "$IMAGE" .
+      - name: Check Android image
+        run: |
+          docker build --platform linux/amd64 --target android -t "$ANDROID_IMAGE" .
+          docker run --rm "$ANDROID_IMAGE" java --version
       - name: Smoke test container
         run: |
           docker run -d --name "$CONTAINER" -p 3000:3000 \
@@ -719,6 +724,7 @@ jobs:
         run: |
           docker rm -f "$CONTAINER" || true
           docker image rm -f "$IMAGE" || true
+          docker image rm -f "$ANDROID_IMAGE" || true
 
   docker:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
@@ -731,6 +737,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build image
         run: docker build -t artifacts-host .
+      - name: Check Android release image
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          docker build --platform linux/amd64 --target android -t artifacts-host:android .
+          docker run --rm artifacts-host:android java --version
       - name: Smoke test container
         run: |
           docker run -d --name artifacts -p 3000:3000 \
@@ -759,5 +770,7 @@ jobs:
           version=${REF_NAME#v}
           docker tag artifacts-host "$image:$version"
           docker tag artifacts-host "$image:${version%.*}"
+          docker tag artifacts-host:android "$image:$version-android"
           docker push "$image:$version"
           docker push "$image:${version%.*}"
+          docker push "$image:$version-android"

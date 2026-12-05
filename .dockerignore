@@ -1,6 +1,8 @@
 node_modules
 data
 .env
+.env.*
+!.env.example
 .git
 .DS_Store
 examples
