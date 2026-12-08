@@ -1879,6 +1879,14 @@ node "$(dirname "$0")/dashboard-check.mjs" "$BASE"
 # CLI round-trip (cli.js lives next to this checkout; skipped when deps absent,
 # e.g. the container-smoke job which doesn't run npm ci)
 CLI_DIR=$REPO_DIR
+# The CLI talks to the server over the same HTTP routes checked above, so it does not depend on
+# the storage backend. CI's backend jobs set SMOKE_SKIP_CLI=1 and leave it to the main job.
+if [ "${SMOKE_SKIP_CLI:-}" = 1 ]; then
+  echo "SKIP: cli smoke (SMOKE_SKIP_CLI=1)"
+  SKIPPED="$SKIPPED cli"
+  done_ok
+  exit 0
+fi
 if [ ! -d "$CLI_DIR/node_modules" ]; then
   echo "SKIP: cli smoke (no node_modules)"
   SKIPPED="$SKIPPED cli"

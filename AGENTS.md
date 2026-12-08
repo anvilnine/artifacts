@@ -18,7 +18,7 @@ This file is the rulebook for every coding agent (Claude Code, Codex, Antigravit
 | `shells/*.html`, `public/index.html` | viewer shells and the dashboard |
 | `cli.js` | the `artifacts` CLI |
 | `test/*.test.js` | unit tests, `node:test`, run by `npm test` |
-| `.github/workflows/smoke.sh` | the end-to-end suite (2,400 lines, curl against a live server). Grep it. |
+| `.github/workflows/smoke.sh` | the end-to-end suite (2,000 lines, curl against a live server). Grep it. |
 | `.github/workflows/ci.yml` | runs smoke.sh against each backend and the Docker image |
 | `docs/*.md` | user docs; open only the one your change touches |
 
@@ -86,6 +86,10 @@ backend). A case HTTP cannot reach, or pure logic in `lib/`, goes in `test/*.tes
 in milliseconds with no server. Temp dirs come from `test/helpers/tmp.js`, which deletes them on
 exit; servers from `test/helpers/server.js`, stopped with `t.after(() => srv.stop())`.
 Keep comments in tests to one line saying what would break. No essays.
+
+In `smoke.sh`, pipe into `grepq`, never into `grep -q`. The script runs under `pipefail`; `grep -q`
+exits on the first match, curl dies of SIGPIPE, and the check fails at random. Create, use and
+delete your own slugs in the block that needs them, so a later edit can remove the block safely.
 
 ## Saving context
 
