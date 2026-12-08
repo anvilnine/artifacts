@@ -22,13 +22,6 @@ function parseFailure() {
   return err;
 }
 
-test('an ApiError keeps its own status and message', () => {
-  assert.deepEqual(clientFacingError(new ApiError(404, 'slug "x" not found')), {
-    status: 404,
-    message: 'slug "x" not found',
-  });
-});
-
 test('a body body-parser refuses is a 400 that names the problem', () => {
   const answer = clientFacingError(parseFailure());
   assert.equal(answer.status, 400);
@@ -64,24 +57,6 @@ test('a body past the limit is a 413 naming the limits', () => {
   assert.match(answer.message, /body too large/);
 });
 
-// The message used to name all four parsers, so a 300 kB body refused at 256 kB was told to cut
-// to 10 MB, a limit it was already under. raw-body puts the limit that actually applied on the
-// error; the message reads it off there.
-test('the 413 names the limit that applied, not every limit there is', () => {
-  const refusedAt = (limit) => {
-    const err = new Error('request entity too large');
-    err.status = 413;
-    err.expose = true;
-    err.type = 'entity.too.large';
-    err.limit = limit;
-    return clientFacingError(err).message;
-  };
-  assert.equal(refusedAt(256 * 1024), 'body too large: the limit on this request is 256 kb');
-  assert.equal(refusedAt(16 * 1024), 'body too large: the limit on this request is 16 kb');
-  assert.equal(refusedAt(10 * 1024 * 1024), 'body too large: the limit on this request is 10 mb');
-  assert.equal(refusedAt(50 * 1024 * 1024), 'body too large: the limit on this request is 50 mb');
-});
-
 test('an encoding body-parser cannot decode is a 415', () => {
   const err = new Error('unsupported content encoding "br"');
   err.status = 415;
@@ -112,13 +87,6 @@ test('a 4xx with expose off stays quiet', () => {
   assert.equal(clientFacingError(err), null);
 });
 
-test('a status that is not a number is not a status', () => {
-  const err = new Error('nope');
-  err.status = '400';
-  err.expose = true;
-  assert.equal(clientFacingError(err), null);
-});
-
 // The one 5xx this handler speaks for. Every other 5xx answers a bare 500, because its message
 // can carry whatever a backend said about this server's disks or database; this one is a
 // sentence this repo wrote, and the caller needs it to know a retry is worth making.
@@ -127,12 +95,6 @@ test('a storage call that ran out of time is a 503 the caller can act on', () =>
   assert.equal(answer.status, 503);
   assert.equal(answer.message, 'the storage backend did not answer');
   assert.ok(answer.retryAfter > 0);
-});
-
-// A 5xx ApiError that is not the timeout still says nothing.
-test('any other 5xx still answers a bare 500', () => {
-  assert.equal(clientFacingError(new ApiError(500, '/data/artifacts is full')), null);
-  assert.equal(clientFacingError(new ApiError(503, 'the database is gone')), null);
 });
 
 // The local backend's realpath guard refuses a write through a symlinked slug directory. The

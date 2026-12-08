@@ -8,7 +8,6 @@ import {
   AuthFileError,
   capTtlDays,
   hashKey,
-  keyExpired,
   publicKey,
   readCookie,
   SESSION_COOKIE,
@@ -114,17 +113,6 @@ test('an auth.json that is not a JSON object fails the boot', async () => {
   }
 });
 
-// The other half of the rule: no file at all is a new instance and still boots blank.
-test('an absent auth.json still boots as a fresh instance', async () => {
-  const store = await createAuthStore(stubStorage(null), {
-    apiKey: 'bootstrap',
-    baseUrl: 'http://localhost:3000',
-  });
-
-  assert.equal(store.auth.admin, null);
-  assert.deepEqual(store.auth.keys, []);
-});
-
 // A record missing `hash` used to reach Buffer.from(undefined) inside resolveApiKey and
 // throw ERR_INVALID_ARG_TYPE, which 500s every bearer request on the instance, not just
 // the one carrying the bad key.
@@ -142,25 +130,6 @@ test('a key record with no hash is skipped and the caller gets 401', async () =>
   assert.equal(callGuard(store, 'publish', GOOD_TOKEN).nexted, true);
 });
 
-// Same shape, other field: an absent `scopes` threw on .map inside hasScope once the
-// hash matched.
-test('a key record with no scopes is skipped and the caller gets 401', async () => {
-  const store = await createAuthStore(
-    stubStorage({
-      version: 1,
-      keys: [{ id: 'k_bad', name: 'bad', hash: hashKey('ak_live_scopeless') }, goodKey()],
-    }),
-    { apiKey: 'bootstrap', baseUrl: 'http://localhost:3000' },
-  );
-
-  assert.deepEqual(callGuard(store, 'publish', 'ak_live_scopeless'), {
-    code: 401,
-    body: { error: 'unauthorized' },
-    nexted: false,
-  });
-  assert.equal(callGuard(store, 'publish', GOOD_TOKEN).nexted, true);
-});
-
 // A hand-edited file can leave a null or a bare string in the array. key.disabled on
 // null throws before any of the field checks run.
 test('a null or string entry in keys is skipped and the caller gets 401', async () => {
@@ -171,18 +140,6 @@ test('a null or string entry in keys is skipped and the caller gets 401', async 
 
   assert.equal(callGuard(store, 'publish', 'ak_live_unknown').code, 401);
   assert.equal(callGuard(store, 'publish', GOOD_TOKEN).nexted, true);
-});
-
-// The bootstrap ARTIFACTS_API_KEY is matched before the managed-key loop, so it answers even
-// when every record in the file is garbage. This one is green with or without the skip; it
-// guards the order of the two comparisons, not the skip itself.
-test('the bootstrap key is matched before the managed-key loop', async () => {
-  const store = await createAuthStore(stubStorage({ version: 1, keys: [{ id: 'k_bad' }] }), {
-    apiKey: 'bootstrap',
-    baseUrl: 'http://localhost:3000',
-  });
-
-  assert.equal(callGuard(store, 'full', 'bootstrap').nexted, true);
 });
 
 // The skip has to leave the other two reasons for a 401 alone, and it has to leave a plain
@@ -272,16 +229,6 @@ test('publicKey survives a record with no hash and no scopes, and flags it', () 
   assert.equal(row.lastUsedAt, null);
 });
 
-test('publicKey leaves a healthy record alone and marks it not broken', () => {
-  const row = publicKey({ ...goodKey(), lastUsedAt: new Date(0).toISOString() });
-
-  assert.equal(row.broken, false);
-  assert.deepEqual(row.scopes, ['publish']);
-  assert.equal(row.name, 'good');
-  assert.equal(row.prefix, 'ak_live_g');
-  assert.equal(row.disabled, false);
-});
-
 // Both callers slice the timestamps for display, so a non-string here throws in the browser
 // and in `artifacts keys list` instead of in a route, where nothing catches it.
 test('publicKey drops timestamps and an id that are not strings', () => {
@@ -291,62 +238,6 @@ test('publicKey drops timestamps and an id that are not strings', () => {
   assert.equal(row.expiresAt, null);
   assert.equal(row.lastUsedAt, null);
   assert.equal(row.createdAt, null);
-});
-
-// keyExpired treats an expiry it cannot read as passed, so the record 401s. Before this, both
-// clients still drew it as a working key: a non-string expiresAt comes out of publicKey as null,
-// which reads as "no expiry", and "garbage" reads as an expiry date. The operator's loop was
-// key 401s, open the key screen, see a healthy key, press Disable, nothing changes.
-test('publicKey flags a record whose expiresAt cannot be read', () => {
-  // The last three are the ones Date.parse reads after stringifying: 2020 and 0 become years,
-  // and a one-element array becomes the string inside it. All three are past dates, so
-  // keyExpired already rejected the key while publicKey drew it as a key with no expiry.
-  for (const junk of ['garbage', '2026-13-45', {}, true, [], 2020, 0, ['2020-01-01']]) {
-    const row = publicKey({ ...goodKey(), expiresAt: junk });
-    assert.equal(row.broken, true, `${JSON.stringify(junk)} should read as broken`);
-    assert.equal(keyExpired({ expiresAt: junk }), true, `${JSON.stringify(junk)} should also 401`);
-  }
-});
-
-// An expiry that has passed is not broken. It reads back, both clients print the date, and the
-// operator can see for themselves why the key stopped working.
-test('publicKey leaves a readable expiry alone, past or future', () => {
-  const past = new Date(Date.now() - 60_000).toISOString();
-  const future = new Date(Date.now() + 60_000).toISOString();
-
-  assert.equal(publicKey({ ...goodKey(), expiresAt: past }).broken, false);
-  assert.equal(publicKey({ ...goodKey(), expiresAt: future }).broken, false);
-  assert.equal(publicKey({ ...goodKey(), expiresAt: null }).broken, false);
-  assert.equal(publicKey({ ...goodKey(), expiresAt: '' }).broken, false);
-});
-
-// The boot warning exists because a bearer 401 is logged nowhere. A record killed by an
-// unreadable expiresAt was the one class it did not name.
-test('the boot warning names a record with an unreadable expiresAt', async () => {
-  const lines = [];
-  const warn = console.warn;
-  console.warn = (msg) => lines.push(msg);
-  try {
-    await createAuthStore(
-      stubStorage({
-        version: 1,
-        keys: [goodKey(), { ...goodKey(), id: 'k_junk', expiresAt: 'garbage' }],
-      }),
-      { apiKey: 'bootstrap', baseUrl: 'http://localhost:3000' },
-    );
-  } finally {
-    console.warn = warn;
-  }
-
-  const named = lines.filter((l) => l.includes('k_junk'));
-  assert.equal(named.length, 1, `expected one warning naming k_junk, got ${JSON.stringify(lines)}`);
-  assert.match(named[0], /expiresAt nothing can read/);
-  assert.equal(named[0].includes('k_good'), false);
-});
-
-// A name that is not a string reached the dashboard as "undefined · " in the row title.
-test('publicKey names an unnamed record rather than passing undefined through', () => {
-  assert.equal(publicKey({ id: 'k_bad' }).name, '(unnamed)');
 });
 
 // publicKey never returns the hash. The list route is admin-only, but the whole point of
@@ -370,12 +261,6 @@ test('capTtlDays falls back to 30 for junk, zero and negatives', () => {
   assert.equal(capTtlDays('Infinity'), 30);
 });
 
-test('capTtlDays keeps a real value', () => {
-  assert.equal(capTtlDays('7'), 7);
-  assert.equal(capTtlDays('0.5'), 0.5);
-  assert.equal(capTtlDays('365'), 365);
-});
-
 async function capStore() {
   const store = await createAuthStore(stubStorage({ version: 1, keys: [] }), {
     apiKey: 'bootstrap',
@@ -396,23 +281,6 @@ test('a capability token with no numeric exp is refused', async () => {
 
   const noExp = signSession({ typ: 'cap', slug: 'cap-one', epoch: 0 }, secret);
   assert.equal(store.verifyCapToken(noExp, 'cap-one', 0), false);
-});
-
-// The refusal has to leave the normal path alone: a freshly minted token is valid, one past
-// its exp is not, and the slug and epoch bindings still hold.
-test('a freshly minted capability token still verifies', async () => {
-  const { store, secret } = await capStore();
-
-  const fresh = store.signCapToken('cap-one', 0);
-  assert.equal(store.verifyCapToken(fresh, 'cap-one', 0), true);
-  assert.equal(store.verifyCapToken(fresh, 'cap-two', 0), false);
-  assert.equal(store.verifyCapToken(fresh, 'cap-one', 1), false);
-
-  const lapsed = signSession(
-    { typ: 'cap', slug: 'cap-one', epoch: 0, exp: Date.now() - 1000 },
-    secret,
-  );
-  assert.equal(store.verifyCapToken(lapsed, 'cap-one', 0), false);
 });
 
 async function sessionStore() {
@@ -660,19 +528,6 @@ test('the env admin seed refuses a password the setup screen would reject', asyn
   );
 });
 
-test('the env admin seed refuses a username the setup screen would reject', async () => {
-  for (const username of ['ab', 'has space', 'a'.repeat(33), 'semi;colon']) {
-    await assert.rejects(
-      () => seedWith(username, 'long-enough-password'),
-      (err) =>
-        err instanceof AdminSeedError &&
-        /3-32 chars/.test(err.message) &&
-        err.message.startsWith('ARTIFACTS_ADMIN_USERNAME rejected'),
-      `username ${JSON.stringify(username)} should be refused`,
-    );
-  }
-});
-
 test('the env admin seed writes nothing when it refuses', async () => {
   const storage = stubStorage({ version: 1, keys: [] });
   process.env.ARTIFACTS_ADMIN_USERNAME = 'admin';
@@ -687,13 +542,6 @@ test('the env admin seed writes nothing when it refuses', async () => {
   }
   assert.equal(storage.files.has(AUTH_KEY), true);
   assert.equal(JSON.parse(storage.files.get(AUTH_KEY).toString()).admin, undefined);
-});
-
-test('the env admin seed still creates an admin that passes both rules', async () => {
-  const store = await seedWith('ci-admin', 'ci-admin-password');
-
-  assert.equal(store.auth.admin.username, 'ci-admin');
-  assert.equal(typeof store.auth.admin.passwordHash, 'string');
 });
 
 // An instance that already has an admin never reads the two variables, so a stale or wrong

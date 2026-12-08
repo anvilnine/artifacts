@@ -8,3 +8,7 @@ data/
 # session planning docs, never committed
 DESIGN-IS-*/
 docs/superpowers/
+
+# agent and check scratch space, removed by `npm run clean`
+.tmp/
+.worktrees/

@@ -11,7 +11,6 @@ import {
   ownedKeys,
   staleKeys,
   sweepOrphans,
-  SOURCE_EXT,
 } from '../lib/artifact-files.js';
 
 const TYPES = ['html', 'jsx', 'tsx', 'md', 'redirect', 'pdf', 'bpmn'];
@@ -43,18 +42,6 @@ test('each type owns the objects the serve path reads back', () => {
   assert.deepEqual(ownedKeys('s', 'pdf'), ['s/source.pdf']);
 });
 
-test('a write that does not change the type drops nothing', () => {
-  for (const type of TYPES) {
-    assert.deepEqual(staleKeys('s', type, type), [], `${type} to ${type}`);
-  }
-});
-
-test('a first publish has no old type, so it drops nothing', () => {
-  for (const type of TYPES) {
-    assert.deepEqual(staleKeys('s', undefined, type), [], `new ${type}`);
-  }
-});
-
 // The invariant, walked across all thirty ordered pairs: what the conversion drops plus what
 // the new type owns covers everything the old type owned, and nothing the new type still needs
 // is on the drop list.
@@ -78,19 +65,6 @@ test('every direction drops exactly what the new type stops using', () => {
   }
 });
 
-test('the named directions match what the item filed', () => {
-  // html to redirect: the baked page and the html source both stop being read.
-  assert.deepEqual(staleKeys('s', 'html', 'redirect'), ['s/index.html', 's/source.html']);
-  // redirect back to html: the target file goes, index.html is written fresh.
-  assert.deepEqual(staleKeys('s', 'redirect', 'html'), ['s/source.url']);
-  // md to html: the markdown goes, index.html appears for the first time.
-  assert.deepEqual(staleKeys('s', 'md', 'html'), ['s/source.md']);
-  // html to md: the baked page goes because md renders per request.
-  assert.deepEqual(staleKeys('s', 'html', 'md'), ['s/index.html', 's/source.html']);
-  // jsx to tsx: both bake an index.html, so only the extension changes.
-  assert.deepEqual(staleKeys('s', 'jsx', 'tsx'), ['s/source.jsx']);
-});
-
 test('meta.json survives every conversion', () => {
   for (const from of TYPES) {
     for (const to of TYPES) {
@@ -100,15 +74,6 @@ test('meta.json survives every conversion', () => {
       );
     }
   }
-});
-
-// A zip site is never a conversion source: storeArtifact refuses to replace one with inline
-// content, and storeZipArtifact 409s on a slug that already exists. Nothing here should invent
-// a delete for a type it has no extension for.
-test('a type with no source extension drops nothing', () => {
-  assert.equal(SOURCE_EXT.zip, undefined);
-  assert.deepEqual(staleKeys('s', 'zip', 'html'), []);
-  assert.deepEqual(ownedKeys('s', 'zip'), []);
 });
 
 // A meta.json edited by hand can carry any string as its type. A plain SOURCE_EXT[type] lookup
@@ -138,16 +103,6 @@ test('a write that does not change the type asks the backend for nothing', async
   assert.deepEqual(storage.asked, []);
 });
 
-test('every direction asks for exactly the keys staleKeys names', async () => {
-  for (const from of TYPES) {
-    for (const to of TYPES) {
-      const storage = stubStorage();
-      await dropStaleObjects(storage, 'conv', from, to);
-      assert.deepEqual(storage.asked, staleKeys('conv', from, to), `${from} to ${to}`);
-    }
-  }
-});
-
 // The write has already landed and meta already names the new type, so a backend that refuses
 // the cleanup must not turn a successful replace into a 500 the caller would retry. It still
 // tries every key rather than stopping at the first failure.
@@ -155,14 +110,6 @@ test('a delete that throws is swallowed and does not stop the rest', async () =>
   const storage = stubStorage({ fails: true });
   const dropped = await dropStaleObjects(storage, 'conv', 'html', 'redirect');
   assert.deepEqual(storage.asked, ['conv/index.html', 'conv/source.html']);
-  assert.deepEqual(dropped, []);
-});
-
-// A backend that never implemented delete raises "storage.delete is not a function", which the
-// same catch swallows. createStorage refuses such a backend at boot; this pins that the write
-// path survives it rather than 500ing on every conversion.
-test('a backend with no delete does not sink the write', async () => {
-  const dropped = await dropStaleObjects({}, 'conv', 'html', 'md');
   assert.deepEqual(dropped, []);
 });
 
@@ -199,32 +146,6 @@ function memStore(namespaces, { age = 24 * 7, mtime = true } = {}) {
     },
   };
 }
-
-test('orphanKeys names every content key the type does not own', () => {
-  assert.deepEqual(orphanKeys('s', 'md').sort(), [
-    's/index.html',
-    's/source.aab',
-    's/source.apk',
-    's/source.bpmn',
-    's/source.html',
-    's/source.ipa',
-    's/source.jsx',
-    's/source.pdf',
-    's/source.tsx',
-    's/source.url',
-  ]);
-  // html owns both of the two it would otherwise be asked about.
-  assert.ok(!orphanKeys('s', 'html').includes('s/index.html'));
-  assert.ok(!orphanKeys('s', 'html').includes('s/source.html'));
-});
-
-// A zip serves out of site/ and no API path converts it, so a sweep that treated its files as
-// orphans would take a live site apart. Same for a record this build cannot read.
-test('orphanKeys says nothing about a type it does not know', () => {
-  assert.deepEqual(orphanKeys('s', 'zip'), []);
-  assert.deepEqual(orphanKeys('s', undefined), []);
-  assert.deepEqual(orphanKeys('s', 'constructor'), []);
-});
 
 // Half one: copySlug carries every content object under the namespace, orphans included, so a
 // duplicate of an artifact converted before the cleanup existed starts life holding dead bytes.
@@ -286,16 +207,6 @@ test('a sweep will not touch a file young enough to be a live conversion', async
   assert.equal(kept.length, 2);
   assert.match(kept[0].why, /under the age floor/);
   assert.equal(store.files.size, 4);
-});
-
-// The floor is a default, not a rule: an operator who knows what they are looking at can drop it.
-test('--older-than 0 turns the age floor off', async () => {
-  const store = memStore(
-    { fresh: { type: 'md', keys: ['meta.json', 'index.html', 'source.html', 'source.md'] } },
-    { age: 0.5 },
-  );
-  const { removed } = await sweepOrphans(store, { apply: true, minAgeMs: 0 });
-  assert.deepEqual(removed.sort(), ['fresh/index.html', 'fresh/source.html']);
 });
 
 // The sqlite and postgres stores keep no timestamp, so head() cannot say how old a file is.

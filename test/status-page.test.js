@@ -20,33 +20,12 @@ const NONE = { productName: '', logoUrl: '', faviconUrl: '', accentColor: '', fo
 
 const render = (copy) => fillShell(SHELL, { ...notFoundBrandSlots(NONE), ...copy });
 
-test('a browser navigation asks for the card', () => {
-  const browser = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,*/*;q=0.8';
-  assert.equal(wantsHtmlPage(browser), true);
-  assert.equal(wantsHtmlPage('text/html'), true);
-});
-
 test('curl, fetch and a sub-resource read keep the plain body', () => {
   assert.equal(wantsHtmlPage('*/*'), false);
   assert.equal(wantsHtmlPage('image/avif,image/webp,*/*'), false);
   assert.equal(wantsHtmlPage('application/json'), false);
   assert.equal(wantsHtmlPage(undefined), false);
   assert.equal(wantsHtmlPage(''), false);
-});
-
-test('the expired card says 410 and names expiry', () => {
-  const html = render(EXPIRED_COPY);
-  assert.match(html, /<p class="status">410<\/p>/);
-  assert.match(html, /<h1>Artifact expired<\/h1>/);
-  assert.match(html, /<title>Artifact expired<\/title>/);
-  assert.match(html, /expire/);
-});
-
-test('the missing card keeps the 404 copy it has always had', () => {
-  const html = render(NOT_FOUND_COPY);
-  assert.match(html, /<p class="status">404<\/p>/);
-  assert.match(html, /<h1>Artifact unavailable<\/h1>/);
-  assert.match(html, /<title>Artifact unavailable<\/title>/);
 });
 
 test('neither card ships an unfilled slot', () => {

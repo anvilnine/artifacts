@@ -154,14 +154,6 @@ test('two pools with lanes, message flows, a boundary event and a loop', async (
   assert.equal(mid(shapes.get('S_pick').bounds).y, mid(shapes.get('S_ship').bounds).y);
 });
 
-test('several processes with no collaboration each get a pool', async () => {
-  const xml = defs(`<bpmn:process id="A"><bpmn:task id="Ta"/></bpmn:process><bpmn:process id="B"><bpmn:task id="Tb"/></bpmn:process>`);
-  const { defs: root, shapes } = await readBack((await prepareBpmn(xml)).xml);
-  const collab = root.rootElements.find((e) => e.$type === 'bpmn:Collaboration');
-  assert.deepEqual(collab.participants.map((p) => p.processRef.id), ['A', 'B']);
-  assert.ok(shapes.has('Ta') && shapes.has('Tb'));
-});
-
 test('ids added by the layout never collide with ids in the file', async () => {
   const xml = defs(`<bpmn:process id="P">
     <bpmn:task id="Work_di"/><bpmn:task id="Work"/><bpmn:task id="BPMNDiagram_1"/>

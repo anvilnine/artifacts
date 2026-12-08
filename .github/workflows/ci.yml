@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR branch cancels the run it replaces. main and tags always finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   smoke:
     runs-on: ubuntu-latest
@@ -407,6 +412,8 @@ jobs:
           echo $! > server.pid
           for i in $(seq 1 20); do curl -sf http://localhost:3000/healthz && break; sleep 0.5; done
       - name: Smoke test API against S3
+        env:
+          SMOKE_SKIP_CLI: 1
         run: bash .github/workflows/smoke.sh http://localhost:3000 ci-test-key
       - name: Artifacts and API keys survive a fresh restart (no local disk)
         run: |
@@ -476,6 +483,8 @@ jobs:
           echo $! > server.pid
           for i in $(seq 1 20); do curl -sf http://localhost:3000/healthz && break; sleep 0.5; done
       - name: Smoke test API against git
+        env:
+          SMOKE_SKIP_CLI: 1
         run: bash .github/workflows/smoke.sh http://localhost:3000 ci-test-key
       - name: Artifacts and API keys survive a fresh restart (new work dir, rehydrate from remote)
         run: |
@@ -536,6 +545,8 @@ jobs:
           echo $! > server.pid
           for i in $(seq 1 20); do curl -sf http://localhost:3000/healthz && break; sleep 0.5; done
       - name: Smoke test API against postgres
+        env:
+          SMOKE_SKIP_CLI: 1
         run: bash .github/workflows/smoke.sh http://localhost:3000 ci-test-key
       - name: Artifacts and API keys survive a fresh restart (external DB)
         run: |
@@ -633,6 +644,8 @@ jobs:
           echo $! > server.pid
           for i in $(seq 1 20); do curl -sf http://localhost:3000/healthz && break; sleep 0.5; done
       - name: Smoke test API against sqlite
+        env:
+          SMOKE_SKIP_CLI: 1
         run: bash .github/workflows/smoke.sh http://localhost:3000 ci-test-key
       - name: Artifacts and API keys survive a fresh restart (new process, same database file)
         run: |
@@ -683,8 +696,9 @@ jobs:
   # container reads at boot) fails before merge instead of after. No push, and no registry
   # credentials: this job is read-only and has no login step.
   docker-build:
+    # No `needs`: the image build is the slowest job, so on a PR it runs alongside the
+    # backend smokes instead of after them. The release `docker` job below still waits.
     if: github.event_name == 'pull_request'
-    needs: [smoke, smoke-s3, smoke-git, smoke-postgres, smoke-sqlite]
     runs-on: ubuntu-latest
     permissions:
       contents: read

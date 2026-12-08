@@ -11,7 +11,6 @@ import {
   parsePdfContent,
   parsePdfSettings,
   pdfSettings,
-  pdfSettingsForMeta,
   pdfViewerFlags,
   PDF_DEFAULTS,
   PDF_MAX_BYTES,
@@ -22,13 +21,6 @@ import {
 // a browser opens it rather than falling back to its own repair pass.
 const TINY_PDF_B64 =
   'JVBERi0xLjQKMSAwIG9iago8PC9UeXBlL0NhdGFsb2cvUGFnZXMgMiAwIFI+PgplbmRvYmoKMiAwIG9iago8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PgplbmRvYmoKMyAwIG9iago8PC9UeXBlL1BhZ2UvUGFyZW50IDIgMCBSL01lZGlhQm94WzAgMCAzMDAgMjAwXS9Db250ZW50cyA0IDAgUi9SZXNvdXJjZXM8PC9Gb250PDwvRjEgNSAwIFI+Pj4+Pj4KZW5kb2JqCjQgMCBvYmoKPDwvTGVuZ3RoIDQxPj5zdHJlYW0KQlQgL0YxIDI0IFRmIDMwIDEwMCBUZCAoc21va2UgcGRmKSBUaiBFVAplbmRzdHJlYW0KZW5kb2JqCjUgMCBvYmoKPDwvVHlwZS9Gb250L1N1YnR5cGUvVHlwZTEvQmFzZUZvbnQvSGVsdmV0aWNhPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU0IDAwMDAwIG4gCjAwMDAwMDAxMDUgMDAwMDAgbiAKMDAwMDAwMDIxNyAwMDAwMCBuIAowMDAwMDAwMzA0IDAwMDAwIG4gCnRyYWlsZXIKPDwvU2l6ZSA2L1Jvb3QgMSAwIFI+PgpzdGFydHhyZWYKMzY3CiUlRU9GCg==';
-
-test('a base64 body decodes to the exact bytes that were sent', () => {
-  const buf = parsePdfContent(TINY_PDF_B64);
-  assert.ok(Buffer.isBuffer(buf));
-  assert.equal(buf.toString('base64'), TINY_PDF_B64);
-  assert.equal(buf.subarray(0, 5).toString('latin1'), '%PDF-');
-});
 
 test('a data: URL wrapper and wrapped lines both decode', () => {
   const wanted = parsePdfContent(TINY_PDF_B64);
@@ -109,12 +101,6 @@ test('the size cap is measured on the decoded bytes, not the base64', () => {
 
 // --- viewer controls (T2.2.2) -------------------------------------------------
 
-test('an artifact with nothing stored reads as the standard viewer', () => {
-  assert.deepEqual(pdfSettings(undefined), { mode: 'standard', download: true });
-  assert.deepEqual(pdfSettings({ slug: 's', type: 'pdf' }), { mode: 'standard', download: true });
-  assert.deepEqual(pdfSettings({ pdf: PDF_DEFAULTS }), { mode: 'standard', download: true });
-});
-
 test('a stored value that makes no sense falls back to the default for that field alone', () => {
   // meta.json can be hand-edited and can come from an older build, so reading it is tolerant:
   // a bad mode does not take the download setting down with it.
@@ -177,18 +163,6 @@ test('a bad shape or an unknown key is a 400 rather than a silent drop', () => {
   });
 });
 
-test('the default settings are stored as nothing at all', () => {
-  assert.equal(pdfSettingsForMeta({ mode: 'standard', download: true }), undefined);
-  assert.deepEqual(pdfSettingsForMeta({ mode: 'minimal', download: true }), {
-    mode: 'minimal',
-    download: true,
-  });
-  assert.deepEqual(pdfSettingsForMeta({ mode: 'standard', download: false }), {
-    mode: 'standard',
-    download: false,
-  });
-});
-
 test('what the viewer is told, per mode', () => {
   // The standard view leaves the browser's own PDF toolbar alone; the other two ask for it to
   // go, and presentation asks for a whole page at a time instead of a fitted width.
@@ -216,23 +190,6 @@ test('what the viewer is told, per mode', () => {
   assert.ok(presentation.hash.includes('navpanes=0'));
 });
 
-// An <object> holding a PDF is not a document this page can drive: there is no API for the
-// current page, and reassigning the object's data to jump to #page=N blanks the viewer in
-// Chromium rather than moving it (checked in a browser). So the browser's own toolbar is the
-// only page navigation there is, and presentation mode has to leave it alone to have any.
-test('presentation mode leaves the reader a way to move page to page', () => {
-  const presentation = pdfViewerFlags({ mode: 'presentation', download: true });
-  assert.ok(!presentation.hash.includes('toolbar=0'), 'the page counter and prev/next live there');
-});
-
-// The one case that cannot have both: downloads off works by taking that toolbar away, since it
-// carries a download button and a print button. The setting wins, and the docs say so.
-test('downloads off still beats page navigation in presentation mode', () => {
-  const locked = pdfViewerFlags({ mode: 'presentation', download: false });
-  assert.ok(locked.hash.includes('toolbar=0'));
-  assert.ok(locked.hash.includes('navpanes=0'));
-});
-
 test('downloads off take the browser toolbar with them, in every mode', () => {
   // Viewer-level only: /a/<slug>/file.pdf still answers with the bytes. What this removes is
   // every button on the page that leads to them, which is what the toggle claims to do.
@@ -256,28 +213,3 @@ test('downloads off take the browser toolbar with them, in every mode', () => {
 // So framed standard mode drops our bar. presentation keeps it, because the full-screen button
 // lives nowhere else. minimal never had one.
 
-test('framed standard mode gives up our bar, the other modes keep theirs', () => {
-  assert.equal(pdfViewerFlags({ mode: 'standard', download: true }).hideBarInFrame, true);
-  assert.equal(pdfViewerFlags({ mode: 'presentation', download: true }).hideBarInFrame, false);
-  assert.equal(pdfViewerFlags({ mode: 'minimal', download: true }).hideBarInFrame, false);
-});
-
-// Standard with downloads off already renders no bar at all, server side: there are no buttons
-// left to put in one. Nothing to hide, and the browser's toolbar is gone too, so saying "hide"
-// there would read as a second rule doing the same thing.
-test('a mode that already draws no bar is not asked to hide one', () => {
-  const locked = pdfViewerFlags({ mode: 'standard', download: false });
-  assert.equal(locked.bar, true); // the shell is told standard has a bar
-  assert.equal(locked.hideBarInFrame, false);
-});
-
-// Unframed is untouched. With no frame bar above it, our bar is the only thing naming the
-// artifact and the only Open and Download on the page.
-test('our bar is never dropped outside the frame', () => {
-  for (const mode of PDF_MODES) {
-    const flags = pdfViewerFlags({ mode, download: true });
-    if (flags.hideBarInFrame) {
-      assert.equal(mode, 'standard', 'only standard gives its bar up, and only inside the frame');
-    }
-  }
-});

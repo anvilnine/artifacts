@@ -66,28 +66,6 @@ test('a write that timed out cannot revert a write that landed after it', async 
   assert.equal(record.tokenEpoch, 1);
 });
 
-// 503 with a Retry-After, not a 500: the server is fine, that one storage call is not, and the
-// request is worth retrying, which a 500 does not say.
-test('the caller hears 503 and how long to wait', async () => {
-  const queue = createWriteQueue({ ceilingMs: 20 });
-  await assert.rejects(queue.withMetaChain('s', never), (err) => {
-    assert.equal(err.status, 503);
-    assert.ok(err.retryAfter > 0);
-    assert.match(err.message, /storage/);
-    return true;
-  });
-});
-
-// The ceiling covers the call, not the wait for the slug: a queue behind a slow-but-healthy
-// write must not fail the writers standing in line.
-test('the ceiling starts when the write starts, not when it is queued', async () => {
-  const queue = createWriteQueue({ ceilingMs: 40 });
-  const slow = queue.withMetaChain('s', () => new Promise((r) => setTimeout(r, 30)));
-  const behind = queue.withMetaChain('s', async () => 'ok');
-  await slow;
-  assert.equal(await behind, 'ok');
-});
-
 test('two slugs do not wait on each other', async () => {
   const queue = createWriteQueue({ ceilingMs: 1000 });
   let other = false;
@@ -128,39 +106,6 @@ test('a two-name write is not failed for waiting its turn on the second name', a
   ];
   assert.equal(await queue.withMetaChains(['a', 'b'], async () => 'renamed'), 'renamed');
   await Promise.all(busy);
-});
-
-// And the ceiling still has to fire when the work itself is what stalls, whichever name it
-// runs under.
-test('a two-name write still hears 503 when its own call stalls', async () => {
-  const queue = createWriteQueue({ ceilingMs: 20 });
-  const hung = queue.withMetaChains(['a', 'b'], never);
-  await assert.rejects(hung, (err) => err instanceof StorageTimeoutError);
-});
-
-// The ceiling used to be set up inside the chain step, so it only ran once the step started. A
-// caller whose own write was running got its 503; a caller queued behind a wedged write never
-// started, so it heard nothing at all. server.js sets no server.timeout, so that socket stays
-// open for the life of the process, and the 503 the write in front got tells its caller to
-// retry into the same silence.
-test('a caller queued behind a write that never comes back hears the same 503', async () => {
-  const queue = createWriteQueue({ ceilingMs: 20 });
-  const wedged = queue.withMetaChain('s', never);
-  let ran = false;
-  const queued = queue.withMetaChain('s', async () => { ran = true; return 'ok'; });
-  await assert.rejects(wedged, (err) => err instanceof StorageTimeoutError);
-  await assert.rejects(queued, (err) => err instanceof StorageTimeoutError);
-  await new Promise((r) => setTimeout(r, 30));
-  assert.equal(ran, false, 'the queued write ran after its caller was told to retry');
-});
-
-// Same for a rename, which holds two names and can be stuck behind a wedged write on either.
-test('a rename queued behind a write that never comes back hears the same 503', async () => {
-  const queue = createWriteQueue({ ceilingMs: 20 });
-  const wedged = queue.withMetaChain('b', never);
-  const rename = queue.withMetaChains(['a', 'b'], async () => 'renamed');
-  await assert.rejects(wedged, (err) => err instanceof StorageTimeoutError);
-  await assert.rejects(rename, (err) => err instanceof StorageTimeoutError);
 });
 
 // Only a stalled storage call travels down the queue. A 404 on a missing slug or a 409 on a

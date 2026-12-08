@@ -226,18 +226,20 @@ npm run dev
 # UI at http://localhost:3000
 ```
 
-The end-to-end suite is one shell script:
+Run the whole suite, unit tests plus the end-to-end smoke script against a throwaway server:
+
+```bash
+npm run check
+```
+
+To point the smoke script at a server you already run:
 
 ```bash
 bash .github/workflows/smoke.sh http://localhost:3000 <your-key>
 ```
 
 A few cases cannot be reached over HTTP, such as a hand-edited `auth.json`. Those run as unit
-tests on node's built-in runner, no server needed:
-
-```bash
-npm test
-```
+tests on node's built-in runner (`npm test`), no server needed.
 
 That covers the dashboard too. `dashboard-check.mjs` fetches `/`, parses the inline script in
 `public/index.html`, and checks that every element the script grabs by id is still in the markup.

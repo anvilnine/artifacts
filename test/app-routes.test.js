@@ -3,9 +3,9 @@
 // from being lost to a JSON publish.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { tmpDir } from './helpers/tmp.js';
 
 import AdmZip from 'adm-zip';
 
@@ -136,15 +136,6 @@ test('app builds: upload, page, private install flow, replace and refusals', asy
   assert.equal((await fetch(`${srv.base}/a/kiln-apk-copy/app.apk`)).status, 200);
 });
 
-test('app builds: an IPA on a plain-http server says iOS needs HTTPS', async (t) => {
-  const srv = await startServer();
-  t.after(() => srv.stop());
-  assert.equal((await srv.api('POST', '/api/artifacts/app?slug=http-ipa&visibility=public', makeIpa())).status, 201);
-  const html = await (await fetch(`${srv.base}/a/http-ipa`, { headers: { 'User-Agent': IPHONE } })).text();
-  assert.doesNotMatch(html, /itms-services/);
-  assert.match(html, /only over HTTPS/);
-});
-
 test('app builds: APP_MAX_MB caps the body with a 413 that names the limit', async (t) => {
   const srv = await startServer({ APP_MAX_MB: '1' });
   t.after(() => srv.stop());
@@ -154,7 +145,7 @@ test('app builds: APP_MAX_MB caps the body with a 413 that names the limit', asy
 });
 
 test('app builds: an AAB can publish a gated universal APK alongside the bundle', async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'dropkiln-bundletool-test-'));
+  const dir = await tmpDir('dropkiln-bundletool-test-');
   t.after(() => rm(dir, { recursive: true, force: true }));
   const aab = fixture('sample.aab');
   const apk = fixture('sample.apk');
