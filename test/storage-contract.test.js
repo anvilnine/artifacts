@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { tmpDir } from './helpers/tmp.js';
 
 import { assertComplete } from '../storage/index.js';
 import { createAt } from '../storage/local.js';
@@ -67,12 +68,12 @@ test('this file lists the same methods the contract requires', () => {
 });
 
 test('local answers the whole contract', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'artifacts-contract-'));
+  const root = await tmpDir('artifacts-contract-');
   assertComplete('local', await createAt(root));
 });
 
 test('sqlite answers the whole contract', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifacts-contract-'));
+  const dir = await tmpDir('artifacts-contract-');
   process.env.SQLITE_PATH = path.join(dir, 'artifacts.db');
   assertComplete('sqlite', await createSqlite());
 });

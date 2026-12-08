@@ -28,7 +28,9 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --env-file=.env server.js",
-    "test": "node --test 'test/*.test.js'",
+    "test": "node --test --test-timeout=30000 'test/*.test.js'",
+    "check": "bash scripts/check.sh",
+    "clean": "bash scripts/clean.sh",
     "version": "node scripts/sync-version.js"
   },
   "engines": {

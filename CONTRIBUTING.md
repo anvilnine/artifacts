@@ -16,24 +16,21 @@ Or copy `.env.example` to `.env` and run `npm run dev`. Point `DATA_DIR` somewhe
 
 ## Tests
 
-The end-to-end smoke suite lives in `.github/workflows/smoke.sh` and runs in CI on every push/PR. Run it locally against your dev server:
+One command runs everything a PR needs: the unit tests, then the end-to-end smoke suite
+(`.github/workflows/smoke.sh`) against a throwaway server on a free port, torn down afterwards:
 
 ```bash
-bash .github/workflows/smoke.sh http://localhost:3000 test
+npm run check          # ~20s
+npm run check -- unit  # unit tests only
 ```
 
-If you add or change API behavior, extend `smoke.sh` to cover it.
+CI runs the same smoke suite against every storage backend and the Docker image.
 
-Unit tests live in `test/` and run on node's built-in runner, no server and no extra dependencies:
-
-```bash
-npm test
-```
-
-Use one when the case cannot be reached over HTTP, such as a malformed `auth.json` record. The
-`create*Store` functions in `lib/` take their storage and env as arguments, so a stub object is
-enough to drive them. The `test` script globs `test/*.test.js`, so a new file at that level runs with no edit; a
-subdirectory does not.
+Add a test only when it would catch a bug a reviewer could miss: auth and access, escaping, size
+limits, data loss, or a regression you just fixed. HTTP-visible behaviour goes in `smoke.sh`; a case
+HTTP cannot reach, or pure logic in `lib/`, goes in `test/*.test.js` and should run in milliseconds.
+No tests for defaults, types, copy, or library behaviour. The full policy is in
+[AGENTS.md](AGENTS.md#test-policy).
 
 ## Releasing
 

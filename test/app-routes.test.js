@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { tmpDir } from './helpers/tmp.js';
 
 import AdmZip from 'adm-zip';
 
@@ -154,7 +155,7 @@ test('app builds: APP_MAX_MB caps the body with a 413 that names the limit', asy
 });
 
 test('app builds: an AAB can publish a gated universal APK alongside the bundle', async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'dropkiln-bundletool-test-'));
+  const dir = await tmpDir('dropkiln-bundletool-test-');
   t.after(() => rm(dir, { recursive: true, force: true }));
   const aab = fixture('sample.aab');
   const apk = fixture('sample.apk');

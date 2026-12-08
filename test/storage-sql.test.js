@@ -9,11 +9,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { tmpDir } from './helpers/tmp.js';
 
 import { create } from '../storage/sqlite.js';
 
 async function tmpStore() {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'artifacts-sqlite-'));
+  const dir = await tmpDir('artifacts-sqlite-');
   process.env.SQLITE_PATH = path.join(dir, 'artifacts.db');
   return create();
 }

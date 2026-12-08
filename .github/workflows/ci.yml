@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR branch cancels the run it replaces. main and tags always finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   smoke:
     runs-on: ubuntu-latest
@@ -683,8 +688,9 @@ jobs:
   # container reads at boot) fails before merge instead of after. No push, and no registry
   # credentials: this job is read-only and has no login step.
   docker-build:
+    # No `needs`: the image build is the slowest job, so on a PR it runs alongside the
+    # backend smokes instead of after them. The release `docker` job below still waits.
     if: github.event_name == 'pull_request'
-    needs: [smoke, smoke-s3, smoke-git, smoke-postgres, smoke-sqlite]
     runs-on: ubuntu-latest
     permissions:
       contents: read
