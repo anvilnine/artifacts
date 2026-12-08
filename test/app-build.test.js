@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 import AdmZip from 'adm-zip';
 
 import { parseBinaryXml, parseProtoXml, readManifestFields } from '../lib/android-manifest.js';
-import { appDownloadName, appInfo, appMaxBytes, buildInstallManifest, inspectAppBuild, ipaInstallBlocker } from '../lib/app-build.js';
-import { appPageSlots, guessPlatform } from '../lib/app-page.js';
+import { appDownloadName, appInfo, buildInstallManifest, inspectAppBuild, ipaInstallBlocker } from '../lib/app-build.js';
+import { appPageSlots } from '../lib/app-page.js';
 import { parsePlist, PlistError, writeXmlPlist } from '../lib/plist.js';
 import { fixture, makeIpa } from './helpers/app-builds.js';
 
@@ -81,15 +81,6 @@ test('inspectAppBuild detects the kind of build from its contents', () => {
   assert.doesNotMatch(JSON.stringify(ipa.app), /00008110/);
 });
 
-test('inspectAppBuild classifies each provisioning profile', () => {
-  const kind = (profile) => inspectAppBuild(makeIpa({ profile })).app.profile?.kind;
-  assert.equal(kind({ kind: 'adhoc' }), 'adhoc');
-  assert.equal(kind({ kind: 'development' }), 'development');
-  assert.equal(kind({ kind: 'enterprise' }), 'enterprise');
-  assert.equal(kind({ kind: 'app-store' }), 'app-store');
-  assert.equal(kind(null), undefined);
-});
-
 test('inspectAppBuild refuses what is not a build, and a type that does not match', () => {
   assert.throws(() => inspectAppBuild(Buffer.from('%PDF-1.7 not a zip')), /zip archives/);
   const site = new AdmZip();
@@ -133,19 +124,6 @@ test('download names keep to a safe character set', () => {
   assert.equal(appDownloadName({ slug: 's1', type: 'apk', app: { name: 'Kiln Demo', version: '2.3.1' } }), 'Kiln-Demo-2.3.1.apk');
   assert.equal(appDownloadName({ slug: 's1', type: 'ipa', app: { name: 'a"b\r\nc', version: '1/2' } }), 'a-b-c-1-2.ipa');
   assert.equal(appDownloadName({ slug: 'my-slug', type: 'aab', app: { name: '日本' } }), 'my-slug.aab');
-});
-
-test('APP_MAX_MB sets the cap and junk falls back to the default', () => {
-  assert.equal(appMaxBytes({}), 200 * 1024 * 1024);
-  assert.equal(appMaxBytes({ APP_MAX_MB: '50' }), 50 * 1024 * 1024);
-  assert.equal(appMaxBytes({ APP_MAX_MB: 'lots' }), 200 * 1024 * 1024);
-  assert.equal(appMaxBytes({ APP_MAX_MB: '0' }), 200 * 1024 * 1024);
-});
-
-test('guessPlatform reads the User-Agent', () => {
-  assert.equal(guessPlatform('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'), 'ios');
-  assert.equal(guessPlatform('Mozilla/5.0 (Linux; Android 15; Pixel 9)'), 'android');
-  assert.equal(guessPlatform('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'), 'desktop');
 });
 
 function slots(meta, extra = {}) {

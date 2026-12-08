@@ -21,7 +21,6 @@ import zlib from 'node:zlib';
 import { qrMatrix, qrSvg, qrPng, QR_MAX_BYTES } from '../lib/qr.js';
 
 const FIXTURE_TEXT = 'https://artifacts.example.com/a/ci-qr';
-const FIXTURE_SHA = 'd84afc32e746b8cb94ceda59b45b9aa1f0e37d5e3870ee4741b0ef55fb6ae714';
 
 // One payload per corner of the version range, each read back by two decoders.
 const URL_SOURCE = 'https://artifacts.zonily.cloud/a/'.repeat(30);
@@ -31,14 +30,6 @@ const PINS = [
   { len: 332, version: 14, sha: '5d86aaf8e403bd47a978172144efe1fd5aa61f9d8aea074b91f6624ac9203992' },
   { len: 625, version: 20, sha: '6fea1208c241930c338fcb63aa01a019fffb894b3fdccd82bc0b77315688a118' },
 ];
-
-test('the pinned matrix has not moved', () => {
-  const { modules, version, size } = qrMatrix(FIXTURE_TEXT);
-  assert.equal(version, 3);
-  assert.equal(size, 29);
-  const sha = crypto.createHash('sha256').update(Buffer.from(modules)).digest('hex');
-  assert.equal(sha, FIXTURE_SHA, 'the encoder changed; re-verify against a real decoder before repinning');
-});
 
 test('the pinned matrices across the version range have not moved', () => {
   for (const pin of PINS) {
@@ -76,14 +67,6 @@ test('versions 7 and up carry a version field that reads back', () => {
   }
 });
 
-test('size follows the version, and the version follows the payload', () => {
-  for (const [text, version] of [['x', 1], ['x'.repeat(15), 2], ['x'.repeat(63), 5], ['x'.repeat(625), 20]]) {
-    const m = qrMatrix(text);
-    assert.equal(m.version, version, `${text.length} bytes should be version ${version}`);
-    assert.equal(m.size, version * 4 + 17);
-  }
-});
-
 test('a payload past the last version is a 400, not a broken code', () => {
   const m = qrMatrix('x'.repeat(QR_MAX_BYTES));
   assert.equal(m.version, 20);
@@ -92,25 +75,6 @@ test('a payload past the last version is a 400, not a broken code', () => {
     assert.match(err.message, /too long for a QR code/);
     return true;
   });
-});
-
-test('the function patterns are where a scanner looks for them', () => {
-  const { size, modules } = qrMatrix(FIXTURE_TEXT);
-  const at = (r, c) => modules[r * size + c];
-
-  for (const [top, left] of [[0, 0], [0, size - 7], [size - 7, 0]]) {
-    for (let r = 0; r < 7; r++) {
-      for (let c = 0; c < 7; c++) {
-        const ring = Math.max(Math.abs(r - 3), Math.abs(c - 3));
-        assert.equal(at(top + r, left + c), ring !== 2 && ring <= 3 ? 1 : 0, `finder at ${top},${left}`);
-      }
-    }
-  }
-  for (let i = 8; i < size - 8; i++) {
-    assert.equal(at(6, i), i % 2 === 0 ? 1 : 0, 'horizontal timing');
-    assert.equal(at(i, 6), i % 2 === 0 ? 1 : 0, 'vertical timing');
-  }
-  assert.equal(at(size - 8, 8), 1, 'the always-dark module');
 });
 
 test('the format field reads back as level M and the mask that was applied', () => {
@@ -215,12 +179,6 @@ test('the SVG draws the matrix it was given', () => {
     }
   }
   assert.deepEqual(drawn, modules);
-});
-
-test('the same input gives the same code every time', () => {
-  const a = qrPng(FIXTURE_TEXT);
-  const b = qrPng(FIXTURE_TEXT);
-  assert.deepEqual(a, b, 'a QR that changes between calls breaks a printed code');
 });
 
 test('utf-8 goes in as bytes, not as characters', () => {

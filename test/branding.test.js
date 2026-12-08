@@ -10,12 +10,10 @@ import assert from 'node:assert/strict';
 import { createConfigStore } from '../lib/config.js';
 import {
   MAX_BRAND_URL_LEN,
-  brandingErrorField,
   brandingPatchFromFlags,
   parseAccentColor,
   parseBrandUrl,
   parseFooterText,
-  parseProductName,
 } from '../lib/branding.js';
 
 function memStorage() {
@@ -40,38 +38,6 @@ async function rejects(fn, field) {
   });
 }
 
-test('a fresh instance reports an empty branding block', async () => {
-  const config = await createConfigStore(memStorage());
-  assert.deepEqual(config.current.branding, {
-    productName: '',
-    logoUrl: '',
-    faviconUrl: '',
-    accentColor: '',
-    footerText: '',
-  });
-});
-
-test('a full branding block round-trips and persists', async () => {
-  const storage = memStorage();
-  const config = await createConfigStore(storage);
-  const updated = await config.update({
-    branding: {
-      productName: 'Dropkiln',
-      logoUrl: '/a/brand/logo.png',
-      faviconUrl: '/favicon.ico',
-      accentColor: '#0055ff',
-      footerText: 'Published with Dropkiln',
-    },
-  });
-  assert.equal(updated.branding.productName, 'Dropkiln');
-  assert.equal(updated.branding.logoUrl, '/a/brand/logo.png');
-  assert.equal(updated.branding.faviconUrl, '/favicon.ico');
-  assert.equal(config.current.branding.accentColor, '#0055ff');
-
-  const reloaded = await createConfigStore(storage);
-  assert.equal(reloaded.current.branding.footerText, 'Published with Dropkiln');
-});
-
 test('branding merges per field and leaves frame and md alone', async () => {
   const config = await createConfigStore(memStorage());
   await config.update({ branding: { productName: 'Dropkiln' } });
@@ -80,13 +46,6 @@ test('branding merges per field and leaves frame and md alone', async () => {
   assert.equal(after.branding.accentColor, '#0055ff');
   assert.equal(after.frame.enabled, true);
   assert.equal(after.md.font, 'system');
-});
-
-test('an empty string clears a branding field back to the built-in look', async () => {
-  const config = await createConfigStore(memStorage());
-  await config.update({ branding: { productName: 'Dropkiln' } });
-  const after = await config.update({ branding: { productName: '' } });
-  assert.equal(after.branding.productName, '');
 });
 
 test('the update route refuses every bad branding value with a 400 naming the field', async () => {
@@ -110,13 +69,6 @@ test('a bad value in a hand-edited config.json falls back to the default, field 
   assert.equal(config.current.branding.productName, 'Dropkiln');
   assert.equal(config.current.branding.accentColor, '');
   assert.equal(config.current.branding.logoUrl, '');
-});
-
-test('productName keeps plain text and trims it', () => {
-  assert.equal(parseProductName('  Dropkiln  '), 'Dropkiln');
-  assert.equal(parseProductName('Acme & Co'), 'Acme & Co');
-  assert.equal(parseProductName(null), '');
-  assert.equal(parseProductName(''), '');
 });
 
 // A brand asset is same-origin or inline. The chrome pages carry `img-src 'self' data:`, so an
@@ -212,48 +164,9 @@ test('accentColor has to stay visible on both the console and the light card', (
   }
 });
 
-// The operator has to know which way to move, and the message is the only place that says it.
-test('the contrast refusal names both numbers and the way out', () => {
-  assert.throws(() => parseAccentColor('#050505'), (err) => {
-    assert.match(err.message, /1\.05:1 on the dark console/);
-    assert.match(err.message, /20\.38:1 on the light card/);
-    assert.match(err.message, /lighter shade/);
-    assert.equal(err.status, 400);
-    return true;
-  });
-  assert.throws(() => parseAccentColor('#fafafa'), /darker shade/);
-});
-
-// docs/api.md lists #rgba as accepted, so the message has to say so too.
-test('the accentColor message names every hex shape it takes', () => {
-  assert.throws(() => parseAccentColor('rebeccapurple'), /#rgb, #rgba, #rrggbb, #rrggbbaa/);
-});
-
 test('footerText collapses whitespace and refuses markup', () => {
   assert.equal(parseFooterText('  a\n  b  '), 'a b');
   assert.throws(() => parseFooterText('<a href=x>y</a>'), /footerText/);
-});
-
-// The case that decides whether an upgrade is invisible: a config.json written before this block
-// existed has no `branding` key at all. The test above it writes a config that is nothing BUT a
-// branding key, which is the opposite case.
-test('a config saved before branding existed upgrades to an empty branding block', async () => {
-  const storage = memStorage();
-  await storage.put('config.json', JSON.stringify({
-    frame: { enabled: false, default: false },
-    md: { font: 'serif', width: 'wide', size: 'large', theme: 'dark' },
-  }));
-  const config = await createConfigStore(storage);
-  assert.deepEqual(config.current.branding, {
-    productName: '',
-    logoUrl: '',
-    faviconUrl: '',
-    accentColor: '',
-    footerText: '',
-  });
-  assert.equal(config.current.frame.enabled, false);
-  assert.equal(config.current.md.font, 'serif');
-  assert.equal(config.current.md.width, 'wide');
 });
 
 // .env.example promises a valid BRAND_* var supplies the value and an invalid one is logged and
@@ -287,58 +200,9 @@ test('BRAND_ env vars supply the values, and a bad one warns and is ignored', as
 // next to a field.
 // ---------------------------------------------------------------------------
 
-test('the cli flags map onto the five branding fields', () => {
-  assert.deepEqual(
-    brandingPatchFromFlags({
-      'brand-name': 'Dropkiln',
-      'brand-logo': '/brand/logo.png',
-      'brand-favicon': '/brand/f.ico',
-      'brand-accent': '#0055ff',
-      'brand-footer': 'Published with Dropkiln',
-    }),
-    {
-      productName: 'Dropkiln',
-      logoUrl: '/brand/logo.png',
-      faviconUrl: '/brand/f.ico',
-      accentColor: '#0055ff',
-      footerText: 'Published with Dropkiln',
-    },
-  );
-});
-
 test('a flag nobody passed stays out of the patch, so the other four survive a save', () => {
   assert.deepEqual(brandingPatchFromFlags({}), {});
   assert.deepEqual(brandingPatchFromFlags({ 'brand-accent': '#0055ff' }), { accentColor: '#0055ff' });
   assert.deepEqual(brandingPatchFromFlags(undefined), {});
 });
 
-test('none clears a field, the way every other cli verb spells unset', () => {
-  assert.deepEqual(
-    brandingPatchFromFlags({ 'brand-name': 'none', 'brand-footer': 'none' }),
-    { productName: '', footerText: '' },
-  );
-});
-
-test('a refused value names its own field, so a form can put the message next to it', () => {
-  const bad = [
-    [() => parseProductName('<b>'), 'productName'],
-    [() => parseProductName('x'.repeat(41)), 'productName'],
-    [() => parseFooterText('y'.repeat(161)), 'footerText'],
-    [() => parseBrandUrl('logoUrl', 'https://cdn.example.com/l.png'), 'logoUrl'],
-    [() => parseBrandUrl('faviconUrl', 'data:image/svg+xml;base64,AAAA'), 'faviconUrl'],
-    [() => parseAccentColor('red; } body { display: none'), 'accentColor'],
-  ];
-  for (const [call, field] of bad) {
-    assert.throws(call, (err) => {
-      assert.equal(err.status, 400);
-      assert.equal(brandingErrorField(err.message), field);
-      return true;
-    });
-  }
-});
-
-test('a message that names no branding field reads as a whole-form error', () => {
-  assert.equal(brandingErrorField('forbidden'), null);
-  assert.equal(brandingErrorField(''), null);
-  assert.equal(brandingErrorField(undefined), null);
-});

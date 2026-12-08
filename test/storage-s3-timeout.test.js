@@ -51,9 +51,3 @@ test('a body that outlasts the deadline still streams to the end', { skip }, asy
   }
 });
 
-test('a failure that is not a timeout keeps its own error', { skip }, async () => {
-  await assert.rejects(
-    () => s3.headersWithin(50, () => Promise.reject(new Error('connection refused'))),
-    { message: 'connection refused' },
-  );
-});

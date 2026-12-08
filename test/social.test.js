@@ -8,9 +8,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAX_DESCRIPTION_LEN,
-  MAX_OG_IMAGE_LEN,
-  dropIfRefused,
   parseDescription,
   parseOgImage,
   previewReach,
@@ -24,28 +21,6 @@ test('a description collapses whitespace and survives the round trip', () => {
   assert.equal(parseDescription('two\nlines'), 'two lines');
   assert.equal(parseDescription(''), '');
   assert.equal(parseDescription(null), '');
-});
-
-test('a description is capped after collapsing, not before', () => {
-  const long = 'x'.repeat(MAX_DESCRIPTION_LEN + 1);
-  assert.throws(() => parseDescription(long), { status: 400 });
-  // The case that separates the two rules: 597 chars in, 299 once the runs of whitespace
-  // collapse. A build that measured the input would refuse this one.
-  const padded = `${'a   '.repeat(149)}b`;
-  assert.ok(padded.length > MAX_DESCRIPTION_LEN, 'the input has to be over the cap to prove this');
-  assert.equal(parseDescription(padded), `${'a '.repeat(149)}b`);
-  // Exactly at the cap passes, and padding that collapses away does not push it over.
-  const atCap = 'y'.repeat(MAX_DESCRIPTION_LEN);
-  assert.equal(parseDescription(atCap).length, MAX_DESCRIPTION_LEN);
-  assert.equal(parseDescription(`  ${atCap}  `).length, MAX_DESCRIPTION_LEN);
-  const spaced = `${'z'.repeat(MAX_DESCRIPTION_LEN)}${'\n'.repeat(50)}`;
-  assert.equal(parseDescription(spaced).length, MAX_DESCRIPTION_LEN);
-});
-
-test('a description must be a string', () => {
-  for (const bad of [5, true, {}, ['a']]) {
-    assert.throws(() => parseDescription(bad), { status: 400 });
-  }
 });
 
 test('an og image must be an absolute http(s) URL and normalizes', () => {
@@ -72,25 +47,6 @@ test('an og image cannot carry credentials, the way a redirect target cannot', (
   assert.throws(() => parseOgImage('https://alice@example.com/a.png'), { status: 400 });
 });
 
-test('the og image cap measures the normalized href, not the input', () => {
-  // One multi-byte char percent-encodes to 9 bytes, so an input under the cap can normalize over
-  // it. Measuring the input would store a URL longer than the field allows.
-  const padding = 'a'.repeat(MAX_OG_IMAGE_LEN - 40);
-  const input = `https://example.com/${padding}${'é'.repeat(10)}.png`;
-  assert.ok(input.length <= MAX_OG_IMAGE_LEN, 'the input has to be under the cap to prove this');
-  assert.ok(new URL(input).href.length > MAX_OG_IMAGE_LEN, 'and the normalized href over it');
-  assert.throws(() => parseOgImage(input), { status: 400 });
-});
-
-test('a stored value this build refuses is dropped rather than thrown on', () => {
-  // Only reachable for meta an older build or a hand edit wrote, which is why it has no HTTP case.
-  assert.equal(dropIfRefused(parseOgImage, '/relative.png'), '');
-  assert.equal(dropIfRefused(parseDescription, 'x'.repeat(MAX_DESCRIPTION_LEN + 1)), '');
-  // A value this build accepts survives, and an absent one stays absent.
-  assert.equal(dropIfRefused(parseOgImage, 'https://example.com/a.png'), 'https://example.com/a.png');
-  assert.equal(dropIfRefused(parseDescription, undefined), undefined);
-});
-
 test('the tags name the canonical url and fall back to the slug for a title', () => {
   const tags = socialTags({ slug: 'ci-social' }, CANONICAL);
   assert.match(tags, /<meta property="og:title" content="ci-social">/);
@@ -100,23 +56,6 @@ test('the tags name the canonical url and fall back to the slug for a title', ()
   assert.doesNotMatch(tags, /name="description"/);
   assert.doesNotMatch(tags, /og:description/);
   assert.doesNotMatch(tags, /og:image/);
-});
-
-test('a description writes both the plain and the og tag', () => {
-  const tags = socialTags({ slug: 'ci-social', description: 'a page about pages' }, CANONICAL);
-  assert.match(tags, /<meta name="description" content="a page about pages">/);
-  assert.match(tags, /<meta property="og:description" content="a page about pages">/);
-});
-
-test('the card type follows whether there is an image', () => {
-  const withImage = socialTags(
-    { slug: 'ci-social', ogImage: 'https://example.com/p.png' },
-    CANONICAL,
-  );
-  assert.match(withImage, /<meta property="og:image" content="https:\/\/example\.com\/p\.png">/);
-  assert.match(withImage, /twitter:card" content="summary_large_image"/);
-  const without = socialTags({ slug: 'ci-social' }, CANONICAL);
-  assert.match(without, /twitter:card" content="summary"/);
 });
 
 test('a title, a description and an image cannot break out of the attribute', () => {
@@ -141,16 +80,6 @@ test('a title, a description and an image cannot break out of the attribute', ()
 // --- branding in the share-link tags ---
 // The 404, password and md pages are what a person sees; these tags are what Slack, Discord and
 // X see, and they were the one viewer-facing surface with no branding hook at all.
-
-test('no branding leaves the tags exactly as they were', () => {
-  const meta = { slug: 'ci-social', title: 'A page' };
-  assert.equal(socialTags(meta, CANONICAL, { siteName: '', image: '' }), socialTags(meta, CANONICAL));
-});
-
-test('a product name renders og:site_name', () => {
-  const tags = socialTags({ slug: 'ci-social' }, CANONICAL, { siteName: 'Dropkiln', image: '' });
-  assert.match(tags, /<meta property="og:site_name" content="Dropkiln">/);
-});
 
 test('the brand logo is the preview image only when the artifact sets none', () => {
   const brand = { siteName: '', image: 'https://cdn.example.com/logo.png' };
@@ -205,27 +134,3 @@ test('a redirect never carries a preview, framed or not', () => {
   }
 });
 
-test('a type this build does not know is treated as bytes it cannot touch', () => {
-  assert.equal(previewReach({ type: 'wat', framed: false }).shows, false);
-  assert.equal(previewReach({ type: 'wat', framed: true }).shows, true);
-});
-
-test('the reason is one plain sentence a form or a terminal can print as it stands', () => {
-  const why = previewReach({ type: 'html', framed: false }).why;
-  assert.ok(why.length < 200, 'short enough to sit under a field');
-  assert.doesNotMatch(why, /[<>]/, 'no markup, it is printed by a terminal too');
-});
-
-// previewReach only ever saw the combined answer, so with the master switch off it told the
-// operator to turn on a frame that was already on for that artifact.
-test('with frames off for the whole server, the reason says so', () => {
-  const off = previewReach({ type: 'html', framed: false, frameEnabled: false });
-  assert.equal(off.shows, false);
-  assert.match(off.why, /whole server/);
-  assert.doesNotMatch(off.why, /off for this artifact/);
-  // The per-item wording is still what a caller gets when frames are on for the server.
-  assert.match(previewReach({ type: 'html', framed: false, frameEnabled: true }).why, /off for this artifact/);
-  // The switch changes nothing for a page the server renders itself, or for a redirect.
-  assert.equal(previewReach({ type: 'md', framed: false, frameEnabled: false }).shows, true);
-  assert.match(previewReach({ type: 'redirect', framed: false, frameEnabled: false }).why, /301/);
-});

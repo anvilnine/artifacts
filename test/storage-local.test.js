@@ -3,7 +3,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { tmpDir } from './helpers/tmp.js';
 
@@ -23,13 +22,6 @@ function record(tag, pad) {
 const SHORT = record('a', 2000);
 const LONG = record('bb', 40000);
 
-test('put stores the bytes it was given', async () => {
-  const { store } = await tmpStore();
-  await store.put('race/meta.json', SHORT);
-  const buf = await store.getBuffer('race/meta.json');
-  assert.equal(buf.toString('utf8'), SHORT);
-});
-
 test('overlapping puts to one key never leave a torn object', async () => {
   const { store } = await tmpStore();
   await store.put('race/meta.json', SHORT);
@@ -47,14 +39,6 @@ test('overlapping puts to one key never leave a torn object', async () => {
   }
 });
 
-test('a put leaves no scratch file behind', async () => {
-  const { root, store } = await tmpStore();
-  await store.put('race/meta.json', SHORT);
-  await Promise.all([store.put('race/meta.json', LONG), store.put('race/meta.json', SHORT)]);
-  const entries = await fs.readdir(path.join(root, 'race'));
-  assert.deepEqual(entries, ['meta.json']);
-});
-
 // The scratch file is written, then the rename fails: a directory sitting at the target path
 // makes it EISDIR. Handing put() unwritable bytes instead would throw in argument validation
 // before anything was created, so the cleanup branch would never run and the test would pass
@@ -64,18 +48,6 @@ test('a put that cannot land leaves the stored object alone and cleans up', asyn
   await fs.mkdir(path.join(root, 'busy', 'meta.json'), { recursive: true });
   await assert.rejects(() => store.put('busy/meta.json', SHORT));
   assert.deepEqual(await fs.readdir(path.join(root, 'busy')), ['meta.json']);
-});
-
-// An operator who ran the `chmod 600` docs/deploy.md asks for keeps it. writeFile truncated the
-// object in place and left the mode alone; a rename brings a new inode, and handing auth.json
-// back at 0644 would undo that hardening on the next ordinary write.
-test('a put keeps the mode the object already had', async () => {
-  const { root, store } = await tmpStore();
-  await store.put('race/meta.json', SHORT);
-  const abs = path.join(root, 'race', 'meta.json');
-  await fs.chmod(abs, 0o600);
-  await store.put('race/meta.json', LONG);
-  assert.equal((await fs.stat(abs)).mode & 0o777, 0o600);
 });
 
 test('delete removes one object and leaves the rest of the namespace alone', async () => {

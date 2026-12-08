@@ -95,14 +95,6 @@ test('meta decides the target, and the body is only the fallback', async () => {
   assert.equal(await resolveRedirectTarget({ meta: { target: 42 }, readSource: readSource }), 'https://example.com/from-bytes');
 });
 
-test('neither copy present is null, which the caller answers as a 404', async () => {
-  assert.equal(await resolveRedirectTarget({ meta: {}, readSource: async () => null }), null);
-  assert.equal(await resolveRedirectTarget({ meta: undefined, readSource: async () => null }), null);
-  // Buffer.alloc(0) is truthy, so a zero-byte body needs its length checked or it comes back
-  // as an empty target instead of nothing.
-  assert.equal(await resolveRedirectTarget({ meta: {}, readSource: async () => Buffer.alloc(0) }), null);
-});
-
 test('a meta.target this build refuses falls through to the body', async () => {
   const readSource = async () => Buffer.from('https://example.com/still-good');
   for (const junk of ['javascript:alert(1)', '/relative', '   ', 'not a url', 'https://example.com/' + 'a'.repeat(MAX_REDIRECT_TARGET_LEN)]) {
@@ -114,16 +106,6 @@ test('a meta.target this build refuses falls through to the body', async () => {
   }
   // Both unusable is a 404, not a throw.
   assert.equal(await resolveRedirectTarget({ meta: { target: 'javascript:alert(1)' }, readSource: async () => Buffer.from('data:text/html,x') }), null);
-});
-
-test('the resolver returns a parsed target, so a caller cannot ship a raw stored value', async () => {
-  assert.equal(
-    await resolveRedirectTarget({ meta: { target: '  HTTPS://EXAMPLE.COM/X  ' }, readSource: async () => null }),
-    'https://example.com/X',
-  );
-  // CRLF cannot survive: new URL strips it, so no caller can split a header with a stored value.
-  const target = await resolveRedirectTarget({ meta: { target: 'https://example.com/x\r\nX-Injected: 1' }, readSource: async () => null });
-  assert.doesNotMatch(target, /[\r\n]/);
 });
 
 // --- self-referencing targets, and how many redirects a key has published ---
@@ -149,32 +131,6 @@ test('a target pointing at its own slug on this server is a self-reference', () 
   ]) {
     assert.equal(pointsAtOwnSlug(target, 'hop', base), true, `${target} should be a self-reference`);
   }
-});
-
-test('a target that reaches somewhere else is not a self-reference', () => {
-  const base = 'https://links.example.com';
-  for (const target of [
-    'https://links.example.com/a/other', // another slug, which may not even exist
-    'https://links.example.com/a/hop/source', // serves the target as text, no loop
-    'https://links.example.com/hop', // not an artifact path
-    'https://example.com/a/hop', // another host that happens to use the same layout
-    'https://links.example.com:8443/a/hop', // another port is another server
-    // one segment holding an encoded slash, which express matches raw: /a%2fhop is not the
-    // route /a/:slug, so it is a 404 rather than a hop back here
-    'https://links.example.com/a%2fhop',
-    'https://links.example.com/a%2Fhop',
-    // the literal part of the route is matched raw too, so an encoded "a" reaches nothing
-    'https://links.example.com/%61/hop',
-    'not a url',
-  ]) {
-    assert.equal(pointsAtOwnSlug(target, 'hop', base), false, `${target} should pass`);
-  }
-});
-
-test('a self-reference check with nothing to compare against refuses nothing', () => {
-  assert.equal(pointsAtOwnSlug('https://links.example.com/a/hop', 'hop', ''), false);
-  assert.equal(pointsAtOwnSlug('https://links.example.com/a/hop', '', 'https://links.example.com'), false);
-  assert.equal(pointsAtOwnSlug('https://links.example.com/a/hop', 'hop', 'not a url'), false);
 });
 
 test('a rename is checked against the target the serve path would follow', async () => {

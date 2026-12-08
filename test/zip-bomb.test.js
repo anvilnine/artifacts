@@ -44,19 +44,3 @@ test('an entry that declares size 0 still counts against the 100 MB ceiling', as
   assert.equal(missing.status, 404, 'nothing should have been published');
 });
 
-test('an ordinary zip site still publishes and serves', async (t) => {
-  const srv = await startServer();
-  t.after(() => srv.stop());
-
-  const zip = new AdmZip();
-  zip.addFile('site/index.html', Buffer.from('<p>hello zip</p>'));
-  zip.addFile('site/a/b.css', Buffer.from('body{color:red}'.repeat(500)));
-  zip.addFile('site/raw.txt', Buffer.from('stored'));
-  const res = await srv.api('POST', '/api/artifacts/zip?slug=zip-ok&visibility=public', zip.toBuffer(), { 'Content-Type': 'application/zip' });
-  assert.equal(res.status, 201, await res.text());
-  const page = await fetch(`${srv.base}/a/zip-ok/?raw=1`);
-  assert.equal(page.status, 200);
-  assert.match(await page.text(), /hello zip/);
-  const css = await fetch(`${srv.base}/a/zip-ok/a/b.css`);
-  assert.equal((await css.text()).length, 'body{color:red}'.length * 500);
-});

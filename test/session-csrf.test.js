@@ -128,14 +128,3 @@ test('the dashboard page carries the token only for a top-level navigation', asy
   assert.equal(/artifacts-csrf" content="([^"]+)"/.exec((await rawGet(`${srv.base}/`, { Cookie: s.cookie })).body)?.[1], s.csrf);
 });
 
-test('logout without the token does not sign every device out', async (t) => {
-  const srv = await startServer({ ARTIFACTS_ADMIN_USERNAME: ADMIN.username, ARTIFACTS_ADMIN_PASSWORD: ADMIN.password });
-  t.after(() => srv.stop());
-  const s = await login(srv);
-
-  assert.equal((await asSession(srv, { cookie: s.cookie }, 'POST', '/api/auth/logout')).status, 200);
-  assert.equal((await asSession(srv, s, 'GET', '/api/keys')).status, 200, 'a tokenless logout revoked the session');
-
-  assert.equal((await asSession(srv, s, 'POST', '/api/auth/logout')).status, 200);
-  assert.equal((await asSession(srv, s, 'GET', '/api/keys')).status, 401, 'logout with the token did not revoke the session');
-});

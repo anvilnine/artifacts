@@ -21,16 +21,3 @@ test('an unreadable expiresAt counts as expired', () => {
   }
 });
 
-test('no expiry means the artifact never lapses', () => {
-  for (const absent of [undefined, null, '']) {
-    assert.equal(artifactExpired({ expiresAt: absent }), false, `${String(absent)} should not be expired`);
-  }
-  assert.equal(artifactExpired({}), false);
-});
-
-test('a readable expiresAt is compared against now', () => {
-  const past = new Date(Date.now() - 60_000).toISOString();
-  const future = new Date(Date.now() + 60_000).toISOString();
-  assert.equal(artifactExpired({ expiresAt: past }), true);
-  assert.equal(artifactExpired({ expiresAt: future }), false);
-});

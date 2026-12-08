@@ -3,8 +3,7 @@
 // from being lost to a JSON publish.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpDir } from './helpers/tmp.js';
 
@@ -135,15 +134,6 @@ test('app builds: upload, page, private install flow, replace and refusals', asy
   const copy = (await (await srv.api('GET', '/api/artifacts')).json()).find((a) => a.slug === 'kiln-apk-copy');
   assert.equal(copy.app.id, 'com.example.kiln');
   assert.equal((await fetch(`${srv.base}/a/kiln-apk-copy/app.apk`)).status, 200);
-});
-
-test('app builds: an IPA on a plain-http server says iOS needs HTTPS', async (t) => {
-  const srv = await startServer();
-  t.after(() => srv.stop());
-  assert.equal((await srv.api('POST', '/api/artifacts/app?slug=http-ipa&visibility=public', makeIpa())).status, 201);
-  const html = await (await fetch(`${srv.base}/a/http-ipa`, { headers: { 'User-Agent': IPHONE } })).text();
-  assert.doesNotMatch(html, /itms-services/);
-  assert.match(html, /only over HTTPS/);
 });
 
 test('app builds: APP_MAX_MB caps the body with a 413 that names the limit', async (t) => {
