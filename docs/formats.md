@@ -572,6 +572,13 @@ The server never fetches the target. A target on `localhost`, a private range, o
 
 `GET /api/keys` carries a `redirects` count per managed key, so you can see how many hops each key has minted and spot one that has started doing something it was not made for. The count is of stored redirects: a delete takes one off it, a `PUT` that repoints a slug is the same hop rather than a new one, and a duplicate is a new hop billed to the key that made the copy. Disabled and expired redirects still count, because the record is still there and is one `PATCH` away from serving again. Redirects published with the bootstrap `ARTIFACTS_API_KEY` or from a dashboard session are in nobody's count, because neither names a key, and a `PUT` from either one leaves the original key's name on the record rather than clearing it. Nothing is capped: a cap changes what an existing key is allowed to do, which is your call to make, and the count is what tells you to make it.
 
+## Preview images
+
+Every type can carry a preview image, the picture the dashboard shows on its card: upload a PNG,
+JPEG or WebP, or let the server screenshot html, jsx, tsx, md, bpmn and zip artifacts itself when
+`PREVIEW_CHROMIUM` is set. pdf, redirect and app builds take an upload only. This is separate
+from the link preview below. Routes and rules in [preview images](api.md#preview-images).
+
 ## Link previews
 
 Two optional fields decide what a chat app shows when someone pastes an artifact link:

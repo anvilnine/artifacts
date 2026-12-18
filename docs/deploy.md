@@ -57,6 +57,38 @@ Set these variables in the server process or container.
 Keep the signing key across uploads so Android can update earlier copies signed with that key.
 Upload or replace an `.aab` after setup to get a universal APK on its install page.
 
+## Automatic preview images
+
+The dashboard shows a picture of each artifact. Anyone with publish scope can upload one (see
+[preview images](api.md#preview-images)). To have the server take one itself, point
+`PREVIEW_CHROMIUM` at a Chromium or Chrome binary. After each publish or content replace of an
+html, jsx, tsx, md, bpmn or zip artifact, the server opens it in headless Chromium at 1200x750
+and stores the screenshot. The publish answers first; renders run one at a time in the
+background, a render that takes over 20 seconds is killed, and a failure is one line in the log.
+
+For Docker, build the `previews` target. It installs Debian's `chromium` and sets the variable.
+
+```bash
+docker build --target previews -t dropkiln-previews .
+```
+
+| Env var | Value |
+|---|---|
+| `PREVIEW_CHROMIUM` | Path to the binary, a bare name to look up on `PATH`, or `auto` to use the first of `chromium`, `chromium-browser` or `google-chrome` on `PATH`. Unset (the default) turns automatic previews off. A value that finds nothing logs a warning at boot and leaves them off. |
+
+What to know before turning it on:
+
+- The browser runs on the server and visits the artifact from `http://127.0.0.1:<PORT>`, so the
+  server must accept connections on loopback at `PORT`. It reaches the network the way any
+  viewer's browser would, limited by the artifact's own Content Security Policy.
+- When the server runs as root, as the Docker image does, Chromium is started with
+  `--no-sandbox`, because it refuses to start its sandbox as root. Run the process as a
+  non-root user to keep the sandbox.
+- Private and password artifacts render too, without minting a share link. See
+  [preview images](api.md#preview-images) for how.
+- Each render takes a few hundred milliseconds of CPU and up to a few hundred MB of memory while
+  it runs.
+
 ## Configuration
 
 | Env var | Required | Default | Purpose |

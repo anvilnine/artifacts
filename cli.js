@@ -8,13 +8,14 @@ import AdmZip from 'adm-zip';
 import { sweepOrphans, SWEEP_MIN_AGE_MS } from './lib/artifact-files.js';
 import { brandingPatchFromFlags } from './lib/branding.js';
 import { previewReach } from './lib/social.js';
+import { PREVIEW_MAX_BYTES, sniffImageType } from './lib/preview.js';
 import { artifactExpired } from './lib/expiry.js';
 import { createStorage } from './storage/index.js';
 
 const USAGE = `artifacts — publish to a self-hosted artifacts instance
 
 Usage:
-  artifacts publish <file> [--slug s] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa] [--frame on|off] [--visibility public|private|password] [--password pw]
+  artifacts publish <file> [--slug s] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image]
   artifacts deploy <dir|zip> [--slug s] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
   artifacts update <slug> <file> [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa]
   artifacts list [--tag t] [--project p]
@@ -28,7 +29,7 @@ Usage:
   artifacts expire <slug> <ISO-date|never>
   artifacts tag <slug> <a,b,c|none>
   artifacts project <slug> <name|none>
-  artifacts preview <slug> [--description <d|none>] [--og-image <url|none>]
+  artifacts preview <slug> [image|--clear] [--description <d|none>] [--og-image <url|none>]
   artifacts delete <slug>
   artifacts source <slug> [-o file]
   artifacts qr <slug> [--png] [--scale n] [--margin n] [-o file]
@@ -106,6 +107,8 @@ const { values: opts, positionals } = parseArgs({
     png: { type: 'boolean' },
     scale: { type: 'string' },
     margin: { type: 'string' },
+    preview: { type: 'string' },
+    clear: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   },
   allowPositionals: true,
@@ -185,6 +188,17 @@ async function warnUnreachablePreview(slug) {
   } catch {}
 }
 
+// Upload a PNG, JPEG or WebP as the artifact's preview image. The bytes are checked here too, so
+// a wrong file fails before it is sent rather than as a 400 after the upload.
+async function uploadPreviewImage(slug, file) {
+  const bytes = await fs.readFile(file);
+  const type = sniffImageType(bytes);
+  if (!type) fail(`${file} is not a PNG, JPEG or WebP image`);
+  if (bytes.length > PREVIEW_MAX_BYTES) fail(`${file} is over the 2 MB preview limit`);
+  await api('PUT', `/api/artifacts/${encodeURIComponent(slug)}/preview`, { body: bytes, contentType: type });
+  console.error(`${slug} preview image set from ${file}`);
+}
+
 function parseBool(value, name) {
   if (value === 'true' || value === '1') return true;
   if (value === 'false' || value === '0') return false;
@@ -212,7 +226,7 @@ switch (command) {
         expiresAt: opts.expires,
         visibility: opts.visibility,
         password: opts.password,
-      });
+      }).then((out) => opts.preview && uploadPreviewImage(out.slug, opts.preview));
       break;
     }
     const content = await readContent(args[0], publishType);
@@ -231,6 +245,7 @@ switch (command) {
       ...(opts.password !== undefined && { password: opts.password }),
     });
     console.log(out.url);
+    if (opts.preview) await uploadPreviewImage(out.slug, opts.preview);
     if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
     break;
   }
@@ -432,8 +447,17 @@ switch (command) {
   // Both preview fields on one verb, because a link preview reads as one thing and setting the
   // image usually means editing the text beside it. Flags rather than positionals, so either
   // field can be set on its own; "none" clears it, the way tag and project take none.
+  //
+  // The preview image (the picture a dashboard card shows) rides on the same verb: a file after
+  // the slug uploads it, --clear removes it.
   case 'preview': {
-    need(1, '<slug> [--description <d|none>] [--og-image <url|none>]');
+    need(1, '<slug> [image|--clear] [--description <d|none>] [--og-image <url|none>]');
+    if (args[1] && opts.clear) fail('pass an image or --clear, not both');
+    if (args[1]) await uploadPreviewImage(args[0], args[1]);
+    if (opts.clear) {
+      await apiJson('DELETE', `/api/artifacts/${encodeURIComponent(args[0])}/preview`);
+      console.log(`${args[0]} preview image cleared`);
+    }
     const patch = {
       ...(opts.description !== undefined && {
         description: opts.description === 'none' ? '' : opts.description,
@@ -442,7 +466,10 @@ switch (command) {
         ogImage: opts['og-image'] === 'none' ? '' : opts['og-image'],
       }),
     };
-    if (!Object.keys(patch).length) fail('preview needs --description or --og-image');
+    if (!Object.keys(patch).length) {
+      if (args[1] || opts.clear) break;
+      fail('preview needs an image, --clear, --description or --og-image');
+    }
     await apiJson('PATCH', `/api/artifacts/${args[0]}`, patch);
     // Echoed under the flag name, not the API field name, so the line names what was typed.
     if ('description' in patch) {

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- Preview images: each artifact can carry a PNG, JPEG or WebP picture for its dashboard card.
+  `PUT`, `GET` and `DELETE /api/artifacts/:slug/preview`, a `preview` object on list rows, and
+  `artifacts preview <slug> <image>`, `--clear` and `publish --preview`. A rename keeps it, a
+  duplicate copies it. See [preview images](docs/api.md#preview-images).
+- Automatic previews: set `PREVIEW_CHROMIUM` to a Chromium binary (or `auto`) and the server
+  screenshots html, jsx, tsx, md, bpmn and zip artifacts after each publish, private ones
+  included, without minting a share link. `POST /api/artifacts/:slug/preview/refresh` takes one
+  again, and `GET /api/config` reports `previews.auto`. The Docker `previews` target installs
+  Chromium. See [deploying](docs/deploy.md#automatic-preview-images).
+
 ### Changed
 
 - `npm run check` runs the unit tests and the smoke suite against a throwaway server in one

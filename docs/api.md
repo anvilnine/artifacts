@@ -15,7 +15,11 @@ DELETE /api/artifacts/:slug                                                  →
 GET    /api/artifacts        list (?tag= and/or ?project= to filter)         → [...]   [read]
 GET    /api/artifacts/:slug/link  mint a fresh share link, no mutation       → {url, visibility}   [read]
 GET    /api/artifacts/:slug/qr    QR code for the canonical URL (?format=svg|png&scale=&margin=) → image   [read]
-GET    /api/config                                                           → {frame: {enabled, default}, md: {font, width, size, theme}, branding: {productName, logoUrl, faviconUrl, accentColor, footerText}, baseUrl}   [read]
+PUT    /api/artifacts/:slug/preview  raw PNG/JPEG/WebP body, max 2 MB         → {slug, preview}   [publish]
+DELETE /api/artifacts/:slug/preview                                          → {slug, preview: null}   [publish]
+GET    /api/artifacts/:slug/preview  the preview image                       → image   [read]
+POST   /api/artifacts/:slug/preview/refresh  take the automatic preview again → {slug, preview}   [publish]
+GET    /api/config                                                           → {frame: {enabled, default}, md: {font, width, size, theme}, branding: {productName, logoUrl, faviconUrl, accentColor, footerText}, baseUrl, previews: {auto}}   [read]
 PUT    /api/config           {frame?: {enabled?, default?}, md?: {font?, width?, size?, theme?}, branding?: {productName?, logoUrl?, faviconUrl?, accentColor?, footerText?}} → updated config   [full]
 GET    /a/:slug              rendered artifact, framed when active (public unless private/password)
 GET    /a/:slug?k=<token>    capability-link exchange: sets the unlock cookie, 302s to a clean URL (private/password)
@@ -55,6 +59,64 @@ Semantics:
 - What those two statuses look like depends on who asked. A request whose `Accept` header names `text/html`, which is what a browser sends for a navigation, gets the branded card built from `shells/not-found.html`: `404 Artifact unavailable`, or `410 Artifact expired` with copy that says the expiry date passed. Anything else (curl, `fetch()`, an `<img>`, a range read) keeps the one-line `not found` / `artifact expired` body, so an asset request never gets an HTML page in place of the asset. `GET /a/:slug` itself always answers with the card, the way it always has for a miss. The JSON API routes are unaffected and keep their `{error}` bodies.
 - Tags: an array of strings, or one comma-separated string (the only form the zip endpoint's `?tags=` accepts). Each tag must match `[a-z0-9][a-z0-9-]{0,31}`; max 10 per artifact. Input is lowercased and deduplicated. `PATCH` replaces the whole list; an empty list clears it. `PUT` without `tags` keeps the existing ones. Artifacts published before tags existed list as `"tags": []`. In the web UI, tags render as chips — click one to filter the list.
 - Project: a single grouping label (one per artifact), distinct from tags. Unicode letters/digits, spaces, and `-` `_` `.`, starting with a letter or digit, max 64 chars; internal whitespace is collapsed and case is preserved. Matching (`?project=` and UI grouping) is **exact and case-sensitive** — `Acme` and `acme` are different projects. `PATCH` sets it; an empty string clears it. `PUT` without `project` keeps the existing one. `GET /api/artifacts?project=<name>` returns only that project's artifacts (an empty `?project=` is ignored, not a filter for "no project"). The web UI groups the list into collapsible sections per project (with a search box across project / title / slug / tags / a redirect's target).
+
+## Preview images
+
+The picture a dashboard card shows for an artifact. Not to be confused with the
+[link preview](formats.md#link-previews) (`description` and `ogImage`), which is what a chat app
+shows when the link is pasted.
+
+- Stored as `<slug>/preview.png`, `.jpg` or `.webp` next to the artifact's other files, and
+  described in the list API: a `GET /api/artifacts` row carries
+  `preview: {type, size, updatedAt, source}` when there is one and no `preview` key when there
+  is not. `type` is `image/png`, `image/jpeg` or `image/webp`, `size` is in bytes, `updatedAt`
+  is when this picture was stored, and `source` is `upload` or `auto`.
+- `PUT /api/artifacts/:slug/preview` takes the image as the raw body with `Content-Type`
+  `image/png`, `image/jpeg` or `image/webp`. The server reads the file's magic bytes to decide
+  what it is: a body that is not one of the three (SVG included, since it can carry script), or
+  that is a different one from the header, is a `400`. Over 2 MB is a `413`. A new upload
+  replaces whatever preview was there, automatic or not.
+- `DELETE /api/artifacts/:slug/preview` removes it and answers `{slug, preview: null}`, also when
+  there was none.
+- `GET /api/artifacts/:slug/preview` serves the image with its own type,
+  `Cache-Control: private, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff` and
+  `Content-Security-Policy: default-src 'none'; sandbox`. Because it caches for good, link it as
+  `/api/artifacts/<slug>/preview?v=<preview.updatedAt>` so a new picture is a new URL. It needs a
+  bearer key or the admin session, and like the QR route it takes the session cookie without the
+  CSRF header, so the dashboard can use it as an `<img src>`. That pass holds only for a
+  request the browser marks as an image (`Sec-Fetch-Dest: image`); a `fetch()` with the cookie
+  alone is a `401`. The session cookie is `SameSite=Strict`, so another site's `<img>` arrives
+  without it. A private or password
+  artifact's preview is never served without a credential. `404` when there is no preview.
+- The preview belongs to the artifact: a slug rename keeps it, a duplicate gets its own copy,
+  and deleting the artifact deletes it. A content `PUT` keeps an uploaded preview. An automatic
+  one is taken again after the replace, or removed when it cannot be (automatic previews are off,
+  or the new type has nothing to draw), so the card never shows old content.
+
+### Automatic previews
+
+When the server has `PREVIEW_CHROMIUM` set (see [deploying](deploy.md#automatic-preview-images)),
+it screenshots every html, jsx, tsx, md, bpmn and zip artifact after a publish or content
+replace, at 1200x750, and stores it with `source: "auto"`. `GET /api/config` says whether this is
+on as `previews: {auto: true|false}`.
+
+- The publish answers before the browser starts. Renders run one at a time, a render is killed
+  after 20 seconds, and a failure is one line in the server log with no retry.
+- An uploaded preview is never replaced by an automatic one. Delete it first.
+- Disabled and expired artifacts are skipped. pdf, redirect and app builds have no automatic
+  preview; upload one.
+- `POST /api/artifacts/:slug/preview/refresh` takes it again and answers once the new picture is
+  stored. `409` when automatic previews are off, when the artifact has an uploaded preview, or
+  when it is disabled; `400` for a type with no automatic preview; `410` when it has expired;
+  `502` with the browser's reason when the render failed.
+- How a private or password artifact renders without a share link: the server never mints a
+  capability token for the browser. Each render gets a one-time ticket, 32 random bytes held only
+  in the server's memory, bound to one slug, and good for one request within 20 seconds. The
+  browser opens `http://127.0.0.1:<PORT>/_preview/<ticket>`, which sets that slug's unlock
+  cookie with a 30 second life and redirects to `/a/<slug>?raw=1`. The cookie lives in a
+  throwaway browser profile that is deleted with the render. A ticket that has been used, has
+  expired, or arrives through a proxy (any `X-Forwarded-For`, `Forwarded` or
+  `CF-Connecting-IP` header, or a socket address that is not loopback) gets a plain `404`.
 
 ## Viewer frame
 
