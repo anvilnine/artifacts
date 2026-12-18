@@ -617,7 +617,9 @@
     .filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -10px 10px; padding: 2px 10px 4px; gap: 6px; }
     .filters::-webkit-scrollbar { display: none; }
     .fsel select, .chip { height: 40px; }
-    .count { margin-left: 6px; }
+    /* The filter row scrolls sideways here, so the count pins to its right edge instead of
+       scrolling out of sight; the shadow fades the chips passing underneath it. */
+    .count { margin-left: 6px; position: sticky; right: -10px; align-self: stretch; display: flex; align-items: center; padding: 0 10px 0 8px; background: var(--panel); box-shadow: -14px 0 12px -6px var(--panel); }
     .desk { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 12px; }
     .sheet { --ear: 13px; padding: 10px 10px 2px; }
     .pv { height: 84px; margin: 8px 0; }
