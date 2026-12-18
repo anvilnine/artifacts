@@ -4,6 +4,13 @@
 
 ### Changed
 
+- **The branding accent has to read 4.5:1 on the light paper `#FAF9FA`**, up from 3:1 on
+  `#0b0d0f` and white, because the console is going light first and draws links and white-label
+  buttons in it. Mid-tone accents that used to be accepted, oranges such as `#f0502a` among them,
+  are now refused. A stored accent that no longer passes is logged once at boot and replaced by
+  the built-in one rather than breaking anything. The dark-theme accent is now the accent
+  lightened until it reads 4.5:1 on `#201F37`, written as a hex value instead of a `color-mix()`.
+
 - `npm run check` runs the unit tests and the smoke suite against a throwaway server in one
   command, and `npm run clean` removes stray servers, temp data and merged worktrees.
 - The test suites are about a third smaller, and a random smoke failure caused by

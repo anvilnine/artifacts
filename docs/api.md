@@ -77,7 +77,7 @@ rendered before the block existed.
 | `productName` | Plain text, up to 40 chars. Whitespace collapses. | Not a string, over 40 chars, or containing `<` / `>`. |
 | `logoUrl` | A same-origin path starting with a single `/`, or a base64 `data:` URI for a `png`, `jpeg`, `webp` or `gif`. Up to 8192 chars. | Any `http://` or `https://` URL, a `data:image/svg+xml` URI, any other `data:` type, a `javascript:` URL, a protocol-relative `//host/x`, a relative `assets/x`, or quotes, angle brackets, backslashes or spaces anywhere in it. |
 | `faviconUrl` | Same rules as `logoUrl`. | Same as `logoUrl`. |
-| `accentColor` | A fully opaque hex color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`) or `rgb()`, `rgba()`, `hsl()`, `hsla()` color that reads at 3:1 against both `#0b0d0f` and white. Both argument forms work: `rgb(29, 78, 216)` and `rgb(29 78 216 / 100%)`. | Anything else, color names included, plus any color with an alpha below 1, plus any color under 3:1 on the dark console or on the light card. The value lands inside a `<style>` block, so it is parsed rather than pattern-matched: a shape-only check let `rgb(--)` and `rgba(1,2)` through, and a color the browser cannot parse voids the whole declaration it sits in. |
+| `accentColor` | A fully opaque hex color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`) or `rgb()`, `rgba()`, `hsl()`, `hsla()` color that reads at 4.5:1 against the light paper, `#FAF9FA`. Both argument forms work: `rgb(29, 78, 216)` and `rgb(29 78 216 / 100%)`. | Anything else, color names included, plus any color with an alpha below 1, plus any color under 4.5:1 on `#FAF9FA`. Mid-tone colors that the old 3:1 rule took, oranges such as `#f0502a` among them, are refused now. The value lands inside a `<style>` block, so it is parsed rather than pattern-matched: a shape-only check let `rgb(--)` and `rgba(1,2)` through, and a color the browser cannot parse voids the whole declaration it sits in. |
 | `footerText` | Plain text, up to 160 chars. Whitespace collapses. | Not a string, over 160 chars, or containing `<` / `>`. |
 
 The error message names the field it refused, for example `branding.accentColor must be a hex color
@@ -131,20 +131,27 @@ because "Dropkiln unavailable" reads as "the service is down" rather than "this 
 
 `accentColor` takes over every accent role in a shell at once, the two translucent washes
 included, which `color-mix()` derives from the same value, and it drives the operator console as
-well. Each shell carries a light and a dark value for its accent, and the dark one is derived as
-`color-mix(in srgb, <accent> 70%, white)`. The unlock button's label is picked from the accent's
+well. Each shell carries a light and a dark value for its accent. The dark one is the accent
+mixed toward white, one percent at a time, until it reads 4.5:1 on the dark paper `#201F37`, and
+it is written out as a plain hex value. The console gets both as `--dk-accent` (fill),
+`--dk-accent-text` (links: the accent on light, the lightened value on dark) and
+`--dk-accent-tint`. With nothing configured the console uses Dropkiln ink blue, `#2E16DF`, with
+`#ADA3FF` on dark. The unlock button's label is picked from the accent's
 luminance, `#0b0d0f` on a light accent and `#ffffff` on a dark one, and the hover fill gets its
 own label the same way, because hovering lightens the fill. The error reds are not accent roles:
 they say "this failed", and a blue-branded instance should not get a blue error message.
 
-**The accent has to read at 3:1 on both grounds, and a value that does not is refused.** One
-value serves the console and the dark half of every shell on `#0b0d0f`, and the light half of
-every shell on a white card, and it fills buttons and paints the brand mark on both. `#050505`
-gave a 1.05:1 button fill on the console, `#fafafa` a 1.04:1 status line on the card: a control
-the reader cannot see. 3:1 is the WCAG line for a component boundary. It leaves a band of
-mid-tones (the built-in `#f0502a` is 5.46:1 on the console and 3.57:1 on the card) and it does
-turn down some colors an operator may think of as ordinary, `#1d4ed8` among them at 2.90:1 on the
-console. The refusal prints both numbers and says whether to go lighter or darker.
+**The accent has to read at 4.5:1 on the light paper, and a value that does not is refused.**
+The console is light first on `#FAF9FA`, and the accent is both its link color and the fill under
+the white label of its primary button, so it is held to the WCAG line for text. A color that
+passes on that paper passes on a white card too. The dark themes never paint the raw accent; they
+paint the lightened value above, so one rule covers both. This replaces the old rule of 3:1 on both
+`#0b0d0f` and white, and it turns down mid-tones that rule took: the old built-in `#f0502a` reads
+3.40:1 on the paper. The refusal prints the ratio and says to go darker.
+
+A config saved by an older build can hold an accent this rule refuses. It does not stop the boot
+or break a page: the server logs one line naming the value and renders the built-in accent until
+a new one is saved.
 
 The 404, password, markdown and frame pages render per request, so a `PUT` shows on the next
 view. `jsx` artifacts are built once, at publish time, and keep the branding they were built with
