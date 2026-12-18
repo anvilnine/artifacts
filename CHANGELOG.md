@@ -49,6 +49,17 @@
   offers to update it in place. Closed panels no longer leave invisible tab stops, dialogs trap and
   return focus, and the Embed dialog works again. With no product name set, the dashboard's title
   and wordmark now read "Dropkiln" instead of "artifacts"; the viewer shells are unchanged.
+  Cards and list rows show tags (click one to filter by it), an exact time on hover, where a
+  shortlink goes and which app build it is. The New dialog takes a new project path, made on
+  publish, and an optional time of day for expiry, as does the file page; Duplicate sets the copy's
+  tags and frame. A shortlink starts Public, since a private one's key lapses in 30 days, and a
+  password zip site or app build never puts its password in the upload URL. Updating a file
+  already on the desk applies the access, project and title chosen in the form. Undo rows stack
+  and stay while the pointer or focus is on them, `Ctrl+Z` takes the newest, and a bulk delete
+  moves focus to Undo. On the desk, `B` jumps to the bulk bar and `Escape` clears the selection;
+  bulk actions reach only files the filter shows. Leaving a file's page with unsaved edits asks
+  first, and a redraw no longer drops them. Preview pictures load lazily with the session's CSRF
+  header. Touch targets and 16px inputs apply to any touch screen, iPads included.
 
 - **The branding accent has to read 4.5:1 on the light paper `#FAF9FA`**, up from 3:1 on
   `#0b0d0f` and white, because the console is going light first and draws links and white-label

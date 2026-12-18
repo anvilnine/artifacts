@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="robots" content="noindex, nofollow">
 <title>{{DOC_TITLE}}</title>{{FAVICON}}
 <script>
@@ -36,6 +36,7 @@
     --slab: #0C0B15; --slab-ink: #EEEDF5; --slab-2: #A9A5C8; --slab-line: #2C2A48;
     --danger: #B42318; --danger-bg: #FDEBE8; --ok: #1F7A4D; --ok-bg: #E3F4EA; --warn: #8A5300; --warn-bg: #FFF3D6;
     --srgb: 40, 34, 90; --rim: transparent; --shadow: #C3C0DF; --scrim: rgba(40, 34, 90, .42);
+    --st-private: #4B4766;
     --acc: var(--dk-accent, #2E16DF);
     --acc-t: var(--dk-accent-text, #2E16DF);
     --tint: var(--dk-accent-tint, #E4E0FF);
@@ -55,6 +56,7 @@
     --flame-t: #FF8F4D; --slab: #0A0913; --slab-ink: #F0EFF7; --slab-2: #B6B2D2;
     --danger: #FF8A7A; --danger-bg: #3A1C24; --ok: #6FD39B; --ok-bg: #15302A; --warn: #FFC861; --warn-bg: #33280F;
     --srgb: 0, 0, 0; --rim: rgba(255, 255, 255, .09); --shadow: #000; --scrim: rgba(0, 0, 0, .62);
+    --st-private: #C3BFDD;
     --acc-t: var(--dk-accent-text, #ADA3FF);
     --tint: var(--dk-accent-tint, #2B2566);
   }
@@ -107,7 +109,7 @@
   .hint { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
   .err { color: var(--danger); font-size: 13px; line-height: 1.4; }
   .err:empty { display: none; }
-  input[type=text], input[type=search], input[type=password], input[type=date], input[type=url], input:not([type]), select, textarea {
+  input[type=text], input[type=search], input[type=password], input[type=date], input[type=time], input[type=url], input:not([type]), select, textarea {
     height: var(--ctl); width: 100%; min-width: 0; padding: 0 10px; border-radius: 10px; border: 1.5px solid var(--edge); background: var(--paper); color: var(--ink); font-size: 14px;
   }
   select { padding-right: 30px; appearance: none; -webkit-appearance: none; cursor: pointer;
@@ -164,7 +166,7 @@
   .nav a:hover, .nav button.navbtn:hover { background: var(--wash); color: var(--ink); }
   .nav a[aria-current=page] { background: var(--paper); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--hair), inset 0 1.5px 0 var(--rim); }
   .nav .n { margin-left: auto; font: 500 11px var(--mono); color: var(--faint); }
-  .nav a.drop-on, .tree a.drop-on { background: var(--tint); color: var(--acc-t); box-shadow: inset 0 0 0 2px var(--acc-t); }
+  .nav a.drop-on, .tree a.drop-on { background: var(--tint); color: var(--ink); box-shadow: inset 0 0 0 2px var(--acc-t); }
   .navbtn.projbtn { display: none !important; }
   .rail-projects { margin-top: 18px; min-height: 0; display: flex; flex-direction: column; flex: 1; }
   .rail-projects .kick { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; margin: 0 0 6px; min-height: 28px; }
@@ -186,6 +188,7 @@
   .tree a[aria-current=page] .fi { color: var(--acc-t); }
   .tree a .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tree a .n { font: 500 11px var(--mono); color: var(--faint); }
+  .tree a:hover .n, .nav a:hover .n, .drop-on .n { color: var(--muted); }
   .tree-empty { padding: 6px 10px; color: var(--faint); font-size: 13px; }
   .tree-new, .tree-new:hover { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; margin-top: 6px; padding: 0 10px; border: 1.5px dashed var(--hair); border-radius: 8px; background: none; color: var(--muted); font-weight: 600; font-size: 13px; }
   .tree-new:hover { border-color: var(--edge); color: var(--ink); }
@@ -195,7 +198,7 @@
   .who > span:last-child { min-width: 0; }
   .who b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .who small { display: block; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .av { width: 28px; height: 28px; flex: none; border-radius: 8px; background: var(--tint); color: var(--acc-t); display: grid; place-items: center; font-weight: 600; font-size: 13px; text-transform: uppercase; }
+  .av { width: 28px; height: 28px; flex: none; border-radius: 8px; background: var(--tint); color: var(--ink); display: grid; place-items: center; font-weight: 600; font-size: 13px; text-transform: uppercase; }
   .colw { min-width: 0; display: flex; flex-direction: column; }
   .topbar, .bnav { display: none; }
   main { flex: 1; min-width: 0; width: 100%; max-width: 1440px; margin: 0 auto; padding: 26px 32px 120px; }
@@ -233,15 +236,15 @@
   .tab b { font: 500 11px/18px var(--mono); padding: 0 6px; border-radius: 6px; background: var(--fold); color: var(--muted); }
   .tab[aria-current=page] { background: var(--panel); border-color: var(--edge); color: var(--ink); box-shadow: 0 2px 0 var(--panel); }
   .tab[aria-current=page] b { background: var(--acc); color: var(--on-acc); }
-  .tab.drop-on { border-color: var(--acc-t); color: var(--acc-t); }
+  .tab.drop-on { border-color: var(--acc-t); color: var(--ink); }
   .folder { background: var(--panel); border: 2px solid var(--edge); border-radius: 4px 18px 18px 18px; padding: 14px 20px 26px; box-shadow: inset 0 1.5px 0 var(--rim); min-height: 280px; }
   .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 36px; margin-bottom: 18px; }
   .fsel { position: relative; display: inline-flex; flex: none; }
-  .fsel select { width: auto; height: 32px; border-radius: 999px; padding: 0 14px 0 30px; font-weight: 600; font-size: 13px; background: var(--paper); border: 1.5px dashed var(--edge); background-image: none; }
+  .fsel select { width: auto; max-width: 14rem; field-sizing: content; height: 32px; border-radius: 999px; padding: 0 14px 0 30px; font-weight: 600; font-size: 13px; background: var(--paper); border: 1.5px dashed var(--edge); background-image: none; }
   .fsel svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; pointer-events: none; }
-  .chip { display: inline-flex; flex: none; align-items: center; gap: 4px; height: 32px; padding: 0 4px 0 12px; border-radius: 999px; background: var(--tint); color: var(--acc-t); font-weight: 600; font-size: 13px; box-shadow: inset 0 0 0 1.5px var(--acc-t); max-width: 100%; }
+  .chip { display: inline-flex; flex: none; align-items: center; gap: 4px; height: 32px; padding: 0 4px 0 12px; border-radius: 999px; background: var(--tint); color: var(--ink); font-weight: 600; font-size: 13px; box-shadow: inset 0 0 0 1.5px var(--acc-t); max-width: 100%; }
   .chip > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .chip button, .chip button:hover { display: grid; place-items: center; width: 26px; height: 26px; flex: none; border: 0; border-radius: 50%; background: transparent; color: var(--acc-t); padding: 0; }
+  .chip button, .chip button:hover { display: grid; place-items: center; width: 26px; height: 26px; flex: none; border: 0; border-radius: 50%; background: transparent; color: var(--ink); padding: 0; }
   .chip button:hover { background: color-mix(in srgb, var(--acc-t) 16%, transparent); }
   .chip button svg { width: 14px; height: 14px; }
   .count { margin-left: auto; color: var(--muted); font-size: 13px; white-space: nowrap; }
@@ -256,6 +259,7 @@
   .sheet::after { content: ''; position: absolute; top: 0; right: 0; width: var(--ear); height: var(--ear); background: linear-gradient(to top right, var(--fold) calc(50% - .75px), var(--hair) calc(50% - .75px) 50%, transparent 50%); border-bottom-left-radius: 4px; }
   @media (hover: hover) { .card:hover .sheet { transform: translateY(-3px); } .card:hover::before { transform: scale(.92); opacity: .7; } }
   .card:has(.ttl:focus-visible) { outline: 3px solid var(--focus); outline-offset: 4px; }
+  .desk .sheet { content-visibility: auto; contain-intrinsic-size: auto 212px auto 236px; }
   .card.sel .sheet { box-shadow: inset 0 0 0 2.5px var(--acc-t); }
   .card.dragging { opacity: .45; }
   .card.off .pv > :not(.stamps):not(.hatch) { filter: grayscale(1); opacity: .55; }
@@ -266,6 +270,10 @@
   .ttl { font-weight: 600; font-size: 15px; line-height: 1.3; color: var(--ink); text-decoration: none; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 39px; overflow-wrap: anywhere; }
   .ttl::after { content: ''; position: absolute; inset: 0; z-index: 1; }
   .ttl:focus-visible { outline: none; }
+  .ctags { position: relative; z-index: 2; display: flex; gap: 4px; flex-wrap: wrap; max-height: 26px; overflow: hidden; margin-top: 4px; }
+  .ctag, .ctag:hover { height: 22px; max-width: 100%; padding: 0 7px; border: 0; border-radius: 6px; background: var(--fold); color: var(--ink); font: 500 11px/22px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ctag:hover { box-shadow: inset 0 0 0 1.5px var(--edge); }
+  .tbl .ctags { margin-top: 4px; max-height: none; }
   .foot { display: flex; align-items: center; gap: 4px; margin-top: 4px; color: var(--muted); font-size: 12.5px; min-height: 36px; }
   .foot .meta { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .foot .btn, .foot label { position: relative; z-index: 2; }
@@ -279,7 +287,7 @@
   .stamp { display: inline-flex; align-items: center; gap: 4px; font: 500 10.5px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; padding: 4px 6px; border: 2px solid currentColor; border-radius: 4px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--paper), inset 0 0 0 2px color-mix(in srgb, currentColor 35%, transparent); transform: rotate(-4deg); }
   .stamp:nth-child(2) { transform: rotate(3deg); }
   .stamp svg { width: 12px; height: 12px; stroke-width: 2.2; }
-  .s-private { color: var(--acc-t); } .s-password { color: var(--warn); } .s-disabled { color: var(--danger); } .s-public { color: var(--ok); }
+  .s-private { color: var(--st-private); } .s-password { color: var(--warn); } .s-disabled { color: var(--danger); } .s-public { color: var(--ok); }
   .tag-exp { display: inline-flex; align-items: center; gap: 6px; font: 500 10.5px/1 var(--mono); padding: 5px 8px 5px 16px; color: var(--flame-t); background: var(--paper); border: 1.5px solid currentColor; border-radius: 3px 5px 5px 3px; clip-path: polygon(9px 0, 100% 0, 100% 100%, 9px 100%, 0 50%); position: relative; transform: rotate(2deg); white-space: nowrap; }
   .tag-exp::before { content: ''; position: absolute; left: 7px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px currentColor; }
   .tag-exp.gone { color: var(--danger); }
@@ -300,7 +308,7 @@
   .flow { margin: auto 0; width: 100%; height: auto; fill: none; stroke: var(--ink); stroke-width: 1.8; }
   .flow .end { stroke-width: 3.4; } .flow .on { fill: var(--tint); stroke: var(--acc-t); }
   .go { margin: auto 0; min-height: 58px; border-radius: 5px 22px 22px 5px; box-shadow: inset 0 0 0 1.5px var(--hair); background: var(--well); padding: 10px 12px; display: flex; flex-direction: column; justify-content: center; gap: 6px; font: 500 11px/1.2 var(--mono); min-width: 0; }
-  .go b { font-weight: 500; color: var(--ink); } .go span { color: var(--acc-t); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .go b { font-weight: 500; color: var(--ink); } .go span { color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .zipf { position: relative; margin: auto; width: 104px; height: 90px; flex: none; }
   .zipf i { position: absolute; left: 14px; right: 14px; top: 0; height: 60px; border-radius: 4px; background: var(--paper); box-shadow: inset 0 0 0 1.5px var(--edge); }
   .zipf i + i { left: 8px; right: 20px; top: 8px; transform: rotate(-5deg); }
@@ -310,6 +318,7 @@
   .phone { margin: auto auto 0; width: 64px; height: 104px; flex: none; border-radius: 13px 13px 0 0; background: var(--slab); box-shadow: inset 0 0 0 1.5px var(--edge); display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 16px; }
   .phone .app { width: 28px; height: 28px; border-radius: 8px; background: var(--flame); box-shadow: inset 0 -9px 0 var(--core); }
   .phone .nm { width: 32px; height: 4px; border-radius: 2px; background: var(--slab-2); opacity: .7; }
+  .phone .ver { font: 500 8.5px/1 var(--mono); color: var(--slab-2); max-width: 58px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .phone .get { font: 500 8.5px/1 var(--mono); padding: 3px 7px; border-radius: 999px; background: var(--acc); color: var(--on-acc); }
 
   /* folder cards: a sub-project on the desk, its first files peeking out */
@@ -339,7 +348,7 @@
   .addfolder:hover { color: var(--ink); background: var(--wash); }
 
   /* list fallback: the dense table */
-  .tbl-wrap { overflow-x: auto; border-radius: 12px; }
+  .tbl-wrap { position: relative; overflow-x: auto; border-radius: 12px; }
   .tbl { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--paper); border-radius: 12px; box-shadow: inset 0 0 0 1.5px var(--hair); }
   .tbl th { text-align: left; font: 600 12px/1 var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); padding: 12px 10px; border-bottom: 1.5px solid var(--hair); white-space: nowrap; }
   .tbl td { padding: 6px 10px; border-bottom: 1.5px solid var(--hair); vertical-align: middle; height: 50px; }
@@ -350,7 +359,7 @@
   .tbl .t a { font-weight: 600; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
   .tbl .t a:hover { text-decoration: underline; }
   .tbl .t a.fold { display: inline-flex; align-items: center; gap: 8px; }
-  .tbl .t div { font: 500 11.5px/1.3 var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 420px; }
+  .tbl .t .sub { font: 500 11.5px/1.3 var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 420px; }
   .tbl .c-proj { color: var(--muted); max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tbl .c-upd { font: 500 12px var(--mono); color: var(--muted); white-space: nowrap; }
   .tbl .act { white-space: nowrap; text-align: right; }
@@ -358,7 +367,7 @@
   .tbl .act .btn:hover { background: var(--hover); color: var(--ink); }
   .ty { display: inline-block; font: 500 11px/1 var(--mono); padding: 4px 7px; border-radius: 6px; background: var(--fold); color: var(--ink); text-transform: uppercase; }
   .acc { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; white-space: nowrap; }
-  .acc.private { color: var(--acc-t); } .acc.password { color: var(--warn); } .acc.public { color: var(--ok); } .acc.disabled, .acc.expired { color: var(--danger); }
+  .acc.private { color: var(--st-private); } .acc.password { color: var(--warn); } .acc.public { color: var(--ok); } .acc.disabled, .acc.expired { color: var(--danger); }
 
   .empty-desk { text-align: center; color: var(--muted); padding: 48px 16px 36px; display: grid; justify-items: center; gap: 12px; }
   .empty-desk h2 { color: var(--ink); }
@@ -373,18 +382,24 @@
   /* bulk bar: the slab */
   .bulk { position: fixed; left: calc(50% + var(--rail) / 2); bottom: 20px; transform: translateX(-50%); z-index: 30; width: max-content; display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 16px; border-radius: 16px; background: var(--slab); color: var(--slab-ink); box-shadow: 0 14px 28px -10px rgba(var(--srgb), .5), inset 0 0 0 1.5px var(--slab-line); max-width: calc(100vw - var(--rail) - 24px); flex-wrap: wrap; }
   .bulk strong { margin-right: 6px; white-space: nowrap; }
+  body.has-bulk main { padding-bottom: calc(var(--bulk-h, 56px) + 64px); }
   .bulk .btn, .bulk .btn:hover { color: var(--slab-ink); box-shadow: inset 0 0 0 1.5px #4B4870; height: 34px; background: transparent; }
   .bulk .btn:hover { background: #1B1A30; }
   .bulk .btn-danger, .bulk .btn-danger:hover { color: #FF8A7A; box-shadow: inset 0 0 0 1.5px #FF8A7A; }
   .bulk :focus-visible { outline-color: #ADA3FF; }
 
-  /* toast */
-  .toast { position: fixed; left: calc(var(--rail) + 24px); bottom: 24px; z-index: 90; display: flex; align-items: center; gap: 10px; max-width: min(480px, calc(100vw - 32px)); padding: 10px 8px 10px 16px; border-radius: 12px; background: var(--raised); box-shadow: 0 14px 28px -12px rgba(var(--srgb), .45), inset 0 0 0 1.5px var(--hair); font-weight: 600; transform: translateY(16px); opacity: 0; pointer-events: none; visibility: hidden; transition: transform .4s var(--ease), opacity .25s, visibility 0s .4s; }
-  .toast.on { transform: none; opacity: 1; pointer-events: auto; visibility: visible; transition: transform .4s var(--ease), opacity .25s; }
+  /* toasts: a message slot and a stack of Undo rows that a later message never replaces */
+  .toasts { position: fixed; left: calc(var(--rail) + 24px); bottom: 24px; z-index: 90; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: min(480px, calc(100vw - 32px)); pointer-events: none; }
+  body.has-bulk .toasts { bottom: calc(var(--bulk-h, 56px) + 32px); }
+  #undoStack { display: contents; }
+  .toast { display: none; align-items: center; gap: 10px; max-width: 100%; padding: 10px 8px 10px 16px; border-radius: 12px; background: var(--raised); box-shadow: 0 14px 28px -12px rgba(var(--srgb), .45), inset 0 0 0 1.5px var(--hair); font-weight: 600; pointer-events: auto; }
+  .toast.on { display: flex; animation: toastin .4s var(--ease); }
+  @keyframes toastin { from { transform: translateY(16px); opacity: 0; } }
   .toast .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
   .toast.err .dot { background: var(--danger); }
   .toast.err { box-shadow: 0 14px 28px -12px rgba(var(--srgb), .45), inset 0 0 0 1.5px var(--danger); }
-  .toast #toastMsg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .toast .msg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .toast kbd { font: 500 11px/18px var(--mono); padding: 0 5px; border-radius: 5px; background: var(--fold); color: var(--muted); }
 
   /* dialogs: one primitive, native modal; a bottom sheet on phones */
   dialog { border: 0; padding: 0; background: transparent; color: var(--ink); max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); overflow: visible; }
@@ -440,14 +455,14 @@
   .plist { list-style: none; margin: 0 0 12px; padding: 6px; max-height: 300px; overflow: auto; border-radius: 12px; background: var(--well); box-shadow: inset 0 0 0 1.5px var(--hair); }
   .plist label { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 10px; border-radius: 8px; cursor: pointer; }
   .plist label:hover { background: var(--hover); }
-  .plist label:has(input:checked) { background: var(--tint); color: var(--acc-t); font-weight: 600; }
+  .plist label:has(input:checked), .plist a[aria-current] { background: var(--tint); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--acc-t); }
   .plist label:has(input:disabled) { opacity: .5; cursor: not-allowed; }
   .plist .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .plist svg.i { width: 16px; height: 16px; color: var(--faint); }
 
   /* ---- detail: the file lifted off the desk ---- */
   .crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; margin-bottom: 18px; color: var(--muted); font-weight: 600; min-height: 32px; }
-  .crumbs a { color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+  .crumbs a { color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; min-width: 0; overflow-wrap: anywhere; }
   .crumbs a:hover { color: var(--ink); }
   .crumbs .sep { color: var(--faint); }
   .detail { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 40px; align-items: start; }
@@ -515,6 +530,17 @@
   .keys .kname b { display: block; font-weight: 600; overflow-wrap: anywhere; }
   .keys .kname small { display: block; font: 500 11.5px/1.4 var(--mono); color: var(--muted); }
   .keys .kacts { text-align: right; white-space: nowrap; }
+  .keys-panel { container-type: inline-size; }
+  .keys-wrap { overflow-x: auto; }
+  @container (max-width: 520px) {
+    .keys thead { display: none; }
+    .keys, .keys tbody { display: block; }
+    .keys tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 0; border-bottom: 1.5px solid var(--hair); }
+    .keys td { display: block; padding: 0; border: 0; }
+    .keys td.kname { flex: 1 1 100%; }
+    .keys td[data-l]::before { content: attr(data-l) ' '; color: var(--muted); font-family: var(--sans); }
+    .keys td.kacts { margin-left: auto; white-space: normal; }
+  }
   .badge { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px; font-weight: 600; font-size: 12px; background: var(--fold); color: var(--ink); white-space: nowrap; }
   .badge.warn { background: var(--warn-bg); color: var(--warn); } .badge.bad { background: var(--danger-bg); color: var(--danger); } .badge.ok { background: var(--ok-bg); color: var(--ok); }
   .reveal { border-radius: 12px; padding: 14px; background: var(--warn-bg); box-shadow: inset 0 0 0 1.5px var(--warn); margin-top: 14px; }
@@ -525,6 +551,7 @@
   .contrast span.fail { box-shadow: inset 0 0 0 1.5px var(--danger); color: var(--danger); }
   .contrast i { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; font: 600 11px/1 var(--sans); font-style: normal; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12); }
   .colorrow { display: flex; gap: 8px; align-items: center; }
+  .colorrow input[type=time] { width: 8.5em; flex: none; }
   .set-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 28px; align-items: start; }
   .set-nav { position: sticky; top: 24px; display: grid; gap: 2px; }
   .set-nav a { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: 10px; color: var(--muted); text-decoration: none; font-weight: 600; }
@@ -617,9 +644,12 @@
     .bulk strong { grid-column: 1 / -1; margin: 0; display: flex; align-items: center; min-height: 36px; padding-right: 44px; }
     .bulk .btn, .bulk .btn:hover { width: 100%; height: 44px; padding: 0 8px; }
     .bulk #bClear { position: absolute; top: 6px; right: 6px; width: 40px; height: 40px; }
-    .toast { left: 12px; right: 12px; max-width: none; bottom: calc(84px + env(safe-area-inset-bottom)); }
-    dialog { max-width: 100vw; width: 100vw; margin: auto 0 0; max-height: 100dvh; }
-    .dlg, .dlg.narrow { width: 100%; border-radius: 20px 20px 0 0; max-height: 92dvh; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); --ear: 0px; }
+    .toasts { left: 12px; right: 12px; max-width: none; align-items: stretch; bottom: calc(84px + env(safe-area-inset-bottom)); }
+    body.has-bulk .toasts { bottom: calc(84px + var(--bulk-h, 160px) + env(safe-area-inset-bottom)); }
+    body.has-bulk main { padding-bottom: calc(110px + var(--bulk-h, 160px) + env(safe-area-inset-bottom)); }
+    /* --kb is the on-screen keyboard where the browser overlays it (iOS); see visualViewport */
+    dialog { max-width: 100vw; width: 100vw; margin: auto 0 var(--kb, 0px); max-height: 100dvh; }
+    .dlg, .dlg.narrow { width: 100%; border-radius: 20px 20px 0 0; max-height: min(92dvh, calc(var(--vvh, 100dvh) - 8px)); padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); --ear: 0px; }
     .dlg::after { display: none; }
     .dlg-f .btn { flex: 1; }
     .row2, .cols, .paths { grid-template-columns: minmax(0, 1fr); }
@@ -634,11 +664,40 @@
     .dz { flex-wrap: wrap; } .dz .btn { flex: 1 1 100%; }
     .keys thead { display: none; }
     .set-nav a { height: 40px; }
+    .set-body .panel { scroll-margin-top: 78px; }
+    .foot { gap: 0; }
   }
+  /* A short phone (landscape, or zoomed to 400%): the bar becomes one scrolling row and the bottom nav steps aside. */
+  @media (max-width: 760px) and (max-height: 500px) {
+    body.has-bulk .bnav { display: none; }
+    .bulk { bottom: calc(8px + env(safe-area-inset-bottom)); display: flex; flex-wrap: nowrap; overflow-x: auto; padding: 6px; }
+    .bulk strong { padding-right: 0; flex: none; }
+    .bulk .btn, .bulk .btn:hover { width: auto; flex: none; }
+    .bulk #bClear { position: static; flex: none; }
+    body.has-bulk main { padding-bottom: calc(var(--bulk-h, 56px) + 24px); }
+    body.has-bulk .toasts { bottom: calc(var(--bulk-h, 56px) + 16px); }
+  }
+  /* Touch, at any width: an iPad gets the same targets and 16px inputs (no zoom on focus) as a phone. */
   @media (pointer: coarse) {
-    .btn.sm, .presets button { min-height: 40px; }
-    .tree a, .ttog { height: 40px; }
+    :root { --ctl: 44px; }
+    input, select, textarea { font-size: 16px !important; }
+    .btn.sm, .presets button { min-height: 44px; }
+    .btn.sm.ib { width: 44px; }
+    .tree a, .ttog { height: 44px; }
+    .ttog, .ttog:hover { width: 32px; }
+    .foot .btn, .foot .btn:hover, .pick, .tbl .act .btn, .tbl .act .btn:hover, .fc-meta .btn, .fc-meta .btn:hover { width: 44px; height: 44px; }
+    .who, .who:hover { min-width: 44px; min-height: 44px; }
+    .fsel select, .chip { height: 44px; }
+    .chip button, .chip button:hover { width: 36px; height: 36px; }
+    .tagchip { height: 36px; }
+    .tagchip button, .tagchip button:hover { width: 32px; height: 32px; }
+    .crumbs a, details > summary { min-height: 44px; }
+    .ctag, .ctag:hover { height: 32px; line-height: 32px; }
+    .ctags { max-height: 32px; }
+    .tab, .tab:hover, .set-nav a, .linkchip .btn { height: 44px; }
+    .linkchip .btn.ib { width: 44px; }
   }
+  html[data-theme=dark] img.shot { filter: brightness(.88); }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }{{BRAND_STYLE}}
 </style>
 </head>
@@ -717,11 +776,11 @@
       <a href="#settings" data-r="settings" title="Settings"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg><span>Settings</span></a>
     </nav>
     <div class="rail-projects">
-      <p class="kick" id="treeHead"><span>Projects</span><button class="btn btn-ghost sm ib" type="button" data-newproj="" aria-label="New project" title="New project"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button></p>
+      <p class="kick"><span id="treeHead">Projects</span><button class="btn btn-ghost sm ib" type="button" data-newproj="" aria-label="New project" title="New project"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button></p>
       <nav class="tree-scroll" aria-labelledby="treeHead"><ul class="tree" id="tree"></ul></nav>
     </div>
     <div class="rail-foot">
-      <button class="who" type="button" id="whoBtn" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu"><span class="av" id="whoAv">A</span><span><b id="whoName">admin</b><small id="whoHost"></small></span></button>
+      <button class="who" type="button" id="whoBtn" aria-haspopup="menu" aria-expanded="false"><span class="av" id="whoAv" aria-hidden="true">A</span><span><span class="sr">Account menu: </span><b id="whoName">admin</b><small id="whoHost"></small></span></button>
       <button class="btn btn-ghost ib" type="button" data-theme-toggle aria-label="Switch to dark theme"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg></button>
     </div>
   </aside>
@@ -770,6 +829,16 @@
             <span id="chips" style="display:contents"></span>
             <span class="count" id="count" role="status" aria-live="polite"></span>
           </div>
+          <!-- Fixed to the bottom of the screen, but here in the reading order: right after the filters, before the files. -->
+          <div class="bulk" id="bulk" role="region" aria-label="Bulk actions" hidden>
+            <strong id="selCount" tabindex="-1"></strong>
+            <button class="btn" type="button" id="bMove"><svg class="i" aria-hidden="true"><use href="#i-move"/></svg>Move</button>
+            <button class="btn" type="button" id="bTag"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>Tag</button>
+            <button class="btn" type="button" id="bVis"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Access</button>
+            <button class="btn" type="button" id="bDisable"><svg class="i" aria-hidden="true"><use href="#i-off"/></svg>Disable</button>
+            <button class="btn btn-danger" type="button" id="bDelete"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Delete</button>
+            <button class="btn ib" type="button" id="bClear" aria-label="Clear selection"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+          </div>
           <div id="items"></div>
         </div>
       </section>
@@ -813,9 +882,9 @@
               <p class="hint" style="margin-top:10px">Set <code>ARTIFACTS_API_KEY</code> in the agent's environment. Give an agent a Publish key, not Full: Publish creates and updates but never deletes.</p>
             </div>
           </div>
-          <div class="panel"><p class="kick">API keys</p>
+          <div class="panel keys-panel"><p class="kick">API keys</p>
             <div class="panel-h"><h2>Keys</h2><span class="hint" id="keyCount"></span></div>
-            <table class="keys"><caption class="sr">API keys</caption><thead><tr><th>Name</th><th>Scope</th><th>Expires</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="keyList"></tbody></table>
+            <div class="keys-wrap"><table class="keys"><caption class="sr">API keys</caption><thead><tr><th>Name</th><th>Scope</th><th>Expires</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="keyList"></tbody></table></div>
             <p class="err" id="keyListErr" role="alert"></p>
             <form id="keyForm" style="margin-top:22px" novalidate>
               <h3 style="font:700 16px/1.2 var(--disp);margin-bottom:12px">Create a key</h3>
@@ -825,9 +894,9 @@
                 <label class="radio-card"><input type="radio" name="scope" value="publish" checked><div><b>Publish</b><span>Create and update files. Never deletes.</span></div></label>
                 <label class="radio-card"><input type="radio" name="scope" value="full"><div><b>Full</b><span>Everything, including delete and server settings.</span></div></label>
               </fieldset>
-              <label class="field"><span>Expires</span><input type="date" id="keyExpiry" aria-describedby="keyExpHint">
-                <span class="presets" id="keyPresets"><button type="button" data-d="30">30 days</button><button type="button" data-d="90">90 days</button><button type="button" data-d="365">1 year</button><button type="button" data-d="0">Never</button></span>
-                <span class="hint" id="keyExpHint"></span></label>
+              <div class="field"><label for="keyExpiry">Expires</label><input type="date" id="keyExpiry" aria-describedby="keyExpHint">
+                <span class="presets" id="keyPresets" role="group" aria-label="Expiry presets"><button type="button" data-d="30">30 days</button><button type="button" data-d="90">90 days</button><button type="button" data-d="365">1 year</button><button type="button" data-d="0">Never</button></span>
+                <span class="hint" id="keyExpHint"></span></div>
               <p class="err" id="keyErr" role="alert"></p>
               <button class="btn btn-blue" type="submit" id="createKey" style="margin-top:6px"><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>Create key</button>
             </form>
@@ -922,19 +991,12 @@
     <a href="#connect" data-r="connect"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg>Connect</a>
     <a href="#settings" data-r="settings"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg>Settings</a>
   </nav>
-
-  <div class="bulk" id="bulk" role="region" aria-label="Bulk actions" hidden>
-    <strong id="selCount"></strong>
-    <button class="btn" type="button" id="bMove"><svg class="i" aria-hidden="true"><use href="#i-move"/></svg>Move</button>
-    <button class="btn" type="button" id="bTag"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>Tag</button>
-    <button class="btn" type="button" id="bVis"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Access</button>
-    <button class="btn" type="button" id="bDisable"><svg class="i" aria-hidden="true"><use href="#i-off"/></svg>Disable</button>
-    <button class="btn btn-danger" type="button" id="bDelete"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Delete</button>
-    <button class="btn ib" type="button" id="bClear" aria-label="Clear selection"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
-  </div>
 </div>
 
-<div class="toast" id="toast" role="status" aria-live="polite"><span class="dot"></span><span id="toastMsg"></span><button class="btn sm" type="button" id="toastAct" hidden>Undo</button><button class="btn btn-ghost sm ib" type="button" id="toastX" aria-label="Dismiss"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+<div class="toasts" id="toasts">
+  <div id="undoStack"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"><span class="dot"></span><span class="msg" id="toastMsg"></span><button class="btn btn-ghost sm ib" type="button" id="toastX" aria-label="Dismiss"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+</div>
 <div class="sr" id="live" aria-live="polite"></div>
 <div class="dragmask" id="dragmask" aria-hidden="true"><div><b>Drop to publish</b><span id="dragWhere"></span></div></div>
 <div class="menu" id="menu" role="menu" hidden></div>
@@ -978,7 +1040,8 @@
       <label class="field"><span>Title</span><input type="text" id="title" placeholder="Uses the file name if empty" maxlength="200"></label>
       <label class="field"><span>Slug</span><input type="text" id="slug" placeholder="Made up if empty" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="slugHint"><span class="hint" id="slugHint" hidden></span></label>
     </div>
-    <label class="field"><span>Project</span><select id="project"></select></label>
+    <div class="field"><label for="project">Project</label><select id="project"></select>
+      <input type="text" id="projectNew" hidden placeholder="e.g. Acme/Website" autocomplete="off" spellcheck="false" aria-label="New project path" aria-describedby="projectNewHint"><span class="hint" id="projectNewHint" hidden>Made when you publish. A / nests it, up to four deep.</span></div>
     <fieldset><legend>Who can open it</legend>
       <div class="seg" role="radiogroup" aria-label="Access" style="margin-top:6px">
         <label><input type="radio" name="vis" value="private" checked><span><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Private</span></label>
@@ -992,7 +1055,7 @@
       <div>
         <div class="field"><span id="tagsLbl">Tags</span><div class="tagbox" id="tags"></div></div>
         <div class="row2">
-          <label class="field"><span>Expires</span><input type="date" id="expires"><span class="presets" data-preset-for="expires"><button type="button" data-d="7">1 week</button><button type="button" data-d="30">30 days</button><button type="button" data-d="0">Never</button></span></label>
+          <div class="field"><label for="expires">Expires</label><span class="colorrow"><input type="date" id="expires"><input type="time" id="expiresTime" aria-label="Expiry time (optional)" title="Time of day, optional. Empty means the end of the day."></span><span class="presets" data-preset-for="expires" role="group" aria-label="Expiry presets"><button type="button" data-d="7">1 week</button><button type="button" data-d="30">30 days</button><button type="button" data-d="0">Never</button></span></div>
           <label class="field" id="frameField"><span>Viewer frame</span><select id="frame"><option value="default">Server default</option><option value="on">On</option><option value="off">Off</option></select></label>
         </div>
         <label class="field"><span>Link preview description</span><input type="text" id="description" maxlength="300" placeholder="One line a chat app shows under the title"></label>
@@ -1064,7 +1127,9 @@
       let data = {};
       try { data = await res.json(); } catch {}
       if (res.status === 413 && !data.error) data.error = 'Too large for the server or a proxy in front of it.';
-      if (res.status === 401 && method !== 'GET' && url !== '/api/auth/password') sessionLost();
+      // Any 401 from the API means the session is gone, reads included (a key list or the
+      // settings that fail to load); the wrong current password is the one 401 that is not.
+      if (res.status === 401 && url !== '/api/auth/password') sessionLost();
       return { ok: res.ok, status: res.status, data };
     } catch {
       return { ok: false, status: 0, data: { error: 'Network error. Check your connection and try again.' } };
@@ -1086,6 +1151,7 @@
         try { data = JSON.parse(xhr.responseText); } catch {}
         // A proxy in front (Cloudflare caps bodies at 100 MB on its free plan) answers 413 in HTML.
         if (xhr.status === 413 && !data.error) data.error = 'Too large for the server or a proxy in front of it.';
+        if (xhr.status === 401) sessionLost();
         resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data });
       };
       xhr.onerror = () => resolve({ ok: false, status: 0, data: { error: 'Network error. Check your connection and try again.' } });
@@ -1150,10 +1216,22 @@
     if (m < 10080) return Math.round(m / 1440) + 'd ago';
     return fmtDate(t);
   }
-  const isoDay = (offsetDays) => new Date(Date.now() + offsetDays * DAY).toISOString().slice(0, 10);
+  // Calendar days are the reader's own, never UTC: at 17:00 in Los Angeles "today" is still today.
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const dayOf = (d) => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  const isoDay = (offsetDays) => { const d = new Date(); d.setDate(d.getDate() + offsetDays); return dayOf(d); };
   // A date input gives a calendar day. Expire at the end of it, in the reader's own time zone, so
-  // "expires 14 Dec" means the whole of the 14th.
-  const endOfDay = (day) => day ? new Date(day + 'T23:59:59').toISOString() : null;
+  // "expires 14 Dec" means the whole of the 14th, unless a time of day is given as well.
+  const endOfDay = (day, time) => day ? new Date(day + 'T' + (time ? time + ':00' : '23:59:59')).toISOString() : null;
+  // The day and time an expiry shows in its inputs; a whole-day expiry leaves the time empty.
+  function expiryParts(v) {
+    if (typeof v !== 'string' || !v) return { day: '', time: '' };
+    const d = new Date(v);
+    if (isNaN(d)) return { day: '?', time: '' };
+    const time = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    return { day: dayOf(d), time: time === '23:59' ? '' : time };
+  }
+  const fmtFull = (v) => { const t = ts(v); return t ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : ''; };
   function slugify(name) {
     let s = String(name).replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').replace(/-{2,}/g, '-');
     if (s.length < 3) s = (s ? s + '-' : 'file-') + Math.random().toString(36).slice(2, 6);
@@ -1191,8 +1269,9 @@
     q: '', chips: [], sort: store.get('dk-sort', 'updated'), view: store.get('dk-view', 'grid'),
     sel: new Set(), rank: new Map(), rankSeq: 0, landed: new Set(),
     route: { name: 'library' },
-    expanded: new Set(JSON.parse(store.get('dk-tree', '[]') || '[]')),
+    expanded: (() => { try { const v = JSON.parse(store.get('dk-tree', '[]')); return new Set(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []); } catch { return new Set(); } })(),
     pendingDeletes: new Map(),
+    shown: [], scroll: new Map(), lastDesk: '', hash: '', forceNav: false, detailDirty: false,
   };
   if (!['updated', 'created', 'title', 'type'].includes(S.sort)) S.sort = 'updated';
   if (!['grid', 'list'].includes(S.view)) S.view = 'grid';
@@ -1202,7 +1281,42 @@
   // address in the bar does not change the address a visitor gets.
   const canonicalLink = (a) => S.baseUrl + '/a/' + a.slug + (a.type === 'zip' ? '/' : '');
   const hostOf = () => { try { return new URL(S.baseUrl).host; } catch { return location.host; } };
-  const previewUrl = (a) => '/api/artifacts/' + encodeURIComponent(a.slug) + '/preview?v=' + encodeURIComponent((a.preview && a.preview.updatedAt) || a.updatedAt || '');
+
+  // Preview pictures are fetched with the CSRF header (the server refuses a cookie-only read of
+  // one), kept as data: URLs per slug and version (the page's CSP allows data: images, not blob:),
+  // and loaded only when a card comes near the screen. A new version replaces the old entry.
+  // Anything that fails shows the drawn miniature instead.
+  const pvVer = (a) => (a.preview && a.preview.updatedAt) || a.updatedAt || '';
+  const PV = new Map(); // slug -> { v, url, p }
+  function loadPreview(slug, v) {
+    let e = PV.get(slug);
+    if (e && e.v === v) return e.p;
+    e = { v, url: '', p: null };
+    PV.set(slug, e);
+    e.p = fetch('/api/artifacts/' + encodeURIComponent(slug) + '/preview?v=' + encodeURIComponent(v), { headers: csrfHeader(), credentials: 'same-origin' })
+      .then((r) => {
+        if (!r.ok || !/^image\//.test(r.headers.get('content-type') || '')) throw new Error('preview ' + r.status);
+        return r.blob();
+      })
+      .then(readDataUrl)
+      .then((url) => { if (PV.get(slug) !== e) throw new Error('stale'); e.url = url; return url; });
+    e.p.catch(() => {});
+    return e.p;
+  }
+  function pvImg(a, cls, alt) {
+    const e = PV.get(a.slug);
+    const cached = e && e.v === pvVer(a) && e.url;
+    return `<img class="${cls}" alt="${esc(alt || '')}" decoding="async" data-pv="${esc(a.slug)}" data-v="${esc(pvVer(a))}"${cached ? ` src="${cached}"` : ''}>`;
+  }
+  function showPreview(img) {
+    loadPreview(img.dataset.pv, img.dataset.v).then((url) => { if (img.isConnected) img.src = url; }, () => pvFail(img));
+  }
+  const pvObserver = 'IntersectionObserver' in window
+    ? new IntersectionObserver((entries) => { for (const en of entries) if (en.isIntersecting) { pvObserver.unobserve(en.target); showPreview(en.target); } }, { rootMargin: '400px 0px' })
+    : null;
+  function wirePreviews(root) {
+    for (const img of qsa('img[data-pv]:not([src])', root)) pvObserver ? pvObserver.observe(img) : showPreview(img);
+  }
 
   // A capability link's key is a signed JSON payload; its exp is the honest "works until".
   function keyExpiry(url) {
@@ -1252,13 +1366,13 @@
       case 'zip':
         return `<div class="zipf"><i></i><i></i><b></b></div>`;
       default:
-        if (APP_TYPES.has(a.type)) return `<div class="phone"><span class="app"></span><span class="nm"></span><span class="get">${a.type === 'ipa' ? 'Install' : a.type === 'aab' ? 'Get AAB' : 'Get APK'}</span></div>`;
+        if (APP_TYPES.has(a.type)) return `<div class="phone"><span class="app"></span>${a.app && a.app.version ? `<span class="ver">v${esc(a.app.version)}</span>` : '<span class="nm"></span>'}<span class="get">${a.type === 'ipa' ? 'Install' : a.type === 'aab' ? 'Get AAB' : 'Get APK'}</span></div>`;
         return `<i class="ln-h"></i><i class="ln"></i><i class="ln m"></i>`;
     }
   }
-  // The real preview when there is one. A failed load falls back to the miniature (see onImgError).
+  // The real preview when there is one. A failed load falls back to the miniature (see pvFail).
   function pvInner(a) {
-    if (a.preview) return `<div class="shotwrap"><img class="shot" src="${esc(previewUrl(a))}" alt="" loading="lazy" decoding="async" data-s="${esc(a.slug)}"></div>`;
+    if (a.preview) return `<div class="shotwrap">${pvImg(a, 'shot')}</div>`;
     return miniature(a);
   }
   function stampsHtml(a, withPublic) {
@@ -1269,39 +1383,137 @@
     if (typeof a.expiresAt === 'string' && a.expiresAt) s += expired(a) ? `<span class="tag-exp gone">Expired ${esc(fmtDate(a.expiresAt))}</span>` : `<span class="tag-exp">Exp ${esc(fmtDate(a.expiresAt))}</span>`;
     return s;
   }
-  document.addEventListener('error', (e) => {
-    const img = e.target;
-    if (!(img instanceof HTMLImageElement) || !img.classList.contains('shot')) return;
-    const a = bySlug(img.dataset.s || '');
+  function pvFail(img) {
+    if (!img.isConnected) return;
+    const a = bySlug(img.dataset.pv || '');
+    const slip = img.closest('.fc-slip');
+    if (slip) { slip.innerHTML = SLIP_LINES; return; }
     const wrap = img.closest('.shotwrap') || img;
     if (wrap.closest('.pvwrap')) { wrap.replaceWith(Object.assign(document.createElement('div'), { className: 'pv', innerHTML: a ? miniature(a) : '' })); return; }
     const host = document.createElement('div');
     host.style.cssText = 'display:contents';
     host.innerHTML = a ? miniature(a) : '';
     wrap.replaceWith(host);
+  }
+  document.addEventListener('error', (e) => {
+    const img = e.target;
+    if (img instanceof HTMLImageElement && img.dataset.pv) pvFail(img);
   }, true);
 
   // ---------------------------------------------------------------------------------------------
   // Toast, live region, clipboard
   // ---------------------------------------------------------------------------------------------
-  let toastTimer = null, toastAction = null;
+  // Two kinds: a message (one slot; the next message replaces it) and Undo rows, which stack above
+  // it so a later message never takes an Undo away. Every timer stops while the pointer or focus
+  // is on a toast. A toast raised while a modal is open moves into that modal's top layer, so it
+  // is never stuck under the inert backdrop.
+  const UNDO_MAX = 3;
+  function toastHost() { const open = qsa('dialog[open]'); return open.length ? open[open.length - 1] : document.body; }
+  function placeToasts() { const c = $('toasts'), h = toastHost(); if (c.parentElement !== h) h.appendChild(c); }
+  const toastsHeld = () => { const c = $('toasts'); return c.matches(':hover') || c.contains(document.activeElement); };
+  function armToast(el) {
+    clearTimeout(el._timer);
+    el._timer = null;
+    if (toastsHeld()) return;
+    el._start = Date.now();
+    el._timer = setTimeout(() => (el._expire ? el._expire() : null), el._left);
+  }
+  function holdToasts() {
+    for (const el of qsa('.toast.on', $('toasts'))) {
+      if (!el._timer) continue;
+      clearTimeout(el._timer);
+      el._timer = null;
+      el._left = Math.max(1500, el._left - (Date.now() - el._start));
+    }
+  }
+  function releaseToasts() { if (!toastsHeld()) for (const el of qsa('.toast.on', $('toasts'))) armToast(el); }
+  $('toasts').addEventListener('mouseenter', holdToasts);
+  $('toasts').addEventListener('focusin', holdToasts);
+  $('toasts').addEventListener('mouseleave', () => setTimeout(releaseToasts, 0));
+  $('toasts').addEventListener('focusout', () => setTimeout(releaseToasts, 0));
+  $('toasts').addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const row = e.target.closest('.toast.on');
+    if (!row) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (row === $('toast')) hideToast(); else row._done('dismiss');
+  });
+  // Focus that was on a toast goes somewhere sensible when the toast goes.
+  function focusAfterToast() {
+    const d = $('toasts').closest('dialog');
+    if (d) { const h = qs('h2', d); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } return; }
+    const m = $('main');
+    if (m && document.body.dataset.state === 'app') m.focus({ preventScroll: true });
+  }
+
   function toast(msg, opts) {
     opts = opts || {};
+    if (opts.action) return undoToast(msg, opts.action, opts);
+    placeToasts();
     const t = $('toast');
     $('toastMsg').textContent = msg;
     t.classList.toggle('err', !!opts.error);
     t.setAttribute('role', opts.error ? 'alert' : 'status');
-    toastAction = opts.action || null;
-    $('toastAct').hidden = !opts.action;
-    $('toastAct').textContent = opts.actionText || 'Undo';
+    t.classList.remove('on');
+    void t.offsetWidth;
     t.classList.add('on');
-    clearTimeout(toastTimer);
-    // Errors stay until dismissed; a toast with Undo stays long enough to use it.
-    if (!opts.error) toastTimer = setTimeout(hideToast, opts.action ? 7000 : 3600);
+    // Errors stay long enough to read, and the X or Escape closes one sooner.
+    t._left = opts.error ? 12000 : 3600;
+    t._expire = hideToast;
+    armToast(t);
   }
-  function hideToast() { $('toast').classList.remove('on'); toastAction = null; }
-  $('toastAct').addEventListener('click', () => { const f = toastAction; hideToast(); if (f) f(); });
+  function hideToast() {
+    const t = $('toast');
+    const had = t.contains(document.activeElement);
+    clearTimeout(t._timer);
+    t._timer = null;
+    t.classList.remove('on');
+    if (had) focusAfterToast();
+  }
   $('toastX').addEventListener('click', hideToast);
+
+  // An Undo row. how: 'undo' runs the action; 'expire' and 'dismiss' let the change stand (a
+  // pending delete is sent then). Returns the row, so a caller can move focus to its Undo.
+  function undoToast(msg, action, opts) {
+    opts = opts || {};
+    placeToasts();
+    const row = document.createElement('div');
+    row.className = 'toast on';
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', 'Undo');
+    row.innerHTML = `<span class="dot"></span><span class="msg"></span><button class="btn sm" type="button" data-u title="Undo (Ctrl+Z)">Undo</button><button class="btn btn-ghost sm ib" type="button" data-x aria-label="Dismiss">${ic('x')}</button>`;
+    qs('.msg', row).textContent = msg;
+    row._done = (how) => {
+      if (row._finished) return;
+      row._finished = true;
+      clearTimeout(row._timer);
+      const had = row.contains(document.activeElement);
+      row.remove();
+      if (how === 'undo') action();
+      else if (opts.onLapse) opts.onLapse();
+      if (had) focusAfterToast();
+    };
+    row._expire = () => row._done('expire');
+    qs('[data-u]', row).addEventListener('click', () => row._done('undo'));
+    qs('[data-x]', row).addEventListener('click', () => row._done('dismiss'));
+    $('undoStack').appendChild(row);
+    const rows = qsa('.toast', $('undoStack'));
+    if (rows.length > UNDO_MAX) rows[0]._done('expire');
+    row._left = opts.ms || 8000;
+    armToast(row);
+    if (!opts.quiet) announce(msg + ' Press Control Z to undo.');
+    return row;
+  }
+  // Ctrl+Z (Cmd+Z) takes the newest Undo, anywhere outside a text field or a dialog.
+  addEventListener('keydown', (e) => {
+    if (e.key.toLowerCase() !== 'z' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+    if (e.target.closest('input,textarea,select,[contenteditable]') || document.querySelector('dialog[open]')) return;
+    const rows = qsa('.toast', $('undoStack'));
+    if (!rows.length) return;
+    e.preventDefault();
+    rows[rows.length - 1]._done('undo');
+  });
   function announce(msg) { $('live').textContent = ''; setTimeout(() => { $('live').textContent = msg; }, 30); }
 
   function fallbackCopy(text) {
@@ -1344,7 +1556,10 @@
   // What every Copy says, by kind of link. The message is the truth about what was copied.
   function copyMessage(a, url) {
     if (a.visibility === 'private') {
+      // The key outlives the file when the file expires first: say the earlier of the two.
       const exp = keyExpiry(url);
+      const fileEnd = typeof a.expiresAt === 'string' ? Date.parse(a.expiresAt) : NaN;
+      if (fileEnd && (!exp || fileEnd < exp)) return 'Private link copied. It works until the file expires on ' + fmtDate(fileEnd, true) + '.';
       return 'Private link copied.' + (exp ? ' Its key works until ' + fmtDate(exp, true) + '.' : '');
     }
     if (a.visibility === 'password') return 'Link copied. It asks for the password, so send that separately.';
@@ -1389,13 +1604,22 @@
   const opener = new WeakMap();
   function openDlg(d, focusEl) {
     if (d.open) return;
-    opener.set(d, document.activeElement);
+    // A dialog reopened straight from its own answer (Access, then the password prompt) keeps the
+    // element the first one came from, so focus still goes home at the end.
+    const ae = document.activeElement;
+    if (ae && ae !== document.body && !d.contains(ae)) opener.set(d, ae);
     closeMenu();
     d.showModal();
+    placeToasts();
     if (focusEl) setTimeout(() => focusEl.focus(), 30);
   }
   qsa('dialog').forEach((d) => {
     d.addEventListener('close', () => {
+      // close() queues this event. When the dialog was opened again before it arrived (a second
+      // ask() from the first one's answer), it belongs to the old session: drop it, or it would
+      // cancel the new one.
+      if (d.open) return;
+      placeToasts();
       const back = opener.get(d);
       if (back && back.isConnected && typeof back.focus === 'function') back.focus();
       d.dispatchEvent(new Event('closed'));
@@ -1404,6 +1628,21 @@
     d.addEventListener('mousedown', (e) => { if (e.target === d) d.dataset.downOutside = '1'; else delete d.dataset.downOutside; });
     d.addEventListener('click', (e) => { if (e.target === d && d.dataset.downOutside) d.close(); });
   });
+  // Phones: where the on-screen keyboard overlays the page instead of resizing it (iOS Safari),
+  // lift the bottom sheet by its height and fit the sheet into what is left, so Publish and the
+  // lower fields are never under the keyboard. interactive-widget in the viewport meta covers
+  // Chrome on Android.
+  if (window.visualViewport) {
+    const vv = window.visualViewport;
+    const root = document.documentElement.style;
+    const syncVV = () => {
+      const kb = Math.round(innerHeight - vv.height - vv.offsetTop);
+      if (kb > 60 && vv.scale <= 1.01) { root.setProperty('--kb', kb + 'px'); root.setProperty('--vvh', Math.round(vv.height) + 'px'); }
+      else { root.removeProperty('--kb'); root.removeProperty('--vvh'); }
+    };
+    vv.addEventListener('resize', syncVV);
+    vv.addEventListener('scroll', syncVV);
+  }
   document.addEventListener('click', (e) => {
     const c = e.target.closest('[data-close]');
     if (c) { const d = c.closest('dialog'); if (d) d.close(); }
@@ -1414,10 +1653,11 @@
   //   node: an element to show; validate(value) may return an error string to keep it open
   //   choices:[{value,label,desc}] -> radio cards, resolves the chosen value
   // Resolves null on cancel.
-  let askState = null;
+  let askState = null, askSeq = 0;
   function ask(o) {
     return new Promise((resolve) => {
       if (askState) askState.resolve(null);
+      const id = ++askSeq;
       const d = $('dAsk');
       $('dAskT').textContent = o.title;
       $('dAskB').textContent = o.body || '';
@@ -1458,34 +1698,61 @@
       $('dAskOk').textContent = o.okText || 'Save';
       $('dAskOk').className = 'btn ' + (o.danger ? 'btn-danger solid' : 'btn-blue');
       $('dAskOk').hidden = !!o.noOk;
+      $('dAskOk').removeAttribute('aria-disabled');
       $('dAskCancel').hidden = !!o.noCancel;
       $('dAskCancel').textContent = o.cancelText || 'Cancel';
       let done = false;
+      const onClosed = () => { if (askState && askState.id === id) finish(null); };
       const finish = (v) => {
         if (done) return;
         done = true;
-        askState = null;
+        if (askState && askState.id === id) askState = null;
+        d.removeEventListener('closed', onClosed);
         resolve(v);
       };
-      askState = { resolve: finish, validate: o.validate, read, close: () => d.close() };
-      d.addEventListener('closed', () => finish(null), { once: true });
-      openDlg(d, focus || $('dAskOk'));
+      askState = { id, resolve: finish, validate: o.validate, read, close: () => d.close() };
+      d.addEventListener('closed', onClosed);
+      // A destructive confirm starts on Cancel, so a double Enter never deletes.
+      openDlg(d, focus || (o.danger && !o.noCancel ? $('dAskCancel') : $('dAskOk')));
     });
   }
   $('askForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!askState) return;
+    // A second Enter while the first is still being checked (Duplicate, Repoint) is ignored.
+    if (!askState || askState.busy) return;
     const st = askState;
     const v = st.read();
     if (st.validate) {
+      st.busy = true;
       $('dAskOk').classList.add('busy');
-      const problem = await st.validate(v);
-      $('dAskOk').classList.remove('busy');
+      $('dAskOk').setAttribute('aria-disabled', 'true');
+      let problem = '';
+      try { problem = await st.validate(v); } finally {
+        st.busy = false;
+        $('dAskOk').classList.remove('busy');
+        $('dAskOk').removeAttribute('aria-disabled');
+      }
+      if (askState !== st) return;
       if (problem) { $('dAskErr').textContent = problem; return; }
     }
     st.resolve(v);
     st.close();
   });
+
+  // The same guard for every other form: one submit at a time, however Enter is pressed.
+  function guardSubmit(form, handler) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (form.dataset.busy) return;
+      form.dataset.busy = '1';
+      const btns = qsa('button[type=submit]', form);
+      btns.forEach((b) => { b.classList.add('busy'); b.setAttribute('aria-disabled', 'true'); });
+      try { await handler(e); } finally {
+        delete form.dataset.busy;
+        btns.forEach((b) => { b.classList.remove('busy'); b.removeAttribute('aria-disabled'); });
+      }
+    });
+  }
   const confirmDlg = (title, body, okText, danger) => ask({ title, body, okText, danger });
 
   // ---------------------------------------------------------------------------------------------
@@ -1578,7 +1845,8 @@
   // Projects: a path of segments, "Acme/Website/Q4". The registry (GET /api/projects) lets a folder
   // exist while empty; counts are worked out here from the list, so an edit shows at once.
   // ---------------------------------------------------------------------------------------------
-  const normPath = (p) => String(p || '').split('/').map((s) => s.trim()).filter(Boolean).join('/');
+  // The server's rule (lib/projects.js): trim each segment, collapse runs of whitespace, NFC.
+  const normPath = (p) => String(p || '').normalize('NFC').split('/').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean).join('/');
   const parentOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
   const leafOf = (p) => p.slice(p.lastIndexOf('/') + 1);
   const under = (proj, path) => !!proj && (proj === path || proj.startsWith(path + '/'));
@@ -1686,8 +1954,17 @@
   function route(initial) {
     const prev = S.route;
     const r = parseRoute();
-    if (locKey(prev) !== locKey(r)) { S.sel.clear(); }
+    // Leaving a desk remembers where it was scrolled; coming back to it from a file's page puts
+    // the scroll and the selection back. Anywhere else the selection starts empty.
+    if (isDesk(prev)) S.scroll.set(locKey(prev), scrollY);
+    const backToDesk = isDesk(r) && prev.name === 'file' && S.lastDesk === locKey(r);
+    if (isDesk(r) && !backToDesk && locKey(prev) !== locKey(r)) S.sel.clear();
+    if (isDesk(r)) S.lastDesk = locKey(r);
+    // The Project filter is not on screen inside a project, so a chip for it would hide files
+    // with nothing to say why.
+    if (r.name !== 'library' && S.chips.some((c) => c.k === 'proj')) S.chips = S.chips.filter((c) => c.k !== 'proj');
     S.route = r;
+    S.hash = location.hash;
     closeMenu(true);
     renderAll();
     const navName = isDesk(r) || r.name === 'file' ? 'library' : r.name;
@@ -1702,11 +1979,33 @@
       if (h && !(r.name === 'settings' && r.section)) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
     }
     if (!initial && isDesk(r) && locKey(prev) !== locKey(r)) {
-      window.scrollTo(0, 0);
+      window.scrollTo(0, backToDesk ? S.scroll.get(locKey(r)) || 0 : 0);
       announce(r.name === 'project' ? 'Project ' + pathLabel(r.path) : r.name === 'unfiled' ? 'Files with no project' : 'Library');
     }
   }
-  addEventListener('hashchange', () => route(false));
+  // Unsaved edits on a file's page: leaving asks first (a link, Back, or the rail). The address is
+  // put back without a new history entry while the question is open.
+  const unsavedHere = () => S.route.name === 'file' && S.detailDirty;
+  function go(hash) { S.forceNav = true; if (location.hash === hash) { S.forceNav = false; route(false); } else location.hash = hash; }
+  addEventListener('hashchange', async () => {
+    const next = parseRoute();
+    if (!S.forceNav && unsavedHere() && !(next.name === 'file' && next.slug === S.route.slug)) {
+      const target = location.hash;
+      history.replaceState(null, '', S.hash || '#library');
+      const a = bySlug(S.route.slug);
+      const leave = await ask({ title: 'Leave without saving?', body: 'Your changes to “' + (a ? titleOf(a) : S.route.slug) + '” are not saved yet.', okText: 'Leave', cancelText: 'Keep editing', danger: true });
+      if (!leave) return;
+      S.detailDirty = false;
+      go(target);
+      return;
+    }
+    S.forceNav = false;
+    route(false);
+  });
+  addEventListener('beforeunload', (e) => {
+    if (document.body.dataset.state !== 'app') return;
+    if (unsavedHere() || (savedSettings !== null && JSON.stringify(readSettings()) !== savedSettings)) { e.preventDefault(); e.returnValue = ''; }
+  });
 
   function renderAll() {
     if (document.body.dataset.state !== 'app') return;
@@ -1746,7 +2045,7 @@
     }).join('');
     const unfiled = S.items.filter((a) => !a.project).length;
     let html = branch('');
-    if (unfiled && S.projects.size) html += `<li><div class="trow"><span class="ttog leaf" aria-hidden="true"></span><a href="#unfiled" data-drop=""${S.route.name === 'unfiled' ? ' aria-current="page"' : ''}>${ic('files', 'i fi')}<span class="nm">No project</span><b class="n">${unfiled}</b></a></div></li>`;
+    if (unfiled && S.projects.size) html += `<li><div class="trow"><span class="ttog leaf" aria-hidden="true"></span><a href="#unfiled" data-drop=""${S.route.name === 'unfiled' ? ' aria-current="page"' : ''}>${ic('files', 'i fi')}<span class="nm">No project</span><b class="n" aria-label="${plural(unfiled, 'file')}">${unfiled}</b></a></div></li>`;
     if (!S.projects.size) html = `<li class="tree-empty">No projects yet.</li>`;
     html += `<li><button class="tree-new" type="button" data-newproj="">${ic('folder-plus')}New project</button></li>`;
     $('tree').innerHTML = html;
@@ -1769,7 +2068,9 @@
     for (const p of allPaths()) rows.push([p, leafOf(p), S.projects.get(p).descendants, depthOf(p) - 1, projHash(p)]);
     const unfiled = S.items.filter((a) => !a.project).length;
     if (unfiled && S.projects.size) rows.push(['', 'No project', unfiled, 0, '#unfiled']);
-    box.innerHTML = `<ul class="plist" style="max-height:min(56dvh,460px)">${rows.map(([p, name, n, d, href]) => `<li><a class="mi" style="padding-left:${10 + d * 18}px" href="${esc(href)}" data-close>${ic(href === '#library' ? 'files' : 'folder')}<span class="nm" style="flex:1">${esc(name)}</span><b class="mono" style="font-weight:500;color:var(--faint);font-size:12px">${n}</b></a></li>`).join('')}</ul>
+    const r = S.route;
+    const cur = r.name === 'project' ? projHash(r.path) : r.name === 'unfiled' ? '#unfiled' : r.name === 'library' ? '#library' : '';
+    box.innerHTML = `<ul class="plist" style="max-height:min(56dvh,460px)">${rows.map(([p, name, n, d, href]) => `<li><a class="mi" style="padding-left:${10 + d * 18}px" href="${esc(href)}"${href === cur ? ' aria-current="page"' : ''} data-close>${ic(href === '#library' ? 'files' : 'folder')}<span class="nm" style="flex:1">${esc(name)}</span><b class="mono" style="font-weight:500;color:var(--faint);font-size:12px">${n}</b></a></li>`).join('')}</ul>
       <button class="btn" type="button" data-newproj="" data-close>${ic('folder-plus')}New project</button>`;
     ask({ title: 'Projects', node: box, noOk: true, cancelText: 'Close' });
   }
@@ -1779,12 +2080,16 @@
   // The desk
   // ---------------------------------------------------------------------------------------------
   const filtering = () => !!(S.q.trim() || S.chips.length);
-  function scopeItems() {
+  // Every file that could show here once a filter is on: a project includes its whole subtree.
+  function scopeAll() {
     const r = S.route;
-    if (r.name === 'project') return S.items.filter((a) => filtering() ? under(a.project, r.path) : a.project === r.path);
+    if (r.name === 'project') return S.items.filter((a) => under(a.project, r.path));
     if (r.name === 'unfiled') return S.items.filter((a) => !a.project);
     return S.items.slice();
   }
+  // With no filter a project shows only its own files; its sub-projects show as folders.
+  const direct = (a) => S.route.name !== 'project' || a.project === S.route.path;
+  const shownNow = (a) => filtering() ? matches(a) : direct(a);
   function stateWords(a) {
     const w = [accessText(a).toLowerCase(), VIS[a.visibility] ? a.visibility : 'public'];
     if (a.disabled) w.push('disabled');
@@ -1820,29 +2125,38 @@
     $('fTag').parentElement.hidden = !tags.length;
     const showProj = S.route.name === 'library' && S.projects.size > 0;
     $('fProjWrap').hidden = !showProj;
-    if (showProj) $('fProj').innerHTML = '<option value="">Project</option>' + allPaths().map((p) => `<option value="${esc(p)}">${'\u2003'.repeat(depthOf(p) - 1)}${esc(leafOf(p))}</option>`).join('') + '<option value="" data-none="1">No project</option>';
+    // The full path is the option's name, so two leaves called "Website" can be told apart by ear.
+    if (showProj) $('fProj').innerHTML = '<option value="">Project</option>' + allPaths().map((p) => `<option value="${esc(p)}" label="${esc(pathLabel(p))}">${'\u2003'.repeat(depthOf(p) - 1)}${esc(leafOf(p))}</option>`).join('') + '<option value="" data-none="1">No project</option>';
+  }
+  function addChip(c) {
+    if (!S.chips.some((x) => x.k === c.k && x.v === c.v)) S.chips.push(c);
+    refilter();
   }
   qsa('#filters select').forEach((s) => s.addEventListener('change', () => {
     const opt = s.selectedOptions[0];
     const none = opt && opt.dataset.none;
     if (!s.value && !none) return;
     const c = { k: s.dataset.k, v: none ? '' : s.value };
-    if (!S.chips.some((x) => x.k === c.k && x.v === c.v)) S.chips.push(c);
     s.value = '';
-    renderLibrary();
+    addChip(c);
     s.focus();
   }));
   function renderChips() {
     $('chips').innerHTML = S.chips.map((c, i) => `<span class="chip"><span>${esc(CHIP_LABEL[c.k])}: ${esc(chipValue(c))}</span><button type="button" data-rmchip="${i}" aria-label="Remove filter ${esc(CHIP_LABEL[c.k])} ${esc(chipValue(c))}">${ic('x')}</button></span>`).join('')
       + (S.chips.length > 1 ? `<button class="btn btn-ghost sm" type="button" data-rmchip="all">Clear all</button>` : '');
   }
-  function clearFilters() { S.chips = []; S.q = ''; $('search').value = ''; renderLibrary(); }
+  function clearFilters() { S.chips = []; S.q = ''; $('search').value = ''; refilter(); }
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-rmchip]');
-    if (!b) return;
-    if (b.dataset.rmchip === 'all') clearFilters();
-    else { S.chips.splice(+b.dataset.rmchip, 1); renderLibrary(); }
-    $('fType').focus();
+    if (b) {
+      if (b.dataset.rmchip === 'all') clearFilters();
+      else { S.chips.splice(+b.dataset.rmchip, 1); refilter(); }
+      $('fType').focus();
+      return;
+    }
+    // A tag on a card or a row filters by it.
+    const t = e.target.closest('[data-tagf]');
+    if (t) { addChip({ k: 'tag', v: t.dataset.tagf }); announce('Showing files tagged ' + t.dataset.tagf); }
   });
 
   function renderTabs() {
@@ -1866,23 +2180,43 @@
     if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
-  function cardHtml(a) {
+  // Tags, clickable to filter. Out of the tab order on cards (three stops a card is enough; the
+  // Tag filter does the same from the keyboard), in it on list rows.
+  function tagsHtml(a, focusable) {
+    const t = a.tags || [];
+    if (!t.length) return '';
+    return `<div class="ctags">${t.map((x) => `<button class="ctag" type="button" data-tagf="${esc(x)}"${focusable ? '' : ' tabindex="-1"'} title="Show files tagged ${esc(x)}"><span class="sr">Filter by tag </span>#${esc(x)}</button>`).join('')}</div>`;
+  }
+  const timeHtml = (v) => `<time datetime="${esc(v || '')}" title="${esc(fmtFull(v))}">${esc(ago(v))}</time>`;
+  function appLineOf(a) {
+    return a.app ? [a.app.name, a.app.version ? 'v' + a.app.version + (a.app.build && a.app.build !== a.app.version ? ' (' + a.app.build + ')' : '') : '', a.app.id].filter(Boolean).join(' · ') : '';
+  }
+  // The second line of a list row, and what a card says in words: where a shortlink goes, which build.
+  function subLine(a) {
+    if (a.type === 'redirect' && typeof a.target === 'string' && a.target) return '→ ' + a.target;
+    if (APP_TYPES.has(a.type) && a.app) return appLineOf(a);
+    return fileName(a);
+  }
+  function cardHtml(a, hidden) {
     const sel = S.sel.has(a.slug);
     const off = a.disabled || expired(a);
     const proj = a.project ? leafOf(a.project) : 'No project';
-    const sr = ', ' + (TYPES[a.type] || a.type) + ', ' + accessText(a) + (typeof a.expiresAt === 'string' && a.expiresAt && !expired(a) ? ', expires ' + fmtDate(a.expiresAt) : '');
-    return `<li class="card${sel ? ' sel' : ''}${off ? ' off' : ''}${S.landed.has(a.slug) ? ' landed' : ''}" data-s="${esc(a.slug)}" draggable="true"><div class="sheet">
+    const extra = a.type === 'redirect' && a.target ? ', goes to ' + a.target : APP_TYPES.has(a.type) && a.app ? ', ' + appLineOf(a) : '';
+    const sr = ', ' + (TYPES[a.type] || a.type) + ', ' + accessText(a) + (typeof a.expiresAt === 'string' && a.expiresAt && !expired(a) ? ', expires ' + fmtDate(a.expiresAt) : '') + extra;
+    const tip = a.type === 'redirect' && a.target ? ` title="${esc('Goes to ' + a.target)}"` : '';
+    return `<li class="card${sel ? ' sel' : ''}${off ? ' off' : ''}${S.landed.has(a.slug) ? ' landed' : ''}" data-s="${esc(a.slug)}" draggable="true"${hidden ? ' hidden' : ''}><div class="sheet">
       <span class="fname">${esc(fileName(a))}</span>
       <div class="pv" aria-hidden="true">${pvInner(a)}${a.disabled ? '<span class="hatch"></span>' : ''}<div class="stamps">${stampsHtml(a)}</div></div>
-      <a class="ttl" href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>
-      <div class="foot"><span class="meta"><span class="mp">${esc(proj)} · </span>${esc(ago(a.updatedAt))}</span>
+      <a class="ttl" href="#a/${encodeURIComponent(a.slug)}"${tip}>${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>
+      ${tagsHtml(a, false)}
+      <div class="foot"><span class="meta"><span class="mp">${esc(proj)} · </span>${timeHtml(a.updatedAt)}</span>
         <button class="btn" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}" title="Copy link">${ic('copy')}</button>
         <label class="pick" title="Select"><input type="checkbox" data-pick="${esc(a.slug)}"${sel ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></label>
       </div></div></li>`;
   }
+  const SLIP_LINES = `<i class="ln-h" style="height:8px"></i><i class="ln"></i><i class="ln m"></i><i class="ln s"></i>`;
   function slipHtml(a) {
-    if (a.preview) return `<div class="fc-slip"><img class="shot" src="${esc(previewUrl(a))}" alt="" loading="lazy" data-s="${esc(a.slug)}"></div>`;
-    return `<div class="fc-slip"><i class="ln-h" style="height:8px"></i><i class="ln"></i><i class="ln m"></i><i class="ln s"></i></div>`;
+    return `<div class="fc-slip">${a.preview ? pvImg(a, 'shot') : SLIP_LINES}</div>`;
   }
   function folderCardHtml(p) {
     const info = S.projects.get(p) || { descendants: 0 };
@@ -1896,28 +2230,32 @@
         <div class="fc-meta"><span>${esc(meta)}</span><button class="btn" type="button" data-pmenu="${esc(p)}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for project ${esc(leafOf(p))}">${ic('dots')}</button></div>
       </div></div></li>`;
   }
-  function rowHtml(a) {
+  function rowHtml(a, hidden) {
     const sel = S.sel.has(a.slug);
-    return `<tr class="${sel ? 'sel' : ''}" data-s="${esc(a.slug)}">
-      <td style="width:44px"><input type="checkbox" data-pick="${esc(a.slug)}"${sel ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></td>
-      <td class="t"><a href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}</a><div>${esc(fileName(a))}</div></td>
+    return `<tr class="${sel ? 'sel' : ''}" data-s="${esc(a.slug)}"${hidden ? ' hidden' : ''}>
+      <td style="width:52px"><label class="pick" title="Select"><input type="checkbox" data-pick="${esc(a.slug)}"${sel ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></label></td>
+      <td class="t"><a href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}</a><div class="sub" title="${esc(subLine(a))}">${esc(subLine(a))}</div>${tagsHtml(a, true)}</td>
       <td class="c-type"><span class="ty">${esc(a.type)}</span></td>
       <td class="c-proj">${esc(a.project ? pathLabel(a.project) : '')}</td>
       <td><span class="acc ${accessClass(a)}">${ic(accessIcon(a))}${esc(accessText(a))}</span>${expiring(a) ? ` <span class="hint">until ${esc(fmtDate(a.expiresAt))}</span>` : ''}</td>
-      <td class="c-upd">${esc(ago(a.updatedAt))}</td>
+      <td class="c-upd">${timeHtml(a.updatedAt)}</td>
       <td class="act"><button class="btn" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}" title="Copy link">${ic('copy')}</button><button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab" title="Open">${ic('open')}</button></td>
     </tr>`;
   }
   function folderRowHtml(p) {
     const info = S.projects.get(p) || { descendants: 0 };
-    return `<tr data-drop="${esc(p)}"><td></td><td class="t"><a class="fold" href="${esc(projHash(p))}">${ic('folder')}${esc(leafOf(p))}</a><div>${esc(plural(info.descendants, 'file'))}</div></td><td class="c-type"><span class="ty">folder</span></td><td class="c-proj"></td><td></td><td class="c-upd">${esc(ago(info.updatedAt))}</td><td class="act"><button class="btn" type="button" data-pmenu="${esc(p)}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for project ${esc(leafOf(p))}">${ic('dots')}</button></td></tr>`;
+    return `<tr data-fold="${esc(p)}" data-drop="${esc(p)}"><td></td><td class="t"><a class="fold" href="${esc(projHash(p))}">${ic('folder')}${esc(leafOf(p))}</a><div class="sub">${esc(plural(info.descendants, 'file'))}</div></td><td class="c-type"><span class="ty">folder</span></td><td class="c-proj"></td><td></td><td class="c-upd">${timeHtml(info.updatedAt)}</td><td class="act"><button class="btn" type="button" data-pmenu="${esc(p)}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for project ${esc(leafOf(p))}">${ic('dots')}</button></td></tr>`;
   }
 
+  // The desk is drawn once per place, view and data change, with every file of the scope in it;
+  // a search or a filter chip then only hides and shows what is already there. A keystroke never
+  // rebuilds 500 cards, the tree, the tabs or the filter menus.
+  const deskKey = () => locKey(S.route) + '|' + S.view;
   function renderLibrary() {
     const r = S.route;
-    const scope = scopeItems();
-    const list = scope.filter(matches).sort(byRank);
-    const folders = r.name === 'project' && !filtering() ? childrenOf(r.path) : [];
+    const scope = scopeAll();
+    const box = qs('#items');
+    box.dataset.built = '';
     // Head
     if (r.name === 'project') {
       const info = S.projects.get(r.path);
@@ -1930,7 +2268,7 @@
       }
     } else if (r.name === 'unfiled') {
       $('libTitle').textContent = 'No project';
-      $('libSub').textContent = plural(scope.length, 'file') + ' not filed in a project. Drag one onto a project in the rail to file it.';
+      $('libSub').textContent = plural(scope.length, 'file') + ' not filed in a project.' + (matchMedia('(max-width: 760px)').matches ? ' Select one and use Move to file it.' : ' Drag one onto a project in the rail to file it.');
     } else {
       $('libTitle').textContent = 'Library';
       const soon = S.items.filter(expiring).length;
@@ -1939,46 +2277,97 @@
     $('projMenuBtn').hidden = r.name !== 'project' || !S.projects.has(r.path);
     renderTabs();
     fillFilters(scope);
-    renderChips();
     $('sort').value = S.sort;
     qsa('input[name=view]').forEach((x) => { x.checked = x.value === S.view; });
-    const total = scope.length;
-    $('count').textContent = !S.loaded ? '' : filtering() ? 'Showing ' + list.length + ' of ' + total : plural(total, 'file') + (folders.length ? ' · ' + plural(folders.length, 'folder') : '');
-    const box = qs('#items');
-    if (!S.loaded) { box.innerHTML = `<ul class="desk" aria-busy="true">${'<li class="skel"></li>'.repeat(6)}</ul>`; return; }
+    if (!S.loaded) { renderChips(); $('count').textContent = ''; box.innerHTML = `<ul class="desk" aria-busy="true">${'<li class="skel"></li>'.repeat(6)}</ul>`; return; }
     if (r.name === 'project' && !S.projects.has(r.path)) {
+      renderChips();
+      $('count').textContent = '';
       box.innerHTML = `<div class="empty-desk"><h2>Nothing at this address</h2><p>The project may have been renamed or deleted.</p><a class="btn" href="#library">${ic('back')}Back to the library</a></div>`;
-      return;
-    }
-    if (!list.length && !folders.length) {
-      if (filtering()) box.innerHTML = `<div class="empty-desk"><h2>No files match</h2><p>Nothing here matches ${S.q.trim() ? '“' + esc(S.q.trim()) + '”' : 'these filters'}${r.name === 'project' ? ' in this project or below it' : ''}.</p><button class="btn" type="button" data-rmchip="all">Clear search and filters</button></div>`;
-      else if (r.name === 'project') box.innerHTML = `<div class="empty-desk"><h2>An empty folder</h2><p>Drop files anywhere on this page to publish them here, or drag files onto this project in the rail.</p><div class="acts-row" style="justify-content:center"><button class="btn btn-blue" type="button" data-new>${ic('plus')}New file</button><button class="btn" type="button" data-newproj="${esc(r.path)}">${ic('folder-plus')}New sub-project</button></div></div>`;
-      else box.innerHTML = `<div class="empty-desk"><h2>Nothing here yet</h2><p>Drop files anywhere on this page to publish them.</p><button class="btn btn-blue" type="button" data-new>${ic('plus')}New file</button></div>`;
+      S.shown = [];
       syncBulk();
       return;
     }
+    const list = scope.sort(byRank);
+    const folders = r.name === 'project' ? childrenOf(r.path) : [];
     let html = '';
     if (S.view === 'grid') {
-      if (folders.length) {
-        html += `<p class="sec-label">Sub-projects</p><ul class="desk" aria-label="Sub-projects">${folders.map(folderCardHtml).join('')}<li><button class="addfolder" type="button" data-newproj="${esc(r.path)}">${ic('folder-plus')}New sub-project</button></li></ul>`;
-        if (list.length) html += `<p class="sec-label">Files</p>`;
-      }
-      if (list.length) html += `<ul class="desk" aria-label="Files">${list.map(cardHtml).join('')}</ul>`;
-      else if (folders.length) html += `<p class="hint" style="text-align:center;padding:8px 0 4px">No files at this level. Open a sub-project, or drop files here to publish them into ${esc(leafOf(r.path))}.</p>`;
+      if (folders.length) html += `<div data-sec="folders"><p class="sec-label">Sub-projects</p><ul class="desk" aria-label="Sub-projects">${folders.map(folderCardHtml).join('')}${depthOf(r.path) < 4 ? `<li><button class="addfolder" type="button" data-newproj="${esc(r.path)}">${ic('folder-plus')}New sub-project</button></li>` : ''}</ul></div><p class="sec-label" data-sec="fileslabel">Files</p>`;
+      html += `<ul class="desk" aria-label="Files" data-sec="files">${list.map((a) => cardHtml(a, !shownNow(a))).join('')}</ul>`;
+      if (folders.length) html += `<p class="hint" data-sec="nofiles" style="text-align:center;padding:8px 0 4px">No files at this level. Open a sub-project, or drop files here to publish them into ${esc(leafOf(r.path))}.</p>`;
     } else {
-      html = `<div class="tbl-wrap"><table class="tbl"><caption class="sr">Files</caption><thead><tr><th><input type="checkbox" data-pickall aria-label="Select all files shown"></th><th>Title</th><th class="c-type">Type</th><th class="c-proj">Project</th><th>Access</th><th class="c-upd">Updated</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}${list.map(rowHtml).join('')}</tbody></table></div>`;
+      html = `<div class="tbl-wrap" data-sec="files"><table class="tbl"><caption class="sr">Files</caption><thead><tr><th><label class="pick" title="Select all"><input type="checkbox" data-pickall aria-label="Select all files shown"></label></th><th>Title</th><th class="c-type">Type</th><th class="c-proj">Project</th><th>Access</th><th class="c-upd">Updated</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}${list.map((a) => rowHtml(a, !shownNow(a))).join('')}</tbody></table></div>`;
     }
+    html += `<div data-sec="empty" hidden></div>`;
     box.innerHTML = html;
+    box.dataset.built = deskKey();
     S.landed.clear();
+    wirePreviews(box);
+    applyFilter();
+  }
+  // Show what the search and chips let through, in place, and keep the selection to it: a bulk
+  // action or a drag never reaches a file the person cannot see.
+  function applyFilter() {
+    const r = S.route;
+    const box = qs('#items');
+    const filt = filtering();
+    const scope = scopeAll();
+    const vis = new Set();
+    let total = 0;
+    for (const a of scope) {
+      if (filt || direct(a)) total++;
+      if (shownNow(a)) vis.add(a.slug);
+    }
+    const shown = [];
+    for (const el of qsa('[data-s]', box)) {
+      const on = vis.has(el.dataset.s);
+      el.hidden = !on;
+      if (on) shown.push(el.dataset.s);
+    }
+    S.shown = shown;
+    const folders = r.name === 'project' && !filt ? childrenOf(r.path) : [];
+    const sec = (n) => qs(`[data-sec="${n}"]`, box);
+    const showSec = (n, on) => { const el = sec(n); if (el) el.hidden = !on; };
+    qsa('tr[data-fold]', box).forEach((tr) => { tr.hidden = !folders.length; });
+    showSec('folders', !!folders.length);
+    showSec('fileslabel', !!folders.length && !!shown.length);
+    showSec('nofiles', !!folders.length && !shown.length);
+    showSec('files', !!shown.length || (S.view === 'list' && !!folders.length));
+    const empty = sec('empty');
+    const none = !shown.length && !folders.length;
+    if (empty) {
+      empty.hidden = !none;
+      if (none) {
+        if (filt) empty.innerHTML = `<div class="empty-desk"><h2>No files match</h2><p>Nothing here matches ${S.q.trim() ? '“' + esc(S.q.trim()) + '”' : 'these filters'}${r.name === 'project' ? ' in this project or below it' : ''}.</p><button class="btn" type="button" data-rmchip="all">Clear search and filters</button></div>`;
+        else if (r.name === 'project') empty.innerHTML = `<div class="empty-desk"><h2>An empty folder</h2><p>${matchMedia('(max-width: 760px)').matches ? 'Publish a file here with New file, or move files in from the library.' : 'Drop files anywhere on this page to publish them here, or drag files onto this project in the rail.'}</p><div class="acts-row" style="justify-content:center"><button class="btn btn-blue" type="button" data-new>${ic('plus')}New file</button>${depthOf(r.path) < 4 ? `<button class="btn" type="button" data-newproj="${esc(r.path)}">${ic('folder-plus')}New sub-project</button>` : ''}</div></div>`;
+        else empty.innerHTML = `<div class="empty-desk"><h2>Nothing here yet</h2><p>Drop files anywhere on this page to publish them.</p><button class="btn btn-blue" type="button" data-new>${ic('plus')}New file</button></div>`;
+      } else empty.innerHTML = '';
+    }
+    let dropped = 0;
+    for (const slug of [...S.sel]) {
+      if (vis.has(slug)) continue;
+      S.sel.delete(slug);
+      dropped++;
+      const el = qs(`[data-s="${CSS.escape(slug)}"]`, box);
+      if (el) { el.classList.remove('sel'); const cb = qs('[data-pick]', el); if (cb) cb.checked = false; }
+    }
+    if (dropped && S.sel.size) announce(plural(S.sel.size, 'file') + ' still selected; the filter hides the rest.');
+    $('count').textContent = filt ? 'Showing ' + shown.length + ' of ' + total : plural(total, 'file') + (folders.length ? ' · ' + plural(folders.length, 'folder') : '');
+    renderChips();
     syncBulk();
+  }
+  // A filter change: in place when the desk on screen is the one for this place and view.
+  function refilter() {
+    if (S.loaded && qs('#items').dataset.built === deskKey()) applyFilter();
+    else renderLibrary();
   }
   let searchTimer = null;
   $('search').addEventListener('input', () => {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { S.q = $('search').value; renderLibrary(); }, 90);
+    searchTimer = setTimeout(() => { S.q = $('search').value; refilter(); }, 160);
   });
   $('search').addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && $('search').value) { e.preventDefault(); e.stopPropagation(); $('search').value = ''; S.q = ''; renderLibrary(); }
+    if (e.key === 'Escape' && $('search').value) { e.preventDefault(); e.stopPropagation(); clearTimeout(searchTimer); $('search').value = ''; S.q = ''; refilter(); }
   });
   $('sort').addEventListener('change', () => { S.sort = $('sort').value; store.set('dk-sort', S.sort); resort(); renderLibrary(); announce('Sorted by ' + $('sort').selectedOptions[0].textContent); });
   qsa('input[name=view]').forEach((x) => x.addEventListener('change', () => { S.view = x.value; store.set('dk-view', S.view); renderLibrary(); }));
@@ -2006,46 +2395,93 @@
   // Selection and the bulk bar
   // ---------------------------------------------------------------------------------------------
   let lastPick = null;
+  function markPicked(slugs) {
+    const box = qs('#items');
+    for (const s of slugs) {
+      const el = qs(`[data-s="${CSS.escape(s)}"]`, box);
+      if (!el) continue;
+      const on = S.sel.has(s);
+      el.classList.toggle('sel', on);
+      const cb = qs('[data-pick]', el);
+      if (cb) cb.checked = on;
+    }
+  }
+  function selectionChanged(before) {
+    syncBulk();
+    const n = S.sel.size;
+    if (!n) announce('Selection cleared.');
+    else announce(plural(n, 'file') + ' selected.' + (before ? '' : ' Press B for bulk actions, Escape to clear.'));
+  }
   document.addEventListener('click', (e) => {
     const cb = e.target.closest('input[data-pick]');
     if (!cb) return;
     const slug = cb.dataset.pick;
+    const before = S.sel.size;
+    const changed = [slug];
     // Shift-click picks the run between this one and the last one picked, in the order shown.
     if (e.shiftKey && lastPick && lastPick !== slug) {
-      const order = qsa('[data-pick]', qs('#items')).map((x) => x.dataset.pick);
+      const order = S.shown || [];
       const i = order.indexOf(lastPick), j = order.indexOf(slug);
-      if (i >= 0 && j >= 0) for (const s of order.slice(Math.min(i, j), Math.max(i, j) + 1)) cb.checked ? S.sel.add(s) : S.sel.delete(s);
+      if (i >= 0 && j >= 0) for (const s of order.slice(Math.min(i, j), Math.max(i, j) + 1)) { cb.checked ? S.sel.add(s) : S.sel.delete(s); changed.push(s); }
     }
     cb.checked ? S.sel.add(slug) : S.sel.delete(slug);
     lastPick = slug;
-    qsa('[data-pick]', qs('#items')).forEach((x) => {
-      x.checked = S.sel.has(x.dataset.pick);
-      const row = x.closest('.card, tr');
-      if (row) row.classList.toggle('sel', x.checked);
-    });
-    syncBulk();
+    markPicked(changed);
+    selectionChanged(before);
   });
   document.addEventListener('change', (e) => {
     if (!e.target.matches('[data-pickall]')) return;
-    const shown = qsa('[data-pick]', qs('#items')).map((x) => x.dataset.pick);
+    const before = S.sel.size;
+    const shown = S.shown || [];
     shown.forEach((s) => e.target.checked ? S.sel.add(s) : S.sel.delete(s));
-    renderLibrary();
-    const again = qs('[data-pickall]');
-    if (again) again.focus();
+    markPicked(shown);
+    selectionChanged(before);
   });
+  function clearSelection() {
+    const was = [...S.sel];
+    S.sel.clear();
+    markPicked(was);
+    syncBulk();
+  }
+  // B jumps to the bulk bar; Escape clears the selection and goes back to the last checkbox.
+  addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || !isDesk(S.route) || !S.sel.size) return;
+    if (document.querySelector('dialog[open]') || !$('menu').hidden) return;
+    const typing = e.target.closest('input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable]');
+    if (e.key === 'Escape' && !typing) {
+      e.preventDefault();
+      clearSelection();
+      announce('Selection cleared.');
+      const back = lastPick && qs(`[data-pick="${CSS.escape(lastPick)}"]`, qs('#items'));
+      if (back && !back.closest('[hidden]')) back.focus(); else $('main').focus({ preventScroll: true });
+    } else if ((e.key === 'b' || e.key === 'B') && !typing && !e.target.closest('#bulk')) {
+      e.preventDefault();
+      $('selCount').focus();
+    }
+  });
+  // The bar is fixed to the bottom of the screen: the page is padded by its height (and toasts
+  // sit above it), so it never covers the last row of cards.
+  const bulkRO = 'ResizeObserver' in window ? new ResizeObserver(() => {
+    const h = $('bulk').offsetHeight;
+    if (h) document.body.style.setProperty('--bulk-h', h + 'px');
+  }) : null;
+  if (bulkRO) bulkRO.observe($('bulk'));
   function syncBulk() {
     const n = S.sel.size;
-    $('bulk').hidden = !n || !isDesk(S.route);
+    const on = !!n && isDesk(S.route) && !$('vLibrary').hidden;
+    $('bulk').hidden = !on;
+    document.body.classList.toggle('has-bulk', on);
     $('selCount').textContent = plural(n, 'file') + ' selected';
     const pa = qs('[data-pickall]');
     if (pa) {
-      const shown = qsa('[data-pick]', qs('#items'));
-      pa.checked = !!shown.length && shown.every((x) => S.sel.has(x.dataset.pick));
-      pa.indeterminate = !pa.checked && shown.some((x) => S.sel.has(x.dataset.pick));
+      const shown = S.shown || [];
+      pa.checked = !!shown.length && shown.every((s) => S.sel.has(s));
+      pa.indeterminate = !pa.checked && shown.some((s) => S.sel.has(s));
     }
   }
-  const selected = () => S.items.filter((a) => S.sel.has(a.slug));
-  $('bClear').addEventListener('click', () => { S.sel.clear(); renderLibrary(); $('search').focus(); });
+  // What a bulk action acts on: the files that are both selected and on screen.
+  const selected = () => { const vis = new Set(S.shown || []); return S.items.filter((a) => S.sel.has(a.slug) && vis.has(a.slug)); };
+  $('bClear').addEventListener('click', () => { clearSelection(); announce('Selection cleared.'); $('search').focus(); });
   $('bMove').addEventListener('click', async () => {
     const list = selected();
     const to = await pickProject('Move ' + plural(list.length, 'file'), sharedProject(list));
@@ -2094,7 +2530,11 @@
     const list = selected();
     if (!(await confirmDlg('Delete ' + plural(list.length, 'file') + '?', 'Their links stop working for everyone and the files are removed from this server. You can undo for a few seconds.', 'Delete ' + plural(list.length, 'file'), true))) return;
     S.sel.clear();
-    deleteLater(list);
+    // The bar goes away under the keyboard: focus moves to Undo, which holds the timer while it
+    // has focus, so a keyboard user can take it back.
+    const row = deleteLater(list);
+    const u = row && qs('[data-u]', row);
+    if (u) setTimeout(() => u.focus(), 40);
   });
   const sharedProject = (list) => { const ps = [...new Set(list.map((a) => a.project || ''))]; return ps.length === 1 ? ps[0] : null; };
   const cleanTag = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/^-+/, '').slice(0, 32);
@@ -2124,35 +2564,58 @@
   }
 
   // Delete with a grace period: the cards go now, the DELETE goes when Undo has had its chance.
-  // Leaving the page sends whatever is still waiting, so nothing is half-deleted.
+  // A second delete inside the window joins the first, so one Undo brings both back. Leaving the
+  // page sends whatever is still waiting, so nothing is half-deleted.
+  let delBatch = null; // { list, row }
+  async function sendDeletes(list) {
+    const failed = [];
+    for (const a of list) {
+      if (!S.pendingDeletes.has(a.slug)) continue;
+      const r = await api('DELETE', '/api/artifacts/' + encodeURIComponent(a.slug));
+      S.pendingDeletes.delete(a.slug);
+      if (!r.ok && r.status !== 404) failed.push([a, r]);
+    }
+    if (failed.length) {
+      for (const [a] of failed) S.items.push(a);
+      deriveProjects();
+      renderAll();
+      toast('Could not delete ' + plural(failed.length, 'file') + ': ' + errText(failed[0][1]), { error: true });
+    }
+  }
   function deleteLater(list) {
     const slugs = new Set(list.map((a) => a.slug));
     S.items = S.items.filter((a) => !slugs.has(a.slug));
     for (const a of list) S.pendingDeletes.set(a.slug, a);
     deriveProjects();
     renderAll();
-    const timer = setTimeout(async () => {
-      const failed = [];
-      for (const a of list) {
-        if (!S.pendingDeletes.has(a.slug)) continue;
-        const r = await api('DELETE', '/api/artifacts/' + encodeURIComponent(a.slug));
-        S.pendingDeletes.delete(a.slug);
-        if (!r.ok && r.status !== 404) failed.push([a, r]);
-      }
-      if (failed.length) {
-        for (const [a] of failed) S.items.push(a);
-        deriveProjects();
-        renderAll();
-        toast('Could not delete ' + plural(failed.length, 'file') + ': ' + errText(failed[0][1]), { error: true });
-      }
-    }, 7000);
-    toast((list.length === 1 ? '“' + titleOf(list[0]) + '”' : plural(list.length, 'file')) + ' deleted.', { action: () => {
-      clearTimeout(timer);
-      for (const a of list) { S.pendingDeletes.delete(a.slug); if (!bySlug(a.slug)) S.items.push(a); }
+    if (delBatch && !delBatch.row._finished) {
+      // Retire the old row without sending: its files ride in the new batch.
+      delBatch.row._finished = true;
+      clearTimeout(delBatch.row._timer);
+      delBatch.row.remove();
+      list = delBatch.list.concat(list);
+    }
+    const batch = { list };
+    const msg = (list.length === 1 ? '“' + titleOf(list[0]) + '”' : plural(list.length, 'file')) + ' deleted.';
+    batch.row = undoToast(msg, () => {
+      if (delBatch === batch) delBatch = null;
+      for (const a of batch.list) { S.pendingDeletes.delete(a.slug); if (!bySlug(a.slug)) S.items.push(a); }
       deriveProjects();
       renderAll();
-      toast('Restored.');
-    } });
+      toast('Restored ' + (batch.list.length === 1 ? '“' + titleOf(batch.list[0]) + '”' : plural(batch.list.length, 'file')) + '.');
+    }, { onLapse: () => { if (delBatch === batch) delBatch = null; sendDeletes(batch.list); } });
+    delBatch = batch;
+    return batch.row;
+  }
+  // Send the waiting deletes that match now (a project about to be deleted needs them gone).
+  async function flushDeletes(pick) {
+    const now = [...S.pendingDeletes.values()].filter(pick);
+    if (!now.length) return;
+    if (delBatch) {
+      delBatch.list = delBatch.list.filter((a) => !now.includes(a));
+      if (!delBatch.list.length) { delBatch.row._finished = true; clearTimeout(delBatch.row._timer); delBatch.row.remove(); delBatch = null; }
+    }
+    await sendDeletes(now);
   }
   addEventListener('pagehide', () => {
     for (const slug of S.pendingDeletes.keys()) api('DELETE', '/api/artifacts/' + encodeURIComponent(slug), undefined, { keepalive: true });
@@ -2197,39 +2660,65 @@
         if (v === '') return '';
         const p = pathError(v);
         if (p) return p;
-        if (input.value.trim() && !S.projects.has(v)) { const ok = await createProject(v, true); if (!ok) return 'Could not create ' + pathLabel(v) + '.'; }
+        if (input.value.trim() && !S.projects.has(v)) { const c = await createProject(v, { quiet: true }); if (c.error) return c.error; }
         return '';
       } });
   }
 
-  async function createProject(path, quiet) {
+  // Answers {path} with the path the server stored, or {error} for the caller to show where the
+  // person is looking (inside a dialog, not in a toast under its backdrop).
+  async function createProject(path, opts) {
+    opts = opts || {};
     if (S.projectsApi) {
       const r = await api('POST', '/api/projects', { path });
-      if (!r.ok && r.status !== 409) { toast(errText(r), { error: true }); return false; }
-      S.registry.add(r.data.path || path);
+      if (!r.ok && r.status !== 409) return { error: errText(r, 'Could not create ' + pathLabel(path) + '.') };
+      path = (r.data && r.data.path) || path;
+      S.registry.add(path);
     } else {
       S.localFolders.add(path);
     }
     deriveProjects();
     renderAll();
-    if (!quiet) toast(S.projectsApi ? 'Created ' + pathLabel(path) + '.' : 'Created ' + pathLabel(path) + '. This server keeps a project only while it holds a file, so move one in before you reload.');
-    return true;
+    if (!opts.quiet) toast(S.projectsApi ? 'Created ' + pathLabel(path) + '.' : 'Created ' + pathLabel(path) + '. This server keeps a project only while it holds a file, so move one in before you reload.');
+    return { path };
   }
-  async function newProject(parent) {
+  // opts.stay: create it and answer the path, without opening it (the file page's button).
+  async function newProject(parent, opts) {
+    opts = opts || {};
     const box = document.createElement('div');
     box.innerHTML = `<label class="field"><span>Inside</span><select>${['', ...allPaths().filter((p) => depthOf(p) < 4)].map((p) => `<option value="${esc(p)}"${p === parent ? ' selected' : ''}>${p ? esc(pathLabel(p)) : 'Top level'}</option>`).join('')}</select></label>
       <label class="field"><span>Name</span><input type="text" autocomplete="off" maxlength="64" placeholder="e.g. Website"><span class="hint">Letters, digits, spaces, dots, dashes and underscores.</span></label>`;
     const sel = qs('select', box), input = qs('input', box);
     const read = () => normPath((sel.value ? sel.value + '/' : '') + input.value.replace(/\//g, ' ').trim());
+    let made = '';
     const path = await ask({ title: 'New project', node: box, read, okText: 'Create project', focus: input,
-      validate: (v) => input.value.trim() ? (pathError(v) || (S.projects.has(v) ? pathLabel(v) + ' already exists.' : '')) : 'Give it a name.' });
-    if (!path) return;
-    if (await createProject(path)) location.hash = projHash(path);
+      validate: async (v) => {
+        if (!input.value.trim()) return 'Give it a name.';
+        const bad = pathError(v) || (S.projects.has(v) ? pathLabel(v) + ' already exists.' : '');
+        if (bad) return bad;
+        const c = await createProject(v, { quiet: true });
+        if (c.error) return c.error;
+        made = c.path;
+        return '';
+      } });
+    if (!path || !made) return '';
+    toast('Created ' + pathLabel(made) + '.' + (S.projectsApi ? '' : ' This server keeps a project only while it holds a file, so move one in before you reload.'));
+    if (!opts.stay) location.hash = projHash(made);
+    return made;
   }
-  async function renameProject(from, to) {
+  async function renameProject(from, to, opts) {
     if (from === to) return true;
     if (S.projectsApi) {
-      const r = await api('POST', '/api/projects/rename', { from, to });
+      // The target exists (or, as the server may say, a rename stopped part way): offer to move
+      // everything into it, which the server does with merge.
+      const offer = () => confirmDlg('Move everything into ' + pathLabel(to) + '?', pathLabel(to) + ' already exists. Its files stay, and everything in ' + pathLabel(from) + ' joins them. Links to the files do not change.', 'Merge into it');
+      let merge = false;
+      if (S.projects.has(to)) { if (!(await offer())) return false; merge = true; }
+      let r = await api('POST', '/api/projects/rename', merge ? { from, to, merge } : { from, to });
+      if (r.status === 409 && !merge && /merge/i.test(errText(r))) {
+        if (!(await offer())) return false;
+        r = await api('POST', '/api/projects/rename', { from, to, merge: true });
+      }
       if (!r.ok) { toast(errText(r), { error: true }); return false; }
     } else {
       const list = S.items.filter((a) => under(a.project, from));
@@ -2248,7 +2737,7 @@
     if (newParent === from || under(newParent, from)) return toast('A project cannot go inside itself.', { error: true });
     const to = (newParent ? newParent + '/' : '') + leafOf(from);
     if (to === from) return;
-    if (S.projects.has(to)) return toast(pathLabel(to) + ' already exists.', { error: true });
+    if (!S.projectsApi && S.projects.has(to)) return toast(pathLabel(to) + ' already exists.', { error: true });
     const err = pathError(to);
     if (err) return toast(err, { error: true });
     if (await renameProject(from, to)) toast('Moved ' + leafOf(from) + ' into ' + (newParent ? pathLabel(newParent) : 'the top level') + '.');
@@ -2262,7 +2751,7 @@
       ...(depthOf(p) < 4 ? [{ label: 'New sub-project', icon: 'folder-plus', act: () => newProject(p) }] : []),
       { label: 'Rename', icon: 'edit', act: async () => {
         const name = await ask({ title: 'Rename ' + leafOf(p), body: 'Everything inside keeps its place. Links to the files do not change.', input: { label: 'Name', value: leafOf(p), maxlength: 64 }, okText: 'Rename',
-          validate: (v) => { const to = normPath((parentOf(p) ? parentOf(p) + '/' : '') + v.replace(/\//g, ' ')); return pathError(to) || (to !== p && S.projects.has(to) ? pathLabel(to) + ' already exists.' : ''); } });
+          validate: (v) => { const to = normPath((parentOf(p) ? parentOf(p) + '/' : '') + v.replace(/\//g, ' ')); return pathError(to) || (!S.projectsApi && to !== p && S.projects.has(to) ? pathLabel(to) + ' already exists.' : ''); } });
         if (name === null) return;
         const to = normPath((parentOf(p) ? parentOf(p) + '/' : '') + name.replace(/\//g, ' '));
         if (await renameProject(p, to)) toast('Renamed to ' + leafOf(to) + '.');
@@ -2274,10 +2763,16 @@
       { sep: true },
       { label: 'Delete', icon: 'trash', danger: true, act: async () => {
         if (info.descendants) return ask({ title: leafOf(p) + ' is not empty', body: 'It holds ' + plural(info.descendants, 'file') + '. Move or delete them first; a project is only deleted once nothing is inside.', noOk: true, cancelText: 'OK' });
-        if (!(await confirmDlg('Delete ' + leafOf(p) + '?', childrenOf(p).length ? 'Its empty sub-projects go with it.' : 'It is empty, so no file is touched.', 'Delete project', true))) return;
+        // Files deleted a moment ago are still on the server until their Undo runs out. Say so,
+        // and send those deletes first, or the server would count them and refuse.
+        const pend = [...S.pendingDeletes.values()].filter((a) => under(a.project, p)).length;
+        const body = (childrenOf(p).length ? 'Its empty sub-projects go with it.' : 'It is empty, so no file is touched.') + (pend ? ' The ' + plural(pend, 'file') + ' you just deleted from it go for good now, with no Undo.' : '');
+        if (!(await confirmDlg('Delete ' + leafOf(p) + '?', body, 'Delete project', true))) return;
+        await flushDeletes((a) => under(a.project, p));
         if (S.projectsApi) {
           const r = await api('DELETE', '/api/projects?path=' + encodeURIComponent(p));
-          if (!r.ok) return toast(errText(r), { error: true });
+          // 404: it went with its last file (a folder that only a file kept alive).
+          if (!r.ok && r.status !== 404) return toast(errText(r), { error: true });
         }
         for (const q of [...S.localFolders]) if (under(q, p)) S.localFolders.delete(q);
         await loadData();
@@ -2420,29 +2915,63 @@
   // ---------------------------------------------------------------------------------------------
   // New file
   // ---------------------------------------------------------------------------------------------
-  const NEW = { files: [], typeTouched: false, tags: makeTagInput($('tags'), [], 'tagsLbl') };
+  // touched: the choices the person made in the form (access, project, title), as against the
+  // defaults it opened with. Updating a file that already exists applies only those.
+  const NEW = { files: [], typeTouched: false, touched: new Set(), tags: makeTagInput($('tags'), [], 'tagsLbl') };
   const VIS_HELP = {
     private: 'Only people you send the link to. The link carries a key that stops working after 30 days, or when you rotate it.',
     password: 'Anyone with the address and the password. Send the password separately; the address alone asks for it.',
     public: 'Anyone with the address. Never listed, and search engines are told not to index it.',
   };
-  function projectOptions(sel, current) {
-    sel.innerHTML = '<option value="">No project</option>' + allPaths().map((p) => `<option value="${esc(p)}">${esc(pathLabel(p))}</option>`).join('');
+  function projectOptions(sel, current, withNew) {
+    sel.innerHTML = '<option value="">No project</option>' + allPaths().map((p) => `<option value="${esc(p)}">${esc(pathLabel(p))}</option>`).join('')
+      + (withNew ? '<option value="__new__">New project…</option>' : '');
     sel.value = current && S.projects.has(current) ? current : '';
   }
+  // The New form's project: an existing one, or a path typed in after "New project…", made when
+  // the file is published (an artifact's project is enough to bring a folder into being).
+  function syncNewProject() {
+    const on = $('project').value === '__new__';
+    $('projectNew').hidden = !on;
+    $('projectNewHint').hidden = !on;
+  }
+  $('project').addEventListener('change', () => {
+    NEW.touched.add('project');
+    syncNewProject();
+    if ($('project').value === '__new__') {
+      if (!$('projectNew').value) $('projectNew').value = currentProject() ? currentProject() + '/' : '';
+      $('projectNew').focus();
+    }
+  });
+  $('title').addEventListener('input', () => NEW.touched.add('title'));
   const currentProject = () => S.route.name === 'project' && S.projects.has(S.route.path) ? S.route.path : '';
   function setSrc(v) {
     qsa('input[name=src]').forEach((r) => { r.checked = r.value === v; });
     $('srcFile').hidden = v !== 'file';
     $('srcPaste').hidden = v !== 'paste';
     $('srcLink').hidden = v !== 'link';
-    $('title').placeholder = v === 'file' ? 'Uses the file name if empty' : v === 'link' ? 'e.g. Pricing shortlink' : 'Optional';
+    $('title').placeholder = v === 'file' ? 'Uses the file’s heading or name if empty' : v === 'link' ? 'e.g. Pricing shortlink' : 'Optional';
+    // A shortlink is for printing and QR codes, and a private one's key lapses in 30 days, so it
+    // starts Public. Any choice the person made stands.
+    if (!NEW.touched.has('vis')) {
+      const want = v === 'link' ? 'public' : 'private';
+      qsa('input[name=vis]').forEach((r) => { r.checked = r.value === want; });
+    }
+    // Back on Paste after the type select jumped elsewhere (Redirect, PDF): show what fits.
+    if (v === 'paste' && ['redirect', 'pdf', 'apk', 'aab', 'ipa'].includes($('type').value)) {
+      NEW.typeTouched = false;
+      $('type').value = detectType($('content').value) || 'html';
+      if ($('type').value === 'redirect') $('type').value = 'html';
+    }
+    syncVis();
     syncNewFields();
   }
   const srcNow = () => (qs('input[name=src]:checked') || {}).value || 'file';
   function syncVis() {
     const v = (qs('input[name=vis]:checked') || {}).value || 'private';
-    $('visHelp').textContent = VIS_HELP[v];
+    $('visHelp').textContent = v === 'private' && srcNow() === 'link'
+      ? 'A private shortlink carries a key that stops working after 30 days, so a printed link or QR code would stop working too. Pick Public for anything printed.'
+      : VIS_HELP[v];
     $('passwordWrap').hidden = v !== 'password';
   }
   function syncNewFields() {
@@ -2459,7 +2988,7 @@
     $('slugHint').textContent = multi ? 'Each file gets its own slug and title from its name.' : '';
   }
   qsa('input[name=src]').forEach((r) => r.addEventListener('change', () => setSrc(r.value)));
-  qsa('input[name=vis]').forEach((r) => r.addEventListener('change', syncVis));
+  qsa('input[name=vis]').forEach((r) => r.addEventListener('change', () => { NEW.touched.add('vis'); syncVis(); }));
   const extOf = (name) => (String(name).split('.').pop() || '').toLowerCase();
   function setPicked(files) {
     NEW.files = [...files];
@@ -2481,7 +3010,7 @@
     if (/^https?:\/\/\S+$/i.test(s)) return 'redirect';
     if (/<(\w+:)?definitions\b[\s\S]*bpmn/i.test(s)) return 'bpmn';
     if (/^\s*(import\s[^;]+from\s|export\s+default\b)/m.test(s)) {
-      return /\binterface\s+\w+\s*\{|:\s*(React\.)?(FC|ReactNode|JSX\.Element)\b|\(\s*\w+\s*:\s*\w+|useState<\w/.test(s) ? 'tsx' : 'jsx';
+      return /\binterface\s+\w+\s*\{|\btype\s+\w+\s*=|:\s*(React\.)?(FC|ReactNode|JSX\.Element)\b|\(\s*\w+\s*:\s*\w+|\}\s*:\s*\{[^}]*:|\}\s*:\s*[A-Z]\w*\s*\)|useState<\w/.test(s) ? 'tsx' : 'jsx';
     }
     if (/^\s*</.test(s)) return 'html';
     return 'md';
@@ -2507,6 +3036,7 @@
     const d = +b.dataset.d;
     const input = $(box.dataset.presetFor);
     input.value = d ? isoDay(d) : '';
+    if (!d && $(box.dataset.presetFor + 'Time')) $(box.dataset.presetFor + 'Time').value = '';
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }));
 
@@ -2514,6 +3044,7 @@
     opts = opts || {};
     $('newForm').reset();
     NEW.typeTouched = false;
+    NEW.touched.clear();
     NEW.tags.set([]);
     $('fileIn').accept = '.html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa';
     $('newErr').textContent = '';
@@ -2521,7 +3052,8 @@
     $('moreOpts').open = false;
     $('slug').removeAttribute('aria-invalid');
     $('expires').min = isoDay(0);
-    projectOptions($('project'), opts.project !== undefined ? opts.project : currentProject());
+    projectOptions($('project'), opts.project !== undefined ? opts.project : currentProject(), true);
+    syncNewProject();
     setPicked(opts.files || []);
     setSrc(opts.text ? 'paste' : 'file');
     if (opts.text) { $('content').value = opts.text; $('content').dispatchEvent(new Event('input')); }
@@ -2530,12 +3062,13 @@
   }
   document.addEventListener('click', (e) => { if (e.target.closest('[data-new]')) openNew({}); });
 
-  function commonFields(fd) {
-    const f = { project: $('project').value, visibility: (qs('input[name=vis]:checked') || {}).value || 'private' };
+  function commonFields() {
+    const p = $('project').value === '__new__' ? normPath($('projectNew').value) : $('project').value;
+    const f = { project: p, visibility: (qs('input[name=vis]:checked') || {}).value || 'private' };
     if (f.visibility === 'password') f.password = $('password').value;
     const tags = NEW.tags.get();
     if (tags.length) f.tags = tags;
-    if ($('expires').value) f.expiresAt = endOfDay($('expires').value);
+    if ($('expires').value) f.expiresAt = endOfDay($('expires').value, $('expiresTime').value);
     if (!$('frameField').hidden && $('frame').value !== 'default') f.frame = $('frame').value === 'on';
     const d = $('description').value.replace(/\s+/g, ' ').trim();
     if (d) f.description = d;
@@ -2548,8 +3081,15 @@
     const src = srcNow();
     const fields = commonFields();
     if (fields.visibility === 'password' && !fields.password) return err('Set a password, or pick Private.', $('password'));
+    if ($('project').value === '__new__') {
+      const bad = pathError(fields.project);
+      if (bad) return err(bad, $('projectNew'));
+    }
+    if (fields.expiresAt && Date.parse(fields.expiresAt) <= Date.now()) { $('moreOpts').open = true; return err('That expiry has already passed. Pick a later day or time.', $('expires')); }
     const cardErr = badCardImage(fields.ogImage);
     if (cardErr) { $('moreOpts').open = true; return err(cardErr, $('ogImage')); }
+    // Which of the form's choices were the person's own: an update in place applies only those.
+    const explicit = { visibility: NEW.touched.has('vis'), project: NEW.touched.has('project'), title: NEW.touched.has('title') && !!$('title').value.trim() };
     let slug = $('slug').value.trim();
     if (slug && !$('slug').disabled) {
       const s = slugify(slug);
@@ -2562,7 +3102,8 @@
       for (const f of NEW.files) {
         const spec = fileSpec(f, fields);
         if (spec.error) return err(spec.error);
-        if (NEW.files.length === 1) { if (title) spec.fields.title = title; if (slug) { spec.slug = slug; spec.autoSlug = false; } }
+        spec.explicit = explicit;
+        if (NEW.files.length === 1) { if (title) { spec.fields.title = title; spec.nameTitle = false; } if (slug) { spec.slug = slug; spec.autoSlug = false; } }
         specs.push(spec);
       }
     } else if (src === 'paste') {
@@ -2572,12 +3113,13 @@
       if (type === 'pdf' || APP_TYPES.has(type) || type === 'redirect') return err('That type is not pasted. Switch to ' + (type === 'redirect' ? 'Shortlink' : 'Upload') + '.');
       // No title typed: take the one the content already has (a heading, <title>, the component).
       const guessed = title || guessTitle(type, content);
-      specs.push({ name: guessed || 'pasted ' + (TYPES[type] || type), kind: 'inline', type, content, fields: { ...fields, ...(guessed ? { title: guessed } : {}) }, slug: slug || (guessed ? slugify(guessed) : undefined), autoSlug: !slug && !!guessed });
+      specs.push({ name: guessed || 'pasted ' + (TYPES[type] || type), kind: 'inline', type, content, fields: { ...fields, ...(guessed ? { title: guessed } : {}) }, slug: slug || (guessed ? slugify(guessed) : undefined), autoSlug: !slug && !!guessed, explicit });
     } else {
       const target = $('target').value.trim();
       const why = badTarget(target);
       if (why) return err(why, $('target'));
-      specs.push({ name: 'shortlink', kind: 'inline', type: 'redirect', content: target, fields: { ...fields, ...(title ? { title } : {}) }, slug: slug || undefined, autoSlug: false });
+      // A titled shortlink gets a slug from its title, like a paste does.
+      specs.push({ name: title || 'shortlink', kind: 'inline', type: 'redirect', content: target, fields: { ...fields, ...(title ? { title } : {}) }, slug: slug || (title ? slugify(title) : undefined), autoSlug: !slug && !!title, explicit });
     }
     $('dNew').close();
     runPublishes(specs);
@@ -2598,22 +3140,36 @@
     if (type === 'pdf' && file.size > PDF_MAX_BYTES) return { error: '“' + file.name + '” is ' + (file.size / 1048576).toFixed(1) + ' MB, over the 7 MB PDF limit.' };
     const f = { ...fields };
     if (type === 'zip' || APP_TYPES.has(type)) delete f.frame;
+    // nameTitle: the title is only the file name, so a heading inside the file may replace it.
+    const nameTitle = !f.title;
     if (!f.title) f.title = prettyName(file.name);
-    return { name: file.name, kind: type === 'zip' ? 'zip' : APP_TYPES.has(type) ? 'app' : 'inline', type, file, fields: f, slug: slugify(file.name), autoSlug: true };
+    return { name: file.name, kind: type === 'zip' ? 'zip' : APP_TYPES.has(type) ? 'app' : 'inline', type, file, fields: f, slug: slugify(file.name), autoSlug: true, nameTitle };
   }
   function queryOf(slug, fields, type) {
     const q = new URLSearchParams();
     if (slug) q.set('slug', slug);
     if (type) q.set('type', type);
-    for (const k of ['title', 'project', 'visibility', 'password', 'expiresAt', 'description', 'ogImage']) if (fields[k]) q.set(k, fields[k]);
+    // Never the password: a URL lands in proxy and tunnel logs. See sendSpec.
+    for (const k of ['title', 'project', 'visibility', 'expiresAt', 'description', 'ogImage']) if (fields[k]) q.set(k, fields[k]);
     if (fields.tags && fields.tags.length) q.set('tags', fields.tags.join(','));
     return q;
   }
-  async function sendSpec(spec, slug, onProgress) {
-    if (spec.kind === 'zip') {
-      return upload('POST', '/api/artifacts/zip?' + queryOf(slug, spec.fields), spec.file, 'application/zip', onProgress);
+  // The zip and app endpoints read their options from the query string, so a password file goes
+  // up private and gets its password in a PATCH body straight after.
+  async function sendRaw(spec, slug, onProgress) {
+    const pw = spec.fields.visibility === 'password' ? spec.fields.password : '';
+    const fields = pw ? { ...spec.fields, visibility: 'private' } : spec.fields;
+    const r = spec.kind === 'zip'
+      ? await upload('POST', '/api/artifacts/zip?' + queryOf(slug, fields), spec.file, 'application/zip', onProgress)
+      : await upload('POST', '/api/artifacts/app?' + queryOf(slug, fields, spec.type), spec.file, 'application/octet-stream', onProgress);
+    if (r.ok && pw && r.data.slug) {
+      const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(r.data.slug), { visibility: 'password', password: pw });
+      if (!p.ok) r.warn = 'Published as Private: the password could not be set (' + errText(p) + '). Set it on the file’s page.';
     }
-    if (spec.kind === 'app') return upload('POST', '/api/artifacts/app?' + queryOf(slug, spec.fields, spec.type), spec.file, 'application/octet-stream', onProgress);
+    return r;
+  }
+  async function sendSpec(spec, slug, onProgress) {
+    if (spec.kind === 'zip' || spec.kind === 'app') return sendRaw(spec, slug, onProgress);
     let content = spec.content;
     if (content === undefined) content = spec.type === 'pdf' ? await readDataUrl(spec.file) : await spec.file.text();
     spec.content = content;
@@ -2622,20 +3178,46 @@
     return api('POST', '/api/artifacts', body);
   }
   // Same name as a file already on the desk: offer to update it in place (same link) or copy.
+  // An update takes the new content plus whatever the person chose in the form (access, project,
+  // title, and any tags, expiry, frame or link preview they filled in); the rest stays as it was.
   async function replaceInstead(spec, slug, onProgress) {
     const a = bySlug(slug);
     if (!a || a.type === 'zip' || spec.kind === 'zip') return null;
     if (APP_TYPES.has(spec.type) !== APP_TYPES.has(a.type)) return null;
+    const ex = spec.explicit || {};
+    const f = spec.fields;
+    const meta = {};
+    if (ex.title && f.title) meta.title = f.title;
+    if (ex.project) meta.project = f.project || '';
+    if (f.tags && f.tags.length) meta.tags = f.tags;
+    if (f.expiresAt) meta.expiresAt = f.expiresAt;
+    if ('frame' in f) meta.frame = f.frame;
+    if (f.description) meta.description = f.description;
+    if (f.ogImage) meta.ogImage = f.ogImage;
+    const vis = ex.visibility ? f.visibility : '';
+    const changes = [vis && 'access (' + VIS[vis] + ')', 'project' in meta && 'project (' + pathLabel(meta.project) + ')', meta.title && 'title', meta.tags && 'tags', meta.expiresAt && 'expiry', 'frame' in meta && 'frame', (meta.description || meta.ogImage) && 'link preview'].filter(Boolean);
     const v = await ask({ title: '“' + slug + '” is already on your desk', body: 'Publish this as a new version of it, or as a separate copy with its own link?', choices: [
-      { value: 'replace', label: 'Update “' + titleOf(a) + '”', desc: 'Same link, new content. Everyone who has the link sees the new version.' },
+      { value: 'replace', label: 'Update “' + titleOf(a) + '”', desc: 'Same link, new content. ' + (changes.length ? 'Also applies the ' + changes.join(', ') + ' you set.' : 'Keeps its access (' + accessText(a) + '), project and title.') },
       { value: 'copy', label: 'Publish a copy', desc: 'A new file with a new link. The old one stays as it is.' },
     ], current: 'replace', okText: 'Continue' });
     if (v === null) return { cancelled: true };
     if (v !== 'replace') return null;
-    if (spec.kind === 'app') return upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + '/app', spec.file, 'application/octet-stream', onProgress);
-    if (spec.content === undefined) spec.content = spec.type === 'pdf' ? await readDataUrl(spec.file) : await spec.file.text();
-    const r = await api('PUT', '/api/artifacts/' + encodeURIComponent(slug), { content: spec.content, type: spec.type });
-    if (r.ok) r.replaced = true;
+    let r;
+    if (spec.kind === 'app') {
+      const q = queryOf(null, { ...meta, visibility: vis && vis !== 'password' ? vis : '' });
+      if (meta.tags) q.set('tags', meta.tags.join(','));
+      r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + '/app?' + q, spec.file, 'application/octet-stream', onProgress);
+    } else {
+      if (spec.content === undefined) spec.content = spec.type === 'pdf' ? await readDataUrl(spec.file) : await spec.file.text();
+      const body = { content: spec.content, type: spec.type, ...meta };
+      if (vis) { body.visibility = vis; if (vis === 'password') body.password = f.password; }
+      r = await api('PUT', '/api/artifacts/' + encodeURIComponent(slug), body);
+    }
+    if (r.ok && spec.kind === 'app' && vis === 'password') {
+      const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), { visibility: 'password', password: f.password });
+      if (!p.ok) r.warn = 'Updated, but the password could not be set (' + errText(p) + '). Set it on the file’s page.';
+    }
+    if (r.ok) { r.replaced = true; if (!r.data.slug) r.data.slug = slug; }
     return r;
   }
   // Slugs this run has already taken, so two files with one name in a batch never meet a 409.
@@ -2676,12 +3258,16 @@
     for (let i = 0; i < specs.length; i++) {
       const spec = specs[i], t = tickets[i];
       const bar = qs('.prog i', t);
+      // An uploaded page with a heading or <title> is named after it, as a paste is.
+      if (spec.nameTitle && spec.kind === 'inline' && TEXT_TYPES.has(spec.type)) {
+        try { spec.content = await spec.file.text(); const g = guessTitle(spec.type, spec.content); if (g) spec.fields.title = g; } catch {}
+      }
       const r = await publishSpec(spec, (f) => {
         bar.style.width = Math.round(f * 100) + '%';
         qs('.tt', t).textContent = f < 1 ? 'Uploading ' + Math.floor(f * 100) + '%' : (spec.kind === 'app' ? 'Reading the build…' : 'Publishing…');
       }, specs.length === 1);
       if (r.ok && r.data.slug) PUBLISHED_NOW.add(r.data.slug);
-      if (r.ok && r.data.slug) done.push({ t, spec, slug: r.data.slug, url: r.data.url, replaced: r.replaced });
+      if (r.ok && r.data.slug) done.push({ t, spec, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn });
       else { t.classList.add('err'); qs('.tt', t).textContent = r.cancelled ? 'Not published.' : errText(r, 'Publish failed'); qs('.prog', t).remove(); }
     }
     if (done.length) {
@@ -2689,7 +3275,10 @@
       for (const d of done) { S.rank.set(d.slug, -(++S.rankSeq)); S.landed.add(d.slug); }
       renderAll();
     }
-    for (const d of done) fillTicket(d.t, bySlug(d.slug) || { slug: d.slug, type: d.spec.type, title: d.spec.fields.title, visibility: d.spec.fields.visibility }, d.url, d.replaced);
+    for (const d of done) {
+      fillTicket(d.t, bySlug(d.slug) || { slug: d.slug, type: d.spec.type, title: d.spec.fields.title, visibility: d.spec.fields.visibility }, d.url, d.replaced);
+      if (d.warn) { const w = document.createElement('p'); w.className = 'err'; w.setAttribute('role', 'alert'); w.textContent = d.warn; d.t.insertBefore(w, qs('.cstate', d.t)); }
+    }
     const drawn = done.filter((d) => AUTO_PREVIEW_TYPES.has(d.spec.type)).map((d) => d.slug);
     if (S.previewsAuto && drawn.length) pollPreviews(drawn, 0);
     const failed = specs.length - done.length;
@@ -2847,8 +3436,37 @@
     }
     return `<nav class="crumbs" aria-label="Breadcrumb">${html}</nav>`;
   }
+  // A redraw of the file page (after Disable, a new preview, Repoint, a refresh) keeps whatever is
+  // typed into the Details form and not saved yet.
+  function snapForm(form) {
+    const active = document.activeElement;
+    return {
+      fields: qsa('input[data-f], select[data-f], textarea[data-f]', form).map((el) => [el.dataset.f, el.value]),
+      radios: qsa('input[type=radio]:checked', form).map((r) => [r.name, r.value]),
+      tags: form._tagEd ? form._tagEd.get() : null,
+      open: qsa('details', form).map((d) => d.open),
+      focus: active && form.contains(active) && active.dataset.f ? active.dataset.f : '',
+    };
+  }
+  function restoreForm(form, snap) {
+    for (const [k, val] of snap.fields) {
+      const el = qs(`[data-f="${k}"]`, form);
+      if (!el) continue;
+      if (k === 'project' && val && !qs(`option[value="${CSS.escape(val)}"]`, el)) projectOptions(el, val);
+      el.value = val;
+    }
+    for (const [name, val] of snap.radios) { const r = qs(`input[name="${name}"][value="${CSS.escape(val)}"]`, form); if (r) r.checked = true; }
+    if (snap.tags && form._tagEd) form._tagEd.set(snap.tags);
+    qsa('details', form).forEach((d, i) => { if (snap.open[i] !== undefined) d.open = snap.open[i]; });
+    if (form._sync) form._sync();
+    if (form._dirty) form._dirty();
+    if (snap.focus) { const el = qs(`[data-f="${snap.focus}"]`, form); if (el) el.focus({ preventScroll: true }); }
+  }
   function renderDetail(slug) {
     const v = $('vFile');
+    const old = qs('#detailForm', v);
+    const snap = old && old.dataset.slug === slug && S.detailDirty ? snapForm(old) : null;
+    if (!snap) S.detailDirty = false;
     const a = bySlug(slug);
     if (!S.loaded) { v.innerHTML = crumbsHtml(null) + `<div class="skel" style="height:420px;max-width:640px"></div>`; return; }
     if (!a) {
@@ -2864,19 +3482,19 @@
     const pvSrc = a.preview ? (a.preview.source === 'auto' ? 'Drawn automatically from the page.' : 'Your uploaded image.') : 'No preview image yet. PNG, JPEG or WebP, up to 2 MB.';
     const canRegen = S.previewsAuto && AUTO_PREVIEW_TYPES.has(a.type) && !(a.preview && a.preview.source === 'upload') && !a.disabled;
     const unavailable = a.disabled || expired(a);
-    const appLine = a.app ? [a.app.name, a.app.version ? a.app.version + (a.app.build && a.app.build !== a.app.version ? ' (' + a.app.build + ')' : '') : '', a.app.id].filter(Boolean).join(' · ') : '';
+    const appLine = appLineOf(a);
     const fstate = a.frame === true ? 'on' : a.frame === false ? 'off' : 'auto';
     const frameable = a.type !== 'redirect' && !APP_TYPES.has(a.type);
     const pdfMode = (a.pdf && a.pdf.mode) || 'standard';
     const pdfDl = !(a.pdf && a.pdf.download === false);
-    const expDay = typeof a.expiresAt === 'string' && a.expiresAt ? (() => { const d = new Date(a.expiresAt); return isNaN(d) ? '' : new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); })() : '';
+    const exp = expiryParts(a.expiresAt);
     const showPreviewFields = a.type !== 'redirect' || a.description || a.ogImage;
     v.innerHTML = crumbsHtml(a) + `<div class="detail">
       <div class="lift"><div class="lift-in">
         <span class="fname">${esc(fileName(a))}</span>
         <h1 id="dTitle" tabindex="-1">${esc(titleOf(a))}</h1>
-        <div class="stamps">${stampsHtml(a, true)}<span class="hint">${esc(TYPES[a.type] || a.type)} · updated ${esc(ago(a.updatedAt))}</span></div>
-        <div class="pvwrap">${a.preview ? `<img class="shot" src="${esc(previewUrl(a))}" alt="Preview of ${esc(titleOf(a))}" data-s="${esc(a.slug)}">` : `<div class="pv" aria-hidden="true">${miniature(a)}</div>`}${a.disabled ? '<span class="hatch"></span>' : ''}</div>
+        <div class="stamps">${stampsHtml(a, true)}<span class="hint">${esc(TYPES[a.type] || a.type)} · updated ${timeHtml(a.updatedAt)}</span></div>
+        <div class="pvwrap">${a.preview ? pvImg(a, 'shot', 'Preview of ' + titleOf(a)) : `<div class="pv" aria-hidden="true">${miniature(a)}</div>`}${a.disabled ? '<span class="hatch"></span>' : ''}</div>
         <div class="pv-acts">
           <button class="btn sm" type="button" data-act="pv-up">${ic('image')}${a.preview ? 'Replace image' : 'Upload image'}</button>
           ${canRegen ? `<button class="btn sm" type="button" data-act="pv-regen">${ic('refresh')}<span>${a.preview ? 'Regenerate' : 'Generate'}</span></button>` : ''}
@@ -2893,15 +3511,15 @@
         </div>
       </div></div>
       <div>
-        <form class="panel" id="detailForm" novalidate>
+        <form class="panel" id="detailForm" data-slug="${esc(a.slug)}" novalidate>
           <div class="panel-h"><h2>Details</h2></div>
-          <div class="field"><span>Project</span><div style="display:flex;gap:8px"><select data-f="project" style="flex:1"></select><button class="btn ib" type="button" data-act="newproj-here" aria-label="New project" title="New project">${ic('folder-plus')}</button></div></div>
+          <div class="field"><label for="dProject">Project</label><div style="display:flex;gap:8px"><select data-f="project" id="dProject" style="flex:1"></select><button class="btn ib" type="button" data-act="newproj-here" aria-label="New project" title="New project">${ic('folder-plus')}</button></div></div>
           <div class="field"><span id="dTagsLbl">Tags</span><div class="tagbox" data-f="tags"></div></div>
           <fieldset><legend>Who can open it</legend>
             <div class="seg" role="radiogroup" aria-label="Access" style="margin-top:6px">${Object.entries(VIS).map(([k, l]) => `<label><input type="radio" name="dVis" value="${k}"${(a.visibility || 'public') === k ? ' checked' : ''}><span>${ic(k === 'private' ? 'lock' : k === 'password' ? 'key' : 'globe')}${l}</span></label>`).join('')}</div>
             <label class="field" data-pw hidden style="margin:10px 0 0"><span>Password</span><input type="password" data-f="password" autocomplete="new-password"><span class="hint" data-pwhint></span></label>
           </fieldset>
-          <label class="field"><span>Expires</span><input type="date" data-f="expires" value="${esc(expDay)}" min="${isoDay(0)}"><span class="presets"><button type="button" data-ed="7">1 week</button><button type="button" data-ed="30">30 days</button><button type="button" data-ed="90">90 days</button><button type="button" data-ed="0">Never</button></span></label>
+          <div class="field"><label for="dExpires">Expires</label><span class="colorrow"><input type="date" id="dExpires" data-f="expires" value="${esc(exp.day === '?' ? '' : exp.day)}" min="${isoDay(0)}"><input type="time" data-f="expTime" value="${esc(exp.time)}" aria-label="Expiry time (optional)" title="Time of day, optional. Empty means the end of the day."></span><span class="presets" role="group" aria-label="Expiry presets"><button type="button" data-ed="7">1 week</button><button type="button" data-ed="30">30 days</button><button type="button" data-ed="90">90 days</button><button type="button" data-ed="0">Never</button></span></div>
           ${frameable ? `<fieldset><legend>Viewer frame</legend><div class="seg" role="radiogroup" aria-label="Viewer frame" style="margin-top:6px">${[['auto', 'Server default'], ['on', 'On'], ['off', 'Off']].map(([k, l]) => `<label><input type="radio" name="dFrame" value="${k}"${fstate === k ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div><p class="hint" style="margin-top:6px">The slim bar with the title, a theme switch and a download link. Server default is ${S.frame.enabled ? (S.frame.default ? 'on' : 'off') : 'off (frames are off for the server)'}.</p></fieldset>` : ''}
           ${a.type === 'pdf' ? `<div class="row2"><label class="field"><span>PDF view</span><select data-f="pdfMode"><option value="standard">Standard, with toolbar</option><option value="presentation">Presentation, a page at a time</option><option value="minimal">Minimal, document only</option></select></label>
             <label class="field"><span>Download</span><select data-f="pdfDl"><option value="on">Offer the file</option><option value="off">Hide the buttons</option></select></label></div><p class="hint" style="margin:-6px 0 14px">Hiding the buttons is not protection: the file's own URL still answers with the bytes.</p>` : ''}
@@ -2919,8 +3537,8 @@
             ${a.type === 'redirect' ? `<dt>Goes to</dt><dd class="mono" style="font-size:12.5px">${esc(a.target || 'not recorded yet')}</dd>` : ''}
             ${appLine ? `<dt>Build</dt><dd>${esc(appLine)}</dd>` : ''}
             ${a.type === 'zip' && a.files ? `<dt>Files</dt><dd>${esc(String(Array.isArray(a.files) ? a.files.length : a.files))}</dd>` : ''}
-            <dt>Created</dt><dd>${esc(fmtDate(a.createdAt, true))}</dd>
-            <dt>Updated</dt><dd>${esc(fmtDate(a.updatedAt, true))} (${esc(ago(a.updatedAt))})</dd>
+            <dt>Created</dt><dd>${esc(fmtFull(a.createdAt))}</dd>
+            <dt>Updated</dt><dd>${esc(fmtFull(a.updatedAt))} (${esc(ago(a.updatedAt))})</dd>
           </dl>
           <div class="acts-row">
             ${a.type === 'redirect' ? `<button class="btn" type="button" data-act="retarget">${ic('link')}Repoint</button>`
@@ -2939,6 +3557,8 @@
       </div>
     </div>`;
     wireDetail(a, v);
+    wirePreviews(v);
+    if (snap) restoreForm(qs('#detailForm', v), snap);
   }
 
   function wireDetail(a, v) {
@@ -2946,6 +3566,7 @@
     const f = (name) => qs(`[data-f="${name}"]`, form);
     projectOptions(f('project'), a.project || '');
     const tagEd = makeTagInput(f('tags'), a.tags || [], 'dTagsLbl');
+    form._tagEd = tagEd;
     if (f('pdfMode')) { f('pdfMode').value = (a.pdf && a.pdf.mode) || 'standard'; f('pdfDl').value = a.pdf && a.pdf.download === false ? 'off' : 'on'; }
     const pwWrap = qs('[data-pw]', form);
     const visNow = () => (qs('input[name=dVis]:checked', form) || {}).value;
@@ -2955,17 +3576,18 @@
       qs('[data-pwhint]', form).textContent = a.visibility === 'password' ? 'Leave empty to keep the current password.' : 'Viewers need this to open the file.';
     };
     syncPw();
+    form._sync = syncPw;
     const state = qs('[data-fstate]', form);
-    const dirty = () => { state.textContent = 'Unsaved changes'; state.style.color = 'var(--warn)'; };
+    const dirty = () => { S.detailDirty = true; state.textContent = 'Unsaved changes'; state.style.color = 'var(--warn)'; };
+    form._dirty = dirty;
     form.addEventListener('input', dirty);
     form.addEventListener('change', (e) => {
       dirty();
       if (e.target.name === 'dVis') syncPw();
       if (e.target.name === 'dFrame') { const n = qs('[data-pnote]', form); if (n) { const fv = e.target.value; n.textContent = previewNote(a, fv === 'auto' ? undefined : fv === 'on'); } }
     });
-    qsa('[data-ed]', form).forEach((b) => b.addEventListener('click', () => { const d = +b.dataset.ed; f('expires').value = d ? isoDay(d) : ''; dirty(); }));
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
+    qsa('[data-ed]', form).forEach((b) => b.addEventListener('click', () => { const d = +b.dataset.ed; f('expires').value = d ? isoDay(d) : ''; if (!d) f('expTime').value = ''; dirty(); }));
+    guardSubmit(form, async () => {
       const ferr = qs('[data-ferr]', form);
       ferr.textContent = '';
       const body = {}, local = {};
@@ -2981,9 +3603,13 @@
         if (vis === 'password' && pw) body.password = pw;
         if (vis === 'public' && gated(a) && !(await confirmDlg('Make “' + titleOf(a) + '” public?', 'Anyone with the bare address can open it. Key links you already sent keep working.', 'Make public'))) return;
       }
-      const day = f('expires').value;
-      const oldDay = (() => { if (typeof a.expiresAt !== 'string' || !a.expiresAt) return ''; const d = new Date(a.expiresAt); return isNaN(d) ? '?' : new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); })();
-      if (day !== oldDay) { body.expiresAt = day ? endOfDay(day) : null; local.expiresAt = day ? endOfDay(day) : undefined; }
+      const day = f('expires').value, time = f('expTime').value;
+      const was = expiryParts(a.expiresAt);
+      if (day !== was.day || (day && time !== was.time)) {
+        const iso = day ? endOfDay(day, time) : null;
+        if (iso && Date.parse(iso) <= Date.now()) { ferr.textContent = 'That expiry has already passed. Pick a later day or time.'; f('expires').focus(); return; }
+        body.expiresAt = iso; local.expiresAt = iso || undefined;
+      }
       const fr = qs('input[name=dFrame]:checked', form);
       if (fr) {
         const cur = a.frame === true ? 'on' : a.frame === false ? 'off' : 'auto';
@@ -3004,14 +3630,12 @@
           body.ogImage = og; local.ogImage = og || undefined;
         }
       }
-      if (!Object.keys(body).length) { state.textContent = 'No changes'; state.style.color = ''; return; }
-      const btn = qs('button[type=submit]', form);
-      btn.classList.add('busy');
+      if (!Object.keys(body).length) { S.detailDirty = false; state.textContent = 'No changes'; state.style.color = ''; return; }
       const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), body);
-      btn.classList.remove('busy');
       if (!r.ok) { ferr.textContent = errText(r, 'Could not save'); return; }
       Object.assign(a, local, { updatedAt: new Date().toISOString() });
       if ('project' in body) { deriveProjects(); }
+      S.detailDirty = false;
       renderAll();
       const again = qs('#detailForm [data-fstate]', $('vFile'));
       if (again) { again.textContent = 'Saved'; again.style.color = 'var(--ok)'; }
@@ -3035,7 +3659,12 @@
       else if (act === 'pv-up') pickPreview(a);
       else if (act === 'pv-rm') removePreview(a);
       else if (act === 'pv-regen') regenPreview(a, b);
-      else if (act === 'newproj-here') newProject(a.project || '');
+      else if (act === 'newproj-here') {
+        // Make it, stay here, and pick it in the Project menu; Save moves the file.
+        const made = await newProject(a.project || '', { stay: true });
+        const sel = made && qs('#detailForm [data-f=project]', $('vFile'));
+        if (sel) { projectOptions(sel, made); sel.value = made; sel.dispatchEvent(new Event('change', { bubbles: true })); sel.focus(); }
+      }
       else if (act === 'dup') openDuplicate(a);
       else if (act === 'replace') replaceContent(a);
       else if (act === 'rebuild') replaceBuild(a);
@@ -3045,10 +3674,13 @@
         if (!(await confirmDlg('Rotate the link for “' + titleOf(a) + '”?', 'Every key link you already sent, and every unlocked browser, stops working. The file stays where it is.', 'Rotate link', true))) return;
         const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), { rotateToken: true });
         if (!r.ok) return toast(errText(r, 'Could not rotate the link'), { error: true });
+        // The server answers with a key link. For a password file that link walks past the
+        // password, so the owner gets the bare address, which still asks for it.
+        const url = a.visibility === 'password' ? canonicalLink(a) : r.data.url;
         const box = document.createElement('div');
-        box.innerHTML = `<div class="linkchip"><code title="${esc(r.data.url)}">${linkChipText(r.data.url)}</code><button class="btn sm" type="button">${ic('copy')}Copy</button></div><p class="cstate" role="status"></p>`;
-        qs('button', box).addEventListener('click', () => copyText(r.data.url).then((ok) => { const st = qs('.cstate', box); st.className = 'cstate ' + (ok ? 'ok' : 'bad'); st.textContent = ok ? copyMessage(a, r.data.url) : 'Could not copy; select the link by hand.'; }));
-        ask({ title: 'Link rotated', body: a.visibility === 'password' ? 'Old key links stop working. The bare address still asks for the password.' : 'Every old link is dead. Here is a fresh one to share; nothing was copied yet.', node: box, noOk: true, cancelText: 'Done' });
+        box.innerHTML = `<div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button">${ic('copy')}Copy</button></div><p class="cstate" role="status"></p>`;
+        qs('button', box).addEventListener('click', () => copyText(url).then((ok) => { const st = qs('.cstate', box); st.className = 'cstate ' + (ok ? 'ok' : 'bad'); st.textContent = ok ? copyMessage(a, url) : 'Could not copy; select the link by hand.'; if (!ok) copyByHand(url); }));
+        ask({ title: 'Link rotated', body: a.visibility === 'password' ? 'Old key links and unlocked browsers need the password again. The address stays the same and still asks for it.' : 'Every old link is dead. Here is a fresh one to share; nothing was copied yet.', node: box, noOk: true, cancelText: 'Done' });
       }
       else if (act === 'toggle') {
         const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), { disabled: !a.disabled });
@@ -3065,8 +3697,11 @@
       else if (act === 'delete') {
         if (!(await confirmDlg('Delete “' + titleOf(a) + '”?', 'The link stops working for everyone and the file is removed from this server. You can undo for a few seconds.', 'Delete file', true))) return;
         const back = a.project ? projHash(a.project) : '#library';
-        deleteLater([a]);
-        location.hash = back;
+        S.detailDirty = false;
+        const row = deleteLater([a]);
+        go(back);
+        const u = row && qs('[data-u]', row);
+        if (u) setTimeout(() => u.focus(), 60);
       }
     };
   }
@@ -3124,16 +3759,21 @@
     box.innerHTML = `<div class="row2"><label class="field"><span>Title</span><input type="text" data-k="title" maxlength="200"></label><label class="field"><span>Slug</span><input type="text" data-k="slug" autocapitalize="none" spellcheck="false"></label></div>
       <label class="field"><span>Project</span><select data-k="project"></select></label>
       <fieldset><legend>Who can open it</legend><div class="seg" role="radiogroup" aria-label="Access" style="margin-top:6px">${Object.entries(VIS).map(([k, l]) => `<label><input type="radio" name="dupVis" value="${k}"${(a.visibility || 'public') === k ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>
-      <label class="field" data-pw style="margin-top:10px"${a.visibility === 'password' ? '' : ' hidden'}><span>Password</span><input type="password" data-k="password" autocomplete="new-password"><span class="hint">Passwords are never copied; set one for the copy.</span></label></fieldset>`;
+      <label class="field" data-pw style="margin-top:10px"${a.visibility === 'password' ? '' : ' hidden'}><span>Password</span><input type="password" data-k="password" autocomplete="new-password"><span class="hint">Passwords are never copied; set one for the copy.</span></label></fieldset>
+      <div class="field"><span id="dupTagsLbl">Tags</span><div class="tagbox" data-k="tags"></div></div>
+      ${a.type !== 'redirect' && !APP_TYPES.has(a.type) ? `<label class="field"><span>Viewer frame</span><select data-k="frame"><option value="keep">Same as the original</option><option value="default">Server default</option><option value="on">On</option><option value="off">Off</option></select></label>` : ''}`;
+    const dupTags = makeTagInput(qs('[data-k=tags]', box), a.tags || [], 'dupTagsLbl');
     qs('[data-k=title]', box).value = title;
     qs('[data-k=slug]', box).value = slug;
     projectOptions(qs('[data-k=project]', box), a.project || '');
     qsa('input[name=dupVis]', box).forEach((r) => r.addEventListener('change', () => { qs('[data-pw]', box).hidden = r.value !== 'password' || !r.checked; }));
     let result = null;
-    const ok = await ask({ title: 'Duplicate “' + titleOf(a) + '”', body: 'The copy gets its own link. Content, tags and settings come with it.', node: box, okText: 'Create copy', focus: qs('[data-k=title]', box),
+    const ok = await ask({ title: 'Duplicate “' + titleOf(a) + '”', body: 'The copy gets its own link. Its content and settings come with it.', node: box, okText: 'Create copy', focus: qs('[data-k=title]', box),
       validate: async () => {
         const vis = qs('input[name=dupVis]:checked', box).value;
-        const body = { title: qs('[data-k=title]', box).value.trim(), project: qs('[data-k=project]', box).value, visibility: vis, tags: a.tags || [] };
+        const body = { title: qs('[data-k=title]', box).value.trim(), project: qs('[data-k=project]', box).value, visibility: vis, tags: dupTags.get() };
+        const fr = qs('[data-k=frame]', box);
+        if (fr && fr.value !== 'keep') body.frame = fr.value === 'default' ? null : fr.value === 'on';
         const s = qs('[data-k=slug]', box).value.trim();
         if (s) { if (!SLUG_RE.test(s)) return 'Slugs are 3 to 64 lowercase letters, digits and dashes.'; body.slug = s; }
         if (vis === 'password') { const pw = qs('[data-k=password]', box).value; if (!pw) return 'Set a password for the copy.'; body.password = pw; }
@@ -3238,8 +3878,11 @@
     const rank = S.rank.get(a.slug);
     S.rank.set(s, rank);
     a.slug = s;
+    // Unsaved edits in Details follow the file to its new address.
+    const form = qs('#detailForm', $('vFile'));
+    if (form) form.dataset.slug = s;
     await loadData();
-    location.hash = '#a/' + encodeURIComponent(s);
+    go('#a/' + encodeURIComponent(s));
     toast('The address is now /a/' + s + '.');
   }
 
@@ -3295,7 +3938,7 @@
       const bits = [k.prefix ? k.prefix + '…' : '', k.lastUsedAt ? 'used ' + ago(k.lastUsedAt) : 'never used', k.redirects ? plural(k.redirects, 'redirect') : ''].filter(Boolean).join(' · ');
       const scope = k.broken ? '<span class="badge bad">Broken</span>' : esc((k.scopes || []).map((s) => s[0].toUpperCase() + s.slice(1)).join(', '));
       const state = k.broken ? '' : k.disabled ? ' <span class="badge">Disabled</span>' : exp ? ' <span class="badge bad">Expired</span>' : '';
-      return `<tr class="${k.disabled || k.broken || exp ? 'off' : ''}"><td class="kname"><b>${esc(k.name)}${state}</b><small>${esc(k.broken ? 'Always answers 401. Revoke it and make a new one.' : bits)}</small></td><td>${scope}</td><td class="mono" style="font-size:12px">${k.expiresAt ? esc(fmtDate(k.expiresAt, true)) : 'Never'}</td>
+      return `<tr class="${k.disabled || k.broken || exp ? 'off' : ''}"><td class="kname"><b>${esc(k.name)}${state}</b><small>${esc(k.broken ? 'Always answers 401. Revoke it and make a new one.' : bits)}</small></td><td data-l="Scope">${scope}</td><td class="mono" style="font-size:12px" data-l="Expires">${k.expiresAt ? `<span title="${esc(fmtFull(k.expiresAt))}">${esc(fmtDate(k.expiresAt, true))}</span>` : 'Never'}</td>
         <td class="kacts">${k.broken ? '' : `<button class="btn btn-ghost sm" type="button" data-ktoggle="${esc(k.id)}" data-off="${k.disabled ? '1' : ''}" aria-label="${k.disabled ? 'Enable' : 'Disable'} key ${esc(k.name)}">${k.disabled ? 'Enable' : 'Disable'}</button>`}<button class="btn btn-danger sm" type="button" data-krevoke="${esc(k.id)}" data-name="${esc(k.name)}" data-broken="${k.broken ? '1' : ''}" aria-label="Revoke key ${esc(k.name)}">Revoke</button></td></tr>`;
     }).join('');
   }
@@ -3319,17 +3962,14 @@
       $('keyName').focus();
     }
   });
-  $('keyForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
+  guardSubmit($('keyForm'), async () => {
     $('keyErr').textContent = '';
     const name = $('keyName').value.trim();
     if (!name) { $('keyErr').textContent = 'Name the key after where it will live, such as “Laptop CLI”.'; return $('keyName').focus(); }
     const day = $('keyExpiry').value;
     if (day && day < isoDay(0)) { $('keyErr').textContent = 'That date has passed. Pick a future date, or Never.'; return $('keyExpiry').focus(); }
     const scope = (qs('input[name=scope]:checked') || {}).value || 'publish';
-    $('createKey').classList.add('busy');
     const r = await api('POST', '/api/keys', { name, scopes: [scope], expiresAt: day ? endOfDay(day) : undefined });
-    $('createKey').classList.remove('busy');
     if (!r.ok || !r.data.key) { $('keyErr').textContent = errText(r, 'Could not create the key'); return; }
     $('keyForm').reset();
     setKeyExpiry(90);
@@ -3435,6 +4075,8 @@
     }
     return { r: 255, g: 255, b: 255 };
   }
+  // The accent the server has stored, unchanged in the field.
+  const legacyAccent = (raw) => !!raw && !!S.cfg && !!S.cfg.branding && String(S.cfg.branding.accentColor || '').trim().toLowerCase() === String(raw).trim().toLowerCase();
   function syncAccentPicker() {
     const c = parseColor($('brandAccent').value.trim());
     $('brandAccentPick').value = c && !c.alpha ? hex(c) : '#2e16df';
@@ -3450,7 +4092,11 @@
     const dv = raw ? darkVariant(c) : { r: 0xAD, g: 0xA3, b: 0xFF };
     const D = ratio(dv, DARK_PAPER);
     const okL = L >= 4.5;
+    // The server keeps a stored accent that predates the rule: the viewer pages may still paint it
+    // (when it passed the old 3:1 rule), but this dashboard uses its built-in accent instead.
+    const legacy = !okL && legacyAccent(raw);
     box.innerHTML = `<span class="${okL ? '' : 'fail'}"><i style="background:#FAF9FA;color:${hex(c)}">Aa</i>Light paper ${L.toFixed(2)}:1 ${okL ? 'passes' : 'fails, needs 4.5'}</span>`
+      + (legacy ? `<span class="fail">Saved before the 4.5:1 rule. Viewer pages keep it if it read 3:1; this dashboard uses the built-in accent. Saving other fields keeps it; a new accent has to pass.</span>` : '')
       + `<span><i style="background:#201F37;color:${hex(dv)}">Aa</i>Dark paper ${D.toFixed(2)}:1${hex(dv) !== hex(c) ? ' as ' + hex(dv).toUpperCase() : ''}</span>`
       + (raw ? '' : `<span>Built-in ink blue</span>`);
   }
@@ -3474,8 +4120,7 @@
     if (/^data:/i.test(raw)) return '';
     return 'must be a path on this server starting with a single /, or a data: image. Remote URLs are refused.';
   }
-  $('setForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
+  guardSubmit($('setForm'), async () => {
     const body = readSettings();
     clearBrandErrors();
     for (const field of ['logoUrl', 'faviconUrl']) {
@@ -3483,10 +4128,9 @@
       if (problem) { $('saveState').textContent = 'Not saved: fix the field marked below.'; setDirty(true); return showBrandError(field, problem); }
     }
     const c = body.branding.accentColor ? parseColor(body.branding.accentColor) : null;
-    if (c && !c.alpha && ratio(c, LIGHT_PAPER) < 4.5) { $('saveState').textContent = 'Not saved: the accent is too light.'; setDirty(true); return showBrandError('accentColor', 'reads ' + ratio(c, LIGHT_PAPER).toFixed(2) + ':1 on the light paper (#FAF9FA) and needs 4.5:1. Try a darker shade.'); }
-    $('saveSettings').classList.add('busy');
+    // A saved accent from before the 4.5:1 rule may stay as it is; only a new one has to pass.
+    if (c && !c.alpha && ratio(c, LIGHT_PAPER) < 4.5 && !legacyAccent(body.branding.accentColor)) { $('saveState').textContent = 'Not saved: the accent is too light.'; setDirty(true); return showBrandError('accentColor', 'reads ' + ratio(c, LIGHT_PAPER).toFixed(2) + ':1 on the light paper (#FAF9FA) and needs 4.5:1. Try a darker shade.'); }
     const r = await api('PUT', '/api/config', body);
-    $('saveSettings').classList.remove('busy');
     if (r.ok) {
       S.frame = { enabled: body.frame.enabled, default: body.frame.default };
       savedSettings = JSON.stringify(body);
@@ -3504,16 +4148,13 @@
   });
 
   // Account
-  $('sec-account').addEventListener('submit', async (e) => {
-    e.preventDefault();
+  guardSubmit($('sec-account'), async () => {
     $('pwErr').textContent = '';
     $('pwState').textContent = '';
     const cur = $('pwCurrent').value, next = $('pwNew').value;
     if (!cur) { $('pwErr').textContent = 'Enter your current password.'; return $('pwCurrent').focus(); }
     if (next.length < 8) { $('pwErr').textContent = 'The new password needs at least 8 characters.'; return $('pwNew').focus(); }
-    $('pwSave').classList.add('busy');
     const r = await api('POST', '/api/auth/password', { currentPassword: cur, newPassword: next });
-    $('pwSave').classList.remove('busy');
     if (!r.ok) { $('pwErr').textContent = r.status === 401 ? 'The current password is not right.' : errText(r); return; }
     if (r.data.csrf) CSRF = r.data.csrf;
     $('sec-account').reset();
@@ -3570,20 +4211,17 @@
     showLock('Your session ended. Sign in again to carry on.');
   }
   function shakeLock() { const c = $('lockCard'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); }
-  $('lockForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
+  guardSubmit($('lockForm'), async () => {
     const username = $('lockUser').value.trim(), password = $('lockPass').value;
     $('lockError').textContent = '';
     if (!username || !password) { $('lockError').textContent = 'Enter your username and password.'; shakeLock(); return (username ? $('lockPass') : $('lockUser')).focus(); }
     if (SETUP && !/^[a-zA-Z0-9._-]{3,32}$/.test(username)) { $('lockError').textContent = 'Usernames are 3 to 32 letters, digits, dots, dashes or underscores.'; return $('lockUser').focus(); }
     if (SETUP && password.length < 8) { $('lockError').textContent = 'The password needs at least 8 characters.'; return $('lockPass').focus(); }
-    $('lockSubmit').classList.add('busy');
     let res = null, d = {};
     try {
       res = await fetch(SETUP ? '/api/auth/setup' : '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
       d = await res.json().catch(() => ({}));
     } catch {}
-    $('lockSubmit').classList.remove('busy');
     if (!res) { $('lockError').textContent = 'Network error. Check your connection and try again.'; return shakeLock(); }
     if (!res.ok) {
       $('lockError').textContent = res.status === 401 ? 'That username and password do not match.' : res.status === 429 ? 'Too many tries. Wait a few minutes, then try again.' : (d.error || 'Sign in failed.');
@@ -3601,8 +4239,12 @@
     document.body.dataset.state = 'app';
     $('whoName').textContent = S.user;
     $('whoAv').textContent = $('whoAv2').textContent = (S.user || 'a').slice(0, 1);
+    $('whoBtn2').setAttribute('aria-label', 'Account menu, ' + S.user);
     $('whoHost').textContent = hostOf();
     S.loaded = false;
+    // After a session ended and someone signed in again, the key list is that of the new session.
+    renderConnect.loaded = false;
+    $('keyReveal').innerHTML = '';
     route(true);
     await Promise.all([loadConfig(), loadData()]);
     renderAll();

@@ -389,7 +389,9 @@ curl -s -X POST "https://artifacts.example.com/api/artifacts/app?slug=kiln-beta&
 
 The CLI routes the three extensions there on its own (`artifacts publish Kiln.ipa`), and the
 dashboard takes a dropped file or one picked from the New form, with an upload percentage while it
-goes up.
+goes up. These routes read their options from the query string, so for a password build (and a
+password zip site) the dashboard uploads it as private and sets the password with a `PATCH`
+straight after: a password in a URL ends up in proxy and tunnel logs.
 
 ### What the server reads from the build
 
@@ -530,7 +532,10 @@ curl -X POST https://artifacts.example.com/api/artifacts \
 
 The dashboard publishes one too: the New dialog's **Shortlink** tab takes a single target URL, and
 pasting a lone URL on the Paste tab switches there. There is no Frame control, because a redirect
-answers with a `Location` header and never reaches the viewer frame.
+answers with a `Location` header and never reaches the viewer frame. The tab starts on **Public**,
+because a shortlink is usually printed or turned into a QR code, and a private one's key link
+stops working after 30 days. Pick Private and the dialog says so. A title gives the shortlink its
+slug, the way a paste's heading does.
 
 <img src="screenshot-redirect-compose.png" alt="The New file dialog on its Shortlink tab, with a target URL field and no frame control" width="700">
 
