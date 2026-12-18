@@ -53,7 +53,8 @@ import { artifactExpired } from './lib/expiry.js';
 import { qrPng, qrSvg } from './lib/qr.js';
 import {
   AUTO_PREVIEW_TYPES, PREVIEW_MAX_BYTES, PREVIEW_TYPES, RENDER_TIMEOUT_MS,
-  cleanPreview, createSerialQueue, findChromium, mediaType, previewKey, renderScreenshot, sniffImageType,
+  cleanPreview, createSerialQueue, findChromium, isFlatPng, killRenderers, mediaType, parseAllowHosts, previewKey,
+  renderScreenshot, shellCanRender, sniffImageType, sweepRenderDirs,
 } from './lib/preview.js';
 import {
   parsePdfContent,
@@ -1354,6 +1355,7 @@ async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
   // The image itself came across with copySlug.
   const copiedPreview = cleanPreview(source.preview);
   if (copiedPreview) meta.preview = copiedPreview;
+  if (copiedPreview && source.preview.stale === true) meta.preview.stale = true;
   if (visibility === 'password') {
     meta.visibility = 'password';
     meta.password = await hashPassword(body.password);
@@ -1367,6 +1369,7 @@ async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
   await storage.flush?.();
   dropMdRender(targetSlug);
   if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
+  if (wantsAutoPreview(meta)) queueAutoPreview(targetSlug, meta);
   return { slug: targetSlug, url: tokenedUrl(meta), visibility: meta.visibility || 'public' };
 }
 
@@ -1429,9 +1432,11 @@ async function listArtifacts({ tag, project, descendants = false } = {}) {
     items = items.filter((a) => a.tags.includes(wanted));
   }
   if (project !== undefined) {
-    const wanted = String(project).trim();
+    // NFC on both sides, the form parseProject stores, so `Cafe\u0301` finds `Caf\u00e9`.
+    const wanted = String(project).trim().normalize('NFC');
+    const own = (a) => (a.project || '').normalize('NFC');
     // descendants=1 takes the whole subtree (`Acme` and `Acme/...`), never a sibling like `Acme2`.
-    items = items.filter((a) => (descendants ? atOrUnder(a.project, wanted) : (a.project || '') === wanted));
+    items = items.filter((a) => (descendants ? atOrUnder(own(a), wanted) : own(a) === wanted));
   }
   return items;
 }
@@ -1579,6 +1584,8 @@ async function applyPatch(slug, patch, newSlug) {
   }
 
   const changes = await parsePatch(patch, meta);
+  // Was it out of a render's reach before this patch? See the queue at the end.
+  const wasHidden = Boolean(meta.disabled) || isExpired(meta);
 
   let activeSlug = slug;
   if (renaming) {
@@ -1620,6 +1627,10 @@ async function applyPatch(slug, patch, newSlug) {
   dropMdRender(activeSlug); // both names: a rename moves the artifact off activeSlug
   dropMdRender(meta.slug);
   if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
+  // A render queued or running under the old slug, or skipped while the artifact was disabled or
+  // expired, never produced a picture of what is live now. Take one when the card has none.
+  const nowVisible = !meta.disabled && !isExpired(meta);
+  if ((renaming || (wasHidden && nowVisible)) && wantsAutoPreview(meta)) queueAutoPreview(meta.slug, meta);
   return { slug: meta.slug, url: tokenedUrl(meta), visibility: meta.visibility || 'public' };
 }
 
@@ -2378,7 +2389,10 @@ app.get('/api/artifacts/:slug/qr', requireAuth('read', { csrf: false }), async (
 //
 // source "upload" is a person's choice and nothing automatic replaces it. source "auto" is a
 // screenshot this server took, and a content replace takes it again (or drops it when it no
-// longer can, since a picture of the old content is worse than none).
+// longer can, since a picture of the old content is worse than none). Between the replace and
+// the new picture, meta.preview carries `stale: true`; a render that then fails or is skipped
+// drops the stale picture instead of leaving the old content on the card for good. cleanPreview
+// leaves the flag out of every answer.
 
 // The binary, or null when automatic previews are off. See findChromium in lib/preview.js.
 const PREVIEW_CHROMIUM = findChromium(process.env.PREVIEW_CHROMIUM);
@@ -2391,6 +2405,30 @@ if (process.env.PREVIEW_CHROMIUM && !PREVIEW_CHROMIUM) {
 // Chromium will not start its sandbox as root, which is how the Docker image runs it.
 const PREVIEW_NO_SANDBOX = process.getuid?.() === 0;
 const previewQueue = createSerialQueue();
+// The hosts a render may reach besides this server's loopback port. See chromiumArgs.
+const PREVIEW_ALLOW = parseAllowHosts(process.env.PREVIEW_ALLOW_HOSTS);
+if (PREVIEW_CHROMIUM) {
+  if (PREVIEW_ALLOW.rejected.length) {
+    console.warn(
+      `PREVIEW_ALLOW_HOSTS: ignoring ${PREVIEW_ALLOW.rejected.join(', ')}; ` +
+        'only exact DNS names (no wildcard, port or IP address) are allowed.',
+    );
+  }
+  // A render's browser runs in its own process group so a timeout can kill all of it, which
+  // also means it would outlive this process. Take every live one down on the way out.
+  process.on('exit', killRenderers);
+  for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130]]) {
+    process.on(signal, () => {
+      killRenderers();
+      process.exit(code);
+    });
+  }
+  // And clear what a process that died without that chance left in the temp directory.
+  sweepRenderDirs().then(
+    (n) => n && console.log(`preview: removed ${n} render director${n === 1 ? 'y' : 'ies'} a previous run left behind`),
+    () => {},
+  );
+}
 
 // Render tickets. The browser has no credential of its own, and a private or password artifact
 // answers 404 or a prompt without one, so each render gets a ticket: 32 random bytes, held only
@@ -2412,17 +2450,42 @@ function fromLoopback(req) {
 }
 
 function autoPreviewable(meta) {
-  return Boolean(PREVIEW_CHROMIUM) && AUTO_PREVIEW_TYPES.has(meta.type) && meta.preview?.source !== 'upload';
+  return Boolean(PREVIEW_CHROMIUM) && AUTO_PREVIEW_TYPES.has(meta.type)
+    && shellCanRender(meta.type, PREVIEW_ALLOW.hosts) && meta.preview?.source !== 'upload';
 }
 
-// Called on a content write, before meta.json is written. Keeps an uploaded preview and an auto
-// one that a render is about to replace; strips an auto one nothing will refresh and returns its
-// type so the caller can drop the object after the meta write.
+// Called on a content write, before meta.json is written. Keeps an uploaded preview. Marks an
+// auto one stale when a render is about to replace it; strips an auto one nothing will refresh
+// and returns its type so the caller can drop the object after the meta write.
 function settleAutoPreview(meta) {
-  if (meta.preview?.source !== 'auto' || autoPreviewable(meta)) return null;
+  if (meta.preview?.source !== 'auto') return null;
+  if (autoPreviewable(meta)) {
+    meta.preview.stale = true;
+    return null;
+  }
   const type = meta.preview.type;
   delete meta.preview;
   return Object.hasOwn(PREVIEW_TYPES, type) ? type : null;
+}
+
+// A render is worth queueing outside a content write (a slug rename, a duplicate, a re-enable)
+// only when there is no picture yet or the one there shows old content.
+function wantsAutoPreview(meta) {
+  return autoPreviewable(meta) && (!meta.preview || meta.preview.stale === true);
+}
+
+// After a render failed or was skipped: an auto preview still marked stale shows content the
+// artifact no longer has, so it goes. Inside the slug's write chain, re-read there.
+function dropStaleAutoPreview(slug) {
+  return withMetaChain(slug, async () => {
+    const meta = await readMeta(slug);
+    if (meta?.preview?.source !== 'auto' || meta.preview.stale !== true) return;
+    const type = meta.preview.type;
+    delete meta.preview;
+    await storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
+    if (Object.hasOwn(PREVIEW_TYPES, type)) await dropPreviewObject(slug, type);
+    await storage.flush?.();
+  }).catch((err) => console.warn(`preview: could not drop the stale preview of ${slug}: ${err.message}`));
 }
 
 async function dropPreviewObject(slug, type) {
@@ -2435,13 +2498,16 @@ async function dropPreviewObject(slug, type) {
 
 // Store a preview and point meta at it. Runs inside the slug's write chain. `keep` lets an
 // automatic render back off when the record changed under it (an upload landed, the type moved).
-async function writePreview(slug, bytes, type, source, keep = () => true) {
+// `renderedAt` is the meta.updatedAt the render started from: when the record moved on while the
+// browser ran, the new picture is stored but stays stale, since a newer render is queued.
+async function writePreview(slug, bytes, type, source, keep = () => true, renderedAt = undefined) {
   const meta = await readMeta(slug);
   if (!meta) throw new ApiError(404, `slug "${slug}" not found`);
   if (!keep(meta)) return null;
   const old = cleanPreview(meta.preview);
   await storage.put(previewKey(slug, type), bytes, { contentType: type });
   meta.preview = { type, size: bytes.length, updatedAt: new Date().toISOString(), source };
+  if (renderedAt !== undefined && renderedAt !== meta.updatedAt) meta.preview.stale = true;
   await storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
   if (old && old.type !== type) await dropPreviewObject(slug, old.type);
   await storage.flush?.();
@@ -2452,6 +2518,7 @@ async function writePreview(slug, bytes, type, source, keep = () => true) {
 async function runAutoPreview(slug) {
   const meta = await readMeta(slug);
   if (!meta || meta.disabled || isExpired(meta) || !autoPreviewable(meta)) return null;
+  const renderedAt = meta.updatedAt;
   const ticket = crypto.randomBytes(32).toString('base64url');
   const entry = { slug, exp: Date.now() + RENDER_TIMEOUT_MS, used: false, served: false };
   renderTickets.set(ticket, entry);
@@ -2460,6 +2527,7 @@ async function runAutoPreview(slug) {
     shot = await renderScreenshot({
       binary: PREVIEW_CHROMIUM,
       url: `http://127.0.0.1:${PORT}/_preview/${ticket}`,
+      allowHosts: PREVIEW_ALLOW.hosts,
       noSandbox: PREVIEW_NO_SANDBOX,
     });
   } finally {
@@ -2468,9 +2536,11 @@ async function runAutoPreview(slug) {
   // A ticket that was never honoured means the browser drew a 404, not the artifact.
   if (!entry.served) throw new Error('the artifact did not load');
   if (sniffImageType(shot) !== 'image/png') throw new Error('the browser did not write a PNG');
+  // A page that drew nothing is a failed render, not a picture worth replacing the miniature.
+  if (isFlatPng(shot)) throw new Error('the screenshot is one flat colour: the page drew nothing');
   if (shot.length > PREVIEW_MAX_BYTES) throw new Error('the screenshot is over 2 MB');
   return withMetaChain(slug, () =>
-    writePreview(slug, shot, 'image/png', 'auto', (m) => autoPreviewable(m)).catch((err) => {
+    writePreview(slug, shot, 'image/png', 'auto', (m) => autoPreviewable(m), renderedAt).catch((err) => {
       if (err instanceof ApiError && err.status === 404) return null; // deleted or renamed meanwhile
       throw err;
     }),
@@ -2478,12 +2548,17 @@ async function runAutoPreview(slug) {
 }
 
 // After a publish or replace. Never awaited by the request: the publish has already answered by
-// the time the browser starts, and a failure is one log line, not a retry.
+// the time the browser starts, and a failure is one log line, not a retry. A failed or skipped
+// render drops a stale picture (see "Preview images").
 function queueAutoPreview(slug, meta) {
   if (!autoPreviewable(meta)) return;
-  previewQueue.push(slug, () => runAutoPreview(slug)).catch((err) => {
-    console.warn(`preview: automatic preview of ${slug} failed: ${err.message}`);
-  });
+  previewQueue.push(slug, () => runAutoPreview(slug)).then(
+    (preview) => preview || dropStaleAutoPreview(slug),
+    (err) => {
+      console.warn(`preview: automatic preview of ${slug} failed: ${err.message}`);
+      return dropStaleAutoPreview(slug);
+    },
+  );
 }
 
 app.get('/_preview/:ticket', async (req, res, next) => {
@@ -2567,29 +2642,26 @@ app.delete('/api/artifacts/:slug/preview', requireAuth('publish'), async (req, r
   }
 });
 
-// csrf: false for the same reason as the QR route: the dashboard loads it as an <img>, which
-// cannot send a header. The session cookie is SameSite=Strict, so another site's <img> arrives
-// without it and gets a 401, and a private artifact's picture needs the session or a key.
-// Unlike the QR code, the picture is content, so the cookie-only pass is held to what an <img>
-// is: a browser that says the request is anything else (a fetch() from a page on this origin,
-// which the deployment rule forbids but a single-host install still has) needs the CSRF header.
-function previewImageGate(req, res, next) {
-  const bearer = (req.headers.authorization || '').startsWith('Bearer ');
-  const dest = req.get('sec-fetch-dest');
-  if (bearer || dest === undefined || dest === 'image' || sessionPrincipal(req, { csrf: true })) return next();
-  res.status(401).json({ error: 'unauthorized' });
-}
-
-app.get('/api/artifacts/:slug/preview', requireAuth('read', { csrf: false }), previewImageGate, async (req, res, next) => {
+// The same gate as every other cookie read: a bearer key, or the session cookie plus the CSRF
+// header. Unlike the QR code, the picture is content (a private or password artifact's page, as
+// unlocked), and an <img> is a same-origin read: a page on this origin could draw
+// <img src=/api/artifacts/<slug>/preview> onto a canvas and send the pixels anywhere, which a
+// cookie-only pass for Sec-Fetch-Dest: image allowed. So the dashboard fetch()es the picture with
+// X-Artifacts-Csrf and shows it through a blob: URL.
+app.get('/api/artifacts/:slug/preview', requireAuth('read'), async (req, res, next) => {
   try {
     const meta = await previewTarget(req.params.slug);
     const preview = cleanPreview(meta.preview);
     const bytes = preview ? await storage.getBuffer(previewKey(meta.slug, preview.type)) : null;
     if (!bytes) throw new ApiError(404, `"${meta.slug}" has no preview image`);
+    const gated = meta.visibility === 'private' || meta.visibility === 'password';
     res.set({
       'Content-Type': preview.type,
-      // The dashboard adds ?v=<preview.updatedAt>, so a new picture is a new URL.
-      'Cache-Control': 'private, max-age=31536000, immutable',
+      // The dashboard adds ?v=<preview.updatedAt>, so a new picture is a new URL. A public
+      // artifact's picture shows nothing its link does not, so it may sit in the cache. A gated
+      // one is never stored: a browser cache would keep it after sign-out and hand it out
+      // without the cookie.
+      'Cache-Control': gated ? 'private, no-store' : 'private, max-age=31536000, immutable',
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'; sandbox",
       'Content-Disposition': `inline; filename="${meta.slug}.${PREVIEW_TYPES[preview.type]}"`,
@@ -2612,6 +2684,9 @@ app.post('/api/artifacts/:slug/preview/refresh', requireAuth('publish'), async (
     if (!AUTO_PREVIEW_TYPES.has(meta.type)) {
       throw new ApiError(400, `a ${meta.type} artifact has no automatic preview; upload one instead`);
     }
+    if (!shellCanRender(meta.type, PREVIEW_ALLOW.hosts)) {
+      throw new ApiError(409, `a ${meta.type} artifact needs a CDN host PREVIEW_ALLOW_HOSTS leaves out, so it is not rendered; upload a preview instead`);
+    }
     if (meta.preview?.source === 'upload') {
       throw new ApiError(409, 'this artifact has an uploaded preview; delete it first to use an automatic one');
     }
@@ -2622,9 +2697,13 @@ app.post('/api/artifacts/:slug/preview/refresh', requireAuth('publish'), async (
       preview = await previewQueue.push(slug, () => runAutoPreview(slug));
     } catch (err) {
       console.warn(`preview: automatic preview of ${slug} failed: ${err.message}`);
+      await dropStaleAutoPreview(slug);
       return res.status(502).json({ error: `the preview could not be rendered: ${err.message}` });
     }
-    if (!preview) throw new ApiError(409, 'the artifact changed while it was being rendered; try again');
+    if (!preview) {
+      await dropStaleAutoPreview(slug);
+      throw new ApiError(409, 'the artifact changed while it was being rendered; try again');
+    }
     res.json({ slug, preview });
   } catch (err) {
     next(err);
@@ -2691,7 +2770,9 @@ app.post('/api/projects', requireAuth('publish'), async (req, res, next) => {
 
 app.post('/api/projects/rename', requireAuth('publish'), async (req, res, next) => {
   try {
-    res.json(await projects.rename(req.body?.from, req.body?.to));
+    const merge = req.body?.merge;
+    if (merge !== undefined && typeof merge !== 'boolean') throw new ApiError(400, 'merge must be a boolean');
+    res.json(await projects.rename(req.body?.from, req.body?.to, { merge: merge === true }));
   } catch (err) {
     next(err);
   }

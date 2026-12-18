@@ -75,12 +75,37 @@ docker build --target previews -t dropkiln-previews .
 | Env var | Value |
 |---|---|
 | `PREVIEW_CHROMIUM` | Path to the binary, a bare name to look up on `PATH`, or `auto` to use the first of `chromium`, `chromium-browser` or `google-chrome` on `PATH`. Unset (the default) turns automatic previews off. A value that finds nothing logs a warning at boot and leaves them off. |
+| `PREVIEW_ALLOW_HOSTS` | Comma-separated hosts a render may reach besides the server itself. Unset means the CDNs the viewer shells and the artifact CSP use: `esm.sh`, `cdn.tailwindcss.com`, `cdn.jsdelivr.net`, `unpkg.com`, `cdnjs.cloudflare.com`, `fonts.googleapis.com`, `fonts.gstatic.com`. Empty means loopback only. Exact DNS names only: a wildcard, a port, an IP address or a single-label name such as `localhost` is ignored with a warning at boot. |
 
 What to know before turning it on:
 
 - The browser runs on the server and visits the artifact from `http://127.0.0.1:<PORT>`, so the
-  server must accept connections on loopback at `PORT`. It reaches the network the way any
-  viewer's browser would, limited by the artifact's own Content Security Policy.
+  server must accept connections on loopback at `PORT`.
+- Its network is locked. The artifact is untrusted, and the browser sits where the server sits,
+  so a page could navigate itself to a loopback service, a private address or the cloud metadata
+  endpoint (`169.254.169.254`) and hand the publisher a screenshot of it. The artifact's Content
+  Security Policy does not stop that: CSP limits what a page loads, not where it navigates. So
+  every request the browser makes goes to a proxy that refuses everything, except requests to
+  the server's own `127.0.0.1:<PORT>` and to the exact hosts in `PREVIEW_ALLOW_HOSTS`. Any other
+  loopback port, `localhost`, private ranges and metadata addresses all fail. Names outside the
+  list do not resolve either, and WebRTC is held to proxied UDP, which here means none.
+- A host on the list is reached directly, not through any HTTP proxy the server itself uses.
+  Behind an egress proxy, either allow those hosts through or set `PREVIEW_ALLOW_HOSTS=` (empty).
+- jsx and tsx artifacts need `cdn.jsdelivr.net` (Babel) and `esm.sh` (React), and bpmn artifacts
+  need `cdn.jsdelivr.net` (the diagram viewer). With either left out of the list, those types are
+  not rendered at all and the dashboard keeps its drawn miniature. md and html render either way;
+  they only lose web fonts or a mermaid diagram.
+- A render that drew nothing is not stored: a screenshot of one flat colour, or a page whose
+  viewer shell marked itself failed (the bpmn shell when bpmn-js did not load, the jsx shell on a
+  script error), counts as a failed render. A failure on a CDN that is on the list but does not
+  answer (an air-gapped host) is caught the same way only when it leaves one of those two signs;
+  a page that half-draws without its CDN is stored as drawn.
+- Nothing phones home. Network time, sync, component updates, crash reports, pings and the
+  other background requests Chromium makes on its own are off, and the browser's HOME and XDG
+  directories point into the render's temp directory, so it writes nothing under the server's HOME.
+- A render's browser runs in its own process group. The server kills every live one, and
+  removes its temp directory, when it exits or gets SIGTERM or SIGINT. At boot it removes render
+  directories (`$TMPDIR/dropkiln-preview-*`) that a process killed with SIGKILL left behind.
 - When the server runs as root, as the Docker image does, Chromium is started with
   `--no-sandbox`, because it refuses to start its sandbox as root. Run the process as a
   non-root user to keep the sandbox.

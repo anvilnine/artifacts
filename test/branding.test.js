@@ -12,6 +12,8 @@ import {
   MAX_BRAND_URL_LEN,
   accentDark,
   brandingPatchFromFlags,
+  dashboardBrandSlots,
+  mdBrandSlots,
   parseAccentColor,
   parseBrandUrl,
   parseFooterText,
@@ -177,20 +179,34 @@ test('accentDark lightens the accent until it reads 4.5:1 on the dark paper', ()
   }
 });
 
-// An accent an older build stored must not break boot: it falls back to the default and says so once.
-test('a stored accent the new rule refuses falls back to the default with one warning', async () => {
+// An accent an older build stored must not break boot. One that passed the old 3:1 rule keeps
+// branding the viewer shells while the dashboard falls back; one that never passed is dropped.
+test('a stored legacy accent stays on the shells, leaves the dashboard, and warns once', async () => {
   const warnings = [];
   const realWarn = console.warn;
   console.warn = (msg) => warnings.push(String(msg));
   try {
     const storage = memStorage();
     await storage.put('config.json', JSON.stringify({ branding: { accentColor: '#f0502b' } }));
-    assert.equal((await createConfigStore(storage)).current.branding.accentColor, '');
+    const branding = (await createConfigStore(storage)).current.branding;
+    assert.equal(branding.accentColor, '#f0502b');
+    assert.match(mdBrandSlots(branding).LINK, /#f0502b/);
+    assert.doesNotMatch(dashboardBrandSlots(branding).BRAND_STYLE, /f0502b/);
     await createConfigStore(storage);
     assert.equal(warnings.filter((w) => w.includes('#f0502b')).length, 1);
+    await storage.put('config.json', JSON.stringify({ branding: { accentColor: '#fafafa' } }));
+    assert.equal((await createConfigStore(storage)).current.branding.accentColor, '');
   } finally {
     console.warn = realWarn;
   }
+});
+
+// The dashboard draws --dk-accent-text on --dk-accent-tint (chips, selected rows); #0B5FFF failed there.
+test('the dashboard accent text reads 4.5:1 on its own tint in both themes', () => {
+  const css = dashboardBrandSlots({ accentColor: '#0B5FFF' }).BRAND_STYLE;
+  const pairs = [...css.matchAll(/--dk-accent-text: (#[0-9a-fA-F]{6});[^}]*?--dk-accent-tint: (#[0-9a-fA-F]{6})/g)];
+  assert.equal(pairs.length, 3); // light, the dark toggle, and prefers-color-scheme
+  for (const [, text, tint] of pairs) assert.ok(contrastOn(text, tint) >= 4.5, `${text} on ${tint}`);
 });
 
 test('footerText collapses whitespace and refuses markup', () => {

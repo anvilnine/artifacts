@@ -8,16 +8,29 @@
   chars), and a name with no `/` is a top-level project exactly as before, so nothing needs
   migrating. `GET /api/artifacts?project=<path>&descendants=1` returns a whole subtree, and new
   `/api/projects` routes list, create, rename (moving everything under it) and delete projects,
-  so a folder can exist while it is still empty. See [docs/api.md](docs/api.md).
+  so a folder can exist while it is still empty. A rename moves artifacts published into the old
+  path while it runs, and `"merge": true` moves into a project that already exists, which is also
+  how a rename that stopped part way is finished. Paths are stored in Unicode NFC, so two
+  spellings of `Café` are one folder. See [docs/api.md](docs/api.md).
 - Preview images: each artifact can carry a PNG, JPEG or WebP picture for its dashboard card.
   `PUT`, `GET` and `DELETE /api/artifacts/:slug/preview`, a `preview` object on list rows, and
   `artifacts preview <slug> <image>`, `--clear` and `publish --preview`. A rename keeps it, a
-  duplicate copies it. See [preview images](docs/api.md#preview-images).
+  duplicate copies it. Fetching one with the dashboard session needs the `X-Artifacts-Csrf`
+  header like any other cookie read (a page on the same origin could otherwise draw a private
+  preview onto a canvas), and a private or password artifact's preview is sent `no-store`. See
+  [preview images](docs/api.md#preview-images).
 - Automatic previews: set `PREVIEW_CHROMIUM` to a Chromium binary (or `auto`) and the server
   screenshots html, jsx, tsx, md, bpmn and zip artifacts after each publish, private ones
   included, without minting a share link. `POST /api/artifacts/:slug/preview/refresh` takes one
   again, and `GET /api/config` reports `previews.auto`. The Docker `previews` target installs
-  Chromium. See [deploying](docs/deploy.md#automatic-preview-images).
+  Chromium. The browser's network is locked to the server's own loopback port plus an allowlist
+  of CDN hosts (`PREVIEW_ALLOW_HOSTS`), so an artifact cannot screenshot an internal service or
+  the cloud metadata endpoint, and Chromium's own calls home are off. A render that fails, is
+  skipped, or draws nothing (one flat colour, or a shell that reports its viewer did not load)
+  stores nothing and drops the picture of the old content. A slug rename, duplicate, re-enable or
+  expiry extension renders an artifact that has no current picture. The browser is killed when
+  the server exits, and stale render directories are swept at boot. See
+  [deploying](docs/deploy.md#automatic-preview-images).
 
 ### Changed
 
@@ -40,9 +53,12 @@
 - **The branding accent has to read 4.5:1 on the light paper `#FAF9FA`**, up from 3:1 on
   `#0b0d0f` and white, because the console is going light first and draws links and white-label
   buttons in it. Mid-tone accents that used to be accepted, oranges such as `#f0502a` among them,
-  are now refused. A stored accent that no longer passes is logged once at boot and replaced by
-  the built-in one rather than breaking anything. The dark-theme accent is now the accent
-  lightened until it reads 4.5:1 on `#201F37`, written as a hex value instead of a `color-mix()`.
+  are now refused. A stored accent that no longer passes is logged once at boot rather than
+  breaking anything: if it passed the old rule the viewer pages keep painting it and only the
+  dashboard falls back to its built-in accent, otherwise the built-in accent is used everywhere.
+  The dark-theme accent is now the accent lightened until it reads 4.5:1 on `#201F37`, written as
+  a hex value instead of a `color-mix()`. The dashboard's selected-state tint is computed so its
+  accent text reads 4.5:1 on it in both themes.
 
 - `npm run check` runs the unit tests and the smoke suite against a throwaway server in one
   command, and `npm run clean` removes stray servers, temp data and merged worktrees.

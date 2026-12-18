@@ -31,8 +31,10 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+# The fake browser lets smoke.sh run the automatic-preview block without Chromium.
 DATA_DIR="$DATA" PORT="$PORT" STORAGE_BACKEND=local ARTIFACTS_API_KEY=check-key \
   ARTIFACTS_ADMIN_USERNAME=check-admin ARTIFACTS_ADMIN_PASSWORD=check-admin-password \
+  PREVIEW_CHROMIUM="$ROOT/test/helpers/fake-chromium.js" \
   node server.js >"$DATA/server.log" 2>&1 &
 PID=$!
 for _ in $(seq 1 40); do

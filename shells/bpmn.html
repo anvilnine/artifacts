@@ -94,6 +94,8 @@
       var drawnTheme = '';
 
       function fail(message) {
+        // Read by the automatic preview renderer (lib/preview.js), which then stores nothing.
+        root.setAttribute('data-render-failed', '');
         var box = document.getElementById('error');
         box.querySelector('p').textContent = message;
         box.style.display = 'flex';

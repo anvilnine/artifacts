@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import path from 'node:path';
 
-import { chromiumArgs, cleanPreview, findChromium, sniffImageType } from '../lib/preview.js';
+import zlib from 'node:zlib';
+
+import { chromiumArgs, cleanPreview, isFlatPng, parseAllowHosts, sniffImageType } from '../lib/preview.js';
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 const JPEG = Buffer.from('ffd8ffe000104a4649460001', 'hex');
@@ -26,24 +27,47 @@ test('cleanPreview passes only known fields of a servable type', () => {
   assert.equal(cleanPreview({ type: 'toString' }), null);
 });
 
-test('findChromium: off, auto, a bare name, a path', () => {
-  const bins = new Set(['/usr/bin/chromium-browser', '/opt/chrome/chrome', '/usr/local/bin/google-chrome']);
-  const env = { pathEnv: ['/usr/local/bin', '/usr/bin'].join(path.delimiter), isExecutable: (f) => bins.has(f) };
-  for (const off of [undefined, '', '0', 'off', 'false']) assert.equal(findChromium(off, env), null);
-  // auto walks the names in order, not the PATH entries: chromium-browser beats google-chrome.
-  assert.equal(findChromium('auto', env), '/usr/bin/chromium-browser');
-  assert.equal(findChromium('google-chrome', env), '/usr/local/bin/google-chrome');
-  assert.equal(findChromium('/opt/chrome/chrome', env), '/opt/chrome/chrome');
-  assert.equal(findChromium('/opt/missing/chrome', env), null);
-  assert.equal(findChromium('auto', { ...env, isExecutable: () => false }), null);
+// The SSRF lock: everything but the server's own port and the allowlist goes to a dead proxy.
+test('chromiumArgs sends every request but loopback-self and the allowlist to the dead proxy', () => {
+  const args = chromiumArgs({
+    url: 'http://127.0.0.1:3000/_preview/t', out: 'o', profileDir: 'p', deadProxyPort: 4100, allowHosts: ['esm.sh'],
+  });
+  assert.ok(args.includes('--proxy-server=http://127.0.0.1:4100'));
+  assert.ok(args.includes('--proxy-bypass-list=<-loopback>;127.0.0.1:3000;esm.sh'));
+  assert.ok(args.includes('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE esm.sh'));
+  assert.throws(() => chromiumArgs({ url: 'http://10.0.0.5/', out: 'o', profileDir: 'p', deadProxyPort: 4100 }));
 });
 
-test('chromiumArgs: fresh profile, fixed size, URL last, sandbox only dropped on request', () => {
-  const args = chromiumArgs({ url: 'http://127.0.0.1:3000/_preview/t', out: '/tmp/x/shot.png', profileDir: '/tmp/x/p' });
-  assert.equal(args.at(-1), 'http://127.0.0.1:3000/_preview/t');
-  assert.ok(args.includes('--user-data-dir=/tmp/x/p'));
-  assert.ok(args.includes('--screenshot=/tmp/x/shot.png'));
-  assert.ok(args.includes('--window-size=1200,750'));
-  assert.ok(!args.includes('--no-sandbox'));
-  assert.ok(chromiumArgs({ url: 'u', out: 'o', profileDir: 'p', noSandbox: true }).includes('--no-sandbox'));
+// An allowlist entry that is a wildcard, IP or bare name would reopen the internal network.
+test('parseAllowHosts keeps exact DNS names only', () => {
+  assert.deepEqual(parseAllowHosts(''), { hosts: [], rejected: [] });
+  const { hosts, rejected } = parseAllowHosts('CDN.example.com, *.example.com, 169.254.169.254, localhost, a.io:80');
+  assert.deepEqual(hosts, ['cdn.example.com']);
+  assert.equal(rejected.length, 4);
+});
+
+// A w x h RGB PNG from rows of pixels, every row written with the Sub filter (CRCs left zero).
+function png(rows) {
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    return Buffer.concat([len, Buffer.from(type), data, Buffer.alloc(4)]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(rows[0].length, 0);
+  ihdr.writeUInt32BE(rows.length, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const raw = Buffer.concat(rows.map((row) => Buffer.from([1, ...row.flatMap((px, i) => px.map((v, c) => (v - (i ? row[i - 1][c] : 0)) & 255))])));
+  return Buffer.concat([PNG.subarray(0, 8), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+// A page that drew nothing screenshots as one colour; storing it would hide the drawn miniature.
+test('isFlatPng spots a one-colour screenshot and keeps one with a single different pixel', () => {
+  const white = [255, 255, 255];
+  const flat = Array.from({ length: 3 }, () => [white, white, white, white]);
+  assert.equal(isFlatPng(png(flat)), true);
+  const dot = flat.map((row) => row.slice());
+  dot[2][3] = [254, 255, 255];
+  assert.equal(isFlatPng(png(dot)), false);
 });

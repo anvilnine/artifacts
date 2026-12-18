@@ -27,3 +27,28 @@ test('a rename that would nest too deep moves nothing', async () => {
   assert.deepEqual(moved, []);
   assert.equal(files.get('projects.json'), before);
 });
+
+// A publish landing under `from` mid-rename used to be left behind, and the retry answered 409.
+test('a rename moves what arrives during it, and merge finishes into an existing target', async () => {
+  const metas = [{ slug: 'aaa', project: 'Race/Deep' }];
+  const files = new Map();
+  const storage = {
+    async getBuffer(key) { return files.has(key) ? Buffer.from(files.get(key)) : null; },
+    async put(key, body) { files.set(key, String(body)); },
+  };
+  const projects = createProjects({
+    registry: createProjectRegistry(storage),
+    artifacts: async () => metas.map((m) => ({ ...m })),
+    moveArtifact: async (slug, from, to) => {
+      const m = metas.find((x) => x.slug === slug);
+      m.project = to + m.project.slice(from.length);
+      if (slug === 'aaa') metas.push({ slug: 'late', project: 'Race/Deep' }); // published mid-move
+      return true;
+    },
+  });
+  assert.deepEqual(await projects.rename('Race', 'Race2'), { from: 'Race', to: 'Race2', artifacts: 2 });
+  assert.deepEqual(metas.map((m) => m.project), ['Race2/Deep', 'Race2/Deep']);
+  metas.push({ slug: 'bbb', project: 'Race' });
+  await assert.rejects(() => projects.rename('Race', 'Race2'), (err) => err.status === 409);
+  assert.equal((await projects.rename('Race', 'Race2', { merge: true })).artifacts, 1);
+});

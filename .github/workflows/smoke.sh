@@ -1676,6 +1676,8 @@ cmp -s "$PV_DIR/p.png" "$PV_DIR/got.png" || fail "the preview served is not the 
 grepq -i '^Content-Type: image/png' "$pv_headers" || fail "preview content-type"
 grepq -i '^X-Content-Type-Options: nosniff' "$pv_headers" || fail "preview can be sniffed"
 grepq -i "^Content-Security-Policy: default-src 'none'" "$pv_headers" || fail "preview has no lock-down CSP"
+# A browser cache would keep a private picture after sign-out and serve it without the cookie.
+grepq -i '^Cache-Control: private, no-store' "$pv_headers" || fail "a private preview may be cached"
 rm "$pv_headers"
 echo "ok: preview upload and fetch"
 # A private artifact's picture is no more public than its page.
@@ -1722,6 +1724,51 @@ expect_code 200 "$code" "the copy keeps its own preview"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-pv-moved" -H "$AUTH" > /dev/null
 curl -sf -X DELETE "$BASE/api/artifacts/ci-pv-copy" -H "$AUTH" > /dev/null
 rm -r "$PV_DIR"
+
+# --- automatic previews: ticket route, render, refresh, stale drop ---
+# Runs where the server has PREVIEW_CHROMIUM set; npm run check and CI's local job point it at
+# test/helpers/fake-chromium.js, which writes what it fetched into the "PNG" it returns.
+if curl -s "$BASE/api/config" -H "$AUTH" | grepq -F '"previews":{"auto":true}'; then
+  # wait_preview <slug> <text|-> : until the preview holds <text>, or with - until there is none.
+  wait_preview() {
+    for _ in $(seq 1 60); do
+      if [ "$2" = - ]; then
+        [ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/$1/preview" -H "$AUTH")" = 404 ] && return 0
+      else
+        curl -s "$BASE/api/artifacts/$1/preview" -H "$AUTH" | grepq -aF "$2" && return 0
+      fi
+      sleep 0.25
+    done
+    return 1
+  }
+  curl -s -X DELETE "$BASE/api/artifacts/ci-apv" -H "$AUTH" > /dev/null
+  curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
+    -d '{"content":"<h1>apv-first</h1>","type":"html","slug":"ci-apv","visibility":"private"}' > /dev/null
+  # Private, so the page only loads through the ticket's unlock cookie. The ticket is refused
+  # when forwarded (without being spent), honoured once, and refused when replayed.
+  wait_preview ci-apv apv-first || fail "a private artifact got no automatic preview"
+  curl -s "$BASE/api/artifacts/ci-apv/preview" -H "$AUTH" \
+    | grepq -aF 'forwarded:404 ticket:302 reuse:404 page:200' || fail "the render ticket was not single-use and loopback-only"
+  curl -s "$BASE/api/artifacts" -H "$AUTH" | grepq -F '"source":"auto"' || fail "the list does not mark the preview auto"
+  echo "ok: a private artifact renders once through a single-use ticket"
+  # A replace whose render fails must not leave a picture of the old content behind.
+  curl -sf -X PUT "$BASE/api/artifacts/ci-apv" -H "$AUTH" -H "$JSON" \
+    -d '{"content":"<h1>FAKE-RENDER-FAIL</h1>","type":"html"}' > /dev/null
+  wait_preview ci-apv - || fail "a failed re-render left the old preview in place"
+  code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts/ci-apv/preview/refresh" -H "$AUTH")
+  expect_code 502 "$code" "refresh of a page that does not render"
+  echo "ok: a failed re-render drops the stale preview"
+  curl -sf -X PUT "$BASE/api/artifacts/ci-apv" -H "$AUTH" -H "$JSON" \
+    -d '{"content":"<h1>apv-second</h1>","type":"html"}' > /dev/null
+  curl -s -X POST "$BASE/api/artifacts/ci-apv/preview/refresh" -H "$AUTH" | grepq -F '"source":"auto"' \
+    || fail "refresh did not answer with the new preview"
+  curl -s "$BASE/api/artifacts/ci-apv/preview" -H "$AUTH" | grepq -aF apv-second || fail "refresh stored an old picture"
+  echo "ok: refresh renders the current content"
+  curl -sf -X DELETE "$BASE/api/artifacts/ci-apv" -H "$AUTH" > /dev/null
+else
+  SKIPPED="$SKIPPED auto-preview"
+  echo "SKIP: automatic previews need the server started with PREVIEW_CHROMIUM (test/helpers/fake-chromium.js)"
+fi
 
 # --- pdf artifacts: the file, the viewer page, and the download link ---
 # One real one-page PDF, base64 the way the API takes it. Inline rather than generated, so
