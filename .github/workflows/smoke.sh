@@ -771,6 +771,48 @@ if curl -s "$BASE/api/artifacts?project=Acme%20Redesign" -H "$AUTH" | grepq '"ci
 echo "ok: PUT preserves / PATCH clears project"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-proj" -H "$AUTH" > /dev/null
 
+# --- nested projects: descendants filter, the registry, rename, delete ---
+for pair in 'ci-nest-a:CiNest' 'ci-nest-b:CiNest/Web / Q4' 'ci-nest-c:CiNest2'; do
+  curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
+    -d "{\"content\":\"<h1>n</h1>\",\"type\":\"html\",\"slug\":\"${pair%%:*}\",\"project\":\"${pair#*:}\"}" > /dev/null \
+    || fail "publish ${pair%%:*}"
+done
+[ "$(list_field ci-nest-b project)" = 'CiNest/Web/Q4' ] || fail "nested project not normalized"
+sub=$(curl -s "$BASE/api/artifacts?project=CiNest&descendants=1" -H "$AUTH")
+echo "$sub" | grepq '"ci-nest-a"' || fail "descendants missed the project itself"
+echo "$sub" | grepq '"ci-nest-b"' || fail "descendants missed a nested artifact"
+if echo "$sub" | grepq '"ci-nest-c"'; then fail "descendants took the CiNest2 sibling"; fi
+if curl -s "$BASE/api/artifacts?project=CiNest" -H "$AUTH" | grepq '"ci-nest-b"'; then fail "plain project filter is no longer exact"; fi
+echo "ok: descendants filter"
+
+for bad in 'CiNest//Q4' 'A/B/C/D/E'; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/projects" -H "$AUTH" -H "$JSON" -d "{\"path\":\"$bad\"}")
+  expect_code 400 "$code" "project path $bad refused"
+done
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/projects" -H "$AUTH" -H "$JSON" -d '{"path":"CiNest/Empty"}')
+expect_code 201 "$code" "create an empty nested project"
+curl -s "$BASE/api/projects" -H "$AUTH" | grepq -F '{"path":"CiNest/Empty","count":0,"descendants":0,"updatedAt":null}' \
+  || fail "an empty registered project is not listed"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/projects" -H "$AUTH" -H "$JSON" -d '{"path":"CiNest/Web"}')
+expect_code 409 "$code" "creating a project that exists through an artifact"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/projects/rename" -H "$AUTH" -H "$JSON" -d '{"from":"CiNest","to":"CiNest/Web/Deeper"}')
+expect_code 400 "$code" "moving a project into its own descendant"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$BASE/api/projects?path=CiNest" -H "$AUTH")
+expect_code 409 "$code" "deleting a non-empty project"
+
+out=$(curl -s -X POST "$BASE/api/projects/rename" -H "$AUTH" -H "$JSON" -d '{"from":"CiNest","to":"CiMoved/Inner"}')
+echo "$out" | grepq '"artifacts":2' || fail "rename did not move both artifacts: $out"
+[ "$(list_field ci-nest-b project)" = 'CiMoved/Inner/Web/Q4' ] || fail "rename did not move the nested artifact"
+[ "$(list_field ci-nest-c project)" = 'CiNest2' ] || fail "rename moved the CiNest2 sibling"
+curl -s "$BASE/api/projects" -H "$AUTH" | grepq -F '"path":"CiMoved/Inner/Empty"' || fail "rename left the empty sub-project behind"
+echo "ok: project rename moves the subtree"
+
+for s in ci-nest-a ci-nest-b ci-nest-c; do curl -sf -X DELETE "$BASE/api/artifacts/$s" -H "$AUTH" > /dev/null; done
+curl -sf -X DELETE "$BASE/api/projects?path=CiMoved" -H "$AUTH" > /dev/null || fail "deleting an emptied project"
+if curl -s "$BASE/api/projects" -H "$AUTH" | grepq -F '"path":"CiMoved'; then fail "delete left registered sub-projects"; fi
+echo "ok: project registry create / delete"
+
 # --- two overlapping PATCHes to one slug: both fields land, meta stays readable ---
 # A meta write rewrites the whole record. Before it was serialized, the second writer started
 # from a copy taken before the first one landed and put it back without that field, and on the

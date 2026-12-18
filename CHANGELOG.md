@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- Nested projects. A project can be a path such as `Acme/Website/Q4` (up to 4 levels, 200
+  chars), and a name with no `/` is a top-level project exactly as before, so nothing needs
+  migrating. `GET /api/artifacts?project=<path>&descendants=1` returns a whole subtree, and new
+  `/api/projects` routes list, create, rename (moving everything under it) and delete projects,
+  so a folder can exist while it is still empty. See [docs/api.md](docs/api.md).
+
 ### Changed
 
 - **The branding accent has to read 4.5:1 on the light paper `#FAF9FA`**, up from 3:1 on

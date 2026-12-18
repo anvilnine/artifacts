@@ -142,7 +142,7 @@ preview never shows for one. Which pages carry the tags is in [formats](formats.
 
 ## Projects
 
-A **project** groups artifacts built for the same thing (one project per artifact, distinct from tags). Set it with `publish --project acme-redesign`, change it with `artifacts project <slug> <name>` (`none` clears it), and list a project with `artifacts list --project acme-redesign`. The web UI groups the published list into collapsible sections per project, with a search box across project / title / slug / tags.
+A **project** groups artifacts built for the same thing (one project per artifact, distinct from tags). Set it with `publish --project acme-redesign`, change it with `artifacts project <slug> <name>` (`none` clears it), and list a project with `artifacts list --project acme-redesign`. A project can be nested as a path, `--project "Acme/Website/Q4"` (up to 4 levels); `list --project` matches the exact path only. The web UI groups the published list into collapsible sections per project, with a search box across project / title / slug / tags.
 
 ## Viewer frame
 

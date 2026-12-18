@@ -81,6 +81,7 @@ import {
 import {
   dropIfRefused, escapeHtml, parseDescription, parseOgImage, socialTags,
 } from './lib/social.js';
+import { atOrUnder, createProjectRegistry, createProjects, parseProject, rewritePrefix } from './lib/projects.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -307,10 +308,8 @@ const TYPES = Object.keys(SOURCE_EXT);
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
 const TAG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const MAX_TAGS = 10;
-// A project is a single grouping label (one per artifact). Friendlier than a
-// slug — Unicode letters/digits, spaces, and - _ . — but bounded, and must
-// start with a letter or digit. Internal whitespace is collapsed on input.
-const PROJECT_RE = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]{0,63}$/u;
+// A project is one grouping label per artifact, optionally a path of up to four segments
+// (`Acme/Website/Q4`). The rule and the registry of empty projects live in lib/projects.js.
 
 // Pinned versions shared with the jsx shell. `external=react` keeps packages on
 // the shell's React instance — separate copies cause "Invalid hook call".
@@ -978,23 +977,6 @@ function intParam(value, fallback, min, max, name) {
   return n;
 }
 
-// Returns a trimmed project name, or '' to clear it. null/'' both mean clear.
-function parseProject(value) {
-  if (value === null) return '';
-  if (typeof value !== 'string') {
-    throw new ApiError(400, 'project must be a string');
-  }
-  const project = value.trim().replace(/\s+/g, ' '); // collapse internal whitespace
-  if (!project) return '';
-  if (!PROJECT_RE.test(project)) {
-    throw new ApiError(
-      400,
-      'project must be 1–64 chars of letters, digits, spaces, and - _ . (starting with a letter or digit)',
-    );
-  }
-  return project;
-}
-
 function parseExpiresAt(value) {
   if (value === null || value === '') return undefined;
   if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) {
@@ -1424,7 +1406,7 @@ async function listArtifactMetas() {
     .filter(Boolean);
 }
 
-async function listArtifacts({ tag, project } = {}) {
+async function listArtifacts({ tag, project, descendants = false } = {}) {
   let items = (await listArtifactMetas())
     .map((m) => ({ ...publicMeta(m), tags: m.tags || [] }))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -1434,7 +1416,8 @@ async function listArtifacts({ tag, project } = {}) {
   }
   if (project !== undefined) {
     const wanted = String(project).trim();
-    items = items.filter((a) => (a.project || '') === wanted);
+    // descendants=1 takes the whole subtree (`Acme` and `Acme/...`), never a sibling like `Acme2`.
+    items = items.filter((a) => (descendants ? atOrUnder(a.project, wanted) : (a.project || '') === wanted));
   }
   return items;
 }
@@ -2379,11 +2362,65 @@ app.post('/api/artifacts/:slug/duplicate', requireAuth('publish'), async (req, r
 
 app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
   try {
-    const { tag, project } = req.query;
+    const { tag, project, descendants } = req.query;
     const opts = {};
     if (typeof tag === 'string' && tag !== '') opts.tag = tag;
     if (typeof project === 'string' && project !== '') opts.project = project;
+    if (descendants === '1' || descendants === 'true') opts.descendants = true;
     res.json(await listArtifacts(opts));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Projects: the nested folder tree, and a registry so a folder can exist while empty.
+// The rules and the writes live in lib/projects.js; this block only wires them up.
+// ---------------------------------------------------------------------------
+
+const projects = createProjects({
+  registry: createProjectRegistry(storage),
+  artifacts: listArtifactMetas,
+  // One artifact's project, moved inside its own write chain and re-read there, so a PATCH that
+  // landed since the listing is kept. updatedAt is left alone: the content did not change, and a
+  // folder rename should not reshuffle a list sorted by it.
+  moveArtifact: (slug, from, to) => withMetaChain(slug, async () => {
+    const meta = await readMeta(slug);
+    if (!meta || !atOrUnder(meta.project, from)) return false;
+    meta.project = rewritePrefix(meta.project, from, to);
+    await storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
+    await storage.flush?.();
+    return true;
+  }),
+});
+
+app.get('/api/projects', requireAuth('read'), async (req, res, next) => {
+  try {
+    res.json(await projects.list());
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/projects', requireAuth('publish'), async (req, res, next) => {
+  try {
+    res.status(201).json(await projects.create(req.body?.path));
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/projects/rename', requireAuth('publish'), async (req, res, next) => {
+  try {
+    res.json(await projects.rename(req.body?.from, req.body?.to));
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/projects', requireAuth('publish'), async (req, res, next) => {
+  try {
+    res.json(await projects.remove(req.query.path));
   } catch (err) {
     next(err);
   }
@@ -2671,7 +2708,7 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
         project: z
           .string()
           .optional()
-          .describe('Project this artifact belongs to (single grouping label): 1 to 64 chars of letters, digits, spaces, and - _ . (starting with a letter or digit)'),
+          .describe('Project this artifact belongs to: a name, or a nested path of up to 4 segments joined by / (e.g. "Acme/Website/Q4"). Each segment is 1 to 64 chars of letters, digits, spaces, and - _ . (starting with a letter or digit)'),
         visibility: z
           .enum(['public', 'private', 'password'])
           .optional()
@@ -2815,7 +2852,7 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
         slug: z.string(),
         project: z
           .string()
-          .describe('Project name: 1 to 64 chars of letters, digits, spaces, and - _ . (starting with a letter or digit). Empty string clears it'),
+          .describe('Project name or nested path of up to 4 segments joined by / (e.g. "Acme/Website"). Each segment is 1 to 64 chars of letters, digits, spaces, and - _ . (starting with a letter or digit). Empty string clears it'),
       },
     },
     async ({ slug, project }) => {
