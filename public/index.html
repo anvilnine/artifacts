@@ -1571,13 +1571,8 @@
   });
   syncTheme();
 
-  // The product name: the operator's when set, Dropkiln otherwise. The branding block answers
-  // "artifacts" when nothing is configured, which is the old name of this product.
-  const PRODUCT = (() => {
-    const t = (qs('[data-product]') || {}).textContent || '';
-    return t.trim() === 'artifacts' || !t.trim() ? 'Dropkiln' : t.trim();
-  })();
-  qsa('[data-product]').forEach((el) => { el.textContent = PRODUCT; });
+  // The product name: the operator's when set, Dropkiln otherwise (the server fills it in).
+  const PRODUCT = ((qs('[data-product]') || {}).textContent || '').trim() || 'Dropkiln';
 
   // ---------------------------------------------------------------------------------------------
   // Projects: a path of segments, "Acme/Website/Q4". The registry (GET /api/projects) lets a folder

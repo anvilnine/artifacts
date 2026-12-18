@@ -34,7 +34,8 @@
   skips the password. Settings and API keys are pages with an explicit save, a live accent contrast
   check, one-choice key scopes and expiry presets. Dropping a file whose name is already on the desk
   offers to update it in place. Closed panels no longer leave invisible tab stops, dialogs trap and
-  return focus, and the Embed dialog works again.
+  return focus, and the Embed dialog works again. With no product name set, the dashboard's title
+  and wordmark now read "Dropkiln" instead of "artifacts"; the viewer shells are unchanged.
 
 - **The branding accent has to read 4.5:1 on the light paper `#FAF9FA`**, up from 3:1 on
   `#0b0d0f` and white, because the console is going light first and draws links and white-label

@@ -2063,7 +2063,7 @@ curl -s "$BASE/favicon.ico" | grepq '^hello$' || fail "inline favicon bytes did 
 curl -sf -X PUT "$BASE/api/config" -H "$AUTH" -H "$JSON" \
   -d '{"branding":{"productName":"","logoUrl":"","faviconUrl":"","accentColor":"","footerText":""}}' > /dev/null
 curl -s -o "$console" "$BASE/"
-grep -q '<title>artifacts</title>' "$console" || fail "console did not go back to unbranded"
+grepq '<title>Dropkiln</title>' < "$console" || fail "console did not go back to unbranded"
 grep -q '<svg class="mark"' "$console" || fail "the built-in mark did not come back"
 rm "$console"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/favicon.ico")
