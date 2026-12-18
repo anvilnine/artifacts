@@ -3326,6 +3326,24 @@ app.all('/mcp', (req, res) => {
 // Misc
 // ---------------------------------------------------------------------------
 
+// The dashboard's brand fonts, self-hosted so the console makes no third-party request. Four
+// fixed files read once at boot: an allowlist rather than express.static, so nothing else under
+// public/ becomes reachable. The page asks for them with ?v=, which is bumped if they change.
+const DASHBOARD_FONTS = new Map(
+  await Promise.all(
+    ['bricolage', 'funnel-sans-400', 'funnel-sans-600', 'jbmono-500'].map(async (name) => [
+      `${name}.woff2`,
+      await fs.readFile(path.join(__dirname, 'public', 'fonts', `${name}.woff2`)),
+    ]),
+  ),
+);
+app.get('/fonts/:file', (req, res, next) => {
+  const font = DASHBOARD_FONTS.get(req.params.file);
+  if (!font) return next();
+  res.set({ 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
+  res.type('font/woff2').send(font);
+});
+
 app.get('/favicon.ico', (req, res) => {
   const icon = dashboardFavicon(config.current.branding);
   if (!icon) return res.status(204).end();

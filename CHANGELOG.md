@@ -21,6 +21,21 @@
 
 ### Changed
 
+- **A new dashboard.** The console is rebuilt on the Dropkiln paper look, light first with a full
+  dark theme (a toggle, or the system setting), and self-hosts its fonts, so it makes no third-party
+  request. A sidebar holds the library, a collapsible tree of nested projects, Connect and Settings;
+  tablets get an icon rail and phones a bottom bar with an Upload button. The library is a desk of
+  file cards that show the real preview image when there is one, with sort, exact filter chips
+  (type, access, tag, project), a dense list view, multi-select with move, tag, access, disable and
+  delete with Undo, and drag and drop onto folders. Each file has its own page (`#a/<slug>`) with
+  its preview, link, QR, embed, every setting, replace, duplicate and a danger zone. Every way of
+  publishing ends in the same result card, which copies only when you press Copy and says what
+  kind of link it copied: a password file now shares its bare address instead of a link that
+  skips the password. Settings and API keys are pages with an explicit save, a live accent contrast
+  check, one-choice key scopes and expiry presets. Dropping a file whose name is already on the desk
+  offers to update it in place. Closed panels no longer leave invisible tab stops, dialogs trap and
+  return focus, and the Embed dialog works again.
+
 - **The branding accent has to read 4.5:1 on the light paper `#FAF9FA`**, up from 3:1 on
   `#0b0d0f` and white, because the console is going light first and draws links and white-label
   buttons in it. Mid-tone accents that used to be accepted, oranges such as `#f0502a` among them,
