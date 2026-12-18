@@ -169,8 +169,9 @@ Three ways to set the block, all writing the same `PUT /api/config`:
 
 - **The dashboard.** Settings has a Branding section with the five fields. The accent gets a color
   picker beside its text box, because the field also takes `rgb()` and `hsl()` and a picker can
-  only write hex. A refused value shows the server's own message under the input it names. Blank
-  clears a field.
+  only write hex, and a live check of its contrast on the light paper and of the tint the dark theme
+  will use. A refused value shows the server's own message under the input it names. Blank clears a
+  field.
 - **The CLI.** `artifacts config --brand-name`, `--brand-logo`, `--brand-favicon`,
   `--brand-accent`, `--brand-footer`. Pass `none` to clear one. Flags you leave out are not sent,
   so setting one field leaves the other four alone.

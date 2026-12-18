@@ -33,7 +33,7 @@ labels is escaped and `click` handlers are switched off.
 
 ### Markdown render settings
 
-Four global knobs, set in the dashboard Settings popover or with `PUT /api/config`. The `MD_FONT`,
+Four global knobs, set on the dashboard's Settings page or with `PUT /api/config`. The `MD_FONT`,
 `MD_WIDTH`, `MD_SIZE` and `MD_THEME` env vars supply the starting values until something is saved:
 
 - `md.font`: `system`, `serif`, or `mono`.
@@ -183,7 +183,7 @@ curl -s -X POST https://artifacts.example.com/api/artifacts \
 ```
 
 The CLI infers the type from the extension, so `artifacts publish q3.pdf` does the same thing, and
-the dashboard takes a dropped `.pdf` or a file picked from the New artifact form.
+the dashboard takes a dropped `.pdf` or a file picked in the New dialog.
 
 Three URLs per artifact:
 
@@ -244,8 +244,8 @@ so treat the fallback as the safety net rather than a list.
 
 ### Viewer controls
 
-Two per-artifact settings, both on the `pdf` field of `POST` / `PUT` / `PATCH`, in the dashboard
-row menu ("PDF view…" and "PDF download…"), and on the CLI (`artifacts pdf <slug> <setting>`):
+Two per-artifact settings, both on the `pdf` field of `POST` / `PUT` / `PATCH`, on the file's page in the
+dashboard (PDF view and Download), and on the CLI (`artifacts pdf <slug> <setting>`):
 
 - **`mode`**: `standard` (the default), `presentation`, or `minimal`.
 - **`download`**: `true` (the default) or `false`.
@@ -489,8 +489,8 @@ token, `?t=…`.
 
 `PUT /api/artifacts/{slug}/app` with the new file swaps the build and keeps everything else: the
 slug, the link, visibility, tags, project and title. The page shows the new version on the next
-view. From the CLI that is `artifacts update kiln-beta Kiln.ipa`, and the dashboard row menu has
-**Upload new build…**.
+view. From the CLI that is `artifacts update kiln-beta Kiln.ipa`, and the file's page in the dashboard
+has **Upload new build**.
 
 The new build can be a different kind (an APK in place of an IPA); the old file is deleted. A page
 or a site cannot be turned into an app build this way, and an app build cannot be overwritten by a
@@ -528,11 +528,11 @@ curl -X POST https://artifacts.example.com/api/artifacts \
   -d '{"type":"redirect","content":"https://example.com/pricing","slug":"pricing"}'
 ```
 
-The dashboard publishes one too: pick `redirect` in the New artifact form and the content box
-becomes a single Target URL field. The Frame control disappears too, because a redirect answers
-with a `Location` header and never reaches the viewer frame.
+The dashboard publishes one too: the New dialog's **Shortlink** tab takes a single target URL, and
+pasting a lone URL on the Paste tab switches there. There is no Frame control, because a redirect
+answers with a `Location` header and never reaches the viewer frame.
 
-<img src="screenshot-redirect-compose.png" alt="The New artifact form with type redirect selected, showing a Target URL field and no Frame control" width="700">
+<img src="screenshot-redirect-compose.png" alt="The New file dialog on its Shortlink tab, with a target URL field and no frame control" width="700">
 
 Rules:
 
@@ -543,7 +543,7 @@ Rules:
 - The target cannot carry a username or password. A redirect is a public hop: the credentials would show in the dashboard row, come back from the list API to every `read` key, and reach the target host from anyone who follows the link. A target already stored with credentials keeps redirecting, so an upgrade takes nothing off the air.
 - The stored target is the normalized URL, not the bytes you sent: surrounding whitespace goes, the scheme and host lowercase, and everything else percent-encodes. The 2048-character cap is measured on that normalized value.
 - The response carries `Cache-Control: no-store`. A browser would otherwise pin a 301 for good and strand returning visitors on the old target, so `no-store` is what makes repointing the slug with a `PUT` take effect on the next visit.
-- Repointing a redirect with a `PUT` has to carry `type: "redirect"`. A `PUT` that leaves `type` out rewrites the slug as an html page holding the target URL as its body, and the redirect stops answering 301. The CLI sends the type for you when you name it (`artifacts update pricing new-target.txt --type redirect`); the row menu's Edit target action sends it too.
+- Repointing a redirect with a `PUT` has to carry `type: "redirect"`. A `PUT` that leaves `type` out rewrites the slug as an html page holding the target URL as its body, and the redirect stops answering 301. The CLI sends the type for you when you name it (`artifacts update pricing new-target.txt --type redirect`); the dashboard's Repoint button sends it too.
 - Redirects skip the viewer frame, and `?raw=1` does not change that. `GET /a/:slug/source` returns the stored target as plain text.
 - The 301 carries `Referrer-Policy: no-referrer`, so the target never learns which slug sent the visitor. That also keeps a `?k=` capability token out of the referrer on the hop.
 - Visibility works the same as every other type. A private redirect with no capability link answers 404 on every path and never sends `Location`.
@@ -557,9 +557,9 @@ alongside `type` and `slug`.
 artifact's `source.url` body, written by the same call as two separate writes; `meta.json` goes last
 and is the commit marker, so letting it decide keeps the row and the `Location` header from
 disagreeing after two concurrent writes to one slug. A redirect published before `meta.target`
-existed falls back to its `source.url` and shows no target in the row until its next `PUT`.
+existed falls back to its `source.url` and shows no target on its card until its next `PUT`.
 
-<img src="screenshot-redirect-rows.png" alt="Two redirect artifacts in the dashboard list, each with a redirect badge and the URL it points at" width="700">
+<img src="screenshot-redirect-rows.png" alt="Two redirect cards on the dashboard desk, each showing the URL it points at" width="700">
 
 ### What a redirect artifact costs you
 

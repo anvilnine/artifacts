@@ -52,7 +52,7 @@ A key carries one or more scopes; its effective level is the highest. Minting, l
 
 ## Managing keys
 
-**Dashboard:** the key icon in the top bar → name it, tick scopes, optional expiry, Create. The full token is shown once (and copied to your clipboard). Revoke or disable from the same list.
+**Dashboard:** **Connect** in the sidebar → name the key, pick one scope, pick an expiry (30 days, 90 days, a year, never or a date), Create. The full token is shown once, with Copy buttons for the key and for the two `export` lines; nothing is copied until you press one. Disable or revoke from the list above the form.
 
 **CLI** (needs the bootstrap admin key):
 
