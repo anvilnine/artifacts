@@ -13,4 +13,12 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends default-jre-headless \
     && rm -rf /var/lib/apt/lists/*
 
+# Automatic preview images: Chromium screenshots each html, jsx, tsx, md, bpmn or zip publish.
+# The fonts package gives pages that name no web font something other than empty boxes.
+FROM app AS previews
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends chromium fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
+ENV PREVIEW_CHROMIUM=/usr/bin/chromium
+
 FROM app AS runtime

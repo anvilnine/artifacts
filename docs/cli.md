@@ -20,7 +20,7 @@ export ARTIFACTS_API_KEY=...
 ## Commands
 
 ```
-artifacts publish <file> [--slug s] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa] [--frame on|off] [--visibility public|private|password] [--password pw]
+artifacts publish <file> [--slug s] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image]
 artifacts deploy <dir|zip> [--slug s] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
 artifacts update <slug> <file> [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa]
 artifacts list [--tag t] [--project p]
@@ -33,7 +33,7 @@ artifacts rotate <slug>          # invalidate every share link already handed ou
 artifacts expire <slug> <ISO-date|never>
 artifacts tag <slug> <a,b,c|none>
 artifacts project <slug> <name|none>
-artifacts preview <slug> [--description <d|none>] [--og-image <url|none>]
+artifacts preview <slug> [image|--clear] [--description <d|none>] [--og-image <url|none>]
 artifacts delete <slug>
 artifacts source <slug> [-o file]
 artifacts qr <slug> [--png] [--scale n] [--margin n] [-o file]
@@ -139,6 +139,23 @@ will not reach a reader until the frame is on for that artifact (`artifacts fram
 or pdf artifact never gets the warning, because the server renders those pages itself and puts the
 tags in the head it builds. A redirect gets a different line: it answers `301` with no page, so a
 preview never shows for one. Which pages carry the tags is in [formats](formats.md#link-previews).
+
+## Preview images
+
+The picture the dashboard shows on an artifact's card. Upload one with the same `preview` verb,
+or at publish time with `--preview`:
+
+```bash
+artifacts preview hello shot.png       # upload or replace it
+artifacts preview hello --clear        # remove it
+artifacts publish index.html --slug hello --preview shot.png
+```
+
+The file has to be a PNG, JPEG or WebP of 2 MB or less; the CLI checks the bytes before it sends
+anything. An image and `--description` or `--og-image` can go in one call. When the server takes
+automatic previews (`PREVIEW_CHROMIUM`, see [deploying](deploy.md#automatic-preview-images)), an
+uploaded image wins over the automatic one. A render that was already queued can still store an
+automatic preview right after `--clear`. See [preview images](api.md#preview-images).
 
 ## Projects
 

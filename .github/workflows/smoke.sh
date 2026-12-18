@@ -1657,6 +1657,72 @@ rm "$qr_body"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-qr" -H "$AUTH" > /dev/null
 echo "ok: qr for a disabled artifact"
 
+# --- preview images: upload, fetch, refuse, and follow the artifact through rename and copy ---
+# Only the bytes' magic numbers decide what an upload is, so a 64-byte PNG header is enough.
+PV_DIR=$(mktemp -d)
+node -e 'process.stdout.write(Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452","hex"), Buffer.alloc(48, 7)]))' > "$PV_DIR/p.png"
+printf '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>' > "$PV_DIR/p.svg"
+head -c $((2 * 1024 * 1024 + 1)) /dev/zero > "$PV_DIR/big.png"
+curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
+  -d '{"content":"<h1>pv</h1>","type":"html","slug":"ci-pv","visibility":"private"}' > /dev/null
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH" \
+  -H "Content-Type: image/png" --data-binary @"$PV_DIR/p.png")
+expect_code 200 "$code" "preview upload"
+curl -s "$BASE/api/artifacts" -H "$AUTH" | grepq -F '"preview":{"type":"image/png","size":64,' \
+  || fail "the list row's preview does not describe the upload"
+pv_headers=$(mktemp)
+curl -s -D "$pv_headers" -o "$PV_DIR/got.png" "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH"
+cmp -s "$PV_DIR/p.png" "$PV_DIR/got.png" || fail "the preview served is not the bytes uploaded"
+grepq -i '^Content-Type: image/png' "$pv_headers" || fail "preview content-type"
+grepq -i '^X-Content-Type-Options: nosniff' "$pv_headers" || fail "preview can be sniffed"
+grepq -i "^Content-Security-Policy: default-src 'none'" "$pv_headers" || fail "preview has no lock-down CSP"
+rm "$pv_headers"
+echo "ok: preview upload and fetch"
+# A private artifact's picture is no more public than its page.
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview")
+expect_code 401 "$code" "private preview without a credential"
+# A read key may look at it and may not change it.
+resp=$(curl -s -X POST "$BASE/api/keys" -H "$AUTH" -H "$JSON" -d '{"name":"ci-pv-read","scopes":["read"]}')
+pvreadkey=$(printf '%s' "$resp" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).key))')
+pvreadid=$(printf '%s' "$resp" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).id))')
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview" -H "Authorization: Bearer $pvreadkey")
+expect_code 200 "$code" "read key fetches a preview"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" \
+  -H "Authorization: Bearer $pvreadkey" -H "Content-Type: image/png" --data-binary @"$PV_DIR/p.png")
+expect_code 403 "$code" "read key cannot upload a preview"
+curl -sf -X DELETE "$BASE/api/keys/$pvreadid" -H "$AUTH" > /dev/null
+# Refusals: SVG (script on the dashboard origin), text labelled as a PNG, and the 2 MB cap.
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH" \
+  -H "Content-Type: image/svg+xml" --data-binary @"$PV_DIR/p.svg")
+expect_code 400 "$code" "svg preview refused"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH" \
+  -H "Content-Type: image/png" --data-binary @"$PV_DIR/p.svg")
+expect_code 400 "$code" "non-image labelled image/png refused"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH" \
+  -H "Content-Type: image/png" --data-binary @"$PV_DIR/big.png")
+expect_code 413 "$code" "preview over 2 MB refused"
+cmp -s "$PV_DIR/p.png" <(curl -s "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH") \
+  || fail "a refused upload changed the stored preview"
+# It follows the artifact: a rename keeps it, a copy gets its own.
+curl -sf -X PATCH "$BASE/api/artifacts/ci-pv" -H "$AUTH" -H "$JSON" -d '{"slug":"ci-pv-moved"}' > /dev/null
+cmp -s "$PV_DIR/p.png" <(curl -s "$BASE/api/artifacts/ci-pv-moved/preview" -H "$AUTH") \
+  || fail "the preview did not survive a rename"
+curl -sf -X POST "$BASE/api/artifacts/ci-pv-moved/duplicate" -H "$AUTH" -H "$JSON" -d '{"slug":"ci-pv-copy"}' > /dev/null
+cmp -s "$PV_DIR/p.png" <(curl -s "$BASE/api/artifacts/ci-pv-copy/preview" -H "$AUTH") \
+  || fail "the copy has no preview"
+echo "ok: preview survives rename and is copied on duplicate"
+# Delete takes it away from one record and leaves the copy alone.
+curl -s -X DELETE "$BASE/api/artifacts/ci-pv-moved/preview" -H "$AUTH" | grepq -F '"preview":null' \
+  || fail "preview delete did not answer preview:null"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv-moved/preview" -H "$AUTH")
+expect_code 404 "$code" "deleted preview"
+[ -z "$(list_field ci-pv-moved preview)" ] || fail "the list still shows a deleted preview"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv-copy/preview" -H "$AUTH")
+expect_code 200 "$code" "the copy keeps its own preview"
+curl -sf -X DELETE "$BASE/api/artifacts/ci-pv-moved" -H "$AUTH" > /dev/null
+curl -sf -X DELETE "$BASE/api/artifacts/ci-pv-copy" -H "$AUTH" > /dev/null
+rm -r "$PV_DIR"
+
 # --- pdf artifacts: the file, the viewer page, and the download link ---
 # One real one-page PDF, base64 the way the API takes it. Inline rather than generated, so
 # this block needs no PDF tooling on the runner.
