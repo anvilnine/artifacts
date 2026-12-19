@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- Project tabs stay in place when you open a folder. Inside a nested folder, the path above
+  the title takes you back to its parents. When the tabs overflow, the three dots open the
+  full project list.
+
+## 1.6.1
+
+### Fixed
+
 - The sign-in and first-run forms fit narrow phones without scrolling sideways.
 
 ## 1.6.0

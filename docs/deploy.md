@@ -70,6 +70,7 @@ For Docker, build the `previews` target. It installs Debian's `chromium` and set
 
 ```bash
 docker build --target previews -t dropkiln-previews .
+docker run --init --rm -p 3000:3000 -e ARTIFACTS_API_KEY -v artifacts-data:/data dropkiln-previews
 ```
 
 | Env var | Value |

@@ -166,7 +166,7 @@
   .nav a:hover, .nav button.navbtn:hover { background: var(--wash); color: var(--ink); }
   .nav a[aria-current=page] { background: var(--paper); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--hair), inset 0 1.5px 0 var(--rim); }
   .nav .n { margin-left: auto; font: 500 11px var(--mono); color: var(--faint); }
-  .nav a.drop-on, .tree a.drop-on { background: var(--tint); color: var(--ink); box-shadow: inset 0 0 0 2px var(--acc-t); }
+  .nav a.drop-on, .tree a.drop-on, .crumbs a.drop-on { background: var(--tint); color: var(--ink); box-shadow: inset 0 0 0 2px var(--acc-t); }
   .navbtn.projbtn { display: none !important; }
   .rail-projects { margin-top: 18px; min-height: 0; display: flex; flex-direction: column; flex: 1; }
   .rail-projects .kick { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; margin: 0 0 6px; min-height: 28px; }
@@ -220,7 +220,7 @@
   .page-head h1 { overflow-wrap: anywhere; }
   .head-acts { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 
-  /* ---- library: tools, folder tabs as the breadcrumb, the desk ---- */
+  /* ---- library: tools, folder tabs, the desk ---- */
   .tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
   .search { position: relative; flex: 1 1 280px; max-width: 460px; }
   .search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
@@ -228,9 +228,12 @@
   .search kbd { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font: 500 11px/20px var(--mono); padding: 0 6px; border-radius: 6px; background: var(--fold); color: var(--muted); pointer-events: none; }
   .tools .grow { flex: 1; }
   .tools select { width: auto; }
-  .tabs { display: flex; gap: 6px; padding: 0 0 0 14px; overflow-x: auto; scrollbar-width: none; position: relative; z-index: 1; margin-bottom: -2px; }
+  .tab-strip { display: flex; gap: 6px; align-items: center; position: relative; z-index: 1; margin-bottom: -2px; }
+  .tab-strip .btn { flex: none; }
+  .tabs { display: flex; flex: 1; gap: 6px; padding-left: 14px; overflow-x: auto; scrollbar-width: none; }
+  .tab:focus-visible { outline-offset: -4px; }
   .tabs::-webkit-scrollbar { display: none; }
-  .tab, .tab:hover { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; max-width: 260px; padding: 0 14px; border: 2px solid var(--hair); border-bottom: 0; border-radius: 12px 12px 0 0; background: transparent; color: var(--muted); font-weight: 600; text-decoration: none; }
+  .tab, .tab:hover { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; max-width: min(260px, 100%); padding: 0 14px; border: 2px solid var(--hair); border-bottom: 0; border-radius: 12px 12px 0 0; background: transparent; color: var(--muted); font-weight: 600; text-decoration: none; }
   .tab:hover { color: var(--ink); border-color: var(--edge); }
   .tab .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tab b { font: 500 11px/18px var(--mono); padding: 0 6px; border-radius: 6px; background: var(--fold); color: var(--muted); }
@@ -607,6 +610,7 @@
     main { padding: 14px 14px calc(110px + env(safe-area-inset-bottom)); }
     h1, .h1 { font-size: 27px; }
     .page-head { margin-bottom: 14px; gap: 10px; }
+    #vLibrary .page-head > div:first-child { flex-basis: 0; }
     .page-head .head-acts [data-new] { display: none; }
     .tools { gap: 8px; }
     .search { flex: 1 1 100%; max-width: none; }
@@ -809,6 +813,7 @@
     <main id="main" tabindex="-1">
       <!-- LIBRARY (also a project, and the unfiled pile) -->
       <section class="view" id="vLibrary" aria-labelledby="libTitle">
+        <div id="libCrumbs"></div>
         <div class="page-head">
           <div><h1 id="libTitle">Library</h1><p id="libSub"></p></div>
           <div class="head-acts" id="libActs">
@@ -833,7 +838,10 @@
             <label><input type="radio" name="view" value="list"><span><svg class="i" aria-hidden="true"><use href="#i-list"/></svg>List</span></label>
           </div>
         </div>
-        <nav class="tabs" id="tabs" aria-label="Location"></nav>
+        <div class="tab-strip">
+          <nav class="tabs" id="tabs" aria-label="Location"></nav>
+          <button class="btn ib" type="button" id="tabProjects" data-projects title="Projects" aria-label="Projects" aria-haspopup="dialog" hidden><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button>
+        </div>
         <div class="folder" id="folder">
           <div class="filters" id="filters">
             <span class="fsel"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><label class="sr" for="fType">Filter by type</label><select id="fType" data-k="type"><option value="">Type</option></select></span>
@@ -2185,25 +2193,31 @@
     if (t) { addChip({ k: 'tag', v: t.dataset.tagf }); announce('Showing files tagged ' + t.dataset.tagf); }
   });
 
+  const tabs = $('tabs');
+  function fitTabs() {
+    $('tabProjects').hidden = tabs.scrollWidth <= tabs.parentElement.clientWidth;
+    const current = qs('[aria-current]', tabs);
+    if (!current) return;
+    const link = current.getBoundingClientRect(), strip = tabs.getBoundingClientRect();
+    if (link.left < strip.left) tabs.scrollLeft += link.left - strip.left;
+    else if (link.right > strip.right) tabs.scrollLeft += link.right - strip.right;
+  }
+  if ('ResizeObserver' in window) new ResizeObserver(fitTabs).observe(tabs.parentElement);
+
   function renderTabs() {
     const r = S.route;
+    const root = r.name === 'project' ? r.path.split('/')[0] : '';
+    const parent = root && parentOf(r.path);
+    $('libCrumbs').innerHTML = parent ? crumbsHtml(parent) : '';
     const tab = (href, name, n, current, drop) => `<a class="tab" href="${esc(href)}"${current ? ' aria-current="page"' : ''}${drop !== undefined ? ` data-drop="${esc(drop)}"` : ''}><span class="nm">${esc(name)}</span><b>${n}</b></a>`;
     let html = tab('#library', 'All files', S.items.length, r.name === 'library');
-    if (r.name === 'project') {
-      const segs = r.path.split('/');
-      for (let i = 1; i <= segs.length; i++) {
-        const p = segs.slice(0, i).join('/');
-        const info = S.projects.get(p);
-        html += tab(projHash(p), segs[i - 1], info ? info.descendants : 0, i === segs.length, p);
-      }
-    } else {
-      for (const p of childrenOf('')) html += tab(projHash(p), p, S.projects.get(p).descendants, false, p);
-      const unfiled = S.items.filter((a) => !a.project).length;
-      if (S.projects.size && (unfiled || r.name === 'unfiled')) html += tab('#unfiled', 'No project', unfiled, r.name === 'unfiled', '');
-    }
-    $('tabs').innerHTML = html;
-    const cur = qs('[aria-current=page]', $('tabs'));
-    if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    for (const p of childrenOf('')) html += tab(projHash(p), p, S.projects.get(p).descendants, p === root, p);
+    const unfiled = S.items.filter((a) => !a.project).length;
+    if (S.projects.size && (unfiled || r.name === 'unfiled')) html += tab('#unfiled', 'No project', unfiled, r.name === 'unfiled', '');
+    const focus = tabs.contains(document.activeElement) && document.activeElement.hash;
+    tabs.innerHTML = html;
+    if (focus) qsa('a', tabs).find(a => a.hash === focus)?.focus({ preventScroll: true });
+    fitTabs();
   }
 
   // Tags, clickable to filter. Out of the tab order on cards (three stops a card is enough; the
@@ -3462,11 +3476,14 @@
   // ---------------------------------------------------------------------------------------------
   // The file page
   // ---------------------------------------------------------------------------------------------
-  function crumbsHtml(a) {
+  function crumbsHtml(project) {
     let html = `<a href="#library">${ic('back')}Library</a>`;
-    if (a && a.project) {
-      const segs = a.project.split('/');
-      segs.forEach((s, i) => { html += `<span class="sep" aria-hidden="true">/</span><a href="${esc(projHash(segs.slice(0, i + 1).join('/')))}">${esc(s)}</a>`; });
+    if (project) {
+      const segs = project.split('/');
+      segs.forEach((s, i) => {
+        const path = segs.slice(0, i + 1).join('/');
+        html += `<span class="sep" aria-hidden="true">/</span><a href="${esc(projHash(path))}" data-drop="${esc(path)}">${esc(s)}</a>`;
+      });
     }
     return `<nav class="crumbs" aria-label="Breadcrumb">${html}</nav>`;
   }
@@ -3523,7 +3540,7 @@
     const pdfDl = !(a.pdf && a.pdf.download === false);
     const exp = expiryParts(a.expiresAt);
     const showPreviewFields = a.type !== 'redirect' || a.description || a.ogImage;
-    v.innerHTML = crumbsHtml(a) + `<div class="detail">
+    v.innerHTML = crumbsHtml(a.project) + `<div class="detail">
       <div class="lift"><div class="lift-in">
         <span class="fname">${esc(fileName(a))}</span>
         <h1 id="dTitle" tabindex="-1">${esc(titleOf(a))}</h1>

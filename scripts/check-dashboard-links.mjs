@@ -25,6 +25,9 @@ try {
   assert.equal((await s.api('POST', '/api/artifacts/app?slug=sample&visibility=public', readFileSync(apk), {
     'Content-Type': 'application/octet-stream',
   })).status, 201);
+  for (const path of ['Acme/Reports', 'Studio']) {
+    assert.equal((await s.api('POST', '/api/projects', { path })).status, 201);
+  }
   const p=await ctx.newPage(); await p.goto(s.base);
   await p.setViewportSize({ width: 320, height: 640 });
   await p.waitForSelector('#lockSubmit');
@@ -33,6 +36,22 @@ try {
   await p.route('**/api/artifacts', route => route.fulfill({ status: 503 }), { times: 1 });
   await p.locator('#lockUser').fill('local-admin'); await p.locator('#lockPass').fill('local-password-123'); await p.locator('#lockSubmit').click();
   await p.click('[data-reload]');
+  await p.waitForSelector('[data-s="browser-private"]');
+  const tabLinks = () => p.locator('#tabs a').evaluateAll(links => links.map(link => link.hash));
+  const initialTabs = await tabLinks();
+  const acme = p.locator('#tabs a[href="#project/Acme"]');
+  await acme.focus();
+  await acme.press('Enter');
+  await p.waitForSelector('#items a[href="#project/Acme/Reports"]');
+  assert.deepEqual(await tabLinks(), initialTabs);
+  assert.equal(await acme.evaluate(el => el === document.activeElement), true);
+  await p.click('#items a[href="#project/Acme/Reports"]');
+  await p.waitForSelector('#libCrumbs a[href="#project/Acme"]');
+  assert.deepEqual(await tabLinks(), initialTabs);
+  assert.equal(await acme.evaluate(el => el.hasAttribute('aria-current')), true);
+  await p.click('#tabs a[href="#project/Studio"]');
+  await p.waitForSelector('#tabs a[href="#project/Studio"][aria-current]');
+  await p.click('#tabs a[href="#library"]');
   await p.waitForSelector('[data-s="browser-private"]');
   await p.locator('input[name=view][value=list]').check();
   for(const visibility of ['private','password','public']){
@@ -56,6 +75,13 @@ try {
   assert.equal((await fetch(s.base+'/a/browser-zip/asset.svg')).status,404);
 
   await p.setViewportSize({ width: 375, height: 812 });
+  await p.click('#tabProjects');
+  await p.click('.plist a[href="#unfiled"]');
+  await p.waitForSelector('#tabs a[href="#unfiled"][aria-current]');
+  assert.deepEqual(await tabLinks(), initialTabs);
+  await p.click('#tabs a[href="#library"]');
+  await p.waitForSelector('#tabs a[href="#library"][aria-current]');
+  console.log('project tabs stay available across folders and keyboard focus stays on the selected tab');
   const list = p.locator('.tbl-wrap');
   assert.equal(await list.evaluate(el => el.scrollWidth <= el.clientWidth), true);
   await p.click('.bnav [data-new]');
