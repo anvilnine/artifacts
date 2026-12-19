@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- When Chromium stalls on an HTML or ZIP page, the preview renderer tries again at normal
+  speed with a fresh access ticket. Both attempts share the 20 second limit.
+
+## 1.6.2
+
+### Fixed
+
 - Project tabs stay in place when you open a folder. Inside a nested folder, the path above
   the title takes you back to its parents. When the tabs overflow, the three dots open the
   full project list.

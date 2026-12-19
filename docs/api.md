@@ -112,8 +112,9 @@ it screenshots every html, jsx, tsx, md, bpmn and zip artifact after a publish o
 replace, at 1200x750, and stores it with `source: "auto"`. `GET /api/config` says whether this is
 on as `previews: {auto: true|false}`.
 
-- The publish answers before the browser starts. Renders run one at a time, a render is killed
-  after 20 seconds, and a failure is one line in the server log with no retry.
+- The publish answers before the browser starts. Renders run one at a time, with a 20 second limit.
+  For HTML and ZIP pages, if Chromium stalls for 12 seconds, it gets up to 8 seconds to try
+  again at normal speed.
 - An uploaded preview is never replaced by an automatic one. Delete it first.
 - Disabled and expired artifacts are skipped. pdf, redirect and app builds have no automatic
   preview; upload one. jsx, tsx and bpmn are skipped too when `PREVIEW_ALLOW_HOSTS` leaves out

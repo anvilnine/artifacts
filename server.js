@@ -54,7 +54,7 @@ import { qrPng, qrSvg } from './lib/qr.js';
 import {
   AUTO_PREVIEW_TYPES, PREVIEW_MAX_BYTES, PREVIEW_TYPES, RENDER_TIMEOUT_MS,
   cleanPreview, createSerialQueue, findChromium, isFlatPng, killRenderers, mediaType, parseAllowHosts, previewKey,
-  renderScreenshot, shellCanRender, sniffImageType, sweepRenderDirs,
+  renderScreenshot, renderWithFallback, shellCanRender, sniffImageType, sweepRenderDirs,
 } from './lib/preview.js';
 import {
   parsePdfContent,
@@ -2514,11 +2514,7 @@ async function writePreview(slug, bytes, type, source, keep = () => true, render
   return meta.preview;
 }
 
-// Take one screenshot and store it. Throws with a one-line reason on failure.
-async function runAutoPreview(slug) {
-  const meta = await readMeta(slug);
-  if (!meta || meta.disabled || isExpired(meta) || !autoPreviewable(meta)) return null;
-  const renderedAt = meta.updatedAt;
+async function capturePreview(slug, { timeoutMs, virtualTime }) {
   const ticket = crypto.randomBytes(32).toString('base64url');
   const entry = { slug, exp: Date.now() + RENDER_TIMEOUT_MS, used: false, served: false };
   renderTickets.set(ticket, entry);
@@ -2526,6 +2522,8 @@ async function runAutoPreview(slug) {
   try {
     shot = await renderScreenshot({
       binary: PREVIEW_CHROMIUM,
+      timeoutMs,
+      virtualTime,
       url: `http://127.0.0.1:${PORT}/_preview/${ticket}`,
       allowHosts: PREVIEW_ALLOW.hosts,
       noSandbox: PREVIEW_NO_SANDBOX,
@@ -2535,6 +2533,15 @@ async function runAutoPreview(slug) {
   }
   // A ticket that was never honoured means the browser drew a 404, not the artifact.
   if (!entry.served) throw new Error('the artifact did not load');
+  return shot;
+}
+
+// Take one screenshot and store it. Throws with a one-line reason on failure.
+async function runAutoPreview(slug) {
+  const meta = await readMeta(slug);
+  if (!meta || meta.disabled || isExpired(meta) || !autoPreviewable(meta)) return null;
+  const renderedAt = meta.updatedAt;
+  const shot = await renderWithFallback(meta.type, options => capturePreview(slug, options));
   if (sniffImageType(shot) !== 'image/png') throw new Error('the browser did not write a PNG');
   // A page that drew nothing is a failed render, not a picture worth replacing the miniature.
   if (isFlatPng(shot)) throw new Error('the screenshot is one flat colour: the page drew nothing');

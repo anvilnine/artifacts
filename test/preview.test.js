@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 
 import zlib from 'node:zlib';
 
-import { chromiumArgs, cleanPreview, isFlatPng, parseAllowHosts, sniffImageType } from '../lib/preview.js';
+import {
+  RENDER_TIMEOUT_MS, chromiumArgs, cleanPreview, isFlatPng, parseAllowHosts, renderWithFallback, sniffImageType,
+} from '../lib/preview.js';
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 const JPEG = Buffer.from('ffd8ffe000104a4649460001', 'hex');
@@ -70,4 +72,28 @@ test('isFlatPng spots a one-colour screenshot and keeps one with a single differ
   const dot = flat.map((row) => row.slice());
   dot[2][3] = [254, 255, 255];
   assert.equal(isFlatPng(png(dot)), false);
+});
+
+test('a stuck virtual clock gets one normal capture, other failures stop immediately', async () => {
+  const calls = [];
+  const result = await renderWithFallback('zip', async ({ virtualTime, timeoutMs }) => {
+    calls.push({ virtualTime, timeoutMs });
+    if (virtualTime) throw Object.assign(new Error('render timeout'), { code: 'ETIMEDOUT' });
+    const args = chromiumArgs({ url: 'http://127.0.0.1:3000/_preview/t', virtualTime, deadProxyPort: 4100 });
+    assert.ok(!args.some(arg => arg.startsWith('--virtual-time-budget') || arg === '--dump-dom'));
+    return 'captured';
+  });
+  assert.equal(result, 'captured');
+  assert.deepEqual(calls.map(c => c.virtualTime), [true, false]);
+  assert.ok(calls[0].timeoutMs + calls[1].timeoutMs <= RENDER_TIMEOUT_MS);
+  let attempts = 0;
+  await assert.rejects(renderWithFallback('html', async () => {
+    attempts++;
+    throw new Error('viewer failed');
+  }), /viewer failed/);
+  assert.equal(attempts, 1);
+  await assert.rejects(renderWithFallback('jsx', async ({ virtualTime }) => {
+    assert.ok(virtualTime);
+    throw Object.assign(new Error('viewer timeout'), { code: 'ETIMEDOUT' });
+  }), /viewer timeout/);
 });
