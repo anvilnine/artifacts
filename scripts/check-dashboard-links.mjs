@@ -26,6 +26,10 @@ try {
     'Content-Type': 'application/octet-stream',
   })).status, 201);
   const p=await ctx.newPage(); await p.goto(s.base);
+  await p.setViewportSize({ width: 320, height: 640 });
+  await p.waitForSelector('#lockSubmit');
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await p.setViewportSize({ width: 1280, height: 800 });
   await p.route('**/api/artifacts', route => route.fulfill({ status: 503 }), { times: 1 });
   await p.locator('#lockUser').fill('local-admin'); await p.locator('#lockPass').fill('local-password-123'); await p.locator('#lockSubmit').click();
   await p.click('[data-reload]');

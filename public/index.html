@@ -136,7 +136,7 @@
   .seg label:hover input:not(:checked) + span { color: var(--ink); }
 
   /* ---- lock screen ---- */
-  #lock { display: none; min-height: 100dvh; place-items: center; padding: 24px 16px; }
+  #lock { display: none; grid-template-columns: minmax(0, 1fr); min-height: 100dvh; place-items: center; padding: 24px 16px; }
   body[data-state=lock] #lock { display: grid; }
   .lock-in { width: 400px; max-width: 100%; }
   .lock-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 26px; font: 800 22px/1 var(--disp); font-stretch: 88%; letter-spacing: -.03em; min-width: 0; }

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- The sign-in and first-run forms fit narrow phones without scrolling sideways.
+
+## 1.6.0
+
 ### Added
 
 - Nested projects. A project can be a path such as `Acme/Website/Q4` (up to 4 levels, 200
