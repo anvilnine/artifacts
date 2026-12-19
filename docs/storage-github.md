@@ -89,7 +89,7 @@ wiped working copy and the artifact is still there — it re-cloned from GitHub.
 |---|---|
 | **Single writer** | Run exactly **one** app instance against a branch. Two writers race the branch — a second writer shows up as a non-fast-forward push and a `5xx`. |
 | **Private repo** | Always. Serving happens through the app, never GitHub's file views. |
-| **History grows** | Every change is a commit; zip-site binaries accumulate in history. Use a **dedicated** repo you can prune or recreate, not a repo you also use for other things. |
+| **History grows** | Every change is a commit; zip-site binaries accumulate in history. With automatic previews on (`PREVIEW_CHROMIUM`), every publish and content replace also commits a new 10 to 500 KB screenshot, so history grows with every edit. Use a **dedicated** repo you can prune or recreate, not a repo you also use for other things, and leave automatic previews off if history size matters. |
 | **File size** | GitHub rejects any single file over 100 MB. Zip-site assets are usually far smaller, but a huge bundled asset would fail the push (→ `5xx`). |
 | **Write volume** | Each publish/patch is a network push. Fine for interactive/preview use, wrong for a firehose — pick S3/Postgres for that. |
 | **Credentials** | Only `GIT_TOKEN` (or `GIT_USERNAME`/`GIT_PASSWORD`). Never in the URL (rejected at boot); scrubbed from error logs. |

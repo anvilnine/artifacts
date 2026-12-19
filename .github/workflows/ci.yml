@@ -218,8 +218,10 @@ jobs:
           [ "$code" = "200" ] || { echo "FAIL: the original admin stopped working after the refused claim (got $code)"; exit 1; }
           echo "ok: a second claim is refused and the first admin survives it"
       - name: Boot server
+        # The fake browser stands in for Chromium so smoke.sh runs its automatic-preview block
+        # (ticket route, render, refresh, stale drop) here. The other backends skip that block.
         run: |
-          node server.js &
+          PREVIEW_CHROMIUM="$PWD/test/helpers/fake-chromium.js" node server.js &
           echo $! > server.pid
           for i in $(seq 1 20); do
             curl -sf http://localhost:3000/healthz && break

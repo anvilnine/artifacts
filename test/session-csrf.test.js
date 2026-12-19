@@ -82,6 +82,17 @@ test('cookie-authenticated API calls need the session CSRF token', async (t) => 
   // canonical URL of a slug the caller already named.
   assert.equal((await asSession(srv, bare, 'GET', '/api/artifacts/csrf-one/qr')).status, 200);
 
+  // The preview is content a same-origin <img> + canvas could read, so it needs the token too.
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(16)]);
+  const put = (who) => fetch(`${srv.base}/api/artifacts/csrf-one/preview`, {
+    method: 'PUT', body: png, headers: { Cookie: who.cookie, 'Content-Type': 'image/png', ...(who.csrf ? { 'X-Artifacts-Csrf': who.csrf } : {}) },
+  });
+  assert.equal((await put(bare)).status, 401);
+  assert.equal((await put(s)).status, 200);
+  const preview = `${srv.base}/api/artifacts/csrf-one/preview`;
+  assert.equal((await rawGet(preview, { Cookie: s.cookie, 'Sec-Fetch-Dest': 'image' })).status, 401);
+  assert.equal((await rawGet(preview, { Cookie: s.cookie, 'Sec-Fetch-Dest': 'empty', 'X-Artifacts-Csrf': s.csrf })).status, 200);
+
   // Bearer callers are unaffected.
   assert.equal((await srv.api('GET', '/api/keys')).status, 200);
 

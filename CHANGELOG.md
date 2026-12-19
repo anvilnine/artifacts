@@ -2,7 +2,74 @@
 
 ## Unreleased
 
+### Added
+
+- Nested projects. A project can be a path such as `Acme/Website/Q4` (up to 4 levels, 200
+  chars), and a name with no `/` is a top-level project exactly as before, so nothing needs
+  migrating. `GET /api/artifacts?project=<path>&descendants=1` returns a whole subtree, and new
+  `/api/projects` routes list, create, rename (moving everything under it) and delete projects,
+  so a folder can exist while it is still empty. A rename moves artifacts published into the old
+  path while it runs, and `"merge": true` moves into a project that already exists, which is also
+  how a rename that stopped part way is finished. Paths are stored in Unicode NFC, so two
+  spellings of `Café` are one folder. See [docs/api.md](docs/api.md).
+- Preview images: each artifact can carry a PNG, JPEG or WebP picture for its dashboard card.
+  `PUT`, `GET` and `DELETE /api/artifacts/:slug/preview`, a `preview` object on list rows, and
+  `artifacts preview <slug> <image>`, `--clear` and `publish --preview`. A rename keeps it, a
+  duplicate copies it. Fetching one with the dashboard session needs the `X-Artifacts-Csrf`
+  header like any other cookie read (a page on the same origin could otherwise draw a private
+  preview onto a canvas), and a private or password artifact's preview is sent `no-store`. See
+  [preview images](docs/api.md#preview-images).
+- Automatic previews: set `PREVIEW_CHROMIUM` to a Chromium binary (or `auto`) and the server
+  screenshots html, jsx, tsx, md, bpmn and zip artifacts after each publish, private ones
+  included, without minting a share link. `POST /api/artifacts/:slug/preview/refresh` takes one
+  again, and `GET /api/config` reports `previews.auto`. The Docker `previews` target installs
+  Chromium. The browser's network is locked to the server's own loopback port plus an allowlist
+  of CDN hosts (`PREVIEW_ALLOW_HOSTS`), so an artifact cannot screenshot an internal service or
+  the cloud metadata endpoint, and Chromium's own calls home are off. A render that fails, is
+  skipped, or draws nothing (one flat colour, or a shell that reports its viewer did not load)
+  stores nothing and drops the picture of the old content. A slug rename, duplicate, re-enable or
+  expiry extension renders an artifact that has no current picture. The browser is killed when
+  the server exits, and stale render directories are swept at boot. See
+  [deploying](docs/deploy.md#automatic-preview-images).
+
 ### Changed
+
+- **A new dashboard.** The console is rebuilt on the Dropkiln paper look, light first with a full
+  dark theme (a toggle, or the system setting), and self-hosts its fonts, so it makes no third-party
+  request. A sidebar holds the library, a collapsible tree of nested projects, Connect and Settings;
+  tablets get an icon rail and phones a bottom bar with an Upload button. The library is a desk of
+  file cards that show the real preview image when there is one, with sort, exact filter chips
+  (type, access, tag, project), a dense list view, multi-select with move, tag, access, disable and
+  delete with Undo, and drag and drop onto folders. Each file has its own page (`#a/<slug>`) with
+  its preview, link, QR, embed, every setting, replace, duplicate and a danger zone. Every way of
+  publishing ends in the same result card, which copies only when you press Copy and says what
+  kind of link it copied: a password file now shares its bare address instead of a link that
+  skips the password. Settings and API keys are pages with an explicit save, a live accent contrast
+  check, one-choice key scopes and expiry presets. Dropping a file whose name is already on the desk
+  offers to update it in place. Closed panels no longer leave invisible tab stops, dialogs trap and
+  return focus, and the Embed dialog works again. With no product name set, the dashboard's title
+  and wordmark now read "Dropkiln" instead of "artifacts"; the viewer shells are unchanged.
+  Cards and list rows show tags (click one to filter by it), an exact time on hover, where a
+  shortlink goes and which app build it is. The New dialog takes a new project path, made on
+  publish, and an optional time of day for expiry, as does the file page; Duplicate sets the copy's
+  tags and frame. A shortlink starts Public, since a private one's key lapses in 30 days, and a
+  password zip site or app build never puts its password in the upload URL. Updating a file
+  already on the desk applies the access, project and title chosen in the form. Undo rows stack
+  and stay while the pointer or focus is on them, `Ctrl+Z` takes the newest, and a bulk delete
+  moves focus to Undo. On the desk, `B` jumps to the bulk bar and `Escape` clears the selection;
+  bulk actions reach only files the filter shows. Leaving a file's page with unsaved edits asks
+  first, and a redraw no longer drops them. Preview pictures load lazily with the session's CSRF
+  header. Touch targets and 16px inputs apply to any touch screen, iPads included.
+
+- **The branding accent has to read 4.5:1 on the light paper `#FAF9FA`**, up from 3:1 on
+  `#0b0d0f` and white, because the console is going light first and draws links and white-label
+  buttons in it. Mid-tone accents that used to be accepted, oranges such as `#f0502a` among them,
+  are now refused. A stored accent that no longer passes is logged once at boot rather than
+  breaking anything: if it passed the old rule the viewer pages keep painting it and only the
+  dashboard falls back to its built-in accent, otherwise the built-in accent is used everywhere.
+  The dark-theme accent is now the accent lightened until it reads 4.5:1 on `#201F37`, written as
+  a hex value instead of a `color-mix()`. The dashboard's selected-state tint is computed so its
+  accent text reads 4.5:1 on it in both themes.
 
 - `npm run check` runs the unit tests and the smoke suite against a throwaway server in one
   command, and `npm run clean` removes stray servers, temp data and merged worktrees.

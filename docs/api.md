@@ -12,10 +12,18 @@ PUT    /api/artifacts/:slug/app  raw build body, same query fields except slug: 
 PUT    /api/artifacts/:slug  {content, type, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → {slug, url, visibility}   [publish]
 PATCH  /api/artifacts/:slug  {slug?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, visibility?, password?, rotateToken?} → {slug, url, visibility}   [publish]
 DELETE /api/artifacts/:slug                                                  → {deleted}   [full]
-GET    /api/artifacts        list (?tag= and/or ?project= to filter)         → [...]   [read]
+GET    /api/artifacts        list (?tag= and/or ?project= to filter, &descendants=1 for a whole subtree) → [...]   [read]
 GET    /api/artifacts/:slug/link  mint a fresh share link, no mutation       → {url, visibility}   [read]
 GET    /api/artifacts/:slug/qr    QR code for the canonical URL (?format=svg|png&scale=&margin=) → image   [read]
-GET    /api/config                                                           → {frame: {enabled, default}, md: {font, width, size, theme}, branding: {productName, logoUrl, faviconUrl, accentColor, footerText}, baseUrl}   [read]
+PUT    /api/artifacts/:slug/preview  raw PNG/JPEG/WebP body, max 2 MB         → {slug, preview}   [publish]
+DELETE /api/artifacts/:slug/preview                                          → {slug, preview: null}   [publish]
+GET    /api/artifacts/:slug/preview  the preview image                       → image   [read]
+POST   /api/artifacts/:slug/preview/refresh  take the automatic preview again → {slug, preview}   [publish]
+GET    /api/projects                                                         → [{path, count, descendants, updatedAt}]   [read]
+POST   /api/projects         {path}                                          → 201 {path}   [publish]
+POST   /api/projects/rename  {from, to}                                      → {from, to, artifacts}   [publish]
+DELETE /api/projects?path=<path>                                             → {deleted}   [publish]
+GET    /api/config                                                           → {frame: {enabled, default}, md: {font, width, size, theme}, branding: {productName, logoUrl, faviconUrl, accentColor, footerText}, baseUrl, previews: {auto}}   [read]
 PUT    /api/config           {frame?: {enabled?, default?}, md?: {font?, width?, size?, theme?}, branding?: {productName?, logoUrl?, faviconUrl?, accentColor?, footerText?}} → updated config   [full]
 GET    /a/:slug              rendered artifact, framed when active (public unless private/password)
 GET    /a/:slug?k=<token>    capability-link exchange: sets the unlock cookie, 302s to a clean URL (private/password)
@@ -54,7 +62,82 @@ Semantics:
 - Disabled artifacts return `404`; expired ones (`expiresAt` in the past, or holding a value that cannot be read as a date at all) return `410`. Both keep their content: re-enable or clear/extend the expiry to serve again.
 - What those two statuses look like depends on who asked. A request whose `Accept` header names `text/html`, which is what a browser sends for a navigation, gets the branded card built from `shells/not-found.html`: `404 Artifact unavailable`, or `410 Artifact expired` with copy that says the expiry date passed. Anything else (curl, `fetch()`, an `<img>`, a range read) keeps the one-line `not found` / `artifact expired` body, so an asset request never gets an HTML page in place of the asset. `GET /a/:slug` itself always answers with the card, the way it always has for a miss. The JSON API routes are unaffected and keep their `{error}` bodies.
 - Tags: an array of strings, or one comma-separated string (the only form the zip endpoint's `?tags=` accepts). Each tag must match `[a-z0-9][a-z0-9-]{0,31}`; max 10 per artifact. Input is lowercased and deduplicated. `PATCH` replaces the whole list; an empty list clears it. `PUT` without `tags` keeps the existing ones. Artifacts published before tags existed list as `"tags": []`. In the web UI, tags render as chips — click one to filter the list.
-- Project: a single grouping label (one per artifact), distinct from tags. Unicode letters/digits, spaces, and `-` `_` `.`, starting with a letter or digit, max 64 chars; internal whitespace is collapsed and case is preserved. Matching (`?project=` and UI grouping) is **exact and case-sensitive** — `Acme` and `acme` are different projects. `PATCH` sets it; an empty string clears it. `PUT` without `project` keeps the existing one. `GET /api/artifacts?project=<name>` returns only that project's artifacts (an empty `?project=` is ignored, not a filter for "no project"). The web UI groups the list into collapsible sections per project (with a search box across project / title / slug / tags / a redirect's target).
+- Project: one grouping label per artifact, distinct from tags, which can be a nested path such as `Acme/Website/Q4`. Each segment takes Unicode letters/digits, spaces, and `-` `_` `.`, starts with a letter or digit, and is at most 64 chars; segments are joined by `/`, at most 4 deep and 200 chars in all. Whitespace around each `/` is trimmed and internal whitespace collapsed, so `Acme / Website` is stored as `Acme/Website`. Paths are stored in Unicode NFC, so `Café` typed with a precomposed `é` and with `e` plus a combining accent is one project, and the `?project=` filter normalizes the same way. More than 4 combining marks on one character is a `400`. An empty segment (`Acme//Q4`, a leading or trailing `/`) is a `400`. A value with no `/` is a top-level project, exactly as before nesting existed. Matching is **exact and case-sensitive**: `Acme` and `acme` are different projects. `PATCH` sets it; an empty string clears it. `PUT` without `project` keeps the existing one. `GET /api/artifacts?project=<path>` returns only the artifacts at exactly that path (an empty `?project=` is ignored, not a filter for "no project"); add `&descendants=1` to get everything at that path or under it (`Acme` and `Acme/...`, never a sibling such as `Acme2`). Duplicate, the zip and app routes, the CLI's `--project` and the MCP tools take the same paths.
+- Projects as folders: `GET /api/projects` lists every project as `{path, count, descendants, updatedAt}`, sorted so a parent comes straight before its children. The list is every path an artifact uses, every path created with `POST /api/projects`, and every ancestor of either, so `Acme/Website` alone also lists `Acme`. `count` is the artifacts at exactly that path, `descendants` those at it or under it, and `updatedAt` the newest artifact `updatedAt` at it or under it (`null` for an empty folder).
+  - `POST /api/projects {path}` creates an empty project (and its ancestors), so a folder can exist before anything is in it. `409` if the path is already listed.
+  - `POST /api/projects/rename {from, to}` moves a project and everything under it: every artifact whose project is `from` or under it gets the prefix rewritten, and so does every created path. It answers with how many artifacts moved. Moving a project into itself or one of its own sub-projects is a `400`, so is a move that would make a path deeper than 4 levels or longer than 200 chars, and an unknown `from` a `404`. A `to` that already exists is a `409` unless the body says `"merge": true`, which moves everything into it. That is also how to finish a rename that stopped part way: a storage error mid-move leaves both paths in use, and running the same rename again with `merge` moves the rest. Each artifact is rewritten inside its own write chain, like a `PATCH`, but its `updatedAt` is left alone: the content did not change, and a folder rename should not reshuffle a list sorted by date. A publish is not held off while a rename runs, so the rename re-lists and moves again until a pass finds nothing left under `from` (up to five passes); if artifacts are still arriving after that, it answers `409` saying how many, and a second rename with `merge` finishes the job.
+  - `DELETE /api/projects?path=<path>` removes an empty project and every created path under it. A `409` names how many artifacts are still at or under it; move or delete those first.
+  - Created paths live in one reserved key next to `config.json` (`DATA_DIR/artifacts/projects.json` on the local backend). Nothing is written until the first project is created, and a hand-edited entry this build refuses is skipped.
+  - Known limit: project writes are ordered within one process only. Two replicas creating, deleting or renaming projects at the same moment each read, change and write `projects.json`, and the last write wins, so an empty folder one of them created can disappear. Artifacts are not affected (their `project` lives on each artifact). `config.json` behaves the same way.
+
+## Preview images
+
+The picture a dashboard card shows for an artifact. Not to be confused with the
+[link preview](formats.md#link-previews) (`description` and `ogImage`), which is what a chat app
+shows when the link is pasted.
+
+- Stored as `<slug>/preview.png`, `.jpg` or `.webp` next to the artifact's other files, and
+  described in the list API: a `GET /api/artifacts` row carries
+  `preview: {type, size, updatedAt, source}` when there is one and no `preview` key when there
+  is not. `type` is `image/png`, `image/jpeg` or `image/webp`, `size` is in bytes, `updatedAt`
+  is when this picture was stored, and `source` is `upload` or `auto`.
+- `PUT /api/artifacts/:slug/preview` takes the image as the raw body with `Content-Type`
+  `image/png`, `image/jpeg` or `image/webp`. The server reads the file's magic bytes to decide
+  what it is: a body that is not one of the three (SVG included, since it can carry script), or
+  that is a different one from the header, is a `400`. Over 2 MB is a `413`. A new upload
+  replaces whatever preview was there, automatic or not.
+- `DELETE /api/artifacts/:slug/preview` removes it and answers `{slug, preview: null}`, also when
+  there was none.
+- `GET /api/artifacts/:slug/preview` serves the image with its own type,
+  `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`.
+  It needs a bearer key, or the admin session cookie together with the `X-Artifacts-Csrf` header,
+  like every other cookie read. The cookie alone is a `401`, even for an `<img>`: a page on the
+  dashboard's origin could draw a same-origin `<img>` of a private preview onto a canvas and read
+  the pixels. The dashboard `fetch()`es the picture with the header and shows it through a
+  `blob:` URL. A public artifact's preview is sent with
+  `Cache-Control: private, max-age=31536000, immutable`, so link it as
+  `/api/artifacts/<slug>/preview?v=<preview.updatedAt>` and a new picture is a new URL. A private
+  or password artifact's preview is sent with `Cache-Control: private, no-store`, so a browser
+  never keeps it after sign-out. `404` when there is no preview.
+- The preview belongs to the artifact: a slug rename keeps it, a duplicate gets its own copy,
+  and deleting the artifact deletes it. A content `PUT` keeps an uploaded preview. An automatic
+  one is taken again after the replace, or removed when it cannot be (automatic previews are off,
+  the new type has nothing to draw, or the new render fails or is skipped), so the card never
+  shows old content. Until the new picture lands, the list still shows the old one.
+
+### Automatic previews
+
+When the server has `PREVIEW_CHROMIUM` set (see [deploying](deploy.md#automatic-preview-images)),
+it screenshots every html, jsx, tsx, md, bpmn and zip artifact after a publish or content
+replace, at 1200x750, and stores it with `source: "auto"`. `GET /api/config` says whether this is
+on as `previews: {auto: true|false}`.
+
+- The publish answers before the browser starts. Renders run one at a time, a render is killed
+  after 20 seconds, and a failure is one line in the server log with no retry.
+- An uploaded preview is never replaced by an automatic one. Delete it first.
+- Disabled and expired artifacts are skipped. pdf, redirect and app builds have no automatic
+  preview; upload one. jsx, tsx and bpmn are skipped too when `PREVIEW_ALLOW_HOSTS` leaves out
+  the CDN their viewer needs (see [deploying](deploy.md#automatic-preview-images)).
+- A render that drew nothing (one flat colour, or a viewer shell that marked itself failed) is
+  a failure, not a picture.
+- An artifact with no automatic preview yet (or a stale one) is rendered after a slug rename, a
+  duplicate, a re-enable, and an expiry moved into the future, as well as after a publish.
+- `POST /api/artifacts/:slug/preview/refresh` takes it again and answers once the new picture is
+  stored. `409` when automatic previews are off, when the artifact has an uploaded preview, when
+  its type needs a CDN host the allowlist leaves out, or when it is disabled; `400` for a type with
+  no automatic preview; `410` when it has expired; `502` with the browser's reason when the render
+  failed.
+- The browser's network is locked to the server's own loopback port and an allowlist of CDN
+  hosts, so an artifact that navigates to an internal address gets an error page, not a
+  screenshot of that address. Details in [deploying](deploy.md#automatic-preview-images).
+- How a private or password artifact renders without a share link: the server never mints a
+  capability token for the browser. Each render gets a one-time ticket, 32 random bytes held only
+  in the server's memory, bound to one slug, and good for one request within 20 seconds. The
+  browser opens `http://127.0.0.1:<PORT>/_preview/<ticket>`, which sets that slug's unlock
+  cookie with a 30 second life and redirects to `/a/<slug>?raw=1`. The cookie lives in a
+  throwaway browser profile that is deleted with the render. A ticket that has been used, has
+  expired, or arrives through a proxy (any `X-Forwarded-For`, `Forwarded` or
+  `CF-Connecting-IP` header, or a socket address that is not loopback) gets a plain `404`.
 
 ## Viewer frame
 
@@ -77,7 +160,7 @@ rendered before the block existed.
 | `productName` | Plain text, up to 40 chars. Whitespace collapses. | Not a string, over 40 chars, or containing `<` / `>`. |
 | `logoUrl` | A same-origin path starting with a single `/`, or a base64 `data:` URI for a `png`, `jpeg`, `webp` or `gif`. Up to 8192 chars. | Any `http://` or `https://` URL, a `data:image/svg+xml` URI, any other `data:` type, a `javascript:` URL, a protocol-relative `//host/x`, a relative `assets/x`, or quotes, angle brackets, backslashes or spaces anywhere in it. |
 | `faviconUrl` | Same rules as `logoUrl`. | Same as `logoUrl`. |
-| `accentColor` | A fully opaque hex color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`) or `rgb()`, `rgba()`, `hsl()`, `hsla()` color that reads at 3:1 against both `#0b0d0f` and white. Both argument forms work: `rgb(29, 78, 216)` and `rgb(29 78 216 / 100%)`. | Anything else, color names included, plus any color with an alpha below 1, plus any color under 3:1 on the dark console or on the light card. The value lands inside a `<style>` block, so it is parsed rather than pattern-matched: a shape-only check let `rgb(--)` and `rgba(1,2)` through, and a color the browser cannot parse voids the whole declaration it sits in. |
+| `accentColor` | A fully opaque hex color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`) or `rgb()`, `rgba()`, `hsl()`, `hsla()` color that reads at 4.5:1 against the light paper, `#FAF9FA`. Both argument forms work: `rgb(29, 78, 216)` and `rgb(29 78 216 / 100%)`. | Anything else, color names included, plus any color with an alpha below 1, plus any color under 4.5:1 on `#FAF9FA`. Mid-tone colors that the old 3:1 rule took, oranges such as `#f0502a` among them, are refused now. The value lands inside a `<style>` block, so it is parsed rather than pattern-matched: a shape-only check let `rgb(--)` and `rgba(1,2)` through, and a color the browser cannot parse voids the whole declaration it sits in. |
 | `footerText` | Plain text, up to 160 chars. Whitespace collapses. | Not a string, over 160 chars, or containing `<` / `>`. |
 
 The error message names the field it refused, for example `branding.accentColor must be a hex color
@@ -98,8 +181,9 @@ Three ways to set the block, all writing the same `PUT /api/config`:
 
 - **The dashboard.** Settings has a Branding section with the five fields. The accent gets a color
   picker beside its text box, because the field also takes `rgb()` and `hsl()` and a picker can
-  only write hex. A refused value shows the server's own message under the input it names. Blank
-  clears a field.
+  only write hex, and a live check of its contrast on the light paper and of the tint the dark theme
+  will use. A refused value shows the server's own message under the input it names. Blank clears a
+  field.
 - **The CLI.** `artifacts config --brand-name`, `--brand-logo`, `--brand-favicon`,
   `--brand-accent`, `--brand-footer`. Pass `none` to clear one. Flags you leave out are not sent,
   so setting one field leaves the other four alone.
@@ -131,20 +215,35 @@ because "Dropkiln unavailable" reads as "the service is down" rather than "this 
 
 `accentColor` takes over every accent role in a shell at once, the two translucent washes
 included, which `color-mix()` derives from the same value, and it drives the operator console as
-well. Each shell carries a light and a dark value for its accent, and the dark one is derived as
-`color-mix(in srgb, <accent> 70%, white)`. The unlock button's label is picked from the accent's
+well. Each shell carries a light and a dark value for its accent. The dark one is the accent
+mixed toward white, one percent at a time, until it reads 4.5:1 on the dark paper `#201F37`, and
+it is written out as a plain hex value. The console gets both as `--dk-accent` (fill),
+`--dk-accent-text` (links: the accent on light, a lightened value on dark) and
+`--dk-accent-tint` (a selected row or chip, with `--dk-accent-text` drawn on it). The tint is
+computed rather than mixed by the browser, and held so the text on it reads 4.5:1: on light it
+mixes as much of the accent into the paper as that allows, up to 13%; on dark it is the accent at
+28% on `#201F37`, and the dark text is lightened until it reads 4.5:1 on that tint, a little
+lighter than the shells' dark accent. With nothing configured the console uses Dropkiln ink blue, `#2E16DF`, with
+`#ADA3FF` on dark. The unlock button's label is picked from the accent's
 luminance, `#0b0d0f` on a light accent and `#ffffff` on a dark one, and the hover fill gets its
 own label the same way, because hovering lightens the fill. The error reds are not accent roles:
 they say "this failed", and a blue-branded instance should not get a blue error message.
 
-**The accent has to read at 3:1 on both grounds, and a value that does not is refused.** One
-value serves the console and the dark half of every shell on `#0b0d0f`, and the light half of
-every shell on a white card, and it fills buttons and paints the brand mark on both. `#050505`
-gave a 1.05:1 button fill on the console, `#fafafa` a 1.04:1 status line on the card: a control
-the reader cannot see. 3:1 is the WCAG line for a component boundary. It leaves a band of
-mid-tones (the built-in `#f0502a` is 5.46:1 on the console and 3.57:1 on the card) and it does
-turn down some colors an operator may think of as ordinary, `#1d4ed8` among them at 2.90:1 on the
-console. The refusal prints both numbers and says whether to go lighter or darker.
+**The accent has to read at 4.5:1 on the light paper, and a value that does not is refused.**
+The console is light first on `#FAF9FA`, and the accent is both its link color and the fill under
+the white label of its primary button, so it is held to the WCAG line for text. A color that
+passes on that paper passes on a white card too. The dark themes never paint the raw accent; they
+paint the lightened value above, so one rule covers both. This replaces the old rule of 3:1 on both
+`#0b0d0f` and white, and it turns down mid-tones that rule took: the old built-in `#f0502a` reads
+3.40:1 on the paper. The refusal prints the ratio and says to go darker.
+
+A config saved by an older build can hold an accent this rule refuses. It does not stop the boot
+or break a page, and the server logs one line naming the value. If it passed the old rule (3:1 on
+`#0b0d0f` and on white), the viewer pages (frame, unlock gate, 404, markdown) keep painting it,
+since their grounds never changed, while the dashboard paints its built-in accent; `GET
+/api/config` still returns the stored value, and a `PUT` that sends it back unchanged is accepted,
+so saving another branding field does not trip over it. Any new accent is held to today's rule. A
+stored value that never passed the old rule falls back to the built-in accent everywhere.
 
 The 404, password, markdown and frame pages render per request, so a `PUT` shows on the next
 view. `jsx` artifacts are built once, at publish time, and keep the branding they were built with

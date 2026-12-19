@@ -9,9 +9,9 @@ Put a published artifact inside another page. ([← back to README](../README.md
         title="Q3 numbers" width="100%" height="600" style="border:0" loading="lazy"></iframe>
 ```
 
-The dashboard writes that tag for you: open the `⋯` menu on any row and pick **Embed**. The dialog
+The dashboard writes that tag for you: open a file's page and press **Embed**. The dialog
 holds the whole tag, a Copy button, and a link that opens exactly what the frame will load, so you
-can check the page before you paste it anywhere. A redirect has no Embed item, because a redirect
+can check the page before you paste it anywhere. A redirect has no Embed button, because a redirect
 answers `301` with no page of its own.
 
 Set `width` and `height` to whatever the host page needs. Nothing here measures the artifact and

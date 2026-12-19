@@ -771,6 +771,48 @@ if curl -s "$BASE/api/artifacts?project=Acme%20Redesign" -H "$AUTH" | grepq '"ci
 echo "ok: PUT preserves / PATCH clears project"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-proj" -H "$AUTH" > /dev/null
 
+# --- nested projects: descendants filter, the registry, rename, delete ---
+for pair in 'ci-nest-a:CiNest' 'ci-nest-b:CiNest/Web / Q4' 'ci-nest-c:CiNest2'; do
+  curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
+    -d "{\"content\":\"<h1>n</h1>\",\"type\":\"html\",\"slug\":\"${pair%%:*}\",\"project\":\"${pair#*:}\"}" > /dev/null \
+    || fail "publish ${pair%%:*}"
+done
+[ "$(list_field ci-nest-b project)" = 'CiNest/Web/Q4' ] || fail "nested project not normalized"
+sub=$(curl -s "$BASE/api/artifacts?project=CiNest&descendants=1" -H "$AUTH")
+echo "$sub" | grepq '"ci-nest-a"' || fail "descendants missed the project itself"
+echo "$sub" | grepq '"ci-nest-b"' || fail "descendants missed a nested artifact"
+if echo "$sub" | grepq '"ci-nest-c"'; then fail "descendants took the CiNest2 sibling"; fi
+if curl -s "$BASE/api/artifacts?project=CiNest" -H "$AUTH" | grepq '"ci-nest-b"'; then fail "plain project filter is no longer exact"; fi
+echo "ok: descendants filter"
+
+for bad in 'CiNest//Q4' 'A/B/C/D/E'; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/projects" -H "$AUTH" -H "$JSON" -d "{\"path\":\"$bad\"}")
+  expect_code 400 "$code" "project path $bad refused"
+done
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/projects" -H "$AUTH" -H "$JSON" -d '{"path":"CiNest/Empty"}')
+expect_code 201 "$code" "create an empty nested project"
+curl -s "$BASE/api/projects" -H "$AUTH" | grepq -F '{"path":"CiNest/Empty","count":0,"descendants":0,"updatedAt":null}' \
+  || fail "an empty registered project is not listed"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/projects" -H "$AUTH" -H "$JSON" -d '{"path":"CiNest/Web"}')
+expect_code 409 "$code" "creating a project that exists through an artifact"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/projects/rename" -H "$AUTH" -H "$JSON" -d '{"from":"CiNest","to":"CiNest/Web/Deeper"}')
+expect_code 400 "$code" "moving a project into its own descendant"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$BASE/api/projects?path=CiNest" -H "$AUTH")
+expect_code 409 "$code" "deleting a non-empty project"
+
+out=$(curl -s -X POST "$BASE/api/projects/rename" -H "$AUTH" -H "$JSON" -d '{"from":"CiNest","to":"CiMoved/Inner"}')
+echo "$out" | grepq '"artifacts":2' || fail "rename did not move both artifacts: $out"
+[ "$(list_field ci-nest-b project)" = 'CiMoved/Inner/Web/Q4' ] || fail "rename did not move the nested artifact"
+[ "$(list_field ci-nest-c project)" = 'CiNest2' ] || fail "rename moved the CiNest2 sibling"
+curl -s "$BASE/api/projects" -H "$AUTH" | grepq -F '"path":"CiMoved/Inner/Empty"' || fail "rename left the empty sub-project behind"
+echo "ok: project rename moves the subtree"
+
+for s in ci-nest-a ci-nest-b ci-nest-c; do curl -sf -X DELETE "$BASE/api/artifacts/$s" -H "$AUTH" > /dev/null; done
+curl -sf -X DELETE "$BASE/api/projects?path=CiMoved" -H "$AUTH" > /dev/null || fail "deleting an emptied project"
+if curl -s "$BASE/api/projects" -H "$AUTH" | grepq -F '"path":"CiMoved'; then fail "delete left registered sub-projects"; fi
+echo "ok: project registry create / delete"
+
 # --- two overlapping PATCHes to one slug: both fields land, meta stays readable ---
 # A meta write rewrites the whole record. Before it was serialized, the second writer started
 # from a copy taken before the first one landed and put it back without that field, and on the
@@ -1615,6 +1657,119 @@ rm "$qr_body"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-qr" -H "$AUTH" > /dev/null
 echo "ok: qr for a disabled artifact"
 
+# --- preview images: upload, fetch, refuse, and follow the artifact through rename and copy ---
+# Only the bytes' magic numbers decide what an upload is, so a 64-byte PNG header is enough.
+PV_DIR=$(mktemp -d)
+node -e 'process.stdout.write(Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452","hex"), Buffer.alloc(48, 7)]))' > "$PV_DIR/p.png"
+printf '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>' > "$PV_DIR/p.svg"
+head -c $((2 * 1024 * 1024 + 1)) /dev/zero > "$PV_DIR/big.png"
+curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
+  -d '{"content":"<h1>pv</h1>","type":"html","slug":"ci-pv","visibility":"private"}' > /dev/null
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH" \
+  -H "Content-Type: image/png" --data-binary @"$PV_DIR/p.png")
+expect_code 200 "$code" "preview upload"
+curl -s "$BASE/api/artifacts" -H "$AUTH" | grepq -F '"preview":{"type":"image/png","size":64,' \
+  || fail "the list row's preview does not describe the upload"
+pv_headers=$(mktemp)
+curl -s -D "$pv_headers" -o "$PV_DIR/got.png" "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH"
+cmp -s "$PV_DIR/p.png" "$PV_DIR/got.png" || fail "the preview served is not the bytes uploaded"
+grepq -i '^Content-Type: image/png' "$pv_headers" || fail "preview content-type"
+grepq -i '^X-Content-Type-Options: nosniff' "$pv_headers" || fail "preview can be sniffed"
+grepq -i "^Content-Security-Policy: default-src 'none'" "$pv_headers" || fail "preview has no lock-down CSP"
+# A browser cache would keep a private picture after sign-out and serve it without the cookie.
+grepq -i '^Cache-Control: private, no-store' "$pv_headers" || fail "a private preview may be cached"
+rm "$pv_headers"
+echo "ok: preview upload and fetch"
+# A private artifact's picture is no more public than its page.
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview")
+expect_code 401 "$code" "private preview without a credential"
+# A read key may look at it and may not change it.
+resp=$(curl -s -X POST "$BASE/api/keys" -H "$AUTH" -H "$JSON" -d '{"name":"ci-pv-read","scopes":["read"]}')
+pvreadkey=$(printf '%s' "$resp" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).key))')
+pvreadid=$(printf '%s' "$resp" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).id))')
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview" -H "Authorization: Bearer $pvreadkey")
+expect_code 200 "$code" "read key fetches a preview"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" \
+  -H "Authorization: Bearer $pvreadkey" -H "Content-Type: image/png" --data-binary @"$PV_DIR/p.png")
+expect_code 403 "$code" "read key cannot upload a preview"
+curl -sf -X DELETE "$BASE/api/keys/$pvreadid" -H "$AUTH" > /dev/null
+# Refusals: SVG (script on the dashboard origin), text labelled as a PNG, and the 2 MB cap.
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH" \
+  -H "Content-Type: image/svg+xml" --data-binary @"$PV_DIR/p.svg")
+expect_code 400 "$code" "svg preview refused"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH" \
+  -H "Content-Type: image/png" --data-binary @"$PV_DIR/p.svg")
+expect_code 400 "$code" "non-image labelled image/png refused"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH" \
+  -H "Content-Type: image/png" --data-binary @"$PV_DIR/big.png")
+expect_code 413 "$code" "preview over 2 MB refused"
+cmp -s "$PV_DIR/p.png" <(curl -s "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH") \
+  || fail "a refused upload changed the stored preview"
+# It follows the artifact: a rename keeps it, a copy gets its own.
+curl -sf -X PATCH "$BASE/api/artifacts/ci-pv" -H "$AUTH" -H "$JSON" -d '{"slug":"ci-pv-moved"}' > /dev/null
+cmp -s "$PV_DIR/p.png" <(curl -s "$BASE/api/artifacts/ci-pv-moved/preview" -H "$AUTH") \
+  || fail "the preview did not survive a rename"
+curl -sf -X POST "$BASE/api/artifacts/ci-pv-moved/duplicate" -H "$AUTH" -H "$JSON" -d '{"slug":"ci-pv-copy"}' > /dev/null
+cmp -s "$PV_DIR/p.png" <(curl -s "$BASE/api/artifacts/ci-pv-copy/preview" -H "$AUTH") \
+  || fail "the copy has no preview"
+echo "ok: preview survives rename and is copied on duplicate"
+# Delete takes it away from one record and leaves the copy alone.
+curl -s -X DELETE "$BASE/api/artifacts/ci-pv-moved/preview" -H "$AUTH" | grepq -F '"preview":null' \
+  || fail "preview delete did not answer preview:null"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv-moved/preview" -H "$AUTH")
+expect_code 404 "$code" "deleted preview"
+[ -z "$(list_field ci-pv-moved preview)" ] || fail "the list still shows a deleted preview"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv-copy/preview" -H "$AUTH")
+expect_code 200 "$code" "the copy keeps its own preview"
+curl -sf -X DELETE "$BASE/api/artifacts/ci-pv-moved" -H "$AUTH" > /dev/null
+curl -sf -X DELETE "$BASE/api/artifacts/ci-pv-copy" -H "$AUTH" > /dev/null
+rm -r "$PV_DIR"
+
+# --- automatic previews: ticket route, render, refresh, stale drop ---
+# Runs where the server has PREVIEW_CHROMIUM set; npm run check and CI's local job point it at
+# test/helpers/fake-chromium.js, which writes what it fetched into the "PNG" it returns.
+if curl -s "$BASE/api/config" -H "$AUTH" | grepq -F '"previews":{"auto":true}'; then
+  # wait_preview <slug> <text|-> : until the preview holds <text>, or with - until there is none.
+  wait_preview() {
+    for _ in $(seq 1 60); do
+      if [ "$2" = - ]; then
+        [ "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/$1/preview" -H "$AUTH")" = 404 ] && return 0
+      else
+        curl -s "$BASE/api/artifacts/$1/preview" -H "$AUTH" | grepq -aF "$2" && return 0
+      fi
+      sleep 0.25
+    done
+    return 1
+  }
+  curl -s -X DELETE "$BASE/api/artifacts/ci-apv" -H "$AUTH" > /dev/null
+  curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
+    -d '{"content":"<h1>apv-first</h1>","type":"html","slug":"ci-apv","visibility":"private"}' > /dev/null
+  # Private, so the page only loads through the ticket's unlock cookie. The ticket is refused
+  # when forwarded (without being spent), honoured once, and refused when replayed.
+  wait_preview ci-apv apv-first || fail "a private artifact got no automatic preview"
+  curl -s "$BASE/api/artifacts/ci-apv/preview" -H "$AUTH" \
+    | grepq -aF 'forwarded:404 ticket:302 reuse:404 page:200' || fail "the render ticket was not single-use and loopback-only"
+  curl -s "$BASE/api/artifacts" -H "$AUTH" | grepq -F '"source":"auto"' || fail "the list does not mark the preview auto"
+  echo "ok: a private artifact renders once through a single-use ticket"
+  # A replace whose render fails must not leave a picture of the old content behind.
+  curl -sf -X PUT "$BASE/api/artifacts/ci-apv" -H "$AUTH" -H "$JSON" \
+    -d '{"content":"<h1>FAKE-RENDER-FAIL</h1>","type":"html"}' > /dev/null
+  wait_preview ci-apv - || fail "a failed re-render left the old preview in place"
+  code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts/ci-apv/preview/refresh" -H "$AUTH")
+  expect_code 502 "$code" "refresh of a page that does not render"
+  echo "ok: a failed re-render drops the stale preview"
+  curl -sf -X PUT "$BASE/api/artifacts/ci-apv" -H "$AUTH" -H "$JSON" \
+    -d '{"content":"<h1>apv-second</h1>","type":"html"}' > /dev/null
+  curl -s -X POST "$BASE/api/artifacts/ci-apv/preview/refresh" -H "$AUTH" | grepq -F '"source":"auto"' \
+    || fail "refresh did not answer with the new preview"
+  curl -s "$BASE/api/artifacts/ci-apv/preview" -H "$AUTH" | grepq -aF apv-second || fail "refresh stored an old picture"
+  echo "ok: refresh renders the current content"
+  curl -sf -X DELETE "$BASE/api/artifacts/ci-apv" -H "$AUTH" > /dev/null
+else
+  SKIPPED="$SKIPPED auto-preview"
+  echo "SKIP: automatic previews need the server started with PREVIEW_CHROMIUM (test/helpers/fake-chromium.js)"
+fi
+
 # --- pdf artifacts: the file, the viewer page, and the download link ---
 # One real one-page PDF, base64 the way the API takes it. Inline rather than generated, so
 # this block needs no PDF tooling on the runner.
@@ -1955,7 +2110,7 @@ curl -s "$BASE/favicon.ico" | grepq '^hello$' || fail "inline favicon bytes did 
 curl -sf -X PUT "$BASE/api/config" -H "$AUTH" -H "$JSON" \
   -d '{"branding":{"productName":"","logoUrl":"","faviconUrl":"","accentColor":"","footerText":""}}' > /dev/null
 curl -s -o "$console" "$BASE/"
-grep -q '<title>artifacts</title>' "$console" || fail "console did not go back to unbranded"
+grepq '<title>Dropkiln</title>' < "$console" || fail "console did not go back to unbranded"
 grep -q '<svg class="mark"' "$console" || fail "the built-in mark did not come back"
 rm "$console"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/favicon.ico")

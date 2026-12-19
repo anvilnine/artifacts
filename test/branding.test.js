@@ -10,7 +10,10 @@ import assert from 'node:assert/strict';
 import { createConfigStore } from '../lib/config.js';
 import {
   MAX_BRAND_URL_LEN,
+  accentDark,
   brandingPatchFromFlags,
+  dashboardBrandSlots,
+  mdBrandSlots,
   parseAccentColor,
   parseBrandUrl,
   parseFooterText,
@@ -28,6 +31,16 @@ function memStorage() {
       files.set(key, typeof body === 'string' ? body : body.toString('utf8'));
     },
   };
+}
+
+function contrastOn(fg, bg) {
+  const lum = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [a, b] = [lum(fg), lum(bg)].sort((x, y) => y - x);
+  return (a + 0.05) / (b + 0.05);
 }
 
 async function rejects(fn, field) {
@@ -118,8 +131,8 @@ test('brand URLs hold a small inline image and refuse a big one', () => {
 
 test('accentColor takes hex and rgb/hsl functions, nothing else', () => {
   // Every value here has to clear the contrast floor as well as the shape check, so the #rgb
-  // case is a mid-tone rather than #fff.
-  for (const good of ['#e43', '#f0502a', '#f0502aff', 'rgb(240, 80, 42)', 'rgba(240,80,42,1)', 'hsl(14 88% 55%)', 'hsl(14deg 88% 55% / 100%)']) {
+  // case is a dark blue rather than #fff.
+  for (const good of ['#23a', '#2E16DF', '#2e16dfff', 'rgb(46, 22, 223)', 'rgba(46,22,223,1)', 'hsl(247 82% 48%)', 'hsl(247deg 82% 48% / 100%)']) {
     assert.equal(parseAccentColor(good), good, `refused ${good}`);
   }
   for (const bad of ['rebeccapurple', 'var(--x)', 'url(x)', '#12345', 'rgb(1,2,3);color:red', 'expression(1)']) {
@@ -146,22 +159,54 @@ test('accentColor has to be fully opaque', () => {
   }
 });
 
-// One accent value drives every accent role in every shell, and those roles sit on two grounds:
-// the console and the dark half of each shell on #0b0d0f, the light half on a white card. An
-// accent that vanishes into either one takes the primary button fill, the brand mark and the
-// links with it. Measured on the shipped pages: #050505 gives a 1.05:1 button fill and a 1.05:1
-// brand mark on the console, #fafafa a 1.04:1 status line and unlock button on the card.
-test('accentColor has to stay visible on both the console and the light card', () => {
-  for (const tooDark of ['#050505', '#101010', '#1d4ed8', 'rgb(0,0,0)', 'hsl(220 90% 20%)']) {
-    assert.throws(() => parseAccentColor(tooDark), /accentColor reads .* on the dark console/, `accepted ${tooDark}`);
+// The accent is link text and the fill under a white label on the light paper, so it has to read
+// 4.5:1 on #FAF9FA. Orange #f0502a passed the old 3:1 rule and is the case a loosened check lets back.
+test('accentColor has to read 4.5:1 on the light paper', () => {
+  for (const tooLight of ['#fafafa', '#f0502a', 'rgb(255,255,255)', 'hsl(220 90% 70%)']) {
+    assert.throws(() => parseAccentColor(tooLight), /accentColor reads .* on the light paper/, `accepted ${tooLight}`);
   }
-  for (const tooLight of ['#fafafa', '#ffffff', '#ffe600', 'rgb(255,255,255)']) {
-    assert.throws(() => parseAccentColor(tooLight), /accentColor reads .* on the light card/, `accepted ${tooLight}`);
-  }
-  // The band in the middle, including the built-in accent and the one the smoke suite sets.
-  for (const good of ['#f0502a', '#c73d1d', '#0055ff', '#2563eb']) {
+  for (const good of ['#2E16DF', '#0055ff', '#1d4ed8', '#000000']) {
     assert.equal(parseAccentColor(good), good, `refused ${good}`);
   }
+});
+
+// The dark theme paints accentDark(); if it stopped short of 4.5:1 on #201F37 links would vanish there.
+test('accentDark lightens the accent until it reads 4.5:1 on the dark paper', () => {
+  for (const accent of ['#2E16DF', '#000000', '#1d4ed8', 'hsl(0 100% 20%)']) {
+    const dark = accentDark(accent);
+    assert.match(dark, /^#[0-9a-f]{6}$/);
+    assert.ok(contrastOn(dark, '#201F37') >= 4.5, `${accent} -> ${dark}`);
+  }
+});
+
+// An accent an older build stored must not break boot. One that passed the old 3:1 rule keeps
+// branding the viewer shells while the dashboard falls back; one that never passed is dropped.
+test('a stored legacy accent stays on the shells, leaves the dashboard, and warns once', async () => {
+  const warnings = [];
+  const realWarn = console.warn;
+  console.warn = (msg) => warnings.push(String(msg));
+  try {
+    const storage = memStorage();
+    await storage.put('config.json', JSON.stringify({ branding: { accentColor: '#f0502b' } }));
+    const branding = (await createConfigStore(storage)).current.branding;
+    assert.equal(branding.accentColor, '#f0502b');
+    assert.match(mdBrandSlots(branding).LINK, /#f0502b/);
+    assert.doesNotMatch(dashboardBrandSlots(branding).BRAND_STYLE, /f0502b/);
+    await createConfigStore(storage);
+    assert.equal(warnings.filter((w) => w.includes('#f0502b')).length, 1);
+    await storage.put('config.json', JSON.stringify({ branding: { accentColor: '#fafafa' } }));
+    assert.equal((await createConfigStore(storage)).current.branding.accentColor, '');
+  } finally {
+    console.warn = realWarn;
+  }
+});
+
+// The dashboard draws --dk-accent-text on --dk-accent-tint (chips, selected rows); #0B5FFF failed there.
+test('the dashboard accent text reads 4.5:1 on its own tint in both themes', () => {
+  const css = dashboardBrandSlots({ accentColor: '#0B5FFF' }).BRAND_STYLE;
+  const pairs = [...css.matchAll(/--dk-accent-text: (#[0-9a-fA-F]{6});[^}]*?--dk-accent-tint: (#[0-9a-fA-F]{6})/g)];
+  assert.equal(pairs.length, 3); // light, the dark toggle, and prefers-color-scheme
+  for (const [, text, tint] of pairs) assert.ok(contrastOn(text, tint) >= 4.5, `${text} on ${tint}`);
 });
 
 test('footerText collapses whitespace and refuses markup', () => {
