@@ -76,6 +76,18 @@
 - The test suites are about a third smaller, and a random smoke failure caused by
   `curl | grep -q` under `pipefail` is fixed.
 
+### Fixed
+
+- On phones, list rows keep Copy and Open in view. Filter buttons and selected filters wrap
+  below the project tabs. A failed library request leaves a retry button on screen.
+- The project picker keeps children under their parent, even when two parents have similar
+  names. You can collapse the current project in the sidebar. A merge that would move a file
+  twice now stops before writing.
+- If a single publish fails, the New file dialog keeps the draft so you can correct the slug
+  or retry. Reopening a file retries a preview that failed to load.
+- When you replace a public app build and choose Password, the dashboard uploads the new
+  build as private first. If setting the password fails, the replacement stays private.
+
 ## 1.5.0
 
 ### Added

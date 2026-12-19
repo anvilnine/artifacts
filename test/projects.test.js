@@ -28,6 +28,17 @@ test('a rename that would nest too deep moves nothing', async () => {
   assert.equal(files.get('projects.json'), before);
 });
 
+test('a merge refuses paths that would move again on the next pass, before writing anything', async () => {
+  const { projects, moved, files } = setup([
+    { slug: 'first', project: 'Archive/Archive' },
+    { slug: 'report', project: 'Archive/Archive/Archive/Q4' },
+  ], ['Archive/Archive']);
+  const before = files.get('projects.json');
+  await assert.rejects(projects.rename('Archive/Archive', 'Archive', { merge: true }), (err) => err.status === 400);
+  assert.deepEqual(moved, []);
+  assert.equal(files.get('projects.json'), before);
+});
+
 // A publish landing under `from` mid-rename used to be left behind, and the retry answered 409.
 test('a rename moves what arrives during it, and merge finishes into an existing target', async () => {
   const metas = [{ slug: 'aaa', project: 'Race/Deep' }];
