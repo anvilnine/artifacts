@@ -1886,6 +1886,7 @@
     return '';
   }
   S.registry = new Set();
+  const projectChildren = new Map();
   function deriveProjects() {
     const m = new Map();
     const ensure = (p) => {
@@ -1916,8 +1917,14 @@
       }
       return left.length - right.length;
     }));
+    projectChildren.clear();
+    for (const path of S.projects.keys()) {
+      const parent = parentOf(path);
+      if (!projectChildren.has(parent)) projectChildren.set(parent, []);
+      projectChildren.get(parent).push(path);
+    }
   }
-  const childrenOf = (p) => [...S.projects.keys()].filter((q) => parentOf(q) === p && q !== p);
+  const childrenOf = (p) => projectChildren.get(p) || [];
   const allPaths = () => [...S.projects.keys()];
 
   async function loadData() {
@@ -2066,19 +2073,21 @@
   // The rail: a collapsible tree of projects
   // ---------------------------------------------------------------------------------------------
   function saveExpanded() { store.set('dk-tree', JSON.stringify([...S.expanded])); }
-  function renderTree() {
+  function treeBranch(parent) {
     const cur = S.route.name === 'project' ? S.route.path : null;
-    const branch = (parent) => childrenOf(parent).map((p) => {
+    return childrenOf(parent).map((p) => {
       const info = S.projects.get(p);
       const kids = childrenOf(p);
       const open = S.expanded.has(p);
       return `<li><div class="trow">
         <button class="ttog${kids.length ? '' : ' leaf'}" type="button" data-tog="${esc(p)}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} ${esc(leafOf(p))}"${kids.length ? '' : ' tabindex="-1" aria-hidden="true"'}>${ic('chev')}</button>
         <a href="${esc(projHash(p))}" data-drop="${esc(p)}" data-dragproj="${esc(p)}" draggable="true"${cur === p ? ' aria-current="page"' : ''}>${ic('folder', 'i fi')}<span class="nm">${esc(leafOf(p))}</span><b class="n" aria-label="${plural(info.descendants, 'file')}">${info.descendants}</b></a>
-      </div>${kids.length && open ? `<ul>${branch(p)}</ul>` : ''}</li>`;
+      </div>${kids.length && open ? `<ul>${treeBranch(p)}</ul>` : ''}</li>`;
     }).join('');
+  }
+  function renderTree() {
     const unfiled = S.items.filter((a) => !a.project).length;
-    let html = branch('');
+    let html = treeBranch('');
     if (unfiled && S.projects.size) html += `<li><div class="trow"><span class="ttog leaf" aria-hidden="true"></span><a href="#unfiled" data-drop=""${S.route.name === 'unfiled' ? ' aria-current="page"' : ''}>${ic('files', 'i fi')}<span class="nm">No project</span><b class="n" aria-label="${plural(unfiled, 'file')}">${unfiled}</b></a></div></li>`;
     if (!S.projects.size) html = `<li class="tree-empty">No projects yet.</li>`;
     html += `<li><button class="tree-new" type="button" data-newproj="">${ic('folder-plus')}New project</button></li>`;
@@ -2086,13 +2095,21 @@
   }
   $('tree').addEventListener('click', (e) => {
     const t = e.target.closest('[data-tog]');
-    if (!t) return;
+    if (!t || t.classList.contains('leaf')) return;
     const p = t.dataset.tog;
-    if (S.expanded.has(p)) S.expanded.delete(p); else S.expanded.add(p);
+    const open = !S.expanded.has(p);
+    const row = t.closest('.trow');
+    if (open) {
+      S.expanded.add(p);
+      row.insertAdjacentHTML('afterend', `<ul>${treeBranch(p)}</ul>`);
+    } else {
+      S.expanded.delete(p);
+      row.nextElementSibling?.remove();
+    }
     saveExpanded();
-    renderTree();
-    const again = qs(`[data-tog="${CSS.escape(p)}"]`, $('tree'));
-    if (again) again.focus();
+    t.setAttribute('aria-expanded', String(open));
+    t.setAttribute('aria-label', (open ? 'Collapse ' : 'Expand ') + leafOf(p));
+    t.focus();
   });
 
   // On a tablet or phone the tree lives in a sheet.
