@@ -4,6 +4,8 @@
 
 ### Added
 
+- Drag tabs to reorder them within the pinned or unpinned group. Press Cmd+B
+  or Ctrl+B on desktop to collapse or expand the sidebar.
 - Preview and restore earlier file contents from Details. Restore keeps the address,
   access settings and expiry. Choose how many versions to keep per file, from 1 to
   10 including the current version. The default is 10.

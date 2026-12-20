@@ -256,6 +256,9 @@
   .tab:has([aria-current=page]) { background: var(--panel); border-color: var(--edge); color: var(--ink); box-shadow: 0 2px 0 var(--panel); }
   .tab:has([aria-current=page]) b { background: var(--acc); color: var(--on-acc); }
   .tab.drop-on { border-color: var(--acc-t); color: var(--ink); }
+  .tab.dragging { opacity: .45; }
+  .tabs:has(.dragging) .tab.drop-on { box-shadow: inset 3px 0 var(--acc); }
+  .tabs .tab.dragging ~ .tab.drop-on { box-shadow: inset -3px 0 var(--acc); }
   .folder { background: var(--panel); border: 2px solid var(--edge); border-radius: 4px 18px 18px 18px; padding: 14px 20px 26px; box-shadow: inset 0 1.5px 0 var(--rim); min-height: 280px; }
   .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 36px; margin-bottom: 18px; }
   .fsel { position: relative; display: inline-flex; flex: none; }
@@ -844,7 +847,7 @@
       <a href="#library" data-r="library" title="Library" id="navLibrary"><svg class="i" aria-hidden="true"><use href="#i-files"/></svg><span>Library</span><b class="n" id="nLib"></b></a>
       <button class="navbtn projbtn" type="button" data-projects title="Projects" aria-label="Projects"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg><span>Projects</span></button>
       <button class="navbtn" type="button" data-commands aria-label="Search or run" title="Search or run (Ctrl or Cmd + K)" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>Search or run</span><b class="n">⌘ K</b></button>
-      <button class="navbtn" type="button" id="railToggle" aria-controls="sidebar" aria-expanded="true"><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg><span>Collapse sidebar</span></button>
+      <button class="navbtn" type="button" id="railToggle" aria-controls="sidebar" aria-expanded="true" aria-keyshortcuts="Control+B Meta+B"><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg><span>Collapse sidebar</span></button>
     </nav>
     <nav class="nav rail-views" id="railViews" aria-label="Library views"></nav>
     <div class="rail-projects">
@@ -2295,13 +2298,15 @@
   function syncRail() {
     document.documentElement.classList.toggle('compact', !desktop.matches || collapsed);
     railToggle.setAttribute('aria-expanded', String(!collapsed));
-    railToggle.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
-    railToggle.setAttribute('aria-label', railToggle.title);
+    const label = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+    railToggle.title = label + ' (Ctrl or Cmd + B)';
+    railToggle.setAttribute('aria-label', label);
   }
   railToggle.addEventListener('click', () => {
     collapsed = !collapsed;
     store.set('dk-rail-collapsed', String(collapsed));
     syncRail();
+    if (collapsed && document.activeElement.closest('.rail-views, .rail-projects')) railToggle.focus();
   });
   desktop.addEventListener('change', syncRail);
   syncRail();
@@ -2482,29 +2487,39 @@
     const saved = [...S.tabs].slice(1).map(([key, tab]) => ({ path: tab.path, view: views.has(key.slice(1)) ? key.slice(1) : undefined, pinned: !!tab.pinned }));
     store.set(tabStorageKey(), JSON.stringify(saved));
   }
+  function canMoveTab(key, target) {
+    return key !== target && key !== '#library' && target !== '#library' &&
+      S.tabs.has(key) && S.tabs.has(target) && !!S.tabs.get(key).pinned === !!S.tabs.get(target).pinned;
+  }
+  function applyTabOrder(order, key) {
+    S.tabs = new Map(order.map(k => [k, S.tabs.get(k)]));
+    renderTabs();
+    qsa('a', tabs).find(a => a.hash === key)?.focus();
+  }
+  function moveTab(key, target) {
+    if (!canMoveTab(key, target)) return;
+    const order = [...S.tabs.keys()];
+    const index = order.indexOf(target);
+    order.splice(order.indexOf(key), 1);
+    order.splice(index, 0, key);
+    applyTabOrder(order, key);
+  }
   function tabActions(anchor, key) {
     const tab = S.tabs.get(key);
     if (!tab || key === '#library') return;
     const order = [...S.tabs.keys()];
     const index = order.indexOf(key);
-    function change(offset) {
-      if (offset) {
-        order.splice(index, 1);
-        order.splice(index + offset, 0, key);
-      } else {
-        tab.pinned = !tab.pinned;
-        const rest = order.splice(1);
-        order.push(...rest.sort((a,b) => Number(!!S.tabs.get(b).pinned) - Number(!!S.tabs.get(a).pinned)));
-      }
-      S.tabs = new Map(order.map(k => [k, S.tabs.get(k)]));
-      renderTabs();
-      qsa('a', tabs).find(a => a.hash === key)?.focus();
+    function togglePin() {
+      tab.pinned = !tab.pinned;
+      const rest = order.splice(1);
+      order.push(...rest.sort((a,b) => Number(!!S.tabs.get(b).pinned) - Number(!!S.tabs.get(a).pinned)));
+      applyTabOrder(order, key);
     }
-    const items = [{ head: views.get(key.slice(1))?.label || pathLabel(tab.path) }, { label: tab.pinned ? 'Unpin tab' : 'Pin tab', icon: 'pin', act: () => change(0) }];
+    const items = [{ head: views.get(key.slice(1))?.label || pathLabel(tab.path) }, { label: tab.pinned ? 'Unpin tab' : 'Pin tab', icon: 'pin', act: togglePin }];
     for (const offset of [-1, 1]) {
       const next = order[index + offset];
-      if (next && next !== '#library' && !!S.tabs.get(next).pinned === !!tab.pinned) {
-        items.push({ label: offset < 0 ? 'Move left' : 'Move right', icon: offset < 0 ? 'back' : 'chev', act: () => change(offset) });
+      if (canMoveTab(key, next)) {
+        items.push({ label: offset < 0 ? 'Move left' : 'Move right', icon: offset < 0 ? 'back' : 'chev', act: () => moveTab(key, next) });
       }
     }
     openMenu(anchor, items, 'Tab menu');
@@ -2781,7 +2796,14 @@
       commands();
       return;
     }
-    if (e.metaKey || e.ctrlKey || e.target.closest('input,textarea,select,[contenteditable]')) return;
+    if (e.target.closest('input,textarea,select,[contenteditable]')) return;
+    if (e.metaKey || e.ctrlKey) {
+      if (desktop.matches && !e.shiftKey && e.key.toLowerCase() === 'b' && $('menu').hidden) {
+        e.preventDefault();
+        railToggle.click();
+      }
+      return;
+    }
     const row = e.target.closest('#items [data-s]');
     if (!row || !['c','F2'].includes(e.key)) return;
     e.preventDefault();
@@ -3429,9 +3451,15 @@
   const DND = 'application/x-dropkiln';
   let dragPayload = null;
   document.addEventListener('dragstart', (e) => {
+    const tab = e.target.closest?.('#tabs a');
     const card = e.target.closest && e.target.closest('.card[data-s], .tbl tr[data-s]');
     const fold = e.target.closest && e.target.closest('[data-dragproj]');
-    if (card) {
+    if (tab) {
+      if (tab.hash === '#library') { e.preventDefault(); return; }
+      dragPayload = { tab: tab.hash };
+      tab.closest('.tab').classList.add('dragging');
+      e.dataTransfer.clearData();
+    } else if (card) {
       const slug = card.dataset.s;
       const slugs = S.sel.has(slug) ? [...S.sel] : [slug];
       dragPayload = { slugs };
@@ -3442,14 +3470,18 @@
     } else return;
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData(DND, JSON.stringify(dragPayload));
-    e.dataTransfer.setData('text/plain', dragPayload.slugs ? dragPayload.slugs.join(' ') : dragPayload.project);
+    if (!tab) e.dataTransfer.setData('text/plain', dragPayload.slugs ? dragPayload.slugs.join(' ') : dragPayload.project);
   });
   document.addEventListener('dragend', () => {
     dragPayload = null;
     qsa('.dragging, .drop-on').forEach((el) => el.classList.remove('dragging', 'drop-on'));
   });
   const internalDrag = (e) => e.dataTransfer && [...e.dataTransfer.types].includes(DND);
-  function dropTarget(e) { return e.target.closest && e.target.closest('[data-drop]'); }
+  function dropTarget(e) {
+    if (!dragPayload?.tab) return e.target.closest?.('[data-drop]');
+    const tab = e.target.closest?.('#tabs .tab');
+    return tab && canMoveTab(dragPayload.tab, qs('a', tab).hash) ? tab : null;
+  }
   document.addEventListener('dragover', (e) => {
     if (!internalDrag(e)) return;
     const t = dropTarget(e);
@@ -3465,6 +3497,12 @@
     e.preventDefault();
     const t = dropTarget(e);
     qsa('.drop-on').forEach((el) => el.classList.remove('drop-on'));
+    if (dragPayload?.tab) {
+      const key = dragPayload.tab;
+      dragPayload = null;
+      if (t) moveTab(key, qs('a', t).hash);
+      return;
+    }
     let p = dragPayload;
     try { p = JSON.parse(e.dataTransfer.getData(DND)); } catch {}
     if (!t || !p) return;

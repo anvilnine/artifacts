@@ -66,6 +66,21 @@ try {
   await current(studio);
   await p.press('#railToggle', 'Enter');
   assert.deepEqual(await tabLinks(), ['#library', acme, reports, studio]);
+  const dragTab = (from, to) => p.dragAndDrop(`#tabs a[href="${from}"]`, `#tabs a[href="${to}"]`);
+  await dragTab(reports, acme);
+  assert.deepEqual(await tabLinks(), ['#library', reports, acme, studio]);
+  await dragTab(reports, '#library');
+  assert.deepEqual(await tabLinks(), ['#library', reports, acme, studio]);
+  await dragTab(reports, studio);
+  assert.deepEqual(await tabLinks(), ['#library', acme, studio, reports]);
+  await current(studio);
+  await p.press('#search', 'Control+b');
+  assert.ok(await p.isVisible('#tree'));
+  await p.press(`#tree a[href="${studio}"]`, 'Control+b');
+  assert.ok(await p.isHidden('#tree'));
+  assert.equal(await p.evaluate(() => document.activeElement.id), 'railToggle');
+  await p.keyboard.press('Meta+b');
+  assert.ok(await p.isVisible('#tree'));
   await p.press(`#tabs a[href="${reports}"] + button`, 'Enter');
   assert.deepEqual(await tabLinks(), ['#library', acme, studio]);
   await current(studio);
@@ -78,6 +93,12 @@ try {
   assert.equal(await p.evaluate(() => document.activeElement.hash), '#library');
   assert.equal(await p.inputValue('#search'), 'browser');
   assert.equal(await p.locator('#chips [data-rmchip="0"]').count(), 1);
+  await Promise.all([
+    p.waitForResponse(r => r.url().endsWith('/api/artifacts/browser-public') && r.request().method() === 'PATCH' && r.ok()),
+    p.dragAndDrop('.card[data-s="browser-public"] .ttl', `#tabs a[href="${acme}"]`),
+  ]);
+  assert.equal((await (await s.api('GET','/api/artifacts')).json()).find(a => a.slug === 'browser-public').project, 'Acme');
+  console.log('tabs reorder independently of filing, sidebar shortcuts respect typing');
   await p.click('#density');
   await p.press('[data-s="browser-private"] .ttl', 'Space');
   await p.locator('#inspectBody pre', {hasText:'<p>browser-private</p>'}).waitFor();
@@ -200,11 +221,13 @@ try {
   assert.deepEqual(await tabLinks(), ['#library', '#project/Archive', '#project/Archive/Reports', '#unfiled']);
   await p.click('#tabMenu');
   await p.locator('#menu .mi', {hasText:'Pin tab'}).click();
+  await dragTab('#project/Archive/Reports', '#unfiled');
+  await dragTab('#unfiled', '#project/Archive');
   await p.press('#railToggle', 'Enter');
   await p.reload();
   await current('#project/Archive/Reports');
   assert.ok(await p.isVisible('.rail [data-projects]'));
-  assert.deepEqual(await tabLinks(), ['#library', '#project/Archive/Reports', '#project/Archive', '#unfiled']);
+  assert.deepEqual(await tabLinks(), ['#library', '#project/Archive/Reports', '#unfiled', '#project/Archive']);
   await p.click('#tabMenu');
   await p.locator('#menu .mi', {hasText:'Unpin tab'}).click();
   await p.keyboard.press('Control+k');
