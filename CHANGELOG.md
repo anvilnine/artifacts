@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- Browse the project tree in the sidebar or use **+** to search by path. Each project
+  opens in its own tab and keeps its search, filters and scroll position. **All files**
+  stays open. Closing a tab leaves the project and its files intact.
+- The desktop sidebar remembers when you collapse it. Connect and Settings now sit
+  above the account menu.
+
 ### Fixed
 
 - When Chromium stalls on an HTML or ZIP page, the preview renderer tries again at normal

@@ -230,15 +230,20 @@
   .tools select { width: auto; }
   .tab-strip { display: flex; gap: 6px; align-items: center; position: relative; z-index: 1; margin-bottom: -2px; }
   .tab-strip .btn { flex: none; }
-  .tabs { display: flex; flex: 1; gap: 6px; padding-left: 14px; overflow-x: auto; scrollbar-width: none; }
-  .tab:focus-visible { outline-offset: -4px; }
+  .tabs { display: flex; min-width: 0; gap: 6px; padding-left: 14px; overflow-x: auto; scrollbar-width: none; }
+  .tab a { text-decoration: none; min-width: 0; display: flex; align-items: center; gap: 8px; color: inherit; height: 100%; padding: 0 14px; }
+  .tab a:hover { text-decoration: none; color: inherit; }
+  .tab a:focus-visible { outline-offset: -4px; }
+  .tab:has(button) a { padding-right: 0; }
+  .tab button { flex: none; margin-right: 3px; }
+  .tab button svg.i { width: 14px; height: 14px; }
   .tabs::-webkit-scrollbar { display: none; }
-  .tab, .tab:hover { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; max-width: min(260px, 100%); padding: 0 14px; border: 2px solid var(--hair); border-bottom: 0; border-radius: 12px 12px 0 0; background: transparent; color: var(--muted); font-weight: 600; text-decoration: none; }
+  .tab, .tab:hover { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; max-width: min(260px, 100%); border: 2px solid var(--hair); border-bottom: 0; border-radius: 12px 12px 0 0; background: transparent; color: var(--muted); font-weight: 600; text-decoration: none; }
   .tab:hover { color: var(--ink); border-color: var(--edge); }
   .tab .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tab b { font: 500 11px/18px var(--mono); padding: 0 6px; border-radius: 6px; background: var(--fold); color: var(--muted); }
-  .tab[aria-current=page] { background: var(--panel); border-color: var(--edge); color: var(--ink); box-shadow: 0 2px 0 var(--panel); }
-  .tab[aria-current=page] b { background: var(--acc); color: var(--on-acc); }
+  .tab:has([aria-current=page]) { background: var(--panel); border-color: var(--edge); color: var(--ink); box-shadow: 0 2px 0 var(--panel); }
+  .tab:has([aria-current=page]) b { background: var(--acc); color: var(--on-acc); }
   .tab.drop-on { border-color: var(--acc-t); color: var(--ink); }
   .folder { background: var(--panel); border: 2px solid var(--edge); border-radius: 4px 18px 18px 18px; padding: 14px 20px 26px; box-shadow: inset 0 1.5px 0 var(--rim); min-height: 280px; }
   .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 36px; margin-bottom: 18px; }
@@ -579,17 +584,20 @@
   .paths h2 { font-size: 17px; margin: 4px 0 6px; }
   .paths p { color: var(--muted); }
 
-  /* ---- tablet: icon rail ---- */
+  /* Tablet and collapsed desktop share the icon rail. */
+  #railToggle[aria-expanded=true] svg { transform: rotate(180deg); }
+  .compact { --rail: 72px; }
+  .compact .rail { padding: 16px 10px 12px; }
+  .compact .rail .brand { justify-content: center; padding: 2px 0 20px; }
+  .compact :is(.rail .brand .wm, .nav a span, .nav .n, .nav button.navbtn span, .rail-projects, .who > span:last-child) { display: none; }
+  .compact .rail .logo-slot img.mark { max-width: 44px; }
+  .compact .nav :is(a, button.navbtn, button.navbtn:hover) { justify-content: center; padding: 0; height: 44px; }
+  .compact .navbtn.projbtn { display: flex !important; }
+  .compact .rail-tools { margin-top: auto; }
+  .compact .rail-foot { flex-direction: column; }
+  .compact :is(.who, .who:hover) { justify-content: center; padding: 0; }
   @media (max-width: 1100px) {
-    :root { --rail: 72px; }
-    .rail { padding: 16px 10px 12px; }
-    .rail .brand { justify-content: center; padding: 2px 0 20px; }
-    .rail .brand .wm, .nav a span, .nav .n, .nav button.navbtn span, .rail-projects, .who > span:last-child { display: none; }
-    .rail .logo-slot img.mark { max-width: 44px; }
-    .nav a, .nav button.navbtn, .nav button.navbtn:hover { justify-content: center; padding: 0; height: 44px; }
-    .navbtn.projbtn { display: flex !important; }
-    .rail-foot { flex-direction: column; margin-top: auto; }
-    .who, .who:hover { justify-content: center; padding: 0; }
+    #railToggle { display: none; }
     .detail { grid-template-columns: minmax(0, 1fr); }
     .detail > .lift { position: relative; top: 0; }
     .set-layout { grid-template-columns: minmax(0, 1fr); }
@@ -619,7 +627,8 @@
     .tools select { flex: 1; }
     .seg span { height: 38px; }
     .tabs { padding-left: 8px; }
-    .tab, .tab:hover { height: 44px; padding: 0 12px; }
+    .tab, .tab:hover { height: 44px; }
+    .tab a { padding: 0 12px; }
     .folder { padding: 12px 10px 20px; border-radius: 4px 14px 14px 14px; }
     .filters { margin-bottom: 12px; gap: 6px; }
     .fsel select, .chip { height: 40px; }
@@ -785,18 +794,21 @@
 
 <div id="app">
   <a class="skip" href="#main" id="skipLink">Skip to content</a>
-  <aside class="rail" aria-label="Main">
+  <aside id="sidebar" class="rail" aria-label="Main">
     <a class="brand" href="#library"><span class="logo-slot">{{HEADER_MARK}}</span><svg class="dk-logo" aria-hidden="true"><use href="#logo"/></svg><span class="wm" data-product>{{PRODUCT}}</span></a>
     <nav class="nav" aria-label="Sections">
       <a href="#library" data-r="library" title="Library" id="navLibrary"><svg class="i" aria-hidden="true"><use href="#i-files"/></svg><span>Library</span><b class="n" id="nLib"></b></a>
       <button class="navbtn projbtn" type="button" data-projects title="Projects" aria-label="Projects"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg><span>Projects</span></button>
-      <a href="#connect" data-r="connect" title="Connect"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg><span>Connect</span></a>
-      <a href="#settings" data-r="settings" title="Settings"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg><span>Settings</span></a>
+      <button class="navbtn" type="button" id="railToggle" aria-controls="sidebar" aria-expanded="true"><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg><span>Collapse sidebar</span></button>
     </nav>
     <div class="rail-projects">
       <p class="kick"><span id="treeHead">Projects</span><button class="btn btn-ghost sm ib" type="button" data-newproj="" aria-label="New project" title="New project"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button></p>
       <nav class="tree-scroll" aria-labelledby="treeHead"><ul class="tree" id="tree"></ul></nav>
     </div>
+    <nav class="nav rail-tools" aria-label="Tools">
+      <a href="#connect" data-r="connect" title="Connect"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg><span>Connect</span></a>
+      <a href="#settings" data-r="settings" title="Settings"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg><span>Settings</span></a>
+    </nav>
     <div class="rail-foot">
       <button class="who" type="button" id="whoBtn" aria-haspopup="menu" aria-expanded="false"><span class="av" id="whoAv" aria-hidden="true">A</span><span><span class="sr">Account menu: </span><b id="whoName">admin</b><small id="whoHost"></small></span></button>
       <button class="btn btn-ghost ib" type="button" data-theme-toggle aria-label="Switch to dark theme"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg></button>
@@ -840,7 +852,7 @@
         </div>
         <div class="tab-strip">
           <nav class="tabs" id="tabs" aria-label="Location"></nav>
-          <button class="btn ib" type="button" id="tabProjects" data-projects title="Projects" aria-label="Projects" aria-haspopup="dialog" hidden><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button>
+          <button class="btn ib" type="button" id="tabProjects" data-projects title="Open project picker" aria-label="Open project picker" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
         </div>
         <div class="folder" id="folder">
           <div class="filters" id="filters">
@@ -1294,7 +1306,7 @@
     route: { name: 'library' },
     expanded: (() => { try { const v = JSON.parse(store.get('dk-tree', '[]')); return new Set(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []); } catch { return new Set(); } })(),
     pendingDeletes: new Map(),
-    shown: [], scroll: new Map(), lastDesk: '', hash: '', forceNav: false, detailDirty: false,
+    shown: [], tabs: new Map(), lastDesk: '', hash: '', forceNav: false, detailDirty: false,
   };
   if (!['updated', 'created', 'title', 'type'].includes(S.sort)) S.sort = 'updated';
   if (!['grid', 'list'].includes(S.view)) S.view = 'grid';
@@ -1989,20 +2001,41 @@
     return { name: 'library' };
   }
   const isDesk = (r) => r.name === 'library' || r.name === 'project' || r.name === 'unfiled';
-  const locKey = (r) => r.name + ':' + (r.path || '');
+  const locKey = (r) => r.name === 'project' ? projHash(r.path) : '#' + r.name;
+  // Back can revisit a path from before a project or one of its parents moved.
+  const projectHistory = new Map();
+  history.scrollRestoration = 'manual';
 
   function route(initial) {
     const prev = S.route;
     const r = parseRoute();
-    // Leaving a desk remembers where it was scrolled; coming back to it from a file's page puts
-    // the scroll and the selection back. Anywhere else the selection starts empty.
-    if (isDesk(prev)) S.scroll.set(locKey(prev), scrollY);
-    const backToDesk = isDesk(r) && prev.name === 'file' && S.lastDesk === locKey(r);
-    if (isDesk(r) && !backToDesk && locKey(prev) !== locKey(r)) S.sel.clear();
-    if (isDesk(r)) S.lastDesk = locKey(r);
-    // The Project filter is not on screen inside a project, so a chip for it would hide files
-    // with nothing to say why.
-    if (r.name !== 'library' && S.chips.some((c) => c.k === 'proj')) S.chips = S.chips.filter((c) => c.k !== 'proj');
+    if (initial) {
+      projectHistory.clear();
+      S.tabs.clear();
+      S.tabs.set('#library', {});
+    }
+    if (r.name === 'project') {
+      const moved = projectHistory.get(r.path);
+      if (moved && moved !== r.path && !S.projects.has(r.path) && S.projects.has(moved)) {
+        r.path = moved;
+        history.replaceState(null, '', projHash(moved));
+      }
+      projectHistory.set(r.path, r.path);
+    }
+    const key = locKey(r);
+    if (initial || locKey(prev) !== key) {
+      clearTimeout(searchTimer);
+      const leaving = S.tabs.get(locKey(prev));
+      if (!initial && leaving) Object.assign(leaving, { q: $('search').value, chips: S.chips, y: scrollY });
+      if (isDesk(r)) {
+        if (prev.name !== 'file' || S.lastDesk !== key) S.sel.clear();
+        S.lastDesk = key;
+        if (!S.tabs.has(key)) S.tabs.set(key, { path: r.path });
+        const tab = S.tabs.get(key);
+        $('search').value = S.q = tab.q || '';
+        S.chips = tab.chips || [];
+      }
+    }
     if (r.name === 'project') {
       for (let p = r.path; p; p = parentOf(p)) S.expanded.add(p);
     }
@@ -2021,8 +2054,14 @@
       const h = qs('#' + ({ file: 'vFile', connect: 'vConnect', settings: 'vSettings' })[r.name] + ' h1');
       if (h && !(r.name === 'settings' && r.section)) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
     }
-    if (!initial && isDesk(r) && locKey(prev) !== locKey(r)) {
-      window.scrollTo(0, backToDesk ? S.scroll.get(locKey(r)) || 0 : 0);
+    if (!initial && isDesk(r) && locKey(prev) !== key) {
+      const y = S.tabs.get(key).y || 0;
+      if (y) {
+        // Lazy cards can change height on the first paint and shift the saved position.
+        $('items').style.overflowAnchor = 'none';
+        requestAnimationFrame(() => requestAnimationFrame(() => { $('items').style.overflowAnchor = ''; }));
+      }
+      window.scrollTo(0, y);
       announce(r.name === 'project' ? 'Project ' + pathLabel(r.path) : r.name === 'unfiled' ? 'Files with no project' : 'Library');
     }
   }
@@ -2073,6 +2112,23 @@
   // ---------------------------------------------------------------------------------------------
   // The rail: a collapsible tree of projects
   // ---------------------------------------------------------------------------------------------
+  const desktop = matchMedia('(width > 1100px)');
+  const railToggle = $('railToggle');
+  let collapsed = store.get('dk-rail-collapsed') === 'true';
+  function syncRail() {
+    document.documentElement.classList.toggle('compact', !desktop.matches || collapsed);
+    railToggle.setAttribute('aria-expanded', String(!collapsed));
+    railToggle.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+    railToggle.setAttribute('aria-label', railToggle.title);
+  }
+  railToggle.addEventListener('click', () => {
+    collapsed = !collapsed;
+    store.set('dk-rail-collapsed', String(collapsed));
+    syncRail();
+  });
+  desktop.addEventListener('change', syncRail);
+  syncRail();
+
   function saveExpanded() { store.set('dk-tree', JSON.stringify([...S.expanded])); }
   function treeBranch(parent) {
     const cur = S.route.name === 'project' ? S.route.path : null;
@@ -2092,7 +2148,9 @@
     if (unfiled && S.projects.size) html += `<li><div class="trow"><span class="ttog leaf" aria-hidden="true"></span><a href="#unfiled" data-drop=""${S.route.name === 'unfiled' ? ' aria-current="page"' : ''}>${ic('files', 'i fi')}<span class="nm">No project</span><b class="n" aria-label="${plural(unfiled, 'file')}">${unfiled}</b></a></div></li>`;
     if (!S.projects.size) html = `<li class="tree-empty">No projects yet.</li>`;
     html += `<li><button class="tree-new" type="button" data-newproj="">${ic('folder-plus')}New project</button></li>`;
+    const focused = $('tree').contains(document.activeElement) && document.activeElement.hash;
     $('tree').innerHTML = html;
+    if (focused) qsa('a', $('tree')).find(a => a.hash === focused)?.focus({ preventScroll: true });
   }
   $('tree').addEventListener('click', (e) => {
     const t = e.target.closest('[data-tog]');
@@ -2113,18 +2171,38 @@
     t.focus();
   });
 
-  // On a tablet or phone the tree lives in a sheet.
+  // The icon rail, phone and tab strip share one project picker.
   function openProjectsSheet() {
     const box = document.createElement('div');
-    const rows = [['', 'All files', S.items.length, 0, '#library']];
-    for (const p of allPaths()) rows.push([p, leafOf(p), S.projects.get(p).descendants, depthOf(p) - 1, projHash(p)]);
+    const rows = [['#library', 'All files', S.items.length]];
+    for (const [p, info] of S.projects) rows.push([projHash(p), pathLabel(p), info.descendants]);
     const unfiled = S.items.filter((a) => !a.project).length;
-    if (unfiled && S.projects.size) rows.push(['', 'No project', unfiled, 0, '#unfiled']);
-    const r = S.route;
-    const cur = r.name === 'project' ? projHash(r.path) : r.name === 'unfiled' ? '#unfiled' : r.name === 'library' ? '#library' : '';
-    box.innerHTML = `<ul class="plist" style="max-height:min(56dvh,460px)">${rows.map(([p, name, n, d, href]) => `<li><a class="mi" style="padding-left:${10 + d * 18}px" href="${esc(href)}"${href === cur ? ' aria-current="page"' : ''} data-close>${ic(href === '#library' ? 'files' : 'folder')}<span class="nm" style="flex:1">${esc(name)}</span><b class="mono" style="font-weight:500;color:var(--faint);font-size:12px">${n}</b></a></li>`).join('')}</ul>
+    if (unfiled || S.tabs.has('#unfiled')) rows.push(['#unfiled', 'No project', unfiled]);
+    box.innerHTML = `<label class="field"><input type="search" aria-label="Search project paths" placeholder="Search project paths" autocomplete="off"></label>
+      <ul class="plist" style="max-height:min(50dvh,460px)"></ul>
       <button class="btn" type="button" data-newproj="" data-close>${ic('folder-plus')}New project</button>`;
-    ask({ title: 'Projects', node: box, noOk: true, cancelText: 'Close' });
+    const input = qs('input', box), list = qs('ul', box);
+    function filter() {
+      const query = input.value.trim().toLowerCase().replace(/\s*\/\s*/g, '/');
+      list.innerHTML = rows.filter(([, name]) => name.toLowerCase().replaceAll(' / ', '/').includes(query))
+        .map(([href, name, n]) => `<li><a class="mi" title="${esc(name)}" href="${esc(href)}"${href === locKey(S.route) ? ' aria-current="page"' : ''} data-close>${ic(href === '#library' ? 'files' : 'folder')}<span class="nm" style="flex:1">${esc(name)}</span><b class="mono" style="font-weight:500;color:var(--faint);font-size:12px">${n}</b></a></li>`).join('')
+        || '<li role="status">No matches</li>';
+      list.scrollTop = 0;
+    }
+    filter();
+    input.addEventListener('input', filter);
+    input.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        $('dAsk').close();
+        return;
+      }
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      qs('a', list)?.click();
+    });
+    ask({ title: 'Projects', node: box, focus: input, noOk: true, cancelText: 'Close' });
   }
   document.addEventListener('click', (e) => { if (e.target.closest('[data-projects]')) openProjectsSheet(); });
 
@@ -2212,29 +2290,71 @@
 
   const tabs = $('tabs');
   function fitTabs() {
-    $('tabProjects').hidden = tabs.scrollWidth <= tabs.parentElement.clientWidth;
-    const current = qs('[aria-current]', tabs);
+    const current = qs('[aria-current]', tabs)?.closest('.tab');
     if (!current) return;
     const link = current.getBoundingClientRect(), strip = tabs.getBoundingClientRect();
     if (link.left < strip.left) tabs.scrollLeft += link.left - strip.left;
     else if (link.right > strip.right) tabs.scrollLeft += link.right - strip.right;
   }
-  if ('ResizeObserver' in window) new ResizeObserver(fitTabs).observe(tabs.parentElement);
+  if ('ResizeObserver' in window) new ResizeObserver(fitTabs).observe(tabs);
 
   function renderTabs() {
     const r = S.route;
-    const root = r.name === 'project' ? r.path.split('/')[0] : '';
-    const parent = root && parentOf(r.path);
+    const parent = r.name === 'project' && parentOf(r.path);
     $('libCrumbs').innerHTML = parent ? crumbsHtml(parent) : '';
-    const tab = (href, name, n, current, drop) => `<a class="tab" href="${esc(href)}"${current ? ' aria-current="page"' : ''}${drop !== undefined ? ` data-drop="${esc(drop)}"` : ''}><span class="nm">${esc(name)}</span><b>${n}</b></a>`;
-    let html = tab('#library', 'All files', S.items.length, r.name === 'library');
-    for (const p of childrenOf('')) html += tab(projHash(p), p, S.projects.get(p).descendants, p === root, p);
-    const unfiled = S.items.filter((a) => !a.project).length;
-    if (S.projects.size && (unfiled || r.name === 'unfiled')) html += tab('#unfiled', 'No project', unfiled, r.name === 'unfiled', '');
-    const focus = tabs.contains(document.activeElement) && document.activeElement.hash;
+    const focus = tabs.contains(document.activeElement) && document.activeElement;
+    const focusedKey = focus && focus.closest('.tab')?.querySelector('a').hash;
+    let html = '';
+    for (const [href, { path }] of S.tabs) {
+      const library = href === '#library';
+      const name = library ? 'All files' : pathLabel(path);
+      const count = library ? S.items.length : href === '#unfiled' ? S.items.filter(a => !a.project).length : S.projects.get(path)?.descendants;
+      const drop = href === '#unfiled' ? '' : S.projects.has(path) ? path : undefined;
+      html += `<span class="tab"${drop !== undefined ? ` data-drop="${esc(drop)}"` : ''}>
+        <a href="${esc(href)}" title="${esc(name)}"${href === locKey(r) ? ' aria-current="page"' : ''}><span class="nm">${esc(name)}</span>${count === undefined ? '' : `<b>${count}</b>`}</a>
+        ${library ? '' : `<button type="button" class="btn btn-ghost sm ib" aria-label="Close ${esc(name)} tab" title="Close tab">${ic('x')}</button>`}
+      </span>`;
+    }
     tabs.innerHTML = html;
-    if (focus) qsa('a', tabs).find(a => a.hash === focus)?.focus({ preventScroll: true });
+    if (focusedKey) {
+      const link = qsa('a', tabs).find(a => a.hash === focusedKey);
+      const target = link && focus.matches('button') ? link.nextElementSibling : link;
+      (target || qs('[aria-current]', tabs))?.focus({ preventScroll: true });
+    }
     fitTabs();
+  }
+
+  tabs.addEventListener('click', (e) => {
+    const close = e.target.closest('button');
+    if (!close) return;
+    const href = close.previousElementSibling.hash;
+    S.tabs.delete(href);
+    if (href !== locKey(S.route)) return renderTabs();
+    const tab = close.closest('.tab');
+    const next = tab.nextElementSibling || tab.previousElementSibling;
+    history.replaceState(null, '', qs('a', next).hash);
+    route(false);
+  });
+
+  function moveTabs(from, to) {
+    const moved = p => under(p, from) ? to + p.slice(from.length) : p;
+    for (const [old, path] of projectHistory) projectHistory.set(old, moved(path));
+    const updated = new Map();
+    for (const [href, tab] of S.tabs) {
+      tab.path = moved(tab.path);
+      const key = tab.path ? projHash(tab.path) : href;
+      if (!updated.has(key) || href === locKey(S.route)) updated.set(key, tab);
+    }
+    S.tabs = updated;
+    const filters = S.route.name === 'library' ? S.chips : S.tabs.get('#library').chips || [];
+    for (const chip of filters) if (chip.k === 'proj') chip.v = moved(chip.v);
+    if (S.route.name === 'project' && under(S.route.path, from)) {
+      S.route.path = moved(S.route.path);
+      projectHistory.set(S.route.path, S.route.path);
+      S.lastDesk = S.hash = projHash(S.route.path);
+      history.replaceState(null, '', S.hash);
+      for (let p = S.route.path; p; p = parentOf(p)) S.expanded.add(p);
+    }
   }
 
   // Tags, clickable to filter. Out of the tab order on cards (three stops a card is enough; the
@@ -2800,10 +2920,10 @@
       for (const p of [...S.localFolders]) if (under(p, from)) { S.localFolders.delete(p); S.localFolders.add(to + p.slice(from.length)); }
     }
     for (const p of [...S.expanded]) if (under(p, from)) { S.expanded.delete(p); S.expanded.add(to + p.slice(from.length)); }
-    saveExpanded();
     await loadData();
-    if (S.route.name === 'project' && under(S.route.path, from)) { location.hash = projHash(to + S.route.path.slice(from.length)); }
-    else renderAll();
+    moveTabs(from, to);
+    saveExpanded();
+    renderAll();
     return true;
   }
   async function moveProject(from, newParent) {
@@ -2849,6 +2969,7 @@
         }
         for (const q of [...S.localFolders]) if (under(q, p)) S.localFolders.delete(q);
         await loadData();
+        for (const [key, tab] of S.tabs) if (under(tab.path, p)) S.tabs.delete(key);
         toast('Deleted ' + leafOf(p) + '.');
         if (S.route.name === 'project' && under(S.route.path, p)) location.hash = parentOf(p) ? projHash(parentOf(p)) : '#library';
         else renderAll();
@@ -4323,6 +4444,7 @@
     document.body.dataset.state = 'app';
     $('whoName').textContent = S.user;
     $('whoAv').textContent = $('whoAv2').textContent = (S.user || 'a').slice(0, 1);
+    $('whoBtn').setAttribute('aria-label', 'Account menu, ' + S.user);
     $('whoBtn2').setAttribute('aria-label', 'Account menu, ' + S.user);
     $('whoHost').textContent = hostOf();
     S.loaded = false;

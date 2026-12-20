@@ -34,7 +34,7 @@ try {
       await page.waitForSelector('#items [data-s="other"]');
       const samples = await page.evaluate(async size => {
         const open = async path => {
-          const link = document.querySelector('#tabs [data-drop="' + path + '"]');
+          const link = document.querySelector('#tree a[data-drop="' + path + '"]');
           const changed = new Promise(resolve => addEventListener('hashchange', resolve, { once: true }));
           const start = performance.now();
           link.click();
