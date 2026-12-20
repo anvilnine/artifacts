@@ -50,6 +50,7 @@ import { createConfigStore } from './lib/config.js';
 import { ApiError, clientFacingError } from './lib/errors.js';
 import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
 import { artifactExpired } from './lib/expiry.js';
+import { purgeTrash, trashDeadline } from './lib/trash.js';
 import { qrPng, qrSvg } from './lib/qr.js';
 import {
   AUTO_PREVIEW_TYPES, PREVIEW_MAX_BYTES, PREVIEW_TYPES, RENDER_TIMEOUT_MS,
@@ -620,7 +621,13 @@ function buildStatusHtml(copy) {
   return fillShell(NOT_FOUND_SHELL, { ...notFoundBrandSlots(config.current.branding), ...copy });
 }
 
+// Serving and editing see only live records. Name checks also see the slugs reserved by Trash.
 async function readMeta(slug) {
+  const meta = await readStoredMeta(slug);
+  return meta?.trashedAt === undefined ? meta : null;
+}
+
+async function readStoredMeta(slug) {
   const buf = await storage.getBuffer(`${slug}/meta.json`);
   if (!buf) return null;
   try {
@@ -813,7 +820,7 @@ async function storeZipArtifact(buffer, finalSlug, { title, description, ogImage
   }
   const files = extractSiteFiles(zip);
 
-  if (await readMeta(finalSlug)) {
+  if (await readStoredMeta(finalSlug)) {
     throw new ApiError(409, `slug "${finalSlug}" already exists`);
   }
 
@@ -886,7 +893,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, replace) {
     throw new ApiError(400, 'password is required when visibility is "password"');
   }
 
-  const existing = await readMeta(finalSlug);
+  const existing = replace ? await readMeta(finalSlug) : await readStoredMeta(finalSlug);
   if (existing && !replace) throw new ApiError(409, `slug "${finalSlug}" already exists`);
   if (replace && !existing) throw new ApiError(404, `slug "${finalSlug}" not found`);
   // A new build replaces a build. Turning a page or a site into an install page through this
@@ -1063,7 +1070,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null }
       `an ${type} is uploaded as raw bytes: POST /api/artifacts/app for a new build, or PUT /api/artifacts/:slug/app to replace one`,
     );
   }
-  const existing = await readMeta(finalSlug);
+  const existing = replace ? await readMeta(finalSlug) : await readStoredMeta(finalSlug);
   if (existing && !replace) {
     throw new ApiError(409, `slug "${finalSlug}" already exists`);
   }
@@ -1232,7 +1239,7 @@ async function duplicateArtifact(sourceSlug, body = {}, { keyId = null } = {}) {
 async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
   const source = await readMeta(sourceSlug);
   if (!source) throw new ApiError(404, `slug "${sourceSlug}" not found`);
-  if (await readMeta(targetSlug)) {
+  if (await readStoredMeta(targetSlug)) {
     throw new ApiError(409, `slug "${targetSlug}" already exists`);
   }
 
@@ -1410,12 +1417,15 @@ function publicMeta(meta) {
 // Every stored record, parsed, with nothing stripped. publicMeta() decides what a read-scoped
 // caller sees; this is the raw shape, so anything that reads a field the list API does not
 // hand out (GET /api/keys counting redirects per key) goes through here.
-async function listArtifactMetas() {
+async function listArtifactMetas({ trash = false } = {}) {
   const metas = await storage.listMetas();
   return metas
-    .map(({ buffer }) => {
+    .map(({ slug, buffer }) => {
       try {
-        return JSON.parse(buffer.toString('utf8'));
+        const meta = JSON.parse(buffer.toString('utf8'));
+        if (trash !== (meta.trashedAt !== undefined)) return null;
+        if (trash && (meta.slug !== slug || !SLUG_RE.test(slug))) return null;
+        return meta;
       } catch {
         return null; // skip a corrupt meta rather than failing the whole list
       }
@@ -1567,7 +1577,7 @@ async function applyPatch(slug, patch, newSlug) {
   // patch does not pay for a scrypt hash the 409 throws away. Nothing else can claim the name in
   // between, since patchArtifact holds the chain for both slugs across all of this.
   const renaming = newSlug !== undefined && newSlug !== slug;
-  if (renaming && (await readMeta(newSlug))) {
+  if (renaming && (await readStoredMeta(newSlug))) {
     throw new ApiError(409, `slug "${newSlug}" already exists`);
   }
   // A rename is the other way a redirect ends up pointing at itself: hop-a points at /a/hop-b,
@@ -1653,12 +1663,49 @@ async function deleteArtifact(slug) {
 }
 
 async function removeArtifact(slug) {
-  if (!(await readMeta(slug))) {
+  if (!(await readStoredMeta(slug))) {
     throw new ApiError(404, `slug "${slug}" not found`);
   }
   await storage.deleteSlug(slug);
   await storage.flush?.();
   dropMdRender(slug);
+}
+
+const listTrash = () => listArtifactMetas({ trash: true });
+
+function trashItem({ slug, type, title, trashedAt }) {
+  return { slug, type, title, trashedAt, purgeAt: new Date(trashDeadline(trashedAt)).toJSON() };
+}
+
+async function changeTrash(slug, action, expected) {
+  if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found');
+  return withMetaChain(slug, async () => {
+    const meta = await readStoredMeta(slug);
+    const inTrash = meta?.trashedAt !== undefined;
+    if (!meta || (action === 'trash' ? inTrash : !inTrash)) {
+      throw new ApiError(404, 'artifact not found');
+    }
+    if (action === 'trash') {
+      meta.trashedAt = new Date().toISOString();
+      // Restoring the same address must not revive an old owner link or browser unlock.
+      if (meta.tokenEpoch !== undefined) meta.tokenEpoch = metaEpoch(meta) + 1;
+      else seedTokenEpoch(meta);
+    } else {
+      if ((action === 'delete' || expected !== undefined) && expected !== meta.trashedAt) {
+        throw new ApiError(409, 'Trash changed. Reload and try again.');
+      }
+      if (action === 'delete') {
+        await removeArtifact(slug);
+        return { deleted: slug };
+      }
+      if (!(trashDeadline(meta.trashedAt) > Date.now())) throw new ApiError(404, 'artifact not found');
+      delete meta.trashedAt;
+    }
+    await storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
+    await storage.flush?.();
+    dropMdRender(slug);
+    return action === 'trash' ? trashItem(meta) : { restored: slug };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -2316,6 +2363,29 @@ app.patch('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next)
     next(err);
   }
 });
+
+app.get('/api/trash', requireAuth('full'), async (req, res, next) => {
+  try {
+    const rows = (await listTrash()).filter(meta => trashDeadline(meta.trashedAt) > Date.now());
+    res.set('Cache-Control', 'no-store').json(rows.map(trashItem));
+  } catch (err) {
+    next(err);
+  }
+});
+
+function trashAction(action) {
+  return async (req, res, next) => {
+    try {
+      res.json(await changeTrash(req.params.slug, action, req.query.trashedAt));
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+
+app.post('/api/artifacts/:slug/trash', requireAuth('full'), trashAction('trash'));
+app.post('/api/trash/:slug/restore', requireAuth('full'), trashAction('restore'));
+app.delete('/api/trash/:slug', requireAuth('full'), trashAction('delete'));
 
 app.delete('/api/artifacts/:slug', requireAuth('full'), async (req, res, next) => {
   try {
@@ -3523,7 +3593,18 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'internal server error' });
 });
 
+async function cleanTrash() {
+  try {
+    await purgeTrash({ listTrash, withMetaChain, readStoredMeta, removeArtifact });
+  } catch (err) {
+    console.error('Could not scan Trash', err);
+  } finally {
+    setTimeout(cleanTrash, 60 * 60 * 1000).unref();
+  }
+}
+
 app.listen(PORT, () => {
+  void cleanTrash();
   console.log(`artifacts-host listening on :${PORT} (base url ${BASE_URL})`);
   if (TRUST_PROXY === 'none') {
     console.warn(

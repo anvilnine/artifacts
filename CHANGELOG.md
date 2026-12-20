@@ -4,6 +4,11 @@
 
 ### Added
 
+- Recent and Starred keep track of files in this browser. Browse Unfiled, Expiring
+  soon and Disabled from the sidebar or the Projects picker.
+- Move files to Trash for up to 30 days. Links stop working immediately. Restore
+  keeps the address and access settings. Old key links stay revoked. Permanent
+  deletion still skips Trash.
 - Search files, projects and actions with Cmd+K or Ctrl+K. The file menu, C and
   F2 let you copy links and rename titles from the desk.
 - Pin and move project tabs from their menu. This browser remembers open tabs,

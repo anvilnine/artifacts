@@ -1114,8 +1114,56 @@ curl -sf -X DELETE "$BASE/api/artifacts/ci-hop-boot" -H "$AUTH" > /dev/null
 curl -sf -X DELETE "$BASE/api/artifacts/ci-hop-page" -H "$AUTH" > /dev/null
 curl -sf -X DELETE "$BASE/api/artifacts/ci-hop-2" -H "$AUTH" > /dev/null
 curl -sf -X DELETE "$BASE/api/artifacts/ci-hop-1" -H "$AUTH" > /dev/null
-curl -sf -X DELETE "$BASE/api/keys/$hopid" -H "$AUTH" > /dev/null
 echo "ok: per-key redirect count"
+
+# Trash must reserve the slug without serving its contents or reviving old links on restore.
+trash_item="$BASE/api/artifacts/ci-trash"
+trash_row="$BASE/api/trash/ci-trash"
+trash_body='{"slug":"ci-trash","content":"keep this copy","type":"html","visibility":"private"}'
+resp=$(curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$trash_body")
+old_link=$(printf '%s' "$resp" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+code=$(curl -s -o /dev/null -w '%{http_code}' "$old_link")
+expect_code 302 "$code" "private link works before Trash"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$trash_item/trash" -H "$HOPAUTH")
+expect_code 403 "$code" "publish key cannot move to Trash"
+curl -sf -X POST "$trash_item/trash" -H "$AUTH" > /dev/null
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/trash" -H "$HOPAUTH")
+expect_code 403 "$code" "publish key cannot list Trash"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$trash_row/restore" -H "$HOPAUTH")
+expect_code 403 "$code" "publish key cannot restore"
+curl -sf -X DELETE "$BASE/api/keys/$hopid" -H "$AUTH" > /dev/null
+[ -z "$(list_field ci-trash slug)" ] || fail "trashed file still in the active list"
+stamp=$(curl -sf "$BASE/api/trash" -H "$AUTH" | node -e '
+  const row = JSON.parse(require("node:fs").readFileSync(0)).find(a => a.slug === "ci-trash");
+  if (!row || Date.parse(row.purgeAt) - Date.parse(row.trashedAt) !== 30 * 86400000) process.exit(1);
+  process.stdout.write(encodeURIComponent(row.trashedAt));') || fail "Trash lost the file or its 30-day recovery window"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$old_link")
+expect_code 404 "$code" "Trash suspends live links"
+for route in source link; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$trash_item/$route" -H "$AUTH")
+  expect_code 404 "$code" "trashed $route unavailable"
+done
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$trash_body")
+expect_code 409 "$code" "Trash reserves the slug"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$trash_item" -H "$AUTH" -H "$JSON" -d '{"content":"replacement","type":"html"}')
+expect_code 404 "$code" "replace cannot overwrite Trash"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$trash_row?trashedAt=2000-01-01T00:00:00.000Z" -H "$AUTH")
+expect_code 409 "$code" "stale Trash view cannot delete a later copy"
+curl -sf -X POST "$trash_row/restore?trashedAt=$stamp" -H "$AUTH" > /dev/null
+[ "$(curl -sf "$trash_item/source" -H "$AUTH")" = "keep this copy" ] || fail "restore lost the original body"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$old_link")
+expect_code 404 "$code" "restore keeps a private file private and revokes the old key"
+fresh_link=$(curl -sf "$trash_item/link" -H "$AUTH" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+code=$(curl -s -o /dev/null -w '%{http_code}' "$fresh_link")
+expect_code 302 "$code" "a fresh private link opens the restored file"
+curl -sf -X PATCH "$trash_item" -H "$AUTH" -H "$JSON" -d '{"visibility":"public"}' > /dev/null
+[ "$(curl -sf "$BASE/a/ci-trash?raw=1")" = "keep this copy" ] || fail "public file missing before Trash"
+curl -sf -X POST "$trash_item/trash" -H "$AUTH" > /dev/null
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-trash?raw=1")
+expect_code 404 "$code" "Trash hides public files too"
+curl -sf -X DELETE "$trash_item" -H "$AUTH" > /dev/null
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$trash_row/restore" -H "$AUTH")
+expect_code 404 "$code" "permanent deletion leaves nothing to restore"
 
 # --- admin session: the cookie the dashboard runs on. Placed before the login burst below,
 # which spends the per-IP failure budget for the next 15 minutes. ---

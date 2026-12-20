@@ -20,6 +20,7 @@ try {
     assert.equal((await s.api('POST','/api/artifacts',{slug,type:'html',content:'<p>Unavailable</p>'})).status,201);
     assert.ok((await s.api('PATCH','/api/artifacts/'+slug,changes)).ok);
   }
+  assert.ok((await s.api('PATCH','/api/artifacts/browser-private',{expiresAt:new Date(Date.now()+864000000).toISOString()})).ok);
   const zip = new AdmZip();
   zip.addFile('index.html', Buffer.from('<p>private zip</p><img src="asset.svg">'));
   zip.addFile('asset.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'));
@@ -225,4 +226,35 @@ try {
   assert.equal(await p.evaluate(() => window.copied), s.base + '/a/browser-public');
   console.log('palette, title change, quick copy, tab pinning and order persisted');
   console.log('Back follows a renamed parent, reload keeps the rail preference and direct link');
+  await p.click('#railToggle');
+  await p.click('#railViews [href="#recent"]');
+  await current('#recent');
+  await p.waitForSelector('[data-s="browser-public"]');
+  await p.click('[data-file-menu="browser-public"]');
+  await p.locator('#menu .mi', {hasText:'Star'}).click();
+  await p.click('#railViews [href="#starred"]');
+  await current('#starred');
+  await p.reload();
+  await p.waitForSelector('[data-s="browser-public"]');
+  assert.equal(await p.locator('#items [data-s]').count(), 1);
+  await p.click('#railViews [href="#disabled"]');
+  await current('#disabled');
+  assert.equal(await p.locator('#items [data-s]').count(), 1);
+  await p.click('#railViews [href="#expiring"]');
+  await current('#expiring');
+  assert.equal(await p.locator('#items [data-s]').count(), 1);
+  await p.click('#railViews [href="#starred"]');
+  await current('#starred');
+  await p.click('[data-file-menu="browser-public"]');
+  await p.locator('#menu .mi', {hasText:'Move to Trash'}).click();
+  await p.click('#dAskOk');
+  await p.waitForSelector('#items [data-s="browser-public"]', {state:'detached'});
+  assert.equal((await fetch(s.base + '/a/browser-public')).status, 404);
+  await p.click('#railViews [href="#trash"]');
+  await p.waitForSelector('[data-restore]');
+  await p.click('[data-restore]');
+  await p.click('#dAskOk');
+  await p.waitForSelector('[data-restore]', {state:'detached'});
+  assert.equal((await fetch(s.base + '/a/browser-public')).status, 200);
+  console.log('Recent, Starred, Disabled, Expiring soon, Trash and restore passed');
 } finally {await b?.close();await s.stop();}

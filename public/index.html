@@ -175,8 +175,11 @@
   .sheet > .fname { padding-right: 36px; }
   .inline-title { position: relative; z-index: 3; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
   .inline-title input { min-width: 0; flex: 1 0 100%; }
+  .trash-row { display: flex; align-items: center; flex-wrap: wrap; padding: 14px 0; gap: 8px; border-bottom: 1px solid var(--hair); }
+  .trash-row > div { flex: 1 1 200px; overflow-wrap: anywhere; }
+  .rail { overflow-y: auto; }
   .navbtn.projbtn { display: none !important; }
-  .rail-projects { margin-top: 18px; min-height: 0; display: flex; flex-direction: column; flex: 1; }
+  .rail-projects { margin-top: 18px; min-height: 130px; display: flex; flex-direction: column; flex: 1; }
   .rail-projects .kick { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; margin: 0 0 6px; min-height: 28px; }
   .rail-projects .kick span { flex: 1; }
   .tree-scroll { overflow-y: auto; min-height: 0; flex: 1; margin: 0 -6px; padding: 2px 6px 8px; scrollbar-width: thin; }
@@ -619,6 +622,7 @@
   .compact .rail .logo-slot img.mark { max-width: 44px; }
   .compact .nav :is(a, button.navbtn, button.navbtn:hover) { justify-content: center; padding: 0; height: 44px; }
   .compact .navbtn.projbtn { display: flex !important; }
+  .compact .rail-views { display: none; }
   .compact .rail-tools { margin-top: auto; }
   .compact .rail-foot { flex-direction: column; }
   .compact :is(.who, .who:hover) { justify-content: center; padding: 0; }
@@ -775,6 +779,7 @@
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.85 12.15 8.15-8.15M18 5l2 2M15 8l2 2"/></symbol>
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.6-4.5 6.4-.9z"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
@@ -835,6 +840,7 @@
       <button class="navbtn" type="button" data-commands aria-label="Search or run" title="Search or run (Ctrl or Cmd + K)" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>Search or run</span><b class="n">⌘ K</b></button>
       <button class="navbtn" type="button" id="railToggle" aria-controls="sidebar" aria-expanded="true"><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg><span>Collapse sidebar</span></button>
     </nav>
+    <nav class="nav rail-views" id="railViews" aria-label="Library views"></nav>
     <div class="rail-projects">
       <p class="kick"><span id="treeHead">Projects</span><button class="btn btn-ghost sm ib" type="button" data-newproj="" aria-label="New project" title="New project"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button></p>
       <nav class="tree-scroll" aria-labelledby="treeHead"><ul class="tree" id="tree"></ul></nav>
@@ -907,6 +913,7 @@
             <button class="btn" type="button" id="bTag"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>Tag</button>
             <button class="btn" type="button" id="bVis"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Access</button>
             <button class="btn" type="button" id="bDisable"><svg class="i" aria-hidden="true"><use href="#i-off"/></svg>Disable</button>
+            <button class="btn" type="button" id="bTrash">Trash</button>
             <button class="btn btn-danger" type="button" id="bDelete"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Delete</button>
             <button class="btn ib" type="button" id="bClear" aria-label="Clear selection"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
           </div>
@@ -932,6 +939,10 @@
       </section>
 
       <!-- FILE DETAIL -->
+      <section class="view" id="vTrash" hidden>
+        <div class="page-head"><div><h1>Trash</h1><p>Links stop working in Trash. Restore files within 30 days to keep their addresses.</p></div></div>
+        <div id="trashList" class="panel" aria-live="polite"></div>
+      </section>
       <section class="view" id="vFile" hidden></section>
 
       <!-- CONNECT -->
@@ -1681,7 +1692,7 @@
     tab.opener = null;
     try {
       const url = gated(a) ? await mintLink(a) : canonicalLink(a);
-      if (!tab.closed) tab.location.replace(url);
+      if (!tab.closed) { tab.location.replace(url); remember(a.slug); }
     } catch {
       tab.close();
       toast('Could not open this file. Reload and try again.', { error: true });
@@ -2046,11 +2057,95 @@
   // ---------------------------------------------------------------------------------------------
   // Routes: #library  #project/<path>  #unfiled  #a/<slug>  #connect  #settings[/<section>]
   // ---------------------------------------------------------------------------------------------
+  const views = new Map([
+    ['recent', { label: 'Recent', icon: 'clock', hint: 'Last 50 files opened or previewed in this browser.', has: a => recent.includes(a.slug) }],
+    ['starred', { label: 'Starred', icon: 'star', hint: 'Files starred from the file menu in this browser.', has: a => stars.has(a.slug) }],
+    ['unfiled', { label: 'Unfiled', icon: 'files', hint: 'Files without a project.', has: a => !a.project }],
+    ['expiring', { label: 'Expiring soon', icon: 'clock', hint: 'Links that expire within 30 days.', has: expiring }],
+    ['disabled', { label: 'Disabled', icon: 'off', hint: 'Enable a file in Details to make its link work again.', has: a => a.disabled }],
+  ]);
+  let recent = [], stars = new Set();
+  function savedSlugs(name) {
+    try { return JSON.parse(store.get(name + S.user, '[]')).filter(s => typeof s === 'string' && SLUG_RE.test(s)); }
+    catch { return []; }
+  }
+  function saveLists() {
+    store.set('dk-stars:' + S.user, JSON.stringify([...stars]));
+    store.set('dk-recent:' + S.user, JSON.stringify(recent));
+  }
+  function remember(slug) {
+    recent = [slug, ...recent.filter(s => s !== slug)].slice(0, 50);
+    saveLists();
+  }
+  function forget(slug, replacement) {
+    recent = recent.flatMap(s => s !== slug ? [s] : replacement ? [replacement] : []);
+    if (stars.delete(slug) && replacement) stars.add(replacement);
+    saveLists();
+  }
+  function toggleStar(a) {
+    if (!stars.delete(a.slug)) stars.add(a.slug);
+    saveLists();
+    renderLibrary();
+    (fileElements.get(a.slug)?.querySelector('[data-file-menu]') || $('search')).focus();
+  }
+
+  async function trashFiles(list) {
+    if (!list.length || !await confirmDlg('Move ' + (list.length === 1 ? '“' + titleOf(list[0]) + '”' : plural(list.length, 'file')) + ' to Trash?', 'Links stop working now. Trash reserves each address for 30 days, then deletes the files permanently.', 'Move to Trash', true)) return;
+    let failure;
+    for (const a of list) {
+      const r = await api('POST', '/api/artifacts/' + encodeURIComponent(a.slug) + '/trash', {});
+      if (!r.ok) { failure = r; break; }
+      S.sel.delete(a.slug);
+    }
+    if (S.route.name === 'file' && !failure && list.some(a => a.slug === S.route.slug)) { S.detailDirty = false; go('#trash'); }
+    await refresh();
+    if (failure) toast(errText(failure), { error: true });
+    else toast('Moved to Trash.');
+  }
+  let trashRequest = 0;
+  async function loadTrash() {
+    const request = ++trashRequest;
+    const box = $('trashList');
+    box.textContent = 'Loading…';
+    const r = await api('GET', '/api/trash');
+    if (request !== trashRequest || S.route.name !== 'trash') return;
+    if (!r.ok) { box.textContent = errText(r); return; }
+    box.replaceChildren();
+    if (!r.data.length) box.textContent = 'Trash is empty.';
+    for (const a of r.data) {
+      const row = document.createElement('div');
+      row.className = 'trash-row';
+      row.innerHTML = `<div><b>${esc(titleOf(a))}</b><div class="hint">${esc(a.slug)} · Deletes ${esc(fmtDate(a.purgeAt, true))}</div></div>
+        <button class="btn" type="button" data-restore>Restore</button><button class="btn btn-danger" type="button" data-purge>Delete permanently</button>`;
+      row.onclick = async e => {
+        const button = e.target.closest('button');
+        if (!button) return;
+        const purge = button.hasAttribute('data-purge');
+        const action = purge ? 'Delete permanently' : 'Restore';
+        const message = purge ? 'This deletes the file permanently. You cannot undo it.' : 'The same address will use its previous access settings. Old key links stay revoked.';
+        if (!await confirmDlg(action + ' “' + titleOf(a) + '”?', message, action, purge)) return;
+        const url = '/api/trash/' + encodeURIComponent(a.slug) + (purge ? '' : '/restore') + '?trashedAt=' + encodeURIComponent(a.trashedAt);
+        const result = await api(purge ? 'DELETE' : 'POST', url);
+        if (!result.ok) return toast(errText(result), { error: true });
+        if (purge) forget(a.slug);
+        await refresh();
+        if (S.route.name === 'trash') await loadTrash();
+        toast(purge ? 'Deleted permanently.' : 'Restored the file.');
+      };
+      box.append(row);
+    }
+  }
+  $('bTrash').onclick = () => trashFiles(selected());
+
+
+  $('railViews').innerHTML = [...views, ['trash', { label: 'Trash', icon: 'trash' }]].map(([key, view]) =>
+    `<a href="#${key}" data-r="${key}"${key === 'unfiled' ? ' data-drop=""' : ''}>${ic(view.icon)}<span>${view.label}</span></a>`).join('');
+
   function parseRoute() {
     let h = location.hash.slice(1);
     try { h = decodeURI(h); } catch {}
     if (!h || h === 'library') return { name: 'library' };
-    if (h === 'unfiled') return { name: 'unfiled' };
+    if (views.has(h) || h === 'trash') return { name: h };
     if (h.startsWith('project/')) {
       const raw = location.hash.slice('#project/'.length).split('/').map((s) => { try { return decodeURIComponent(s); } catch { return s; } }).join('/');
       return { name: 'project', path: normPath(raw) };
@@ -2060,7 +2155,7 @@
     if (h === 'settings' || h.startsWith('settings/')) return { name: 'settings', section: h.split('/')[1] || '' };
     return { name: 'library' };
   }
-  const isDesk = (r) => r.name === 'library' || r.name === 'project' || r.name === 'unfiled';
+  const isDesk = (r) => r.name === 'library' || r.name === 'project' || views.has(r.name);
   const locKey = (r) => r.name === 'project' ? projHash(r.path) : '#' + r.name;
   // Back can revisit a path from before a project or one of its parents moved.
   const projectHistory = new Map();
@@ -2071,12 +2166,15 @@
     const prev = S.route;
     const r = parseRoute();
     if (initial) {
+      recent = savedSlugs('dk-recent:');
+      stars = new Set(savedSlugs('dk-stars:'));
       projectHistory.clear();
       S.tabs.clear();
       S.tabs.set('#library', {});
       try {
         const saved = JSON.parse(store.get(tabStorageKey(), '[]'));
-        for (const { path, pinned } of saved) {
+        for (const { path, pinned, view } of saved) {
+          if (views.has(view)) { S.tabs.set('#' + view, { pinned: pinned === true }); continue; }
           if (typeof path !== 'string' || (path && pathError(path))) continue;
           S.tabs.set(path ? projHash(path) : '#unfiled', { path, pinned: pinned === true });
         }
@@ -2109,6 +2207,8 @@
     }
     S.route = r;
     S.hash = location.hash;
+    if (r.name === 'trash' && document.body.dataset.state === 'app') loadTrash();
+    if (r.name === 'file' && bySlug(r.slug)) remember(r.slug);
     closeMenu(true);
     renderAll();
     const navName = isDesk(r) || r.name === 'file' ? 'library' : r.name;
@@ -2119,7 +2219,7 @@
     qsa('.bnav [data-r]').forEach((a) => setCur(a, a.dataset.r === navName));
     if (!initial && !isDesk(r)) {
       window.scrollTo(0, 0);
-      const h = qs('#' + ({ file: 'vFile', connect: 'vConnect', settings: 'vSettings' })[r.name] + ' h1');
+      const h = qs('#' + ({ file: 'vFile', trash: 'vTrash', connect: 'vConnect', settings: 'vSettings' })[r.name] + ' h1');
       if (h && !(r.name === 'settings' && r.section)) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
     }
     if (!initial && isDesk(r) && locKey(prev) !== key) {
@@ -2130,7 +2230,7 @@
         requestAnimationFrame(() => requestAnimationFrame(() => { $('items').style.overflowAnchor = ''; }));
       }
       window.scrollTo(0, y);
-      announce(r.name === 'project' ? 'Project ' + pathLabel(r.path) : r.name === 'unfiled' ? 'Files with no project' : 'Library');
+      announce(r.name === 'project' ? 'Project ' + pathLabel(r.path) : views.get(r.name)?.label || 'Library');
     }
   }
   // Unsaved edits on a file's page: leaving asks first (a link, Back, or the rail). The address is
@@ -2165,12 +2265,14 @@
     const empty = S.loaded && !S.items.length && !S.projects.size;
     $('vLibrary').hidden = !(isDesk(r) && !(empty && r.name === 'library'));
     $('vEmpty').hidden = !(empty && r.name === 'library');
+    $('vTrash').hidden = r.name !== 'trash';
     $('vFile').hidden = r.name !== 'file';
     $('vConnect').hidden = r.name !== 'connect';
     $('vSettings').hidden = r.name !== 'settings';
     let title = 'Library';
-    if (isDesk(r)) { renderLibrary(); title = r.name === 'project' ? leafOf(r.path) : r.name === 'unfiled' ? 'No project' : 'Library'; }
+    if (isDesk(r)) { renderLibrary(); title = r.name === 'project' ? leafOf(r.path) : views.get(r.name)?.label || 'Library'; }
     else if (r.name === 'file') { renderDetail(r.slug); const a = bySlug(r.slug); title = a ? titleOf(a) : 'Not found'; }
+    else if (r.name === 'trash') title = 'Trash';
     else if (r.name === 'connect') { renderConnect(); title = 'Connect'; }
     else if (r.name === 'settings') { showSettings(r.section); title = 'Settings'; }
     document.title = title + ' · ' + PRODUCT;
@@ -2211,9 +2313,7 @@
     }).join('');
   }
   function renderTree() {
-    const unfiled = S.items.filter((a) => !a.project).length;
     let html = treeBranch('');
-    if (unfiled && S.projects.size) html += `<li><div class="trow"><span class="ttog leaf" aria-hidden="true"></span><a href="#unfiled" data-drop=""${S.route.name === 'unfiled' ? ' aria-current="page"' : ''}>${ic('files', 'i fi')}<span class="nm">No project</span><b class="n" aria-label="${plural(unfiled, 'file')}">${unfiled}</b></a></div></li>`;
     if (!S.projects.size) html = `<li class="tree-empty">No projects yet.</li>`;
     html += `<li><button class="tree-new" type="button" data-newproj="">${ic('folder-plus')}New project</button></li>`;
     const focused = $('tree').contains(document.activeElement) && document.activeElement.hash;
@@ -2244,8 +2344,8 @@
     const box = document.createElement('div');
     const rows = [['#library', 'All files', S.items.length]];
     for (const [p, info] of S.projects) rows.push([projHash(p), pathLabel(p), info.descendants]);
-    const unfiled = S.items.filter((a) => !a.project).length;
-    if (unfiled || S.tabs.has('#unfiled')) rows.push(['#unfiled', 'No project', unfiled]);
+    for (const [key, view] of views) rows.push(['#' + key, view.label, S.items.filter(view.has).length]);
+    rows.push(['#trash', 'Trash', '']);
     box.innerHTML = `<label class="field"><input type="search" aria-label="Search project paths" placeholder="Search project paths" autocomplete="off"></label>
       <ul class="plist" style="max-height:min(50dvh,460px)"></ul>
       <button class="btn" type="button" data-newproj="" data-close>${ic('folder-plus')}New project</button>`;
@@ -2253,7 +2353,7 @@
     function filter() {
       const query = input.value.trim().toLowerCase().replace(/\s*\/\s*/g, '/');
       list.innerHTML = rows.filter(([, name]) => name.toLowerCase().replaceAll(' / ', '/').includes(query))
-        .map(([href, name, n]) => `<li><a class="mi" title="${esc(name)}" href="${esc(href)}"${href === locKey(S.route) ? ' aria-current="page"' : ''} data-close>${ic(href === '#library' ? 'files' : 'folder')}<span class="nm" style="flex:1">${esc(name)}</span><b class="mono" style="font-weight:500;color:var(--faint);font-size:12px">${n}</b></a></li>`).join('')
+        .map(([href, name, n]) => `<li><a class="mi" title="${esc(name)}" href="${esc(href)}"${href === locKey(S.route) ? ' aria-current="page"' : ''} data-close>${ic(href === '#library' ? 'files' : href === '#trash' ? 'trash' : views.get(href.slice(1))?.icon || 'folder')}<span class="nm" style="flex:1">${esc(name)}</span><b class="mono" style="font-weight:500;color:var(--faint);font-size:12px">${n}</b></a></li>`).join('')
         || '<li role="status">No matches</li>';
       list.scrollTop = 0;
     }
@@ -2282,7 +2382,7 @@
   function inScope(a) {
     const r = S.route;
     if (r.name === 'project') return under(a.project, r.path);
-    if (r.name === 'unfiled') return !a.project;
+    if (views.has(r.name)) return views.get(r.name).has(a);
     return true;
   }
   // With no filter a project shows only its own files; its sub-projects show as folders.
@@ -2372,7 +2472,7 @@
   const tabStorageKey = () => 'dk-tabs:' + S.user;
   function saveTabs() {
     if (!S.loaded) return;
-    const saved = [...S.tabs].slice(1).map(([key, tab]) => ({ path: key === '#unfiled' ? '' : tab.path, pinned: !!tab.pinned }));
+    const saved = [...S.tabs].slice(1).map(([key, tab]) => ({ path: tab.path, view: views.has(key.slice(1)) ? key.slice(1) : undefined, pinned: !!tab.pinned }));
     store.set(tabStorageKey(), JSON.stringify(saved));
   }
   function tabActions(anchor, key) {
@@ -2393,7 +2493,7 @@
       renderTabs();
       qsa('a', tabs).find(a => a.hash === key)?.focus();
     }
-    const items = [{ head: pathLabel(tab.path) }, { label: tab.pinned ? 'Unpin tab' : 'Pin tab', icon: 'pin', act: () => change(0) }];
+    const items = [{ head: views.get(key.slice(1))?.label || pathLabel(tab.path) }, { label: tab.pinned ? 'Unpin tab' : 'Pin tab', icon: 'pin', act: () => change(0) }];
     for (const offset of [-1, 1]) {
       const next = order[index + offset];
       if (next && next !== '#library' && !!S.tabs.get(next).pinned === !!tab.pinned) {
@@ -2420,8 +2520,9 @@
     let html = '';
     for (const [href, { path, pinned }] of S.tabs) {
       const library = href === '#library';
-      const name = library ? 'All files' : pathLabel(path);
-      const count = library ? S.items.length : href === '#unfiled' ? S.items.filter(a => !a.project).length : S.projects.get(path)?.descendants;
+      const view = views.get(href.slice(1));
+      const name = library ? 'All files' : view?.label || pathLabel(path);
+      const count = library ? S.items.length : view ? S.items.filter(view.has).length : S.projects.get(path)?.descendants;
       const drop = href === '#unfiled' ? '' : S.projects.has(path) ? path : undefined;
       html += `<span class="tab"${drop !== undefined ? ` data-drop="${esc(drop)}"` : ''}>
         <a href="${esc(href)}" title="${esc(name)}"${href === locKey(r) ? ' aria-current="page"' : ''}><span class="nm">${esc(name)}</span>${count === undefined ? '' : `<b>${count}</b>`}</a>
@@ -2496,6 +2597,7 @@
   async function inspectFile(slug) {
     const a = bySlug(slug), index = S.shown.indexOf(slug);
     if (!a || index < 0) return;
+    remember(slug);
     sourceRequest?.abort();
     inspector.dataset.slug = slug;
     $('inspectTitle').textContent = titleOf(a);
@@ -2599,6 +2701,8 @@
       { label: 'Details', icon: 'files', act: () => { location.hash = '#a/' + encodeURIComponent(a.slug); } },
       { label: 'Copy link (C)', icon: 'copy', act: () => copyLink(a) },
       { label: 'Open in new tab', icon: 'open', act: () => openFile(a) },
+      { label: stars.has(a.slug) ? 'Unstar' : 'Star', icon: 'star', act: () => toggleStar(a) },
+      { label: 'Move to Trash', icon: 'trash', act: () => trashFiles([a]) },
       { label: 'Rename title (F2)', icon: 'edit', act: () => renameTitle(a) },
       { label: 'Move to…', icon: 'move', act: async () => {
         const dest = await pickProject('Move ' + titleOf(a), a.project || '');
@@ -2631,6 +2735,8 @@
     ];
     const active = isDesk(S.route) && S.tabs.get(locKey(S.route));
     if (active && S.route.name !== 'library') actions.push(['Tab menu', 'pin', () => tabActions($('tabMenu'), locKey(S.route))]);
+    for (const [key, view] of views) actions.push([view.label, view.icon, () => { location.hash = '#' + key; }]);
+    actions.push(['Trash', 'trash', () => { location.hash = '#trash'; }]);
     for (const path of allPaths()) actions.push([pathLabel(path), 'folder', () => { location.hash = projHash(path); }]);
     for (const a of S.items) {
       const name = titleOf(a) === a.slug ? a.slug : titleOf(a) + ' · ' + a.slug;
@@ -2691,7 +2797,7 @@
     const sr = ', ' + (TYPES[a.type] || a.type) + ', ' + accessText(a) + (typeof a.expiresAt === 'string' && a.expiresAt && !expired(a) ? ', expires ' + fmtDate(a.expiresAt) : '') + extra;
     const tip = a.type === 'redirect' && a.target ? ` title="${esc('Goes to ' + a.target)}"` : '';
     return `<li class="card${sel ? ' sel' : ''}${off ? ' off' : ''}${S.landed.has(a.slug) ? ' landed' : ''}" data-s="${esc(a.slug)}" draggable="true"><div class="sheet">
-      ${fileMenuButton(a)}<span class="fname">${esc(fileName(a))}</span>
+      ${fileMenuButton(a)}<span class="fname">${stars.has(a.slug) ? "★ " : ""}${esc(fileName(a))}</span>
       <div class="pv">${pvInner(a)}${a.disabled ? '<span class="hatch"></span>' : ''}<div class="stamps" aria-hidden="true">${stampsHtml(a, true)}</div>${previewButton(a, 'peek')}</div>
       <a class="ttl" href="#a/${encodeURIComponent(a.slug)}"${tip}>${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>
       ${tagsHtml(a, false)}
@@ -2720,7 +2826,7 @@
     const sel = S.sel.has(a.slug);
     return `<tr class="${sel ? 'sel' : ''}" data-s="${esc(a.slug)}">
       <td><label class="pick" title="Select"><input type="checkbox" data-pick="${esc(a.slug)}"${sel ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></label></td>
-      <td class="t">${fileMenuButton(a)}<a href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}</a><div class="sub" title="${esc(subLine(a))}">${esc(subLine(a))}</div>${tagsHtml(a, true)}</td>
+      <td class="t">${fileMenuButton(a)}${stars.has(a.slug) ? "★ " : ""}<a href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}</a><div class="sub" title="${esc(subLine(a))}">${esc(subLine(a))}</div>${tagsHtml(a, true)}</td>
       <td class="c-type"><span class="ty">${esc(a.type)}</span></td>
       <td class="c-proj">${esc(a.project ? pathLabel(a.project) : '')}</td>
       <td class="access">${accessHtml(a)}</td>
@@ -2764,16 +2870,16 @@
         const here = info.count, deeper = info.descendants - info.count;
         $('libSub').textContent = [plural(here, 'file') + ' here', deeper ? plural(deeper, 'more file') + ' in sub-projects' : '', info.updatedAt ? 'updated ' + ago(info.updatedAt) : ''].filter(Boolean).join(' · ');
       }
-    } else if (r.name === 'unfiled') {
-      $('libTitle').textContent = 'No project';
-      $('libSub').textContent = plural(scope.length, 'file') + ' not filed in a project.' + (matchMedia('(max-width: 760px)').matches ? ' Select one and use Move to file it.' : ' Drag one onto a project in the rail to file it.');
+    } else if (views.has(r.name)) {
+      $('libTitle').textContent = views.get(r.name).label;
+      $('libSub').textContent = views.get(r.name).hint.replace(/\.$/, '');
     } else {
       $('libTitle').textContent = 'Library';
       const soon = S.items.filter(expiring).length;
       $('libSub').textContent = [plural(S.items.length, 'file'), S.projects.size ? plural(S.projects.size, 'project') : '', soon ? plural(soon, 'link') + ' expiring within 30 days' : ''].filter(Boolean).join(' · ');
     }
     $('density').hidden = S.view !== 'grid';
-    const searchScope = r.name === 'project' ? pathLabel(r.path) + ' and sub-projects' : r.name === 'unfiled' ? 'No project' : 'All files';
+    const searchScope = r.name === 'project' ? pathLabel(r.path) + ' and sub-projects' : views.get(r.name)?.label || 'All files';
     $('search').placeholder = 'Search ' + searchScope;
     $('search').setAttribute('aria-label', $('search').placeholder);
     $('search').title = $('search').placeholder;
@@ -2781,6 +2887,7 @@
     $('projMenuBtn').hidden = r.name !== 'project' || !S.projects.has(r.path);
     renderTabs();
     fillFilters(scope);
+    $('sort').hidden = r.name === 'recent';
     $('sort').value = S.sort;
     qsa('input[name=view]').forEach((x) => { x.checked = x.value === S.view; });
     if (!S.loaded) { renderChips(); $('count').textContent = ''; box.innerHTML = S.loadError ? loadErrorHtml() : `<ul class="desk" aria-busy="true">${'<li class="skel"></li>'.repeat(6)}</ul>`; return; }
@@ -2792,7 +2899,7 @@
       syncBulk();
       return;
     }
-    deskFiles = scope.sort(byRank);
+    deskFiles = scope.sort(r.name === 'recent' ? (a,b) => recent.indexOf(a.slug) - recent.indexOf(b.slug) : byRank);
     const folders = r.name === 'project' ? childrenOf(r.path) : [];
     let html = '';
     if (S.view === 'grid') {
@@ -2862,6 +2969,7 @@
       if (none) {
         if (filt) empty.innerHTML = `<div class="empty-desk"><h2>No files match</h2><p>Nothing here matches ${S.q.trim() ? '“' + esc(S.q.trim()) + '”' : 'these filters'}${r.name === 'project' ? ' in this project or below it' : ''}.</p><button class="btn" type="button" data-rmchip="all">Clear search and filters</button></div>`;
         else if (r.name === 'project') empty.innerHTML = `<div class="empty-desk"><h2>An empty folder</h2><p>${matchMedia('(max-width: 760px)').matches ? 'Publish a file here with New file, or move files in from the library.' : 'Drop files anywhere on this page to publish them here, or drag files onto this project in the rail.'}</p><div class="acts-row" style="justify-content:center"><button class="btn btn-blue" type="button" data-new>${ic('plus')}New file</button>${depthOf(r.path) < 4 ? `<button class="btn" type="button" data-newproj="${esc(r.path)}">${ic('folder-plus')}New sub-project</button>` : ''}</div></div>`;
+        else if (views.has(r.name)) empty.innerHTML = `<div class="empty-desk"><h2>Nothing here yet</h2><a href="#library">All files</a></div>`;
         else empty.innerHTML = `<div class="empty-desk"><h2>Nothing here yet</h2><p>Drop files anywhere on this page to publish them.</p><button class="btn btn-blue" type="button" data-new>${ic('plus')}New file</button></div>`;
       } else empty.innerHTML = '';
     }
@@ -3091,6 +3199,7 @@
       if (!S.pendingDeletes.has(a.slug)) continue;
       const r = await api('DELETE', '/api/artifacts/' + encodeURIComponent(a.slug));
       S.pendingDeletes.delete(a.slug);
+      if (r.ok) forget(a.slug);
       if (!r.ok && r.status !== 404) failed.push([a, r]);
     }
     if (failed.length) {
@@ -4021,7 +4130,7 @@
     const showPreviewFields = a.type !== 'redirect' || a.description || a.ogImage;
     v.innerHTML = crumbsHtml(a.project) + `<div class="detail">
       <div class="lift"><div class="lift-in">
-        <span class="fname">${esc(fileName(a))}</span>
+        <span class="fname">${stars.has(a.slug) ? "★ " : ""}${esc(fileName(a))}</span>
         <h1 id="dTitle" tabindex="-1">${esc(titleOf(a))}</h1>
         <div class="stamps">${stampsHtml(a, true)}<span class="hint">${esc(TYPES[a.type] || a.type)} · updated ${timeHtml(a.updatedAt)}</span></div>
         <div class="pvwrap">${a.preview ? pvImg(a, 'shot', 'Preview of ' + titleOf(a)) : `<div class="pv" aria-hidden="true">${miniature(a)}</div>`}${a.disabled ? '<span class="hatch"></span>' : ''}</div>
@@ -4082,7 +4191,8 @@
           <div class="dz"><p><b>Change the address</b>The slug is in the link. Every link already shared stops working.</p><button class="btn btn-danger" type="button" data-act="rename">${ic('edit')}Rename</button></div>
           ${gated(a) ? `<div class="dz"><p><b>Rotate the link</b>Every key link and unlock you already handed out stops working. The file stays.</p><button class="btn btn-danger" type="button" data-act="rotate">${ic('rotate')}Rotate</button></div>` : ''}
           <div class="dz"><p><b>${a.disabled ? 'Enable' : 'Disable'}</b>${a.disabled ? 'Bring the link back to life.' : 'The link answers “nothing here” until you enable it again.'}</p><button class="btn btn-danger" type="button" data-act="toggle">${ic('off')}${a.disabled ? 'Enable' : 'Disable'}</button></div>
-          <div class="dz"><p><b>Delete</b>Removes the file from this server. You get a few seconds to undo.</p><button class="btn btn-danger solid" type="button" data-act="delete">${ic('trash')}Delete</button></div>
+          <div class="dz"><p><b>Trash</b>Restore within 30 days.</p><button class="btn" type="button" data-act="trash">${ic('trash')}Move to Trash</button></div>
+          <div class="dz"><p><b>Delete permanently</b>Removes the file from this server. You get a few seconds to undo.</p><button class="btn btn-danger solid" type="button" data-act="delete">${ic('trash')}Delete</button></div>
         </div>
       </div>
     </div>`;
@@ -4224,6 +4334,7 @@
           if (back.ok) { a.disabled = !a.disabled || undefined; renderAll(); }
         } });
       }
+      else if (act === 'trash') await trashFiles([a]);
       else if (act === 'delete') {
         if (!(await confirmDlg('Delete “' + titleOf(a) + '”?', 'The link stops working for everyone and the file is removed from this server. You can undo for a few seconds.', 'Delete file', true))) return;
         const back = a.project ? projHash(a.project) : '#library';
@@ -4406,6 +4517,7 @@
     if (v === null) return;
     const s = v.trim();
     const rank = S.rank.get(a.slug);
+    forget(a.slug, s);
     S.rank.set(s, rank);
     a.slug = s;
     // Unsaved edits in Details follow the file to its new address.
@@ -4779,6 +4891,7 @@
     $('keyReveal').innerHTML = '';
     route(true);
     await Promise.all([loadConfig(), loadData()]);
+    if (S.route.name === 'file' && bySlug(S.route.slug)) remember(S.route.slug);
     renderAll();
   }
   (async () => {
