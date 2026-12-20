@@ -73,6 +73,7 @@ export async function create() {
         'INSERT INTO artifacts (key, data, content_type) ' +
           'SELECT $1 || substr(key, $2), data, content_type FROM artifacts ' +
           'WHERE key COLLATE "C" >= $3 AND key COLLATE "C" < $4 AND key <> $5 ' +
+          "AND substr(key, $2, 10) <> '/versions/' " +
           'ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data, content_type = EXCLUDED.content_type',
         [dstSlug, srcSlug.length + 1, `${srcSlug}/`, `${srcSlug}0`, `${srcSlug}/meta.json`],
       );

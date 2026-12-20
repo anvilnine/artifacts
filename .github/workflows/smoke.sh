@@ -1116,6 +1116,58 @@ curl -sf -X DELETE "$BASE/api/artifacts/ci-hop-2" -H "$AUTH" > /dev/null
 curl -sf -X DELETE "$BASE/api/artifacts/ci-hop-1" -H "$AUTH" > /dev/null
 echo "ok: per-key redirect count"
 
+# A restore changes content at the same URL without rolling back access or revoked links.
+version_item="$BASE/api/artifacts/ci-versions"
+history="$version_item/versions"
+resp=$(curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
+  -d '{"slug":"ci-versions","type":"html","content":"<h1>first</h1>","visibility":"private"}')
+revoked_link=$(printf '%s' "$resp" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+curl -sf -X PUT "$version_item" -H "$AUTH" -H "$JSON" -d '{"type":"md","content":"# second","title":"Current"}' > /dev/null
+resp=$(curl -sf -X PATCH "$version_item" -H "$AUTH" -H "$JSON" -d '{"rotateToken":true}')
+valid_link=$(printf '%s' "$resp" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+first=$(curl -sf "$history" -H "$AUTH" | node -e '
+  const { versions } = JSON.parse(require("node:fs").readFileSync(0));
+  if (versions.length !== 1 || versions[0].type !== "html") process.exit(1);
+  process.stdout.write(versions[0].id);') || fail "conversion lost the HTML or PATCH added a content version"
+for path in "$history" "$history/$first"; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$path" -H "$HOPAUTH")
+  expect_code 403 "$code" "publish key cannot read version history"
+done
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$history/$first/restore" -H "$HOPAUTH")
+expect_code 403 "$code" "publish key cannot restore a version"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PATCH "$history" -H "$HOPAUTH" -H "$JSON" -d '{"limit":1}')
+expect_code 403 "$code" "publish key cannot discard history"
+curl -sf "$history/$first" -H "$AUTH" | node -e '
+  const preview = JSON.parse(require("node:fs").readFileSync(0));
+  if (preview.excerpt !== "<h1>first</h1>") process.exit(1);' || fail "HTML preview lost the original source"
+curl -sf -X POST "$version_item/duplicate" -H "$AUTH" -H "$JSON" -d '{"slug":"ci-versions-copy"}' > /dev/null
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-versions-copy/versions/$first" -H "$AUTH")
+expect_code 404 "$code" "a duplicate cannot read the original history"
+curl -sf -X DELETE "$BASE/api/artifacts/ci-versions-copy" -H "$AUTH" > /dev/null
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$history/$first/restore" -H "$AUTH" -H "$JSON" -d '{"visibility":"public"}')
+expect_code 409 "$code" "restore refuses stale access settings"
+curl -sf -X POST "$history/$first/restore" -H "$AUTH" > /dev/null
+[ "$(curl -sf "$version_item/source" -H "$AUTH")" = '<h1>first</h1>' ] || fail "restore lost HTML source"
+[ "$(list_field ci-versions type)" = html ] || fail "restore kept the wrong type"
+[ "$(list_field ci-versions title)" = Current ] || fail "restore changed the current title"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$revoked_link")
+expect_code 404 "$code" "restore cannot revive a revoked key"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$valid_link")
+expect_code 302 "$code" "restore keeps current access"
+second=$(curl -sf -X PATCH "$history" -H "$AUTH" -H "$JSON" -d '{"limit":2}' | node -e '
+  const { versions } = JSON.parse(require("node:fs").readFileSync(0));
+  if (versions.length !== 1 || versions[0].type !== "md") process.exit(1);
+  process.stdout.write(versions[0].id);') || fail "reducing retention lost the version replaced by restore"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$history/$first/restore" -H "$AUTH")
+expect_code 404 "$code" "a pruned version cannot be restored"
+curl -sf -X PUT "$version_item" -H "$AUTH" -H "$JSON" -d '{"type":"md","content":"# third"}' > /dev/null
+code=$(curl -s -o /dev/null -w '%{http_code}' "$history/$second" -H "$AUTH")
+expect_code 404 "$code" "a later publish enforces the saved retention limit"
+curl -sf -X POST "$version_item/trash" -H "$AUTH" > /dev/null
+code=$(curl -s -o /dev/null -w '%{http_code}' "$history" -H "$AUTH")
+expect_code 404 "$code" "Trash hides version history"
+curl -sf -X DELETE "$version_item" -H "$AUTH" > /dev/null
+
 # Trash must reserve the slug without serving its contents or reviving old links on restore.
 trash_item="$BASE/api/artifacts/ci-trash"
 trash_row="$BASE/api/trash/ci-trash"

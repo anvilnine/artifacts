@@ -118,3 +118,14 @@ test('a write to a symlinked object is refused', async () => {
 
   assert.equal(await fs.readFile(target, 'utf8'), '<h1>not ours</h1>');
 });
+
+test('a duplicate leaves history behind but keeps a site folder named versions', async () => {
+  const { store } = await tmpStore();
+  await store.put('source/versions/old', 'old body');
+  await store.put('source/site/versions/index.html', 'site');
+  await store.copySlug('source', 'copy');
+  assert.equal(await store.getBuffer('copy/versions/old'), null);
+  assert.equal((await store.getBuffer('copy/site/versions/index.html')).toString(), 'site');
+  await store.move('source', 'renamed');
+  assert.equal((await store.getBuffer('renamed/versions/old')).toString(), 'old body');
+});

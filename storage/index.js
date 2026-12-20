@@ -18,7 +18,7 @@
 //     put(key, data, { contentType })                            // MUST await a durable, whole-object write
 //     listMetas()               -> [{ slug, buffer }]            // every artifact's meta.json
 //     move(oldSlug, newSlug)                                     // rename a whole namespace
-//     copySlug(srcSlug, dstSlug)                                 // copy a namespace's content objects (NOT meta.json)
+//     copySlug(srcSlug, dstSlug)                                 // copy a namespace's content objects (skip meta.json and versions/)
 //     delete(key)                                                // remove ONE object (never a prefix); a key that is gone is not an error
 //     deleteSlug(slug)                                           // remove a whole namespace
 //     flush?()                  // optional: durably commit a completed write (git)

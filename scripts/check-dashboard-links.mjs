@@ -257,4 +257,35 @@ try {
   await p.waitForSelector('[data-restore]', {state:'detached'});
   assert.equal((await fetch(s.base + '/a/browser-public')).status, 200);
   console.log('Recent, Starred, Disabled, Expiring soon, Trash and restore passed');
+  const path = '/api/artifacts/browser-public';
+  const update = content => s.api('PUT', path, {type:'html', content});
+  assert.ok((await update('<p>New body</p>')).ok);
+  await p.goto(s.base + '/#a/browser-public');
+  await p.reload();
+  await p.waitForSelector('[data-version-preview]');
+  assert.equal(await p.inputValue('#keepVersions'), '10');
+  assert.equal(await p.getAttribute('[data-act=copy]', 'aria-label'), 'Copy public link');
+  await p.click('[data-version-preview]');
+  await p.waitForSelector('.version-source');
+  assert.equal(await p.textContent('.version-source'), '<p>browser-public</p>');
+  assert.equal(await p.locator('.version-source *').count(), 0);
+  await p.keyboard.press('Escape');
+  await p.click('[data-version-restore]');
+  await Promise.all([
+    p.waitForResponse(r => r.url().endsWith('/versions') && r.request().method() === 'GET'),
+    p.click('#dAskOk'),
+  ]);
+  assert.equal(await (await s.api('GET',path+'/source')).text(),'<p>browser-public</p>');
+  await p.setViewportSize({width:375,height:812});
+  await p.selectOption('#keepVersions', '1');
+  await p.click('[data-save-limit]');
+  await p.click('#dAskCancel');
+  await p.waitForFunction(() => document.getElementById('keepVersions').value === '10');
+  await p.selectOption('#keepVersions', '1');
+  await p.click('[data-save-limit]');
+  await p.click('#dAskOk');
+  await p.waitForSelector('[data-version-preview]',{state:'detached'});
+  assert.deepEqual(await (await s.api('GET',path+'/versions')).json(),{limit:1,versions:[]});
+  assert.equal(await (await fetch(s.base+'/a/browser-public?raw=1')).text(),'<p>browser-public</p>');
+  console.log('inert version preview, same-address restore, mobile retention cancel and prune passed');
 } finally {await b?.close();await s.stop();}

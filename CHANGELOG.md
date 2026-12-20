@@ -4,6 +4,10 @@
 
 ### Added
 
+- Preview and restore earlier file contents from Details. Restore keeps the address,
+  access settings and expiry. Choose how many versions to keep per file, from 1 to
+  10 including the current version. The default is 10.
+- Sharing now shows when the file expires and who can use the copied link.
 - Recent and Starred keep track of files in this browser. Browse Unfiled, Expiring
   soon and Disabled from the sidebar or the Projects picker.
 - Move files to Trash for up to 30 days. Links stop working immediately. Restore

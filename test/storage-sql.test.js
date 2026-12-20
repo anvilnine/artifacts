@@ -55,3 +55,14 @@ test('opening a database file that already has the index is not an error', async
   const again = await create();
   assert.deepEqual((await again.listMetas()).map((m) => m.slug), ['kept']);
 });
+
+test('a duplicate leaves history behind but keeps a site folder named versions', async () => {
+  const store = await tmpStore();
+  await store.put('source/versions/old', 'old body');
+  await store.put('source/site/versions/index.html', 'site');
+  await store.copySlug('source', 'copy');
+  assert.equal(await store.getBuffer('copy/versions/old'), null);
+  assert.equal((await store.getBuffer('copy/site/versions/index.html')).toString(), 'site');
+  await store.move('source', 'renamed');
+  assert.equal((await store.getBuffer('renamed/versions/old')).toString(), 'old body');
+});

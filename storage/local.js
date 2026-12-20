@@ -255,11 +255,12 @@ export async function createAt(root) {
       const absSrc = resolveKey(srcSlug);
       const absDst = resolveKey(dstSlug);
       const skipMeta = path.join(absSrc, 'meta.json');
+      const history = path.join(absSrc, 'versions');
       // Scratch files are skipped for the same reason meta.json is: one carries the source's
       // whole record, view-password hash included, and a copy is never allowed to inherit it.
       await fs.cp(absSrc, absDst, {
         recursive: true,
-        filter: (source) => source !== skipMeta && !isScratchFile(path.basename(source)),
+        filter: (source) => source !== skipMeta && source !== history && !isScratchFile(path.basename(source)),
       });
     },
 

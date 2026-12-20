@@ -122,6 +122,15 @@ test('app builds: upload, page, private install flow, replace and refusals', asy
   assert.equal(lossy.status, 400);
   assert.match((await lossy.json()).error, /PUT \/api\/artifacts\/kiln-ipa\/app/);
 
+  // Recovering an IPA after an APK must return the original bytes without reviving its install token.
+  const history = '/api/artifacts/kiln-ipa/versions';
+  const { versions } = await (await srv.api('GET', history)).json();
+  const restore = await srv.api('POST', history + '/' + versions[0].id + '/restore');
+  assert.equal(restore.status, 200);
+  const recovered = await srv.api('GET', '/api/artifacts/kiln-ipa/source');
+  assert.deepEqual(Buffer.from(await recovered.arrayBuffer()), ipaBytes);
+  assert.equal((await fetch(local(srv, ipaUrl))).status, 404);
+
   // A build cannot replace a page.
   assert.equal((await srv.api('POST', '/api/artifacts', { slug: 'a-page', content: '<p>x</p>' })).status, 201);
   const overPage = await srv.api('PUT', '/api/artifacts/a-page/app', fixture('sample.apk'));

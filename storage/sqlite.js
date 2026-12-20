@@ -51,7 +51,7 @@ export async function create() {
   const copyStmt = db.prepare(
     'INSERT INTO artifacts (key, data, content_type) ' +
       'SELECT ? || substr(key, ?), data, content_type FROM artifacts ' +
-      'WHERE key >= ? AND key < ? AND key <> ? ' +
+      "WHERE key >= ? AND key < ? AND key <> ? AND substr(key, ?, 10) <> '/versions/' " +
       'ON CONFLICT(key) DO UPDATE SET data = excluded.data, content_type = excluded.content_type',
   );
 
@@ -86,7 +86,7 @@ export async function create() {
     },
 
     copySlug(srcSlug, dstSlug) {
-      copyStmt.run(dstSlug, srcSlug.length + 1, `${srcSlug}/`, `${srcSlug}0`, `${srcSlug}/meta.json`);
+      copyStmt.run(dstSlug, srcSlug.length + 1, `${srcSlug}/`, `${srcSlug}0`, `${srcSlug}/meta.json`, srcSlug.length + 1);
     },
 
     delete(key) {

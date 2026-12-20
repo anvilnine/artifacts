@@ -295,7 +295,7 @@ export async function create() {
     async copySlug(srcSlug, dstSlug) {
       const keys = await listKeys(srcSlug);
       for (const key of keys) {
-        if (key === `${srcSlug}/meta.json`) continue;
+        if (key === `${srcSlug}/meta.json` || key.startsWith(`${srcSlug}/versions/`)) continue;
         const rel = key.slice(srcSlug.length + 1);
         await copyObject(key, `${dstSlug}/${rel}`);
       }

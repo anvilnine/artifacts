@@ -522,6 +522,12 @@
   .qrbtn img { width: 100px; height: 100px; image-rendering: pixelated; }
   .noqr { max-width: 140px; }
   .panel { background: var(--paper); border-radius: 14px; padding: 20px; box-shadow: inset 0 0 0 1.5px var(--hair), inset 0 1.5px 0 var(--rim); margin-bottom: 18px; min-width: 0; }
+  .version-row, .retention { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .version-row { border-top: 1.5px solid var(--hair); padding-top: 12px; margin-top: 12px; }
+  .version-row > div, .version-row > b, .retention label { flex: 1 1 150px; }
+  .retention select { width: auto; }
+  .retention { margin-bottom: 8px; }
+  .version-source { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45dvh; overflow: auto; padding: 14px; border-radius: 12px; background: var(--well); }
   .panel > h2 { margin-bottom: 14px; }
   .panel-h { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
   .panel-h h2 { flex: 1; }
@@ -1760,6 +1766,7 @@
       if (askState) askState.resolve(null);
       const id = ++askSeq;
       const d = $('dAsk');
+      if (o.danger) hideToast();
       $('dAskT').textContent = o.title;
       $('dAskB').textContent = o.body || '';
       $('dAskB').hidden = !o.body;
@@ -2880,9 +2887,9 @@
     }
     $('density').hidden = S.view !== 'grid';
     const searchScope = r.name === 'project' ? pathLabel(r.path) + ' and sub-projects' : views.get(r.name)?.label || 'All files';
-    $('search').placeholder = 'Search ' + searchScope;
-    $('search').setAttribute('aria-label', $('search').placeholder);
-    $('search').title = $('search').placeholder;
+    $('search').placeholder = r.name === 'project' ? 'Search ' + leafOf(r.path) + ' and below' : 'Search ' + searchScope;
+    $('search').title = 'Search ' + searchScope;
+    $('search').setAttribute('aria-label', $('search').title);
     $('libSub').textContent += currentProject() ? ' · Upload to ' + pathLabel(currentProject()) : ' · Uploads start unfiled';
     $('projMenuBtn').hidden = r.name !== 'project' || !S.projects.has(r.path);
     renderTabs();
@@ -3936,7 +3943,8 @@
   function accessLine(a, url) {
     if (a.visibility === 'private') {
       const exp = keyExpiry(url);
-      return ic('lock') + ' <span>Private link. The key in it works until <b>' + esc(exp ? fmtDate(exp, true) : 'it lapses') + '</b>; rotate the link to cut off every copy sooner.</span>';
+      const end = Math.min(exp || Infinity, a.expiresAt ? Date.parse(a.expiresAt) : Infinity);
+      return ic('lock') + ' <span>Private link. The key in it works until <b>' + esc(Number.isFinite(end) ? fmtFull(end) : 'it lapses') + '</b>; rotate the link to cut off every copy sooner.</span>';
     }
     if (a.visibility === 'password') return ic('key') + ' <span>Asks for the password. Send the password separately: the link alone is not enough.</span>';
     return ic('globe') + ' <span>Public. Anyone with this address can open it.</span>';
@@ -4101,6 +4109,69 @@
     if (form._dirty) form._dirty();
     if (snap.focus) { const el = qs(`[data-f="${snap.focus}"]`, form); if (el) el.focus({ preventScroll: true }); }
   }
+  async function loadVersions(a, box) {
+    const base = '/api/artifacts/' + encodeURIComponent(a.slug) + '/versions';
+    const result = await api('GET', base);
+    if (!box.isConnected) return;
+    if (!result.ok) { box.textContent = errText(result); return; }
+    const { limit, versions } = result.data;
+    box.innerHTML = `<div class="retention">
+      <label for="keepVersions">Versions to keep</label>
+      <select id="keepVersions">${Array.from({length: 10}, (_, i) => `<option${limit === i + 1 ? ' selected' : ''}>${i + 1}</option>`).join('')}</select>
+      <button type="button" class="btn sm" disabled data-save-limit>Save</button>
+    </div>
+    <p class="hint">Includes the current version. Older copies are deleted automatically.</p>
+    <div class="version-row"><b>Current · ${esc(a.type)}</b><span class="hint">${esc(fmtFull(a.updatedAt))}</span></div>`;
+    const select = qs('select', box), save = qs('[data-save-limit]', box);
+    select.onchange = () => { save.disabled = Number(select.value) === limit; };
+    save.onclick = async () => {
+      const next = Number(select.value);
+      if (next < limit && !await confirmDlg('Keep ' + plural(next, 'version') + '?', 'This permanently deletes older copies now. The current version stays.', 'Reduce limit', true)) {
+        select.value = String(limit);
+        save.disabled = true;
+        return;
+      }
+      select.disabled = save.disabled = true;
+      const r = await api('PATCH', base, { limit: next });
+      if (!r.ok) { select.disabled = save.disabled = false; return toast(errText(r), { error: true }); }
+      await loadVersions(a, box);
+      qs('select', box)?.focus();
+    };
+    for (const version of versions) {
+      const row = document.createElement('div');
+      const summary = version.type + ' · ' + Number(version.size).toLocaleString() + ' bytes';
+      const when = fmtFull(version.updatedAt);
+      const url = base + '/' + encodeURIComponent(version.id);
+      row.className = 'version-row';
+      row.innerHTML = `<div><b>${esc(when)}</b><div class="hint">${esc(summary)}</div></div>
+        <button type="button" class="btn sm" data-version-preview${expired(a) || a.disabled ? ' disabled' : ''}>Preview</button>
+        <button type="button" class="btn sm" data-version-restore>Restore</button>`;
+      qs('[data-version-preview]', row).onclick = async () => {
+        const r = await api('GET', url);
+        if (!row.isConnected || S.route.slug !== a.slug) return;
+        if (!r.ok) return toast(errText(r), { error: true });
+        const node = document.createElement('pre');
+        node.className = 'version-source';
+        node.textContent = r.data.excerpt ?? summary;
+        ask({ title: 'Preview · ' + when, body: r.data.excerpt == null ? 'File summary' : 'Source excerpt · ' + summary, node, noOk: true, cancelText: 'Close', focus: $('dAskCancel') });
+      };
+      qs('[data-version-restore]', row).onclick = async () => {
+        if (S.detailDirty) return toast('Save or discard your changes before restoring a version.', { error: true });
+        const visibility = a.visibility || 'public';
+        const reach = visibility === 'public' ? 'Anyone with the link can read public content.' : visibility === 'password' ? 'The current password still applies.' : 'The file stays private.';
+        const message = 'This replaces the content at /a/' + a.slug + ' with the ' + version.type + ' version. ' + reach + ' Expiry and disabled settings stay the same. Revoked keys stay revoked.';
+        if (!await confirmDlg('Restore ' + when + '?', message, 'Confirm restore', true)) return;
+        if (!row.isConnected || S.route.slug !== a.slug) return;
+        const r = await api('POST', url + '/restore', { visibility });
+        if (!r.ok) return toast(errText(r), { error: true });
+        await refresh();
+        qs('#versionHeading', $('vFile'))?.focus({ preventScroll: true });
+        toast('Restored at the same address.');
+      };
+      box.append(row);
+    }
+  }
+
   function renderDetail(slug) {
     const v = $('vFile');
     const old = qs('#detailForm', v);
@@ -4115,8 +4186,9 @@
     const url = canonicalLink(a);
     const pub = a.visibility !== 'private' && a.visibility !== 'password';
     const linkLabel = a.visibility === 'private' ? 'Private link' : a.visibility === 'password' ? 'Link, asks for the password' : 'Public link';
+    const copyLabel = a.visibility === 'private' ? 'Copy private link' : a.visibility === 'password' ? 'Copy password link' : 'Copy public link';
     const linkHint = a.visibility === 'private'
-      ? 'Each Copy makes a key link that works for 30 days. Rotate the link to cut off every copy you already sent.'
+      ? 'Anyone with a copied key link can open this file for up to 30 days. Rotate the link to revoke all copies.'
       : a.visibility === 'password' ? 'Send the password separately. The link alone shows a password page.' : 'Anyone with this address can open it. Search engines are told not to index it.';
     const pvSrc = a.preview ? (a.preview.source === 'auto' ? 'Drawn automatically from the page.' : 'Your uploaded image.') : 'No preview image yet. PNG, JPEG or WebP, up to 2 MB.';
     const canRegen = S.previewsAuto && AUTO_PREVIEW_TYPES.has(a.type) && !(a.preview && a.preview.source === 'upload') && !a.disabled;
@@ -4142,8 +4214,8 @@
         </div>
         <div class="share"><div style="min-width:0">
           <p class="kick" style="margin:0">${esc(linkLabel)}</p>
-          <div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}${a.visibility === 'private' ? '<span class="k">?k=…</span>' : ''}</code><button class="btn sm" type="button" data-act="copy"${unavailable ? ' disabled' : ''}>${ic('copy')}Copy</button>${navigator.share && !unavailable ? `<button class="btn sm ib" type="button" data-act="share" aria-label="Share">${ic('share')}</button>` : ''}<button class="btn btn-ghost sm ib" type="button" data-act="open" aria-label="Open in a new tab"${unavailable ? ' disabled' : ''}>${ic('open')}</button></div>
-          <p class="hint">${esc(unavailable ? (a.disabled ? 'Disabled: the link answers “nothing here” until you enable it.' : 'Expired: the link answers 410 until you clear or extend the expiry.') : linkHint)}</p>
+          <div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}${a.visibility === 'private' ? '<span class="k">?k=…</span>' : ''}</code><button class="btn sm" type="button" data-act="copy" title="${copyLabel}" aria-label="${copyLabel}"${unavailable ? ' disabled' : ''}>${ic('copy')}Copy</button>${navigator.share && !unavailable ? `<button class="btn sm ib" type="button" data-act="share" aria-label="Share">${ic('share')}</button>` : ''}<button class="btn btn-ghost sm ib" type="button" data-act="open" aria-label="Open in a new tab"${unavailable ? ' disabled' : ''}>${ic('open')}</button></div>
+          <p class="hint">${esc(unavailable ? (a.disabled ? 'Disabled: the link answers “nothing here” until you enable it.' : 'Expired: the link answers 410 until you clear or extend the expiry.') : linkHint)}${!unavailable && a.expiresAt ? ' Expires ' + esc(fmtFull(a.expiresAt)) + '.' : ''}</p>
           <div class="acts-row" style="margin-top:10px"><button class="btn sm" type="button" data-act="qr">${ic('qr')}QR code</button>${a.type !== 'redirect' ? `<button class="btn sm" type="button" data-act="embed">${ic('code')}Embed</button>` : ''}</div>
         </div>
         ${pub || a.visibility === 'password' ? `<button class="qrbtn" type="button" data-act="qr" aria-label="Show the QR code larger"><img src="/api/artifacts/${encodeURIComponent(a.slug)}/qr?scale=4&margin=2" alt=""></button>` : `<p class="hint noqr">No QR for a private link: the key would be in the picture.</p>`}
@@ -4187,6 +4259,9 @@
           </div>
           ${a.type === 'zip' ? `<p class="hint" style="margin-top:10px">A zipped site cannot be replaced in place. Publish the new zip beside it, or delete this one first and reuse the slug.</p>` : `<p class="hint" style="margin-top:10px">Replacing keeps the link, the access and every setting above.</p>`}
         </div>
+        ${a.type === 'zip' ? '' : `<section class="panel" aria-labelledby="versionHeading">
+          <h2 id="versionHeading" tabindex="-1">Version history</h2><div id="versions">Loading…</div>
+        </section>`}
         <div class="panel danger"><h2>Danger zone</h2>
           <div class="dz"><p><b>Change the address</b>The slug is in the link. Every link already shared stops working.</p><button class="btn btn-danger" type="button" data-act="rename">${ic('edit')}Rename</button></div>
           ${gated(a) ? `<div class="dz"><p><b>Rotate the link</b>Every key link and unlock you already handed out stops working. The file stays.</p><button class="btn btn-danger" type="button" data-act="rotate">${ic('rotate')}Rotate</button></div>` : ''}
@@ -4196,6 +4271,8 @@
         </div>
       </div>
     </div>`;
+    const versions = qs('#versions', v);
+    if (versions) loadVersions(a, versions);
     wireDetail(a, v);
     wirePreviews(v);
     if (snap) restoreForm(qs('#detailForm', v), snap);

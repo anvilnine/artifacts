@@ -50,6 +50,7 @@ import { createConfigStore } from './lib/config.js';
 import { ApiError, clientFacingError } from './lib/errors.js';
 import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
 import { artifactExpired } from './lib/expiry.js';
+import { readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
 import { purgeTrash, trashDeadline } from './lib/trash.js';
 import { qrPng, qrSvg } from './lib/qr.js';
 import {
@@ -876,10 +877,10 @@ async function saveAppArtifact(buffer, input, { replace = false } = {}) {
   const expect = typeof input.type === 'string' && input.type ? input.type : undefined;
   const { type, app } = inspectAppBuild(buffer, { expect });
   const finalSlug = wanted || nanoid();
-  return withMetaChain(finalSlug, () => storeAppArtifact(buffer, finalSlug, type, app, input, replace));
+  return withMetaChain(finalSlug, () => storeAppArtifact(buffer, finalSlug, type, app, input, { replace }));
 }
 
-async function storeAppArtifact(buffer, finalSlug, type, app, input, replace) {
+async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, restoring = false }) {
   const { title, description, ogImage, expiresAt, tags, project, visibility, password } = input;
   const expiry = expiresAt !== undefined ? parseExpiresAt(expiresAt) : undefined;
   const tagList = tags !== undefined ? parseTags(tags) : undefined;
@@ -899,7 +900,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, replace) {
   // A new build replaces a build. Turning a page or a site into an install page through this
   // door would delete its content as a side effect of an upload, so that stays a delete and a
   // fresh publish.
-  if (existing && !isAppType(existing.type)) {
+  if (existing && !isAppType(existing.type) && !restoring) {
     throw new ApiError(400, `slug "${finalSlug}" is a ${existing.type} artifact; only an apk, aab or ipa can be replaced with a new build`);
   }
 
@@ -938,12 +939,12 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, replace) {
   }
   seedTokenEpoch(meta);
   const files = appBuildFiles(meta);
-  // Keep both files from the previous bundle available until the new record lands.
-  if (universal) await storage.put(files.universalApk, universal.bytes, { contentType: APP_MIME.apk });
-  await storage.put(files.source, buffer, { contentType: APP_MIME[type] });
-  await storage.put(`${finalSlug}/meta.json`, JSON.stringify(meta, null, 2), {
-    contentType: 'application/json',
+  const stalePreview = settleAutoPreview(meta);
+  await writeContent(storage, existing, meta, async () => {
+    if (universal) await storage.put(files.universalApk, universal.bytes, { contentType: APP_MIME.apk });
+    await storage.put(files.source, buffer, { contentType: APP_MIME[type] });
   });
+  if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   await dropStaleObjects(storage, finalSlug, existing?.type, type, { oldApp: existing?.app, newApp: app });
   await storage.flush?.();
   if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
@@ -1127,12 +1128,6 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null }
     );
   }
 
-  if (html !== undefined) {
-    await storage.put(`${finalSlug}/index.html`, html, { contentType: 'text/html; charset=utf-8' });
-  }
-  await storage.put(`${finalSlug}/source.${SOURCE_EXT[type]}`, body, {
-    contentType: type === 'pdf' ? 'application/pdf' : 'text/plain; charset=utf-8',
-  });
   const meta = {
     ...existing,
     slug: finalSlug,
@@ -1194,9 +1189,13 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null }
   seedTokenEpoch(meta);
   // An automatic preview shows the old content now; see "Preview images" for what happens to it.
   const stalePreview = settleAutoPreview(meta);
-  // meta.json LAST as the commit marker (see storage/index.js write-ordering contract).
-  await storage.put(`${finalSlug}/meta.json`, JSON.stringify(meta, null, 2), {
-    contentType: 'application/json',
+  await writeContent(storage, existing, meta, async () => {
+    if (html !== undefined) {
+      await storage.put(`${finalSlug}/index.html`, html, { contentType: 'text/html; charset=utf-8' });
+    }
+    await storage.put(`${finalSlug}/source.${SOURCE_EXT[type]}`, body, {
+      contentType: type === 'pdf' ? 'application/pdf' : 'text/plain; charset=utf-8',
+    });
   });
   // The old type's objects are unreachable now that meta names the new one, so drop them. After
   // the meta write and before flush; the ordering and the swallowed failure are explained in
@@ -2363,6 +2362,48 @@ app.patch('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next)
     next(err);
   }
 });
+
+function versionAction(action) {
+  return async (req, res, next) => {
+    const { slug, id } = req.params;
+    try {
+      if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found');
+      const run = async () => {
+        const meta = await readMeta(slug);
+        if (!meta || meta.slug !== slug) throw new ApiError(404, 'artifact not found');
+        if (action === 'list') return versionList(meta);
+        if (action === 'limit') return setVersionLimit(storage, meta, req.body?.limit);
+        if (action === 'preview') {
+          if (meta.disabled) throw new ApiError(404, 'artifact not found');
+          if (isExpired(meta)) throw new ApiError(410, 'artifact expired');
+          return readVersion(storage, meta, id, true);
+        }
+        if (req.body?.visibility !== undefined && req.body.visibility !== (meta.visibility || 'public')) {
+          throw new ApiError(409, 'access changed since the version was selected');
+        }
+        // Reuse normal publish validation and keep today's access rules, even after conversion.
+        const { type, bytes } = await readVersion(storage, meta, id);
+        if (isAppType(type)) {
+          const { app } = inspectAppBuild(bytes, { expect: type });
+          await storeAppArtifact(bytes, slug, type, app, {}, { replace: true, restoring: true });
+        } else {
+          const content = bytes.toString(type === 'pdf' ? 'base64' : 'utf8');
+          await storeArtifact(slug, { type, content }, { replace: true });
+        }
+        return { slug, type };
+      };
+      const data = action === 'list' || action === 'preview' ? await run() : await withMetaChain(slug, run);
+      res.set('Cache-Control', 'no-store').json(data);
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+
+app.get('/api/artifacts/:slug/versions', requireAuth('full'), versionAction('list'));
+app.get('/api/artifacts/:slug/versions/:id', requireAuth('full'), versionAction('preview'));
+app.patch('/api/artifacts/:slug/versions', requireAuth('full'), versionAction('limit'));
+app.post('/api/artifacts/:slug/versions/:id/restore', requireAuth('full'), versionAction('restore'));
 
 app.get('/api/trash', requireAuth('full'), async (req, res, next) => {
   try {
