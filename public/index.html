@@ -1221,12 +1221,13 @@
   const expiring = (a) => !expired(a) && typeof a.expiresAt === 'string' && Date.parse(a.expiresAt) - Date.now() < 30 * DAY;
   const gated = (a) => a.visibility === 'private' || a.visibility === 'password';
   const titleOf = (a) => (a.title && a.title.trim()) || a.slug;
+  const monthDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+  const yearMonthDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   const fmtDate = (v, year) => {
     const d = new Date(typeof v === 'number' ? v : Date.parse(v));
     if (isNaN(d)) return '';
-    const opts = { day: 'numeric', month: 'short' };
-    if (year || d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
-    return d.toLocaleDateString(undefined, opts);
+    return (year || d.getFullYear() !== new Date().getFullYear() ? yearMonthDay : monthDay).format(d);
   };
   function ago(v) {
     const t = ts(v);
@@ -1253,7 +1254,7 @@
     const time = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
     return { day: dayOf(d), time: time === '23:59' ? '' : time };
   }
-  const fmtFull = (v) => { const t = ts(v); return t ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : ''; };
+  const fmtFull = (v) => { const t = ts(v); return t ? dateTime.format(t) : ''; };
   function slugify(name) {
     let s = String(name).replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').replace(/-{2,}/g, '-');
     if (s.length < 3) s = (s ? s + '-' : 'file-') + Math.random().toString(36).slice(2, 6);
@@ -2132,15 +2133,14 @@
   // ---------------------------------------------------------------------------------------------
   const filtering = () => !!(S.q.trim() || S.chips.length);
   // Every file that could show here once a filter is on: a project includes its whole subtree.
-  function scopeAll() {
+  function inScope(a) {
     const r = S.route;
-    if (r.name === 'project') return S.items.filter((a) => under(a.project, r.path));
-    if (r.name === 'unfiled') return S.items.filter((a) => !a.project);
-    return S.items.slice();
+    if (r.name === 'project') return under(a.project, r.path);
+    if (r.name === 'unfiled') return !a.project;
+    return true;
   }
   // With no filter a project shows only its own files; its sub-projects show as folders.
   const direct = (a) => S.route.name !== 'project' || a.project === S.route.path;
-  const shownNow = (a) => filtering() ? matches(a) : direct(a);
   function stateWords(a) {
     const w = [accessText(a).toLowerCase(), VIS[a.visibility] ? a.visibility : 'public'];
     if (a.disabled) w.push('disabled');
@@ -2254,14 +2254,14 @@
     if (APP_TYPES.has(a.type) && a.app) return appLineOf(a);
     return fileName(a);
   }
-  function cardHtml(a, hidden) {
+  function cardHtml(a) {
     const sel = S.sel.has(a.slug);
     const off = a.disabled || expired(a);
     const proj = a.project ? leafOf(a.project) : 'No project';
     const extra = a.type === 'redirect' && a.target ? ', goes to ' + a.target : APP_TYPES.has(a.type) && a.app ? ', ' + appLineOf(a) : '';
     const sr = ', ' + (TYPES[a.type] || a.type) + ', ' + accessText(a) + (typeof a.expiresAt === 'string' && a.expiresAt && !expired(a) ? ', expires ' + fmtDate(a.expiresAt) : '') + extra;
     const tip = a.type === 'redirect' && a.target ? ` title="${esc('Goes to ' + a.target)}"` : '';
-    return `<li class="card${sel ? ' sel' : ''}${off ? ' off' : ''}${S.landed.has(a.slug) ? ' landed' : ''}" data-s="${esc(a.slug)}" draggable="true"${hidden ? ' hidden' : ''}><div class="sheet">
+    return `<li class="card${sel ? ' sel' : ''}${off ? ' off' : ''}${S.landed.has(a.slug) ? ' landed' : ''}" data-s="${esc(a.slug)}" draggable="true"><div class="sheet">
       <span class="fname">${esc(fileName(a))}</span>
       <div class="pv" aria-hidden="true">${pvInner(a)}${a.disabled ? '<span class="hatch"></span>' : ''}<div class="stamps">${stampsHtml(a)}</div></div>
       <a class="ttl" href="#a/${encodeURIComponent(a.slug)}"${tip}>${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>
@@ -2287,9 +2287,9 @@
         <div class="fc-meta"><span>${esc(meta)}</span><button class="btn" type="button" data-pmenu="${esc(p)}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for project ${esc(leafOf(p))}">${ic('dots')}</button></div>
       </div></div></li>`;
   }
-  function rowHtml(a, hidden) {
+  function rowHtml(a) {
     const sel = S.sel.has(a.slug);
-    return `<tr class="${sel ? 'sel' : ''}" data-s="${esc(a.slug)}"${hidden ? ' hidden' : ''}>
+    return `<tr class="${sel ? 'sel' : ''}" data-s="${esc(a.slug)}">
       <td><label class="pick" title="Select"><input type="checkbox" data-pick="${esc(a.slug)}"${sel ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></label></td>
       <td class="t"><a href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}</a><div class="sub" title="${esc(subLine(a))}">${esc(subLine(a))}</div>${tagsHtml(a, true)}</td>
       <td class="c-type"><span class="ty">${esc(a.type)}</span></td>
@@ -2304,17 +2304,17 @@
     return `<tr data-fold="${esc(p)}" data-drop="${esc(p)}"><td></td><td class="t"><a class="fold" href="${esc(projHash(p))}">${ic('folder')}${esc(leafOf(p))}</a><div class="sub">${esc(plural(info.descendants, 'file'))}</div></td><td class="c-type"><span class="ty">folder</span></td><td class="c-proj"></td><td></td><td class="c-upd">${timeHtml(info.updatedAt)}</td><td class="act"><button class="btn" type="button" data-pmenu="${esc(p)}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for project ${esc(leafOf(p))}">${ic('dots')}</button></td></tr>`;
   }
 
-  // The desk is drawn once per place, view and data change, with every file of the scope in it;
-  // a search or a filter chip then only hides and shows what is already there. A keystroke never
-  // rebuilds 500 cards, the tree, the tabs or the filter menus.
+  // Keep the whole scope in sort order, but draw each file only when it first becomes visible.
   const deskKey = () => locKey(S.route) + '|' + S.view;
   const fileElements = new Map();
+  let deskFiles = [];
   function renderLibrary() {
     const r = S.route;
-    const scope = scopeAll();
+    const scope = S.items.filter(inScope);
     const box = qs('#items');
     box.dataset.built = '';
     fileElements.clear();
+    deskFiles = [];
     // Head
     if (r.name === 'project') {
       const info = S.projects.get(r.path);
@@ -2347,23 +2347,22 @@
       syncBulk();
       return;
     }
-    const list = scope.sort(byRank);
+    deskFiles = scope.sort(byRank);
     const folders = r.name === 'project' ? childrenOf(r.path) : [];
     let html = '';
     if (S.view === 'grid') {
       if (folders.length) html += `<div data-sec="folders"><p class="sec-label">Sub-projects</p><ul class="desk" aria-label="Sub-projects">${folders.map(folderCardHtml).join('')}${depthOf(r.path) < 4 ? `<li><button class="addfolder" type="button" data-newproj="${esc(r.path)}">${ic('folder-plus')}New sub-project</button></li>` : ''}</ul></div><p class="sec-label" data-sec="fileslabel">Files</p>`;
-      html += `<ul class="desk" aria-label="Files" data-sec="files">${list.map((a) => cardHtml(a, !shownNow(a))).join('')}</ul>`;
+      html += `<ul class="desk" aria-label="Files" data-sec="files"></ul>`;
       if (folders.length) html += `<p class="hint" data-sec="nofiles" style="text-align:center;padding:8px 0 4px">No files at this level. Open a sub-project, or drop files here to publish them into ${esc(leafOf(r.path))}.</p>`;
     } else {
-      html = `<div class="tbl-wrap" data-sec="files"><table class="tbl"><caption class="sr">Files</caption><thead><tr><th><label class="pick" title="Select all"><input type="checkbox" data-pickall aria-label="Select all files shown"></label></th><th>Title</th><th class="c-type">Type</th><th class="c-proj">Project</th><th>Access</th><th class="c-upd">Updated</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}${list.map((a) => rowHtml(a, !shownNow(a))).join('')}</tbody></table></div>`;
+      html = `<div class="tbl-wrap" data-sec="files"><table class="tbl"><caption class="sr">Files</caption><thead><tr><th><label class="pick" title="Select all"><input type="checkbox" data-pickall aria-label="Select all files shown"></label></th><th>Title</th><th class="c-type">Type</th><th class="c-proj">Project</th><th>Access</th><th class="c-upd">Updated</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}</tbody></table></div>`;
     }
     html += `<div data-sec="empty" hidden></div>`;
     box.innerHTML = html;
-    for (const el of qsa('[data-s]', box)) fileElements.set(el.dataset.s, el);
     box.dataset.built = deskKey();
-    S.landed.clear();
     wirePreviews(box);
     applyFilter();
+    S.landed.clear();
   }
   // Show what the search and chips let through, in place, and keep the selection to it: a bulk
   // action or a drag never reaches a file the person cannot see.
@@ -2371,19 +2370,37 @@
     const r = S.route;
     const box = qs('#items');
     const filt = filtering();
-    const scope = scopeAll();
+    const files = qs(S.view === 'grid' ? 'ul[data-sec="files"]' : 'tbody', box);
     const vis = new Set();
     let total = 0;
-    for (const a of scope) {
-      if (filt || direct(a)) total++;
-      if (shownNow(a)) vis.add(a.slug);
+    let html = '';
+    // Insert each run of new matches before the next existing file, after any folder rows.
+    function insertFiles(before) {
+      if (!html) return;
+      const template = document.createElement('template');
+      template.innerHTML = html;
+      const batch = template.content;
+      for (const el of batch.children) fileElements.set(el.dataset.s, el);
+      wirePreviews(batch);
+      files.insertBefore(batch, before);
+      html = '';
     }
-    const shown = [];
-    for (const [slug, el] of fileElements) {
-      const on = vis.has(slug);
-      el.hidden = !on;
-      if (on) shown.push(slug);
+    for (const a of deskFiles) {
+      // A bulk move can change a file's project before the next redraw.
+      const here = inScope(a) && (filt || direct(a));
+      if (here) total++;
+      const on = here && (!filt || matches(a));
+      if (on) vis.add(a.slug);
+      const el = fileElements.get(a.slug);
+      if (el) {
+        insertFiles(el);
+        el.hidden = !on;
+      } else if (on) {
+        html += S.view === 'grid' ? cardHtml(a) : rowHtml(a);
+      }
     }
+    insertFiles(null);
+    const shown = [...vis];
     S.shown = shown;
     const folders = r.name === 'project' && !filt ? childrenOf(r.path) : [];
     const sec = (n) => qs(`[data-sec="${n}"]`, box);
