@@ -76,8 +76,20 @@ try {
   await current('#library');
   assert.equal(await p.evaluate(() => document.activeElement.hash), '#library');
   assert.equal(await p.inputValue('#search'), 'browser');
-  assert.equal(await p.locator('#chips button').count(), 1);
-  await p.click('#chips button');
+  assert.equal(await p.locator('#chips [data-rmchip="0"]').count(), 1);
+  await p.click('#density');
+  await p.press('[data-s="browser-private"] .ttl', 'Space');
+  await p.locator('#inspectBody pre', {hasText:'<p>browser-private</p>'}).waitFor();
+  assert.equal(await p.locator('#inspectBody pre *').count(), 0);
+  const visible = await p.locator('.card:not([hidden])').evaluateAll(cards => cards.map(c => c.dataset.s));
+  await p.keyboard.press('ArrowRight');
+  assert.equal(await p.getAttribute('#inspect', 'data-slug'), visible[(visible.indexOf('browser-private') + 1) % visible.length]);
+  await p.keyboard.press('ArrowLeft');
+  assert.equal(await p.getAttribute('#inspect', 'data-slug'), 'browser-private');
+  await p.keyboard.press('Escape');
+  await p.waitForSelector('#inspect', { state:'hidden' });
+  await p.click('#density');
+  await p.click('#chips [data-rmchip=all]');
   await p.fill('#search', '');
   await p.waitForSelector('[data-s="sample"]');
   for (const view of ['grid', 'list']) {
@@ -99,6 +111,11 @@ try {
     }
     console.log(view + ' opens all four link kinds in isolated tabs and blocks unavailable files');
   }
+  await p.click('[data-inspect="browser-public"]');
+  await p.locator('#inspectBody pre', {hasText:'<p>browser-public</p>'}).waitFor();
+  await p.keyboard.press('Escape');
+  await p.waitForSelector('#inspect', {state:'hidden'});
+  console.log('inspector showed inert HTML in both views and browsed filtered files');
   await p.evaluate(() => { window.savedOpen = window.open; window.open = () => null; });
   await p.click('[data-open="browser-private"]');
   await p.waitForSelector('#toast.on.err');
@@ -118,6 +135,11 @@ try {
   await p.setViewportSize({ width: 375, height: 812 });
   await p.locator('input[name=view][value=grid]').check();
   await p.tap('[data-s="browser-public"] .ttl');
+  await p.waitForSelector('#vFile:not([hidden])');
+  await p.goBack();
+  await current('#library');
+  await p.tap('[data-inspect="browser-private"]');
+  await p.tap('#inspectDetails');
   await p.waitForSelector('#vFile:not([hidden])');
   await p.goBack();
   await current('#library');

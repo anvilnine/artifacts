@@ -221,7 +221,7 @@
   .head-acts { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 
   /* ---- library: tools, folder tabs, the desk ---- */
-  .tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
+  .tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
   .search { position: relative; flex: 1 1 280px; max-width: 460px; }
   .search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
   .search input { padding-left: 36px; padding-right: 36px; }
@@ -276,6 +276,23 @@
   .pv .shotwrap { position: absolute; inset: 0; border-radius: 4px; overflow: hidden; box-shadow: 0 0 0 1.5px var(--hair); background: var(--well); }
   .pv img.shot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
   .ttl { font-weight: 600; font-size: 15px; line-height: 1.3; color: var(--ink); text-decoration: none; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 39px; overflow-wrap: anywhere; }
+  .card .pv { z-index: 2; }
+  .peek { position: absolute; inset: 0; z-index: 2; padding: 5px; display: flex; align-items: flex-start; border: 0; background: transparent; color: var(--ink); }
+  .peek svg.i { padding: 4px; width: 26px; height: 26px; background: var(--paper); border-radius: 8px; box-shadow: 0 0 0 1px var(--hair); }
+  .peek:focus-visible { outline-offset: -3px; }
+  #density[aria-pressed=true] { background: var(--tint); color: var(--acc-t); }
+  #items.dense .card .pv { height: 76px; }
+  #items.dense .desk { gap: 14px; }
+  #items.dense .mp { display: none; }
+  @media (min-width: 761px) {
+    #items.dense .desk { grid-template-columns: repeat(auto-fill, minmax(184px, 1fr)); }
+    #items.dense .card .ttl { min-height: 20px; }
+  }
+  #inspectBody { margin: 12px 0; overflow-wrap: anywhere; }
+  #inspectBody img { width: 100%; max-height: 42dvh; object-fit: contain; }
+  #inspectBody pre { white-space: pre-wrap; background: var(--well); padding: 12px; border-radius: 10px; max-height: 40dvh; overflow: auto; }
+  #inspectBody .pv { height: 150px; }
+  #inspectActions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .ttl::after { content: ''; position: absolute; inset: 0; z-index: 1; }
   .ttl:focus-visible { outline: none; }
   .ctags { position: relative; z-index: 2; display: flex; gap: 4px; flex-wrap: wrap; max-height: 26px; overflow: hidden; margin-top: 4px; }
@@ -625,7 +642,9 @@
     .search { flex: 1 1 100%; max-width: none; }
     .search kbd { display: none; }
     .tools .grow { display: none; }
-    .tools select { flex: 1; }
+    .tools select { flex: 1; min-width: 0; }
+    .tools .seg span { padding: 0 9px; }
+    .tools .seg svg { display: none; }
     .seg span { height: 38px; }
     .tabs { padding-left: 8px; }
     .tab, .tab:hover { height: 44px; }
@@ -843,6 +862,7 @@
             <label class="sr" for="search">Search files</label>
             <input id="search" type="search" placeholder="Search titles, slugs, tags" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">/</kbd></div>
           <span class="grow"></span>
+          <button type="button" id="density" class="btn ib" title="Compact cards" aria-label="Compact cards" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-grid"/></svg></button>
           <label class="sr" for="sort">Sort by</label>
           <select id="sort">
             <option value="updated">Recently updated</option>
@@ -1107,6 +1127,18 @@
 </div></dialog>
 
 <!-- RESULT TICKETS: every way in ends here -->
+<dialog id="inspect" aria-labelledby="inspectTitle"><div class="dlg">
+  <div class="dlg-h"><h2 tabindex="-1" id="inspectTitle" aria-live="polite"></h2><button class="btn ib btn-ghost" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div id="inspectActions">
+    <button class="btn ib" type="button" id="inspectPrev" aria-label="Previous" title="Previous"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg></button>
+    <span id="inspectIndex" class="hint"></span>
+    <button class="btn ib" type="button" id="inspectNext" aria-label="Next" title="Next"><svg class="i" style="transform:rotate(180deg)" aria-hidden="true"><use href="#i-back"/></svg></button>
+    <span style="flex:1"></span><a class="btn" data-close id="inspectDetails">Details</a>
+  </div>
+  <div id="inspectBody"></div>
+  <div class="dlg-f" id="inspectLinks"></div>
+</div></dialog>
+
 <dialog id="dDone" aria-labelledby="dDoneT"><div class="dlg">
   <div class="dlg-h"><h2 id="dDoneT" tabindex="-1">On your desk</h2><button class="btn btn-ghost ib" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
   <div id="tickets"></div>
@@ -2018,6 +2050,7 @@
   history.scrollRestoration = 'manual';
 
   function route(initial) {
+    if ($('inspect').open) $('inspect').close();
     const prev = S.route;
     const r = parseRoute();
     if (initial) {
@@ -2282,14 +2315,17 @@
     s.focus();
   }));
   function renderChips() {
-    $('chips').innerHTML = S.chips.map((c, i) => `<span class="chip"><span>${esc(CHIP_LABEL[c.k])}: ${esc(chipValue(c))}</span><button type="button" data-rmchip="${i}" aria-label="Remove filter ${esc(CHIP_LABEL[c.k])} ${esc(chipValue(c))}">${ic('x')}</button></span>`).join('')
-      + (S.chips.length > 1 ? `<button class="btn btn-ghost sm" type="button" data-rmchip="all">Clear all</button>` : '');
+    const query = S.q.trim();
+    const searchChip = query ? `<span class="chip"><span>Search: ${esc(query)}</span><button type="button" data-rmchip="search" aria-label="Clear search">${ic('x')}</button></span>` : '';
+    $('chips').innerHTML = searchChip + S.chips.map((c, i) => `<span class="chip"><span>${esc(CHIP_LABEL[c.k])}: ${esc(chipValue(c))}</span><button type="button" data-rmchip="${i}" aria-label="Remove filter ${esc(CHIP_LABEL[c.k])} ${esc(chipValue(c))}">${ic('x')}</button></span>`).join('')
+      + (S.chips.length + Number(!!query) > 1 ? `<button class="btn btn-ghost sm" type="button" data-rmchip="all">Clear all</button>` : '');
   }
   function clearFilters() { S.chips = []; S.q = ''; $('search').value = ''; refilter(); }
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-rmchip]');
     if (b) {
       if (b.dataset.rmchip === 'all') clearFilters();
+      else if (b.dataset.rmchip === 'search') { $('search').value = S.q = ''; refilter(); }
       else { S.chips.splice(+b.dataset.rmchip, 1); refilter(); }
       $('fType').focus();
       return;
@@ -2368,7 +2404,7 @@
     }
   }
 
-  // Tags, clickable to filter. Out of the tab order on cards (four stops a card is enough; the
+  // Tags, clickable to filter. Out of the tab order on cards (five stops a card is enough; the
   // Tag filter does the same from the keyboard), in it on list rows.
   function tagsHtml(a, focusable) {
     const t = a.tags || [];
@@ -2385,6 +2421,74 @@
     if (APP_TYPES.has(a.type) && a.app) return appLineOf(a);
     return fileName(a);
   }
+  const inspector = $('inspect');
+  let sourceRequest;
+  async function inspectFile(slug) {
+    const a = bySlug(slug), index = S.shown.indexOf(slug);
+    if (!a || index < 0) return;
+    sourceRequest?.abort();
+    inspector.dataset.slug = slug;
+    $('inspectTitle').textContent = titleOf(a);
+    $('inspectIndex').textContent = (index + 1) + ' / ' + S.shown.length;
+    $('inspectPrev').disabled = $('inspectNext').disabled = S.shown.length < 2;
+    $('inspectDetails').href = '#a/' + encodeURIComponent(slug);
+    $('inspectLinks').innerHTML = fileActions(a);
+    const body = $('inspectBody');
+    body.innerHTML = `<p>${esc(pathLabel(a.project))} · ${esc(subLine(a))}</p><p class="hint">${accessHtml(a)} · ${timeHtml(a.updatedAt)}</p>`;
+    openDlg(inspector, $('inspectTitle'));
+    if (a.disabled || expired(a)) return;
+    if (a.preview) {
+      body.insertAdjacentHTML('beforeend', pvImg(a, 'shot', titleOf(a)));
+      wirePreviews(body);
+    } else if (['html','md','jsx','tsx','bpmn'].includes(a.type)) {
+      const pre = document.createElement('pre');
+      pre.textContent = 'Loading…';
+      body.append(pre);
+      const request = sourceRequest = new AbortController();
+      try {
+        const res = await fetch('/api/artifacts/' + encodeURIComponent(slug) + '/source', { headers: csrfHeader(), signal: request.signal });
+        if (!res.ok) throw new Error();
+        const reader = res.body.getReader();
+        const { value } = await reader.read();
+        await reader.cancel();
+        pre.textContent = new TextDecoder().decode(value?.subarray(0, 4096));
+      } catch { pre.textContent = 'Preview unavailable.'; }
+    } else {
+      body.insertAdjacentHTML('beforeend', `<div class="pv" aria-hidden="true">${miniature(a)}</div>`);
+    }
+  }
+  function stepPreview(by) {
+    const n = S.shown.length;
+    if (n) inspectFile(S.shown[(S.shown.indexOf(inspector.dataset.slug) + by + n) % n]);
+  }
+  $('inspectPrev').onclick = () => stepPreview(-1);
+  $('inspectNext').onclick = () => stepPreview(1);
+  inspector.addEventListener('closed', () => { sourceRequest?.abort(); $('inspectBody').replaceChildren(); $('inspectLinks').replaceChildren(); });
+  inspector.addEventListener('keydown', e => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === ' ' && e.target === $('inspectTitle')) inspector.close();
+    else if (['ArrowLeft', 'ArrowUp'].includes(e.key)) stepPreview(-1);
+    else if (['ArrowRight', 'ArrowDown'].includes(e.key)) stepPreview(1);
+    else return;
+    e.preventDefault();
+  });
+  $('items').addEventListener('keydown', e => {
+    if (e.key !== ' ' || !e.target.matches('.ttl, tr[data-s] .t a')) return;
+    e.preventDefault();
+    inspectFile(e.target.closest('[data-s]').dataset.s);
+  });
+  $('items').addEventListener('click', e => {
+    const button = e.target.closest('[data-inspect]');
+    if (button) inspectFile(button.dataset.inspect);
+  });
+
+  function accessHtml(a) {
+    const date = a.expiresAt ? ` <span class="hint">${expired(a) ? 'on' : 'until'} ${esc(fmtDate(a.expiresAt))}</span>` : '';
+    return `<span class="acc ${accessClass(a)}">${ic(accessIcon(a))}${esc(accessText(a))}</span>${date}`;
+  }
+  function previewButton(a, cls) {
+    return `<button class="${cls}" type="button" data-inspect="${esc(a.slug)}" title="Preview (Space)" aria-label="Preview ${esc(titleOf(a))}" aria-haspopup="dialog">${ic('eye')}</button>`;
+  }
   function fileActions(a) {
     return `<button class="btn" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}" title="Copy link">${ic('copy')}</button><button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab" title="Open in new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}</button>`;
   }
@@ -2397,7 +2501,7 @@
     const tip = a.type === 'redirect' && a.target ? ` title="${esc('Goes to ' + a.target)}"` : '';
     return `<li class="card${sel ? ' sel' : ''}${off ? ' off' : ''}${S.landed.has(a.slug) ? ' landed' : ''}" data-s="${esc(a.slug)}" draggable="true"><div class="sheet">
       <span class="fname">${esc(fileName(a))}</span>
-      <div class="pv" aria-hidden="true">${pvInner(a)}${a.disabled ? '<span class="hatch"></span>' : ''}<div class="stamps">${stampsHtml(a)}</div></div>
+      <div class="pv">${pvInner(a)}${a.disabled ? '<span class="hatch"></span>' : ''}<div class="stamps" aria-hidden="true">${stampsHtml(a, true)}</div>${previewButton(a, 'peek')}</div>
       <a class="ttl" href="#a/${encodeURIComponent(a.slug)}"${tip}>${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>
       ${tagsHtml(a, false)}
       <div class="foot"><span class="meta"><span class="mp">${esc(proj)} · </span>${timeHtml(a.updatedAt)}</span>
@@ -2428,9 +2532,9 @@
       <td class="t"><a href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}</a><div class="sub" title="${esc(subLine(a))}">${esc(subLine(a))}</div>${tagsHtml(a, true)}</td>
       <td class="c-type"><span class="ty">${esc(a.type)}</span></td>
       <td class="c-proj">${esc(a.project ? pathLabel(a.project) : '')}</td>
-      <td class="access"><span class="acc ${accessClass(a)}">${ic(accessIcon(a))}${esc(accessText(a))}</span>${expiring(a) ? ` <span class="hint">until ${esc(fmtDate(a.expiresAt))}</span>` : ''}</td>
+      <td class="access">${accessHtml(a)}</td>
       <td class="c-upd">${timeHtml(a.updatedAt)}</td>
-      <td class="act">${fileActions(a)}</td>
+      <td class="act">${previewButton(a, 'btn')}${fileActions(a)}</td>
     </tr>`;
   }
   function folderRowHtml(p) {
@@ -2442,6 +2546,16 @@
   const deskKey = () => locKey(S.route) + '|' + S.view;
   const fileElements = new Map();
   let deskFiles = [];
+  function setDensity(dense) {
+    $('density').setAttribute('aria-pressed', String(dense));
+    $('items').classList.toggle('dense', dense);
+  }
+  setDensity(store.get('dk-dense') === 'true');
+  $('density').onclick = () => {
+    const dense = !$('items').classList.contains('dense');
+    setDensity(dense);
+    store.set('dk-dense', String(dense));
+  };
   function renderLibrary() {
     const r = S.route;
     const scope = S.items.filter(inScope);
@@ -2467,6 +2581,12 @@
       const soon = S.items.filter(expiring).length;
       $('libSub').textContent = [plural(S.items.length, 'file'), S.projects.size ? plural(S.projects.size, 'project') : '', soon ? plural(soon, 'link') + ' expiring within 30 days' : ''].filter(Boolean).join(' · ');
     }
+    $('density').hidden = S.view !== 'grid';
+    const searchScope = r.name === 'project' ? pathLabel(r.path) + ' and sub-projects' : r.name === 'unfiled' ? 'No project' : 'All files';
+    $('search').placeholder = 'Search ' + searchScope;
+    $('search').setAttribute('aria-label', $('search').placeholder);
+    $('search').title = $('search').placeholder;
+    $('libSub').textContent += currentProject() ? ' · Upload to ' + pathLabel(currentProject()) : ' · Uploads start unfiled';
     $('projMenuBtn').hidden = r.name !== 'project' || !S.projects.has(r.path);
     renderTabs();
     fillFilters(scope);

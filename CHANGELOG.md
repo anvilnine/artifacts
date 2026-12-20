@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- Preview a file from its thumbnail or List. Press Space on a title, use the arrow
+  keys to browse your results and press Escape to close.
+- Switch to compact cards, check where uploads go and remove active searches
+  alongside other filters. Cards show public access and List shows expiry dates.
+
 ### Changed
 
 - Desk cards now have the same Open button as List. If the browser blocks a new tab,
