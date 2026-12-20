@@ -10,7 +10,7 @@ POST   /api/artifacts/zip    raw zip body (?slug=&title=&description=&ogImage=&t
 POST   /api/artifacts/app    raw .apk/.aab/.ipa body (?type=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=) → 201 {slug, url, type, visibility, app}   [publish]
 PUT    /api/artifacts/:slug/app  raw build body, same query fields except slug: swaps the build, keeps the link → {slug, url, type, visibility, app}   [publish]
 PUT    /api/artifacts/:slug  {content, type, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → {slug, url, visibility}   [publish]
-PATCH  /api/artifacts/:slug  {slug?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, visibility?, password?, rotateToken?} → {slug, url, visibility}   [publish]
+PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, visibility?, password?, rotateToken?} → {slug, url, visibility}   [publish]
 DELETE /api/artifacts/:slug                                                  → {deleted}   [full]
 GET    /api/artifacts        list (?tag= and/or ?project= to filter, &descendants=1 for a whole subtree) → [...]   [read]
 GET    /api/artifacts/:slug/link  mint a fresh share link, no mutation       → {url, visibility}   [read]

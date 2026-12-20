@@ -4,6 +4,10 @@
 
 ### Added
 
+- Search files, projects and actions with Cmd+K or Ctrl+K. The file menu, C and
+  F2 let you copy links and rename titles from the desk.
+- Pin and move project tabs from their menu. This browser remembers open tabs,
+  pins and order across reloads.
 - Preview a file from its thumbnail or List. Press Space on a title, use the arrow
   keys to browse your results and press Escape to close.
 - Switch to compact cards, check where uploads go and remove active searches

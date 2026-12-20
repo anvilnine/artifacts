@@ -1466,6 +1466,13 @@ async function patchArtifact(slug, patch) {
 async function parsePatch(patch, meta) {
   const changes = {};
 
+  if (patch.title !== undefined) {
+    if (typeof patch.title !== 'string' || !patch.title.trim() || patch.title.length > 200) {
+      throw new ApiError(400, 'title must be a non-empty string of at most 200 characters');
+    }
+    changes.title = patch.title.trim();
+  }
+
   if (patch.disabled !== undefined) {
     if (typeof patch.disabled !== 'boolean') {
       throw new ApiError(400, 'disabled must be a boolean');
@@ -1594,6 +1601,7 @@ async function applyPatch(slug, patch, newSlug) {
     activeSlug = newSlug;
   }
 
+  if ('title' in changes) meta.title = changes.title;
   if ('disabled' in changes) meta.disabled = changes.disabled;
   if ('frame' in changes) {
     if (changes.frame === null) delete meta.frame;

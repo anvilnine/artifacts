@@ -147,7 +147,8 @@ ok_writes=$(grep -c '^200$' "$queued" || true)
 [ "$ok_writes" = "5" ] || fail "a queued write did not answer 200: $(tr '\n' ' ' < "$queued")"
 rm "$queued"
 curl -sf -X PATCH "$BASE/api/artifacts/ci-queue" -H "$AUTH" -H "$JSON" \
-  -d '{"description":"after the burst"}' > /dev/null
+  -d '{"description":"after the burst","title":"Renamed"}' > /dev/null
+[ "$(list_field ci-queue title)" = 'Renamed' ] || fail "PATCH ignored the new title"
 [ "$(list_field ci-queue description)" = 'after the burst' ] || fail "the write after the burst did not land"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-queue" -H "$AUTH" > /dev/null
 echo "ok: five writes to one slug, and the one after them, all land"
