@@ -2291,11 +2291,13 @@
   // a search or a filter chip then only hides and shows what is already there. A keystroke never
   // rebuilds 500 cards, the tree, the tabs or the filter menus.
   const deskKey = () => locKey(S.route) + '|' + S.view;
+  const fileElements = new Map();
   function renderLibrary() {
     const r = S.route;
     const scope = scopeAll();
     const box = qs('#items');
     box.dataset.built = '';
+    fileElements.clear();
     // Head
     if (r.name === 'project') {
       const info = S.projects.get(r.path);
@@ -2340,6 +2342,7 @@
     }
     html += `<div data-sec="empty" hidden></div>`;
     box.innerHTML = html;
+    for (const el of qsa('[data-s]', box)) fileElements.set(el.dataset.s, el);
     box.dataset.built = deskKey();
     S.landed.clear();
     wirePreviews(box);
@@ -2359,10 +2362,10 @@
       if (shownNow(a)) vis.add(a.slug);
     }
     const shown = [];
-    for (const el of qsa('[data-s]', box)) {
-      const on = vis.has(el.dataset.s);
+    for (const [slug, el] of fileElements) {
+      const on = vis.has(slug);
       el.hidden = !on;
-      if (on) shown.push(el.dataset.s);
+      if (on) shown.push(slug);
     }
     S.shown = shown;
     const folders = r.name === 'project' && !filt ? childrenOf(r.path) : [];
@@ -2384,12 +2387,11 @@
       } else empty.innerHTML = '';
     }
     let dropped = 0;
-    for (const slug of [...S.sel]) {
+    for (const slug of S.sel) {
       if (vis.has(slug)) continue;
       S.sel.delete(slug);
       dropped++;
-      const el = qs(`[data-s="${CSS.escape(slug)}"]`, box);
-      if (el) { el.classList.remove('sel'); const cb = qs('[data-pick]', el); if (cb) cb.checked = false; }
+      markPicked(slug);
     }
     if (dropped && S.sel.size) announce(plural(S.sel.size, 'file') + ' still selected; the filter hides the rest.');
     $('count').textContent = filt ? 'Showing ' + shown.length + ' of ' + total : plural(total, 'file') + (folders.length ? ' · ' + plural(folders.length, 'folder') : '');
@@ -2435,16 +2437,13 @@
   // Selection and the bulk bar
   // ---------------------------------------------------------------------------------------------
   let lastPick = null;
-  function markPicked(slugs) {
-    const box = qs('#items');
-    for (const s of slugs) {
-      const el = qs(`[data-s="${CSS.escape(s)}"]`, box);
-      if (!el) continue;
-      const on = S.sel.has(s);
-      el.classList.toggle('sel', on);
-      const cb = qs('[data-pick]', el);
-      if (cb) cb.checked = on;
-    }
+  function markPicked(slug) {
+    const el = fileElements.get(slug);
+    if (!el) return;
+    const on = S.sel.has(slug);
+    el.classList.toggle('sel', on);
+    const cb = qs('[data-pick]', el);
+    if (cb) cb.checked = on;
   }
   function selectionChanged(before) {
     syncBulk();
@@ -2466,7 +2465,7 @@
     }
     cb.checked ? S.sel.add(slug) : S.sel.delete(slug);
     lastPick = slug;
-    markPicked(changed);
+    changed.forEach(markPicked);
     selectionChanged(before);
   });
   document.addEventListener('change', (e) => {
@@ -2474,13 +2473,13 @@
     const before = S.sel.size;
     const shown = S.shown || [];
     shown.forEach((s) => e.target.checked ? S.sel.add(s) : S.sel.delete(s));
-    markPicked(shown);
+    shown.forEach(markPicked);
     selectionChanged(before);
   });
   function clearSelection() {
     const was = [...S.sel];
     S.sel.clear();
-    markPicked(was);
+    was.forEach(markPicked);
     syncBulk();
   }
   // B jumps to the bulk bar; Escape clears the selection and goes back to the last checkbox.
@@ -2492,7 +2491,7 @@
       e.preventDefault();
       clearSelection();
       announce('Selection cleared.');
-      const back = lastPick && qs(`[data-pick="${CSS.escape(lastPick)}"]`, qs('#items'));
+      const back = fileElements.get(lastPick)?.querySelector('[data-pick]');
       if (back && !back.closest('[hidden]')) back.focus(); else $('main').focus({ preventScroll: true });
     } else if ((e.key === 'b' || e.key === 'B') && !typing && !e.target.closest('#bulk')) {
       e.preventDefault();
