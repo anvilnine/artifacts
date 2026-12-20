@@ -9,11 +9,16 @@ const s=await startServer({ARTIFACTS_ADMIN_USERNAME:'local-admin', ARTIFACTS_ADM
 let b;
 try {
   b=await chromium.launch();
-  const ctx=await b.newContext();
+  const ctx=await b.newContext({hasTouch:true});
   for(const visibility of ['private','password','public']){
     const slug='browser-'+visibility;
     assert.equal((await s.api('POST','/api/artifacts',{slug,type:'html',visibility,password:visibility==='password'?'local-fixture-pass':undefined,content:'<p>'+slug+'</p>',frame:false})).status,201);
     assert.equal(execFileSync(process.execPath,['cli.js','source',slug,'--url',s.base,'--key',TEST_KEY],{encoding:'utf8'}),'<p>'+slug+'</p>');
+  }
+  assert.equal((await s.api('POST','/api/artifacts',{slug:'browser-redirect',type:'redirect',visibility:'public',content:s.base+'/a/browser-public'})).status,201);
+  for (const [slug, changes] of [['expired', {expiresAt:'2020-01-01'}], ['disabled', {disabled:true}]]) {
+    assert.equal((await s.api('POST','/api/artifacts',{slug,type:'html',content:'<p>Unavailable</p>'})).status,201);
+    assert.ok((await s.api('PATCH','/api/artifacts/'+slug,changes)).ok);
   }
   const zip = new AdmZip();
   zip.addFile('index.html', Buffer.from('<p>private zip</p><img src="asset.svg">'));
@@ -75,17 +80,31 @@ try {
   await p.click('#chips button');
   await p.fill('#search', '');
   await p.waitForSelector('[data-s="sample"]');
-  await p.locator('input[name=view][value=list]').check();
-  for(const visibility of ['private','password','public']){
-    const slug='browser-'+visibility;
-    const opened=ctx.waitForEvent('page');
-    await p.locator(`[data-open="${slug}"]`).click();
-    const tab=await opened;
-    await tab.waitForURL('**/a/'+slug); await tab.locator('p',{hasText:slug}).waitFor();
-    assert.equal(await tab.evaluate(()=>window.opener===null),true);
-    await tab.close();
-    console.log('opened '+visibility+' from dashboard; CLI source matched');
+  for (const view of ['grid', 'list']) {
+    await p.locator(`input[name=view][value=${view}]`).check();
+    for (const slug of ['expired', 'disabled']) assert.ok(await p.locator(`[data-open="${slug}"]`).isDisabled());
+    for (const kind of ['private', 'password', 'public', 'redirect']) {
+      const slug = 'browser-' + kind;
+      const target = kind === 'redirect' ? 'browser-public' : slug;
+      const opened = ctx.waitForEvent('page');
+      const button = p.locator(`[data-open="${slug}"]`);
+      if (view === 'grid') await button.press('Enter');
+      else await button.click();
+      const tab = await opened;
+      await tab.waitForURL('**/a/' + target);
+      await tab.locator('p', {hasText:target}).waitFor();
+      assert.equal(await tab.evaluate(() => window.opener === null), true);
+      await tab.close();
+      assert.equal(new URL(p.url()).hash, '#library');
+    }
+    console.log(view + ' opens all four link kinds in isolated tabs and blocks unavailable files');
   }
+  await p.evaluate(() => { window.savedOpen = window.open; window.open = () => null; });
+  await p.click('[data-open="browser-private"]');
+  await p.waitForSelector('#toast.on.err');
+  await p.click('#toastX');
+  assert.equal(new URL(p.url()).hash, '#library');
+  await p.evaluate(() => { window.open = window.savedOpen; });
   const opened = ctx.waitForEvent('page');
   await p.locator('[data-open="browser-zip"]').click();
   const site = await opened;
@@ -97,6 +116,17 @@ try {
   assert.equal((await fetch(s.base+'/a/browser-zip/asset.svg')).status,404);
 
   await p.setViewportSize({ width: 375, height: 812 });
+  await p.locator('input[name=view][value=grid]').check();
+  await p.tap('[data-s="browser-public"] .ttl');
+  await p.waitForSelector('#vFile:not([hidden])');
+  await p.goBack();
+  await current('#library');
+  const touched = ctx.waitForEvent('page');
+  await p.tap('[data-open="browser-public"]');
+  const mobileTab = await touched;
+  await mobileTab.waitForURL('**/a/browser-public');
+  await mobileTab.close();
+  await p.locator('input[name=view][value=list]').check();
   await p.click('#tabProjects');
   await p.click('.plist a[href="#unfiled"]');
   await p.waitForSelector('#tabs a[href="#unfiled"][aria-current]');

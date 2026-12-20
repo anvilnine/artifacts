@@ -286,6 +286,7 @@
   .foot .meta { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .foot .btn, .foot label { position: relative; z-index: 2; }
   .foot .btn, .foot .btn:hover { width: 32px; height: 32px; padding: 0; box-shadow: none; color: var(--muted); }
+  .foot .btn[disabled] { pointer-events: auto; cursor: not-allowed; }
   .foot .btn:hover { background: var(--hover); color: var(--ink); }
   .pick { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; }
   .pick input { width: 17px; height: 17px; cursor: pointer; }
@@ -693,6 +694,10 @@
     .set-nav a { height: 40px; }
     .set-body .panel { scroll-margin-top: 78px; }
     .foot { gap: 0; }
+  }
+  @media (max-width: 480px) {
+    .foot { display: grid; grid-template-columns: repeat(3, 1fr); justify-items: center; margin-inline: -9px; }
+    .foot .meta { grid-column: 1 / -1; justify-self: stretch; padding: 0 9px; }
   }
   /* A short phone (landscape, or zoomed to 400%): the bar becomes one scrolling row and the bottom nav steps aside. */
   @media (max-width: 760px) and (max-height: 500px) {
@@ -1625,12 +1630,18 @@
   }
   // Open in a new tab. Gated files open through a fresh key link, so the owner lands on the page
   // rather than the door. The tab is reserved during the click, before anything is awaited.
-  function openFile(a) {
-    if (!gated(a)) { window.open(canonicalLink(a), '_blank', 'noopener'); return; }
+  async function openFile(a) {
+    if (a.disabled || expired(a)) return toast('You cannot open expired or disabled files.', { error: true });
     const tab = window.open('about:blank', '_blank');
-    if (tab) tab.opener = null;
-    mintLink(a).then((url) => { if (tab) tab.location.replace(url); else location.assign(url); })
-      .catch(() => { if (tab) tab.close(); toast('Could not open this file. Reload and try again.', { error: true }); });
+    if (!tab) return toast('Your browser blocked the popup. Allow popups and retry.', { error: true });
+    tab.opener = null;
+    try {
+      const url = gated(a) ? await mintLink(a) : canonicalLink(a);
+      if (!tab.closed) tab.location.replace(url);
+    } catch {
+      tab.close();
+      toast('Could not open this file. Reload and try again.', { error: true });
+    }
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -2357,7 +2368,7 @@
     }
   }
 
-  // Tags, clickable to filter. Out of the tab order on cards (three stops a card is enough; the
+  // Tags, clickable to filter. Out of the tab order on cards (four stops a card is enough; the
   // Tag filter does the same from the keyboard), in it on list rows.
   function tagsHtml(a, focusable) {
     const t = a.tags || [];
@@ -2374,6 +2385,9 @@
     if (APP_TYPES.has(a.type) && a.app) return appLineOf(a);
     return fileName(a);
   }
+  function fileActions(a) {
+    return `<button class="btn" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}" title="Copy link">${ic('copy')}</button><button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab" title="Open in new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}</button>`;
+  }
   function cardHtml(a) {
     const sel = S.sel.has(a.slug);
     const off = a.disabled || expired(a);
@@ -2387,7 +2401,7 @@
       <a class="ttl" href="#a/${encodeURIComponent(a.slug)}"${tip}>${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>
       ${tagsHtml(a, false)}
       <div class="foot"><span class="meta"><span class="mp">${esc(proj)} · </span>${timeHtml(a.updatedAt)}</span>
-        <button class="btn" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}" title="Copy link">${ic('copy')}</button>
+        ${fileActions(a)}
         <label class="pick" title="Select"><input type="checkbox" data-pick="${esc(a.slug)}"${sel ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></label>
       </div></div></li>`;
   }
@@ -2416,7 +2430,7 @@
       <td class="c-proj">${esc(a.project ? pathLabel(a.project) : '')}</td>
       <td class="access"><span class="acc ${accessClass(a)}">${ic(accessIcon(a))}${esc(accessText(a))}</span>${expiring(a) ? ` <span class="hint">until ${esc(fmtDate(a.expiresAt))}</span>` : ''}</td>
       <td class="c-upd">${timeHtml(a.updatedAt)}</td>
-      <td class="act"><button class="btn" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}" title="Copy link">${ic('copy')}</button><button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab" title="Open">${ic('open')}</button></td>
+      <td class="act">${fileActions(a)}</td>
     </tr>`;
   }
   function folderRowHtml(p) {

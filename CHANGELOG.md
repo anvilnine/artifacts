@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Desk cards now have the same Open button as List. If the browser blocks a new tab,
+  the dashboard stays open and tells you how to retry.
 - Browse the project tree in the sidebar or use **+** to search by path. Each project
   opens in its own tab and keeps its search, filters and scroll position. **All files**
   stays open. Closing a tab leaves the project and its files intact.
