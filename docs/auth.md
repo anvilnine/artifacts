@@ -181,7 +181,7 @@ Give CLI and MCP their own least-privilege keys (e.g. `publish`) so a leaked tok
 
 The `/api/artifacts*` and `/api/config` routes accept the **admin session cookie as well as** a bearer key — that is how the dashboard calls them without carrying a token in the browser. `/mcp` stays bearer-only.
 
-Every call made with the session cookie must also send the session's CSRF token in an
+API calls made with the session cookie must also send the session's CSRF token in an
 `X-Artifacts-Csrf` header. `POST /api/auth/login`, `POST /api/auth/setup` and
 `POST /api/auth/password` return it as `csrf`, and the dashboard page carries it in a
 `<meta name="artifacts-csrf">` tag when a signed-in browser opens it. A call with the cookie and
@@ -193,11 +193,11 @@ without script. Bearer callers send no token.
 
 ## Artifact visibility (a third, per-artifact credential)
 
-Separate from admin/keys, each artifact can be `public`, `private` (the **default**), or `password` — see [Visibility](api.md#visibility). Viewing a gated artifact uses neither the admin session nor an API key.
+Separate from admin/keys, each artifact can be `public`, `private` (the **default**), or `password`. See [Visibility](api.md#visibility). A valid dashboard session opens private and password views on the same host, including raw, framed, source, ZIP and install routes. The cookie remains host-only, `HttpOnly`, `Path=/`, `SameSite=Strict` and `Secure` on HTTPS. A separate artifact hostname still needs its own unlock. A bearer key alone grants no access to gated `/a/` views.
 
 - **`private`** is viewed through a **capability link**: the artifact's write returns a `?k=<token>` URL. Opening it sets a signed, HttpOnly unlock cookie scoped to `Path=/a/<slug>` and `302`s to a clean URL. No password is involved, so there is no admin-credential prompt on the artifact origin to phish. The token is an HMAC grant (`typ:'cap'`, bound to the slug and a per-artifact epoch) — no per-artifact secret is stored.
 - **`password`** validates the artifact's own shared password at `POST /a/:slug/unlock`, which sets the same kind of unlock cookie. Rate-limited to 10 failures per hour per client IP + slug.
 
-Both the capability token and the unlock cookie bind the artifact's epoch, so `PATCH {"rotateToken": true}` (bump the epoch) revokes every issued link **and** every live cookie for that slug on the next request. Absent a rotate, tokens lapse at `CAP_TOKEN_TTL_DAYS` (default 30) and cookies at their 7-day TTL.
+Both the capability token and the unlock cookie bind the artifact's epoch, so `PATCH {"rotateToken": true}` (bump the epoch) revokes every issued link **and** every live cookie for that slug on the next request. Links default to 30 days. Unlock cookies last at most seven days and never outlive the link. See [link lifetimes and shared projects](api.md#visibility).
 
 A token has to carry an expiry to be accepted. Instances that ran with a non-numeric `CAP_TOKEN_TTL_DAYS` minted links with no usable expiry, and those links used to work forever; they are refused now. Re-share the artifact to hand out a fresh link.

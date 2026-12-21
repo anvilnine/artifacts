@@ -4,6 +4,13 @@
 
 ### Added
 
+- Replace a ZIP site with `artifacts deploy ./dist --slug gallery --replace` or
+  `PUT /api/artifacts/:slug/zip`. Old links and settings survive the upload.
+- Open gated views while signed in on the dashboard host. Use
+  `artifacts project-access Gallery shared` to let readers unlock a project with one link.
+- Choose a link lifetime with `--ttl` on publish, deploy and rotate. The default
+  stays at 30 days. `CAP_TOKEN_MAX_TTL_DAYS` sets the maximum, 365 by default.
+
 - Drag tabs to reorder them within the pinned or unpinned group. Press Cmd+B
   or Ctrl+B on desktop to collapse or expand the sidebar.
 - Preview and restore earlier file contents from Details. Restore keeps the address,

@@ -5,12 +5,13 @@ Full HTTP reference, including zip-site deploys. ([← back to README](../README
 The `/api/artifacts*` and `/api/config` routes accept **either** an `Authorization: Bearer <key>` (a scoped [managed key](auth.md) or the bootstrap `ARTIFACTS_API_KEY`) **or** a valid admin session cookie plus its `X-Artifacts-Csrf` token (how the dashboard calls them; see [auth](auth.md)). `/mcp` is bearer-only. Each write route enforces a minimum scope (below). Reads under `/a/` are public unless the artifact's [visibility](#visibility) is set.
 
 ```
-POST   /api/artifacts        {content, type: html|jsx|tsx|md|bpmn|pdf|redirect, slug?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → 201 {slug, url, visibility}   [publish]
-POST   /api/artifacts/zip    raw zip body (?slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=) → 201 {slug, url, files, visibility}   [publish]
-POST   /api/artifacts/app    raw .apk/.aab/.ipa body (?type=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=) → 201 {slug, url, type, visibility, app}   [publish]
+POST   /api/artifacts        {ttl?, content, type: html|jsx|tsx|md|bpmn|pdf|redirect, slug?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → 201 {slug, url, visibility}   [publish]
+POST   /api/artifacts/zip    raw zip body (?ttl=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=) → 201 {slug, url, files, visibility}   [publish]
+POST   /api/artifacts/app    raw .apk/.aab/.ipa body (?ttl=&type=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=) → 201 {slug, url, type, visibility, app}   [publish]
+PUT    /api/artifacts/:slug/zip  raw zip body (?ttl=) → 200 {slug, url, files, visibility}   [publish]
 PUT    /api/artifacts/:slug/app  raw build body, same query fields except slug: swaps the build, keeps the link → {slug, url, type, visibility, app}   [publish]
 PUT    /api/artifacts/:slug  {content, type, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → {slug, url, visibility}   [publish]
-PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, visibility?, password?, rotateToken?} → {slug, url, visibility}   [publish]
+PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, visibility?, password?, rotateToken?, ttl?} → {slug, url, visibility}   [publish]
 GET    /api/artifacts/:slug/versions                  → {limit, versions}   [full]
 PATCH  /api/artifacts/:slug/versions {limit: 1..10}   → {limit, versions}   [full]
 GET    /api/artifacts/:slug/versions/:id              → {id, type, updatedAt, size, excerpt}   [full]
@@ -21,7 +22,7 @@ POST   /api/trash/:slug/restore           [full]
 DELETE /api/trash/:slug?trashedAt=<ISO>   [full]
 DELETE /api/artifacts/:slug                                                  → {deleted}   [full]
 GET    /api/artifacts        list (?tag= and/or ?project= to filter, &descendants=1 for a whole subtree) → [...]   [read]
-GET    /api/artifacts/:slug/link  mint a fresh share link, no mutation       → {url, visibility}   [read]
+GET    /api/artifacts/:slug/link  optional ?ttl=90, mint a fresh share link, no mutation       → {url, visibility}   [read]
 GET    /api/artifacts/:slug/qr    QR code for the canonical URL (?format=svg|png&scale=&margin=) → image   [read]
 PUT    /api/artifacts/:slug/preview  raw PNG/JPEG/WebP body, max 2 MB         → {slug, preview}   [publish]
 DELETE /api/artifacts/:slug/preview                                          → {slug, preview: null}   [publish]
@@ -30,6 +31,7 @@ POST   /api/artifacts/:slug/preview/refresh  take the automatic preview again �
 GET    /api/projects                                                         → [{path, count, descendants, updatedAt}]   [read]
 POST   /api/projects         {path}                                          → 201 {path}   [publish]
 POST   /api/projects/rename  {from, to}                                      → {from, to, artifacts}   [publish]
+PUT    /api/projects/access  {path, access: shared|separate} → {path, access}   [full]
 DELETE /api/projects?path=<path>                                             → {deleted}   [publish]
 GET    /api/config                                                           → {frame: {enabled, default}, md: {font, width, size, theme}, branding: {productName, logoUrl, faviconUrl, accentColor, footerText}, baseUrl, previews: {auto}}   [read]
 PUT    /api/config           {frame?: {enabled?, default?}, md?: {font?, width?, size?, theme?}, branding?: {productName?, logoUrl?, faviconUrl?, accentColor?, footerText?}} → updated config   [full]
@@ -277,7 +279,13 @@ Each artifact has one of three access levels, set with the `visibility` field on
 
 The write response is `{ slug, url, visibility }`, plus `target` when the artifact is a redirect — `url` is the tokened capability link for `private`/`password`, the bare link for `public`. Mint a fresh link later without mutating the artifact via `GET /api/artifacts/:slug/link` → `{ url }`. An artifact whose `expiresAt` has passed answers `410` there instead of minting a link nobody can open.
 
-**Revocation.** `PATCH /api/artifacts/:slug {"rotateToken": true}` bumps a per-artifact epoch, invalidating every issued capability token **and** every live unlock cookie for that slug immediately; it returns a fresh `url`. Capability tokens expire on their own after `CAP_TOKEN_TTL_DAYS` (default 30).
+**Revocation.** `PATCH /api/artifacts/:slug {"rotateToken": true}` bumps a per-artifact epoch, invalidating every issued capability token **and** every live unlock cookie for that slug immediately; it returns a fresh `url`. Changing visibility revokes grants issued under the previous visibility. A valid dashboard session also opens private and password views on the same host. It cannot open disabled, deleted or expired content.
+
+**Link lifetime.** Pass `ttl` as a positive whole number of days or `"never"` to set the lifetime of the returned link. Send it in JSON for inline uploads and rotation (`{"rotateToken":true,"ttl":90}`). Use the query string for ZIP and app uploads and `GET /api/artifacts/:slug/link?ttl=90`. This last route leaves existing links intact. Invalid values return `400` before any rotation. The default is `CAP_TOKEN_TTL_DAYS` (30). The server limits every new link, including `never`, to `CAP_TOKEN_MAX_TTL_DAYS` (365). Set the maximum to `never` to allow unlimited links. Artifact expiry still applies.
+
+**Shared projects.** Send `{"path":"Photos/Trip","access":"shared"}` to `PUT /api/projects/access` with `full` scope. Opening a valid member link or entering a member's password sets a signed project cookie for `/a/` in addition to the individual cookie. It lasts up to seven days and expires with the link if sooner. This includes private and password items at the exact path. Subprojects stay separate. Public pages grant no access.
+
+Rotating any member revokes the project cookie. Changes to the active member list also invalidate it. Each request that relies on this cookie reads the artifact metadata list to check membership and revocation. This can cost extra storage requests on S3. Other valid links and passwords can open the project again. Switch to `separate` (the default) to stop sharing. Individual unlocks still work for their own slugs. A project rename clears the old path's sharing rule. Check the destination's access before moving items there.
 
 The gate is enforced on all serve paths, so `?raw=1`, `/source`, and zip sub-assets never leak a locked artifact's body. Setting `visibility` to `public` or `private` clears any stored password. Sending `password` alone (while already in password mode) rotates it. The password is stored only as a scrypt hash — `GET /api/artifacts` returns `visibility` and a `hasPassword` boolean, never the hash or the epoch. `POST /a/:slug/unlock` (password mode only) is rate-limited to 10 failures per hour per client IP + slug (`429` with `Retry-After`), and scrypt verification runs off the event loop.
 
@@ -311,4 +319,4 @@ The archive is validated before anything is stored:
 
 A `404.html` at the root of the zip becomes the site's not-found page: any miss under `/a/{slug}/` serves it with a 404 status. Sites without one fall back to the branded 404 card for a browser navigation, and to the plain-text `not found` for everything else. Locked artifacts are unaffected, they return the standard artifact-not-found page on every path. See [formats](formats.md#custom-not-found-page).
 
-Rename, disable/enable, expiry, and delete all work the same as single-file artifacts. `PUT` (inline content) is refused on zip sites — delete and re-upload instead. The web UI accepts dropped `.zip` files. No MCP tool for zips (binary payload) — agents should use the curl call above or the [CLI](cli.md).
+Rename, disable/enable, expiry, and delete all work the same as single-file artifacts. To replace the files, send a raw `application/zip` body to `PUT /api/artifacts/:slug/zip` with `publish` scope. A missing slug returns `404`. A different artifact type or invalid ZIP returns `400`. The server validates and stages the files before switching the site in one metadata write. Failed uploads leave the old files live. The slug, links, unlock cookies, visibility, tags, project and expiry stay the same. Use `PATCH` to change settings. ZIP sites have no version history. The web UI accepts dropped `.zip` files. For binary uploads use curl or the [CLI](cli.md).

@@ -10,12 +10,12 @@ build base path — are the same on any CI.
 ## How it maps
 
 1. CI builds your static output (`dist/`, `build/`, `out/`, `public/`…).
-2. The `artifacts` CLI zips that directory and `POST`s it to `/api/artifacts/zip`.
+2. The `artifacts` CLI zips that directory and sends it to the host.
 3. The host serves it as a zip site at `BASE_URL/a/<slug>/`.
 
-A zip site is **immutable** — the host refuses to overwrite an existing slug (`409 slug
-"…" already exists`). That one fact drives the two choices below: which key scope you need, and
-whether you redeploy a stable slug or mint a new one per change.
+Create a site once with `deploy`. A second create returns `409`. Use
+`deploy dist --slug my-site --replace` to swap the files and keep the links.
+If the upload fails, readers still see the previous build.
 
 ## 1. Give CI its own key — never the bootstrap key
 
@@ -27,16 +27,15 @@ Which scope depends on how you redeploy:
 
 | Redeploy style | What CI runs | Scope needed |
 |---|---|---|
-| **Stable slug, static site** (one preview URL, overwrite each push) | `delete` then `deploy` — a zip site can't be replaced in place | **`full`** (delete implies publish) |
+| **Stable slug, static site** (one preview URL, overwrite each push) | `deploy --replace` after the first upload | `publish` |
 | **New slug per change** (a fresh URL per commit / PR) | `deploy` only, unique slug | `publish` |
 | **Single file** (one HTML/JSX/TSX/MD page, not a zip site) | `update` replaces it in place | `publish` |
 
-Most preview setups want one stable URL per branch, so they need a `full` key. That is fine —
-scope it, expire it, name it, and revoke it independently of everything else:
+Use a `publish` key unless the job also deletes previews on close.
 
 ```bash
 # Run once, by an admin, with the bootstrap key in the environment:
-artifacts keys create ci-preview --scopes full --expires 2027-01-01
+artifacts keys create ci-preview --scopes publish --expires 2027-01-01
 # prints the token ONCE — copy it straight into the CI secret, it is not recoverable
 ```
 
@@ -55,13 +54,12 @@ back, so choose deliberately with `--visibility`:
 
 - **`public`** — a bare, unguessable URL (`/a/<slug>/`). Simplest for an internal preview server
   where anyone with the link may look. The URL is stable across redeploys of the same slug.
-- **`private`** (default) — the `deploy` command prints a **capability link** with a `?k=<token>`
-  grant. Only that link opens the page (it sets a short-lived, slug-scoped unlock cookie). Surface
-  the printed URL in the job summary or a PR comment. A fresh deploy of a slug mints a fresh token,
-  and [`rotate`](auth.md#artifact-visibility-a-third-per-artifact-credential) revokes old links.
+- **`private`** (default). The `deploy` command prints a **capability link** with a `?k=<token>`
+  grant. Share that link only with intended readers. Existing links survive replacement.
+  Use [`rotate`](auth.md#artifact-visibility-a-third-per-artifact-credential) to revoke old links.
 - **`password`** — pass `--visibility password --password <pw>`; viewers enter the shared password.
 
-Capture the CLI's stdout — it is the exact URL to share, tokened or bare:
+For a private deploy, stdout contains the share URL. Public deploys append a file count.
 
 ```bash
 URL=$(npx --yes github:anvilnine/artifacts deploy dist --slug my-site --visibility private)
@@ -84,7 +82,8 @@ Keep the base value and the `--slug` in sync.
 
 ## Pattern A — stable preview, redeploy on push to main
 
-One URL per repo, overwritten each push. Needs a `full` key (for the delete).
+Create the site once with `artifacts deploy dist --slug my-site --visibility public`.
+Later pushes need only a `publish` key.
 
 ```yaml
 name: Preview deploy
@@ -113,21 +112,17 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run build
-      # A zip site can't be overwritten, so drop the old one first.
-      # `|| true` tolerates the first run where the slug does not exist.
-      - name: Remove previous deploy
-        run: npx --yes github:anvilnine/artifacts delete my-site || true
       - name: Deploy
         run: |
           URL=$(npx --yes github:anvilnine/artifacts deploy dist \
-            --slug my-site --title "My Site" --visibility public)
-          echo "Deployed: $URL" >> "$GITHUB_STEP_SUMMARY"
+            --slug my-site --replace)
+          echo "Deployed: ${URL%% *}" >> "$GITHUB_STEP_SUMMARY"
 ```
 
 ## Pattern B — a preview per pull request
 
 A per-PR URL that updates as the PR gets pushed, commented on the PR, and torn down on close. The
-slug reuses the PR number, so each new push is a delete + deploy — this also needs a `full` key.
+job needs a `full` key to delete the preview on close.
 
 ```yaml
 name: PR preview
@@ -159,10 +154,13 @@ jobs:
       - run: npm run build
       - name: Deploy preview
         run: |
-          npx --yes github:anvilnine/artifacts delete "$SLUG" || true
-          URL=$(npx --yes github:anvilnine/artifacts deploy dist \
-            --slug "$SLUG" --title "PR #${{ github.event.number }}" --visibility public)
-          echo "PREVIEW_URL=$URL" >> "$GITHUB_ENV"
+          if URL=$(npx --yes github:anvilnine/artifacts deploy dist --slug "$SLUG" --replace); then
+            echo "Updated $SLUG"
+          else
+            URL=$(npx --yes github:anvilnine/artifacts deploy dist --slug "$SLUG" \
+              --title "PR #${{ github.event.number }}" --visibility public)
+          fi
+          echo "PREVIEW_URL=${URL%% *}" >> "$GITHUB_ENV"
       - name: Comment the link
         uses: actions/github-script@v7
         with:
@@ -209,9 +207,7 @@ by design (a private artifact is indistinguishable from one that does not exist)
 - **Bootstrap key never touches CI.** CI carries a scoped, revocable managed key; rotate or revoke
   it without disturbing the admin login or other clients.
 - **Expiry-bind the CI key** (`--expires`) so a leak has a deadline.
-- **`full` is the floor for stable-slug static previews** because zip sites are delete-to-replace.
-  If that scope is more than you want a runner to hold, switch to unique-slug-per-commit on a
-  `publish` key and clean up out of band.
+- Use `publish` to replace a stable preview. Reserve `full` for jobs that need to delete it.
 - **Serve artifacts from a dedicated origin** that hosts nothing else — uploaded pages execute on
   that origin. See the [deployment rule](deploy.md#deployment-rule-security) and [SECURITY.md](../SECURITY.md).
 - **Don't publish secrets in a build.** Preview URLs are unguessable and `noindex`, but a `public`

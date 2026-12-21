@@ -129,14 +129,15 @@ What to know before turning it on:
 | `TRUST_PROXY` | no | `none` | Client-IP source for rate limiting: `none` (socket address), `cloudflare` (`CF-Connecting-IP`), or `xff` (last hop of `X-Forwarded-For`). See the security note below. |
 | `DEFAULT_VISIBILITY` | no | `private` | Visibility for a new artifact when the caller gives none: `private` or `public`. Ships `private` (opt in to public). |
 | `APP_MAX_MB` | no | `200` | Largest app build (`.apk`, `.aab`, `.ipa`) the upload routes accept, in MB. The file is held in memory while it is checked. A value that is not a number from 1 to 4096 uses 200. See [app builds](formats.md#app-builds-apk-aab-ipa). |
-| `CAP_TOKEN_TTL_DAYS` | no | `30` | Lifetime of a capability share link (`?k=` token) for `private`/`password` artifacts. A value that is not a positive number (a typo, `0`, a negative) logs a warning and uses 30. |
+| `CAP_TOKEN_TTL_DAYS` | no | `30` | Default lifetime of a capability share link (`?k=` token) for `private`/`password` artifacts. A value that is not a positive number (a typo, `0`, a negative) logs a warning and uses 30. |
+| `CAP_TOKEN_MAX_TTL_DAYS` | no | `365` | Maximum days for new links, including the default and requests for `never`. Set to `never` to permit unlimited links. Invalid values fall back to 365. Artifact expiry still applies. |
 
 Day-to-day, give CLI and MCP clients scoped [managed API keys](auth.md) rather than the bootstrap key. Auth state (the admin account, two HMAC secrets, and the managed keys) persists under a reserved `auth.json` object through the storage backend, so it survives a restart on any backend that is itself durable (see [storage backends](#storage-backends)) with no migration. Like the frame config, it is loaded at boot and cached in memory; every write reloads it, so the cache is also as fresh as the last write this process made.
 
 The two secrets are separate on purpose, and neither is written at boot:
 
 - `adminSecret` signs the admin session cookie. It is generated the first time a session is issued, which is the first login or completing the dashboard setup screen.
-- `sessionSecret` signs capability links (`?k=`) and the per-slug unlock cookies. It is generated at whichever comes first: completing the dashboard setup screen, or the first `private` or `password` publish.
+- `sessionSecret` signs capability links (`?k=`) and the slug and project unlock cookies. It is generated at whichever comes first: completing the dashboard setup screen, or the first `private` or `password` publish.
 
 Keeping them apart is what lets a password change sign out every admin session without breaking share links that are already out there.
 
@@ -352,9 +353,11 @@ Works on Coolify, CapRover, Dokploy, Railway, and similar: expose port `3000`, m
 
 Note for Coolify specifically: the `node:22-slim` image has no `curl`/`wget`, so leave Coolify's container healthcheck **disabled** — enabling it marks the container unhealthy and blocks routing. Use `/healthz` from an external monitor instead.
 
+Upgrade all readers before uploading ZIP sites with this release. The server reads existing `site/` directories and uses a new directory for each upload. Older servers cannot read the new layout. Keep the data directory and `auth.json` to preserve existing links.
+
 ## Deployment rule (security)
 
-Uploaded HTML executes on the origin it is served from — that's the product. Serve **artifacts** (`/a/…`) from a **dedicated origin that serves nothing else**. The dashboard/API sets an admin session cookie; keeping artifacts on a separate origin ensures uploaded pages can never ride that cookie to call `/api/*`. Artifact responses never set the dashboard session cookie (the only cookie they set is a slug-scoped unlock cookie for gated artifacts). See [SECURITY.md](../SECURITY.md) for the full model.
+Uploaded HTML runs on the origin that serves it. Serve **artifacts** (`/a/…`) from a **dedicated origin that serves nothing else**. The dashboard/API sets an admin session cookie; keeping artifacts on a separate origin ensures uploaded pages can never ride that cookie to call `/api/*`. On the dashboard host, scripts in an uploaded page can read private files as the signed-in admin. Artifact responses set only [unlock cookies](api.md#visibility), scoped to a slug or, for shared projects, to `/a/`. See [SECURITY.md](../SECURITY.md) for the full model.
 
 ## Rate limiting and the edge
 

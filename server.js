@@ -45,6 +45,7 @@ import {
 import { appPageSlots, guessPlatform } from './lib/app-page.js';
 import { buildUniversalApk } from './lib/universal-apk.js';
 import { prepareBpmn } from './lib/bpmn.js';
+import { createZipSites, siteRoot } from './lib/zip-site.js';
 import { readZipEntry } from './lib/zip-entry.js';
 import { createConfigStore } from './lib/config.js';
 import { ApiError, clientFacingError } from './lib/errors.js';
@@ -109,6 +110,7 @@ if (!API_KEY) {
 // The pluggable storage backend (default `local`). Instantiated once at boot; every
 // artifact read/write flows through it. Fail-fast here, like the API-key check above.
 const storage = await createStorage();
+const zipSites = createZipSites(storage);
 
 const nanoid = customAlphabet('abcdefghijklmnopqrstuvwxyz0123456789', 10);
 
@@ -131,6 +133,7 @@ const {
   requireAuth,
   requireSession,
   requireAdmin,
+  capLifetime,
   signCapToken,
   verifyCapToken,
 } = await createAuthStore(storage, { apiKey: API_KEY, baseUrl: BASE_URL }).catch((err) => {
@@ -212,8 +215,10 @@ function unlockCookieName(slug) {
 
 // Non-secret per-artifact revocation counter. Bumping it (rotate) invalidates every
 // live token AND unlock cookie for the slug, since both bind the epoch they were minted at.
-function metaEpoch(meta) {
-  return typeof meta.tokenEpoch === 'number' ? meta.tokenEpoch : 0;
+function grantEpoch(meta) {
+  const epoch = typeof meta.tokenEpoch === 'number' ? meta.tokenEpoch : 0;
+  // Keep old numeric grants valid until the owner changes who can view this slug.
+  return meta.visibilityId ? `${meta.visibilityId}:${epoch}` : epoch;
 }
 
 // The URL to hand out: public is the bare link; private/password carry a token so the
@@ -225,32 +230,59 @@ function canonicalUrl(meta) {
   return `${BASE_URL}/a/${meta.slug}${meta.type === 'zip' ? '/' : ''}`;
 }
 
-function tokenedUrl(meta) {
+function tokenedUrl(meta, ttlMs) {
   const base = canonicalUrl(meta);
   if (meta.visibility !== 'private' && meta.visibility !== 'password') return base;
-  return `${base}?k=${signCapToken(meta.slug, metaEpoch(meta))}`;
+  return `${base}?k=${signCapToken(meta.slug, grantEpoch(meta), ttlMs)}`;
+}
+
+function projectCookieName(project) {
+  return 'ap_' + crypto.createHash('sha256').update(project).digest('base64url');
+}
+
+// Bind a shared unlock to the exact live group, without putting its slug list in
+// the browser. A replacement keeps the digest. A rotation of any member breaks it.
+async function projectGrant(meta) {
+  if (!meta.project) return null;
+  const id = (await registry.sharedProjects()).get(meta.project);
+  if (!id) return null;
+  const members = (await listArtifactMetas())
+    .filter((m) => m.project === meta.project && !m.disabled && !isExpired(m) &&
+      (m.visibility === 'private' || m.visibility === 'password'))
+    .map((m) => [m.slug, grantEpoch(m), m.visibility])
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  if (!members.some(([slug, epoch, visibility]) =>
+    slug === meta.slug && epoch === grantEpoch(meta) && visibility === meta.visibility)) return null;
+  return crypto.createHash('sha256').update(JSON.stringify([id, members])).digest('base64url');
 }
 
 // A cookie lives at most UNLOCK_TTL_MS, and never past the token that minted it.
 async function issueUnlock(res, meta, capExp) {
   const secret = await ensureSessionSecret();
-  const ttl = capExp ? Math.max(0, Math.min(UNLOCK_TTL_MS, capExp - Date.now())) : UNLOCK_TTL_MS;
+  const now = Date.now();
+  const exp = Math.min(now + UNLOCK_TTL_MS, capExp ?? Infinity);
+  const ttl = Math.max(0, exp - now);
   const token = signSession(
-    { typ: 'unlock', slug: meta.slug, epoch: metaEpoch(meta), exp: Date.now() + ttl },
+    { typ: 'unlock', slug: meta.slug, epoch: grantEpoch(meta), exp },
     secret,
   );
-  res.cookie(unlockCookieName(meta.slug), token, {
+  const options = {
     httpOnly: true,
     secure: BASE_URL.startsWith('https'),
     sameSite: 'lax',
     maxAge: ttl,
-    path: `/a/${meta.slug}`,
-  });
+  };
+  const grant = await projectGrant(meta).catch(() => null);
+  if (grant) {
+    const shared = signSession({ typ: 'project', grant, exp }, secret);
+    res.cookie(projectCookieName(meta.project), shared, { ...options, path: '/a/' });
+  }
+  res.cookie(unlockCookieName(meta.slug), token, { ...options, path: `/a/${meta.slug}` });
 }
 
 function unlockValid(req, meta) {
   const p = verifySession(readCookie(req, unlockCookieName(meta.slug)), auth.sessionSecret);
-  if (!p || p.typ !== 'unlock' || p.slug !== meta.slug || p.epoch !== metaEpoch(meta)) return false;
+  if (!p || p.typ !== 'unlock' || p.slug !== meta.slug || p.epoch !== grantEpoch(meta)) return false;
   // Same rule as verifyCapToken: issueUnlock always writes a real number here, so a cookie
   // without one is refused rather than read as "no expiry set". Number.isFinite because
   // Infinity is a number and is never in the past.
@@ -272,7 +304,7 @@ const INSTALL_TOKEN_TTL_MS = 6 * 60 * 60 * 1000;
 
 function signInstallToken(meta) {
   return signSession(
-    { typ: 'install', slug: meta.slug, epoch: metaEpoch(meta), exp: Date.now() + INSTALL_TOKEN_TTL_MS },
+    { typ: 'install', slug: meta.slug, epoch: grantEpoch(meta), exp: Date.now() + INSTALL_TOKEN_TTL_MS },
     auth.sessionSecret,
   );
 }
@@ -281,7 +313,7 @@ function installTokenValid(req, meta) {
   const token = typeof req.query.t === 'string' ? req.query.t : '';
   if (!token) return false;
   const p = verifySession(token, auth.sessionSecret);
-  if (!p || p.typ !== 'install' || p.slug !== meta.slug || p.epoch !== metaEpoch(meta)) return false;
+  if (!p || p.typ !== 'install' || p.slug !== meta.slug || p.epoch !== grantEpoch(meta)) return false;
   return Number.isFinite(p.exp) && p.exp > Date.now();
 }
 
@@ -300,13 +332,14 @@ function keepOutOfSharedCaches(res, meta) {
   };
 }
 
-// May this request view the artifact body? Public: always. private/password: a valid
-// unlock cookie only. No admin-session bypass: on the mandated split-origin deploy the
-// dashboard session cookie never reaches the artifact origin, so it never applied — the
-// operator uses a capability link like anyone else.
-function artifactUnlocked(req, meta) {
+// A dashboard session can read on its own host. API calls still require CSRF.
+async function artifactUnlocked(req, meta) {
   if (meta.visibility !== 'private' && meta.visibility !== 'password') return true;
-  return unlockValid(req, meta);
+  if (sessionPrincipal(req) || unlockValid(req, meta)) return true;
+  if (!meta.project) return false;
+  const p = verifySession(readCookie(req, projectCookieName(meta.project)), auth.sessionSecret);
+  if (p?.typ !== 'project' || !p.grant || !Number.isFinite(p.exp) || p.exp <= Date.now()) return false;
+  return p.grant === (await projectGrant(meta).catch(() => null));
 }
 
 // Read off the same table lib/artifact-files.js cleans up from, so a sixth type cannot become
@@ -624,7 +657,7 @@ function buildStatusHtml(copy) {
 
 // Serving and editing see only live records. Name checks also see the slugs reserved by Trash.
 async function readMeta(slug) {
-  const meta = await readStoredMeta(slug);
+  const meta = zipSites.visible(slug, await readStoredMeta(slug));
   return meta?.trashedAt === undefined ? meta : null;
 }
 
@@ -789,24 +822,30 @@ const ZIP_TOO_BIG = 'zip uncompressed size exceeds 100 MB';
 // Chained on the target slug like every other write: the 409 below is a read followed by a
 // write, so a zip deploy and an inline publish naming one slug both used to answer 201 and the
 // loser's bytes stayed on disk with nothing serving them.
-async function saveZipArtifact(buffer, input) {
+async function saveZipArtifact(buffer, input, replace) {
   const wanted = wantedSlug(input.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) {
     throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
   }
   const finalSlug = wanted || nanoid();
-  return withMetaChain(finalSlug, () => storeZipArtifact(buffer, finalSlug, input));
+  return withMetaChain(finalSlug, () => storeZipArtifact(buffer, finalSlug, input, replace));
 }
 
-async function storeZipArtifact(buffer, finalSlug, { title, description, ogImage, expiresAt, tags, project, visibility, password }) {
+async function storeZipArtifact(buffer, finalSlug, input, replace) {
+  const ttlMs = capLifetime(input.ttl);
+  const existing = replace ? await readMeta(finalSlug) : await readStoredMeta(finalSlug);
+  if (replace && existing?.slug !== finalSlug) throw new ApiError(404, `slug "${finalSlug}" not found`);
+  if (replace && existing.type !== 'zip') throw new ApiError(400, 'only a zip site can be replaced with a zip');
+  if (!replace && existing) throw new ApiError(409, `slug "${finalSlug}" already exists`);
+
+  const { title, description, ogImage, expiresAt, tags, project, visibility, password } = input;
   const expiry = expiresAt !== undefined ? parseExpiresAt(expiresAt) : undefined;
   const tagList = tags !== undefined ? parseTags(tags) : undefined;
   const projectName = project !== undefined ? parseProject(project) : undefined;
   const summary = description !== undefined ? parseDescription(description) : undefined;
   const previewImage = ogImage !== undefined ? parseOgImage(ogImage) : undefined;
-  // Zip artifacts are always new (no inline-replace path), so resolve the default here.
-  const vis = visibility !== undefined ? visibility : DEFAULT_VISIBILITY;
-  if (!VISIBILITIES.includes(vis)) {
+  const vis = replace ? undefined : (visibility ?? DEFAULT_VISIBILITY);
+  if (!replace && !VISIBILITIES.includes(vis)) {
     throw new ApiError(400, 'visibility must be public, private, or password');
   }
   if (vis === 'password' && (typeof password !== 'string' || !password)) {
@@ -821,21 +860,15 @@ async function storeZipArtifact(buffer, finalSlug, { title, description, ogImage
   }
   const files = extractSiteFiles(zip);
 
-  if (await readStoredMeta(finalSlug)) {
-    throw new ApiError(409, `slug "${finalSlug}" already exists`);
-  }
-
-  for (const { relPath, data } of files) {
-    await storage.put(`${finalSlug}/site/${relPath}`, data);
-  }
-  const meta = {
+  const now = new Date().toISOString();
+  const meta = existing ? structuredClone(existing) : {
     slug: finalSlug,
     type: 'zip',
     title: title || finalSlug,
-    files: files.length,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    createdAt: now,
   };
+  meta.files = files.length;
+  meta.updatedAt = now;
   if (expiry !== undefined) meta.expiresAt = expiry;
   if (tagList?.length) meta.tags = tagList;
   if (projectName) meta.project = projectName;
@@ -847,15 +880,13 @@ async function storeZipArtifact(buffer, finalSlug, { title, description, ogImage
   } else if (vis === 'private') {
     meta.visibility = 'private';
   }
-  seedTokenEpoch(meta);
-  // meta.json LAST: a crash mid-upload leaves the namespace invisible (404), not half-served.
-  await storage.put(`${finalSlug}/meta.json`, JSON.stringify(meta, null, 2), {
-    contentType: 'application/json',
-  });
-  await storage.flush?.();
-  if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
+  if (!existing) seedTokenEpoch(meta);
+  if (meta.visibility === 'private' || meta.visibility === 'password') await ensureSessionSecret();
+  const stalePreview = settleAutoPreview(meta);
+  await zipSites.publish(existing, meta, files);
+  if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   queueAutoPreview(finalSlug, meta);
-  return { slug: finalSlug, url: tokenedUrl(meta), files: files.length, visibility: meta.visibility || 'public' };
+  return { slug: finalSlug, url: tokenedUrl(meta, ttlMs), files: files.length, visibility: meta.visibility || 'public' };
 }
 
 // ---------------------------------------------------------------------------
@@ -881,6 +912,7 @@ async function saveAppArtifact(buffer, input, { replace = false } = {}) {
 }
 
 async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, restoring = false }) {
+  const ttlMs = capLifetime(input.ttl);
   const { title, description, ogImage, expiresAt, tags, project, visibility, password } = input;
   const expiry = expiresAt !== undefined ? parseExpiresAt(expiresAt) : undefined;
   const tagList = tags !== undefined ? parseTags(tags) : undefined;
@@ -937,7 +969,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
     delete meta.visibility;
     delete meta.password;
   }
-  seedTokenEpoch(meta);
+  seedTokenEpoch(meta, existing?.visibility);
   const files = appBuildFiles(meta);
   const stalePreview = settleAutoPreview(meta);
   await writeContent(storage, existing, meta, async () => {
@@ -950,7 +982,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
   return {
     slug: finalSlug,
-    url: tokenedUrl(meta),
+    url: tokenedUrl(meta, ttlMs),
     type,
     visibility: meta.visibility || 'public',
     app: { name: app.name, id: app.id, version: app.version, build: app.build, size: app.size, universalApk: app.universalApk },
@@ -1037,6 +1069,7 @@ async function saveArtifact(input, opts = {}) {
 }
 
 async function storeArtifact(finalSlug, input, { replace = false, keyId = null } = {}) {
+  const ttlMs = capLifetime(input.ttl);
   const { content, type = 'html', title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf } = input;
   if (typeof content !== 'string' || !content.trim()) {
     throw new ApiError(400, 'content (non-empty string) is required');
@@ -1079,7 +1112,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null }
     throw new ApiError(404, `slug "${finalSlug}" not found`);
   }
   if (existing?.type === 'zip') {
-    throw new ApiError(400, 'cannot replace a zip site with inline content; delete and re-upload');
+    throw new ApiError(400, 'cannot replace a zip site with inline content; use PUT /api/artifacts/:slug/zip');
   }
   // A replace that names no type falls back to html, which deletes the files the old type
   // owned. For md, jsx and redirect the caller was holding the source anyway; for a pdf the
@@ -1186,7 +1219,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null }
     }
     meta.password = await hashPassword(password); // rotate on an existing password artifact
   }
-  seedTokenEpoch(meta);
+  seedTokenEpoch(meta, existing?.visibility);
   // An automatic preview shows the old content now; see "Preview images" for what happens to it.
   const stalePreview = settleAutoPreview(meta);
   await writeContent(storage, existing, meta, async () => {
@@ -1209,7 +1242,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null }
   // it is created lazily (at setup otherwise), so force it here. A record that was
   // ever non-public keeps its epoch, so this can also run for a public one, which costs nothing.
   if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
-  const out = { slug: finalSlug, url: tokenedUrl(meta), visibility: meta.visibility || 'public' };
+  const out = { slug: finalSlug, url: tokenedUrl(meta, ttlMs), visibility: meta.visibility || 'public' };
   // A redirect answers with the target it stored, which is not always the string that was sent:
   // the host case-folds, a bare host gains a slash, and everything else percent-encodes. Without
   // it a caller that wants to show the target has to guess or re-fetch the list.
@@ -1341,7 +1374,10 @@ async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
-  if (source.type === 'zip' && typeof source.files === 'number') meta.files = source.files;
+  if (source.type === 'zip') {
+    if (typeof source.files === 'number') meta.files = source.files;
+    if (source.siteId) meta.siteId = source.siteId;
+  }
   // The build file came across with copySlug, so what was read from it comes across too.
   if (isAppType(source.type) && source.app && typeof source.app === 'object') meta.app = source.app;
   if (source.type === 'redirect') {
@@ -1385,12 +1421,12 @@ async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
 //   - Going public keeps the epoch. Dropping it there meant rotate, public, private seeded a
 //     fresh epoch equal to the one every revoked link carried, and the links opened again.
 //   - A new epoch starts at a random value, not 0. Tokens bind the slug and the epoch, so a
-//     new artifact on a reused slug (delete and republish, the only way to redeploy a zip
-//     site, or a rename that frees the slug) used to accept every link and unlock cookie the
-//     old artifact had handed out.
+//     new artifact on a reused slug (delete and republish, or a rename that frees the slug) used to
+//     accept every link and unlock cookie the old artifact had handed out.
 // publicMeta never returns it, so keeping it on a public record exposes nothing. Idempotent,
 // so every write path can call it.
-function seedTokenEpoch(meta) {
+function seedTokenEpoch(meta, previousVisibility) {
+  if (previousVisibility && previousVisibility !== meta.visibility) meta.visibilityId = crypto.randomUUID();
   if (meta.tokenEpoch !== undefined) return;
   if (meta.visibility === 'private' || meta.visibility === 'password') {
     meta.tokenEpoch = crypto.randomInt(1, 2 ** 47);
@@ -1563,6 +1599,7 @@ async function parsePatch(patch, meta) {
 }
 
 async function applyPatch(slug, patch, newSlug) {
+  const ttlMs = capLifetime(patch?.ttl);
   const meta = await readMeta(slug);
   if (!meta) {
     throw new ApiError(404, `slug "${slug}" not found`);
@@ -1600,6 +1637,7 @@ async function applyPatch(slug, patch, newSlug) {
   }
 
   const changes = await parsePatch(patch, meta);
+  const previousVisibility = meta.visibility;
   // Was it out of a render's reach before this patch? See the queue at the end.
   const wasHidden = Boolean(meta.disabled) || isExpired(meta);
 
@@ -1630,11 +1668,9 @@ async function applyPatch(slug, patch, newSlug) {
     if (changes.password === null) delete meta.password;
     else meta.password = changes.password;
   }
-  if (changes.rotateToken) meta.tokenEpoch = metaEpoch(meta) + 1;
+  if (changes.rotateToken) meta.tokenEpoch = (meta.tokenEpoch ?? 0) + 1;
 
-  // Seed the epoch when an artifact enters private/password (covers a pre-existing public
-  // artifact flipped to private); drop it when it becomes public.
-  seedTokenEpoch(meta);
+  seedTokenEpoch(meta, previousVisibility);
 
   meta.updatedAt = new Date().toISOString();
   await storage.put(`${activeSlug}/meta.json`, JSON.stringify(meta, null, 2), {
@@ -1648,7 +1684,7 @@ async function applyPatch(slug, patch, newSlug) {
   // expired, never produced a picture of what is live now. Take one when the card has none.
   const nowVisible = !meta.disabled && !isExpired(meta);
   if ((renaming || (wasHidden && nowVisible)) && wantsAutoPreview(meta)) queueAutoPreview(meta.slug, meta);
-  return { slug: meta.slug, url: tokenedUrl(meta), visibility: meta.visibility || 'public' };
+  return { slug: meta.slug, url: tokenedUrl(meta, ttlMs), visibility: meta.visibility || 'public' };
 }
 
 // Chained too. A delete running beside a patch emptied the namespace between the patch's read
@@ -1687,7 +1723,7 @@ async function changeTrash(slug, action, expected) {
     if (action === 'trash') {
       meta.trashedAt = new Date().toISOString();
       // Restoring the same address must not revive an old owner link or browser unlock.
-      if (meta.tokenEpoch !== undefined) meta.tokenEpoch = metaEpoch(meta) + 1;
+      if (meta.tokenEpoch !== undefined) meta.tokenEpoch = (meta.tokenEpoch ?? 0) + 1;
       else seedTokenEpoch(meta);
     } else {
       if ((action === 'delete' || expected !== undefined) && expected !== meta.trashedAt) {
@@ -1994,8 +2030,8 @@ async function serveObject(req, res, key, { forceType } = {}) {
 // every other host. No 404.html in the zip: the plain-text miss serveObject would have sent.
 // The caller has already set ARTIFACT_HEADERS, so the page runs under the same CSP as the
 // rest of the site.
-async function serveSiteNotFound(req, res, slug) {
-  const got = await storage.get(`${slug}/site/404.html`).catch(() => null);
+async function serveSiteNotFound(req, res, meta) {
+  const got = await storage.get(`${siteRoot(meta)}/404.html`).catch(() => null);
   if (!got) return missing(req, res);
   res.status(404).set({ 'Content-Type': 'text/html; charset=utf-8' });
   if (got.size != null) res.set('Content-Length', String(got.size));
@@ -2033,7 +2069,7 @@ app.use('/a/:slug', async (req, res, next) => {
     const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
     if (!meta || meta.disabled || isExpired(meta)) return next(); // don't leak; normal gate 404s
     if (meta.visibility !== 'private' && meta.visibility !== 'password') return next(); // public: k is meaningless
-    if (!verifyCapToken(token, slug, metaEpoch(meta))) return next(); // bad token → gate handles it
+    if (!verifyCapToken(token, slug, grantEpoch(meta))) return next(); // bad token → gate handles it
     const p = verifySession(token, auth.sessionSecret);
     await issueUnlock(res, meta, typeof p.exp === 'number' ? p.exp : undefined);
     // Rebuild the URL without `k`, preserving everything else and the (zip) path.
@@ -2046,23 +2082,23 @@ app.use('/a/:slug', async (req, res, next) => {
   }
 });
 
-app.get('/a/:slug', async (req, res) => {
+app.get('/a/:slug', zipSites.track, async (req, res) => {
   const { slug } = req.params;
   const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
-  if (!meta || meta.disabled) return notFound(res);
+  if (!meta || meta.disabled || meta.slug !== slug) return notFound(res);
   // Expiry is 410 only once the caller has proved access; otherwise a 404 like any other
   // miss, so expiry does not become an existence oracle for a locked artifact.
   if (isExpired(meta)) {
     // Same Accept split as every other dead end. This route sent plain text on origin/main and
     // was changed to always send the card, which put 3 kB of HTML in front of curl, fetch() and
     // every embed that had been reading one line.
-    return artifactUnlocked(req, meta) ? expiredFor(req, res) : notFound(res);
+    return await artifactUnlocked(req, meta) ? expiredFor(req, res) : notFound(res);
   }
   // Visibility gate. password → the unlock prompt (401) until a valid unlock cookie is
   // present. private with no valid cookie → a flat 404 identical to a missing artifact
   // (no prompt, no existence leak). Runs before the frame/raw/zip branches so no view
   // path (?raw=1, zip index) leaks the body.
-  if (!artifactUnlocked(req, meta)) {
+  if (!(await artifactUnlocked(req, meta))) {
     if (meta.visibility === 'password') {
       res.set({
         'Content-Security-Policy': FRAME_CSP,
@@ -2131,7 +2167,7 @@ app.get('/a/:slug', async (req, res) => {
     if (!req.path.endsWith('/')) {
       return res.redirect(301, `/a/${slug}/${wantsRaw ? '?raw=1' : ''}`);
     }
-    return serveObject(req, res, `${slug}/site/index.html`);
+    return serveObject(req, res, `${siteRoot(meta)}/index.html`);
   }
   if (meta.type === 'md') {
     const buf = await storage.getBuffer(`${slug}/source.md`);
@@ -2161,10 +2197,10 @@ app.get('/api/artifacts/:slug/source', requireAuth('read'), (req, res, next) =>
 async function serveSource(req, res, next, authenticated) {
   const { slug } = req.params;
   const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
-  if (!meta || meta.disabled) return notFound(res);
+  if (!meta || meta.disabled || meta.slug !== slug) return notFound(res);
   // Unlock before expiry so a locked artifact yields the canonical 404, never a 410 that
   // would leak existence.
-  if (!authenticated && !artifactUnlocked(req, meta)) return notFound(res);
+  if (!authenticated && !(await artifactUnlocked(req, meta))) return notFound(res);
   keepOutOfSharedCaches(res, meta);
   if (isExpired(meta)) return expiredFor(req, res);
   if (meta.type === 'zip') return authenticated ? notFound(res) : next(); // zip sites serve /source as a site path
@@ -2205,14 +2241,14 @@ async function serveSource(req, res, next, authenticated) {
   });
 }
 
-app.get('/a/:slug/*', async (req, res) => {
+app.get('/a/:slug/*', zipSites.track, async (req, res) => {
   const { slug } = req.params;
   const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
-  if (!meta || meta.disabled) return notFound(res);
+  if (!meta || meta.disabled || meta.slug !== slug) return notFound(res);
   // An app build's files also open to an install token, for the fetches that carry no cookie.
   // See signInstallToken.
   const appBuild = isAppType(meta.type);
-  if (!artifactUnlocked(req, meta) && !(appBuild && installTokenValid(req, meta))) return notFound(res);
+  if (!(await artifactUnlocked(req, meta)) && !(appBuild && installTokenValid(req, meta))) return notFound(res);
   keepOutOfSharedCaches(res, meta);
   if (isExpired(meta)) return expiredFor(req, res);
   if (appBuild) return serveAppFile(req, res, meta);
@@ -2233,14 +2269,14 @@ app.get('/a/:slug/*', async (req, res) => {
   const rel = req.params[0];
   // Directory -> index.html: object stores have no directories, so try the path, then fall
   // back to <path>/index.html. The storage key guard (assertSafeKey) rejects any traversal.
-  let key = `${slug}/site/${rel}`;
+  let key = `${siteRoot(meta)}/${rel}`;
   if (rel === '' || rel.endsWith('/')) {
-    key = `${slug}/site/${rel}index.html`;
-    if (!(await storage.head(key).catch(() => null))) return serveSiteNotFound(req, res, slug);
+    key = `${siteRoot(meta)}/${rel}index.html`;
+    if (!(await storage.head(key).catch(() => null))) return serveSiteNotFound(req, res, meta);
   } else if (!(await storage.head(key).catch(() => null))) {
-    const alt = `${slug}/site/${rel}/index.html`;
+    const alt = `${siteRoot(meta)}/${rel}/index.html`;
     if (await storage.head(alt).catch(() => null)) key = alt;
-    else return serveSiteNotFound(req, res, slug);
+    else return serveSiteNotFound(req, res, meta);
   }
   serveObject(req, res, key);
 });
@@ -2303,17 +2339,21 @@ const zipBody = express.raw({
   limit: '50mb',
 });
 
-app.post('/api/artifacts/zip', requireAuth('publish'), zipBody, async (req, res, next) => {
+app.post('/api/artifacts/zip', requireAuth('publish'), zipBody, uploadZip);
+app.put('/api/artifacts/:slug/zip', requireAuth('publish'), zipBody, uploadZip);
+
+async function uploadZip(req, res, next) {
   try {
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
       throw new ApiError(400, 'raw zip body required (Content-Type: application/zip)');
     }
-    const { slug, title, description, ogImage, expiresAt, tags, project, visibility, password } = req.query;
-    res.status(201).json(await saveZipArtifact(req.body, { slug, title, description, ogImage, expiresAt, tags, project, visibility, password }));
+    const replace = req.method === 'PUT';
+    const input = replace ? { slug: req.params.slug, ttl: req.query.ttl } : req.query;
+    res.status(replace ? 200 : 201).json(await saveZipArtifact(req.body, input, replace));
   } catch (err) {
     next(err);
   }
-});
+}
 
 // App builds arrive as the raw file, any Content-Type: the bytes are checked for what they are,
 // so a client that labels an IPA application/octet-stream and one that sends the APK MIME type
@@ -2321,8 +2361,8 @@ app.post('/api/artifacts/zip', requireAuth('publish'), zipBody, async (req, res,
 const appBody = express.raw({ type: () => true, limit: appMaxBytes() });
 
 function appQuery(query) {
-  const { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password } = query;
-  return { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password };
+  const { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl } = query;
+  return { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl };
 }
 
 app.post('/api/artifacts/app', requireAuth('publish'), appBody, async (req, res, next) => {
@@ -2448,7 +2488,7 @@ app.get('/api/artifacts/:slug/link', requireAuth('read'), async (req, res, next)
     // handed out here is a link the operator believes works and the recipient cannot open.
     if (isExpired(meta)) throw new ApiError(410, 'artifact expired');
     if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
-    res.json({ url: tokenedUrl(meta), visibility: meta.visibility || 'public' });
+    res.json({ url: tokenedUrl(meta, capLifetime(req.query.ttl)), visibility: meta.visibility || 'public' });
   } catch (err) {
     next(err);
   }
@@ -2697,7 +2737,7 @@ app.get('/_preview/:ticket', async (req, res, next) => {
     if (meta.visibility === 'private' || meta.visibility === 'password') {
       const secret = await ensureSessionSecret();
       const token = signSession(
-        { typ: 'unlock', slug: meta.slug, epoch: metaEpoch(meta), exp: Date.now() + RENDER_COOKIE_TTL_MS },
+        { typ: 'unlock', slug: meta.slug, epoch: grantEpoch(meta), exp: Date.now() + RENDER_COOKIE_TTL_MS },
         secret,
       );
       // Not Secure: the browser is on plain http to loopback, whatever BASE_URL says.
@@ -2862,8 +2902,9 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
 // The rules and the writes live in lib/projects.js; this block only wires them up.
 // ---------------------------------------------------------------------------
 
+const registry = createProjectRegistry(storage);
 const projects = createProjects({
-  registry: createProjectRegistry(storage),
+  registry,
   artifacts: listArtifactMetas,
   // One artifact's project, moved inside its own write chain and re-read there, so a PATCH that
   // landed since the listing is kept. updatedAt is left alone: the content did not change, and a
@@ -2889,6 +2930,14 @@ app.get('/api/projects', requireAuth('read'), async (req, res, next) => {
 app.post('/api/projects', requireAuth('publish'), async (req, res, next) => {
   try {
     res.status(201).json(await projects.create(req.body?.path));
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/projects/access', requireAuth('full'), async (req, res, next) => {
+  try {
+    res.json(await projects.setAccess(req.body?.path, req.body?.access));
   } catch (err) {
     next(err);
   }

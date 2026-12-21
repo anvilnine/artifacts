@@ -15,8 +15,9 @@ import { createStorage } from './storage/index.js';
 const USAGE = `artifacts — publish to a self-hosted artifacts instance
 
 Usage:
-  artifacts publish <file> [--slug s] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image]
-  artifacts deploy <dir|zip> [--slug s] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
+  artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image]
+  artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
+  artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
   artifacts update <slug> <file> [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa]
   artifacts list [--tag t] [--project p]
   artifacts rename <slug> <new-slug>
@@ -25,10 +26,11 @@ Usage:
   artifacts frame <slug> <on|off|default>
   artifacts pdf <slug> <standard|presentation|minimal|download-on|download-off|default>
   artifacts visibility <slug> <public|private|password> [--password pw]
-  artifacts rotate <slug>
+  artifacts rotate <slug> [--ttl days|never]
   artifacts expire <slug> <ISO-date|never>
   artifacts tag <slug> <a,b,c|none>
   artifacts project <slug> <name|none>
+  artifacts project-access <name> shared|separate
   artifacts preview <slug> [image|--clear] [--description <d|none>] [--og-image <url|none>]
   artifacts delete <slug>
   artifacts source <slug> [-o file]
@@ -89,6 +91,8 @@ const { values: opts, positionals } = parseArgs({
     description: { type: 'string' },
     'og-image': { type: 'string' },
     expires: { type: 'string' },
+    ttl: { type: 'string' },
+    replace: { type: 'boolean' },
     scopes: { type: 'string' },
     type: { type: 'string' },
     frame: { type: 'string' },
@@ -119,6 +123,12 @@ const [command, ...args] = positionals;
 if (opts.help || !command) {
   console.log(USAGE);
   process.exit(command ? 0 : 1);
+}
+
+if (opts.replace && command !== 'deploy') fail('--replace requires deploy');
+if (opts.ttl !== undefined) {
+  if (!['publish', 'deploy', 'rotate'].includes(command)) fail('--ttl requires publish, deploy, or rotate');
+  if (!opts.ttl) fail('--ttl requires a number of days or never');
 }
 
 const url = (opts.url || process.env.ARTIFACTS_URL || '').replace(/\/$/, '');
@@ -224,6 +234,7 @@ switch (command) {
         description: opts.description,
         ogImage: opts['og-image'],
         expiresAt: opts.expires,
+        ttl: opts.ttl,
         visibility: opts.visibility,
         password: opts.password,
       }).then((out) => opts.preview && uploadPreviewImage(out.slug, opts.preview));
@@ -233,6 +244,7 @@ switch (command) {
     const out = await apiJson('POST', '/api/artifacts', {
       content,
       type: publishType,
+      ttl: opts.ttl,
       ...(opts.slug && { slug: opts.slug }),
       ...(opts.title && { title: opts.title }),
       ...(opts.tags !== undefined && { tags: opts.tags }),
@@ -251,7 +263,12 @@ switch (command) {
   }
 
   case 'deploy': {
-    need(1, '<dir|zip> [--slug s] [--title t] [--expires ISO]');
+    need(1, '<dir|zip> [--slug s [--replace]] [--ttl days|never]');
+    if (opts.replace) {
+      if (!opts.slug || !/^[a-z0-9][a-z0-9-]{2,63}$/.test(opts.slug)) fail('--replace requires a valid --slug');
+      const extra = Object.keys(opts).find((k) => !['url', 'key', 'slug', 'replace', 'ttl'].includes(k));
+      if (extra) fail(`--replace keeps existing settings. Omit --${extra}`);
+    }
     const target = args[0];
     let zipBuffer;
     if ((await fs.stat(target)).isDirectory()) {
@@ -262,7 +279,8 @@ switch (command) {
       zipBuffer = await fs.readFile(target);
     }
     const params = new URLSearchParams();
-    if (opts.slug) params.set('slug', opts.slug);
+    if (opts.slug && !opts.replace) params.set('slug', opts.slug);
+    if (opts.ttl) params.set('ttl', opts.ttl);
     if (opts.title) params.set('title', opts.title);
     if (opts.tags) params.set('tags', opts.tags);
     if (opts.project) params.set('project', opts.project);
@@ -272,11 +290,14 @@ switch (command) {
     if (opts.visibility) params.set('visibility', opts.visibility);
     if (opts.password) params.set('password', opts.password);
     const qs = params.size ? `?${params}` : '';
-    const out = JSON.parse(await api('POST', `/api/artifacts/zip${qs}`, {
+    const endpoint = opts.replace ? `/api/artifacts/${opts.slug}/zip` : '/api/artifacts/zip';
+    const out = JSON.parse(await api(opts.replace ? 'PUT' : 'POST', endpoint + qs, {
       body: zipBuffer,
       contentType: 'application/zip',
     }));
-    console.log(`${out.url} (${out.files} files)`);
+    // A file count appended to a captured ?k= URL becomes part of the token.
+    if (out.visibility === 'public') console.log(`${out.url} (${out.files} files)`);
+    else console.log(out.url);
     break;
   }
 
@@ -396,8 +417,8 @@ switch (command) {
   }
 
   case 'rotate': {
-    need(1, '<slug>');
-    const out = await apiJson('PATCH', `/api/artifacts/${args[0]}`, { rotateToken: true });
+    need(1, '<slug> [--ttl days|never]');
+    const out = await apiJson('PATCH', `/api/artifacts/${args[0]}`, { rotateToken: true, ttl: opts.ttl });
     console.log(out.url); // fresh link; every previously shared link now 404s
     break;
   }
@@ -433,6 +454,15 @@ switch (command) {
     const tags = args[1] === 'none' ? [] : args[1];
     await apiJson('PATCH', `/api/artifacts/${args[0]}`, { tags });
     console.log(args[1] === 'none' ? `${args[0]} tags cleared` : `${args[0]} tagged: ${args[1]}`);
+    break;
+  }
+
+  case 'project-access': {
+    need(2, '<name> shared|separate');
+    const [project, access] = args;
+    if (!['shared', 'separate'].includes(access)) fail('access must be shared or separate');
+    await apiJson('PUT', '/api/projects/access', { path: project, access });
+    console.log(`${project} access set to ${access}`);
     break;
   }
 

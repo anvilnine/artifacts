@@ -276,7 +276,8 @@ export async function createAt(root) {
     async deleteSlug(slug) {
       // meta.json first so a crash mid-delete leaves an invisible (404) namespace, never a
       // live artifact with missing files.
-      await fs.rm(resolveKey(`${slug}/meta.json`), { force: true });
+      // A retired ZIP directory has no commit marker. Its own meta.json can be a directory.
+      if (!slug.includes('/')) await fs.rm(resolveKey(`${slug}/meta.json`), { force: true });
       await fs.rm(resolveKey(slug), { recursive: true, force: true });
     },
   };

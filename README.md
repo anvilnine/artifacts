@@ -58,7 +58,8 @@ It runs as one container with a single admin account and, by default, no databas
 - **Preview images.** Give each artifact a picture for its dashboard card: upload a PNG, JPEG or WebP, or set `PREVIEW_CHROMIUM` and the server screenshots html, jsx, tsx, md, bpmn and zip artifacts itself after each publish, private ones included. See [preview images](docs/api.md#preview-images).
 - **Organize by project.** Browse nested projects in the sidebar or use **+** to search by path. Each project you open gets a tab with its own search and filters. Drag tabs to reorder them within the pinned or unpinned group. **All files** stays open and first. Closing a tab leaves the project and its files intact. On desktop, press Cmd+B or Ctrl+B to toggle the sidebar. The sidebar remembers when you collapse it.
 - **Library views.** Recent lists the last 50 files you opened or previewed in this browser. Use the file menu to star a file. The sidebar and Projects picker also show Unfiled, Expiring soon (30 days), Disabled and Trash.
-- **Version history.** Open Details to preview earlier content and restore it at the same address. Access, expiry and revoked links stay as they are. Each file keeps up to 10 versions including the current one. Lowering the limit deletes older copies immediately. Duplicates start fresh. ZIP sites do not support replacement.
+- **Version history.** Open Details to preview earlier content and restore it at the same address. Access, expiry and revoked links stay as they are. Each file keeps up to 10 versions including the current one. Lowering the limit deletes older copies immediately. Duplicates start fresh. ZIP replacements keep no version history.
+- **Replace a ZIP site.** Run `artifacts deploy ./dist --slug gallery --replace` to update the files through `PUT /api/artifacts/:slug/zip`. Existing links, cookies and settings survive. A failed upload leaves the old files live.
 - **Trash.** Move a file to Trash to stop sharing it and reserve its address for 30 days. Restore keeps its access settings. Old key links stay revoked. After 30 days, the server deletes the file permanently. Delete permanently skips Trash.
 - **Keyboard commands.** Press Cmd+K or Ctrl+K to find a file, open a project or run an action. With a file focused, press C to copy its link or F2 to edit its title. Use the tab menu to pin a tab or move it left or right. This browser remembers open tabs, their order and pins.
 - **Quick preview.** Click a thumbnail, choose Preview in List, or press Space on a file title. Use the arrow keys to browse filtered files and Escape to close. The inspector shows a preview image, source excerpt or file summary without running the file. Use Compact cards to fit more files on the desk.
@@ -195,7 +196,7 @@ On the <code>local</code> backend, yes. Fly Machines without a volume, Cloud Run
 <details>
 <summary><b>Who can see a new artifact?</b></summary>
 <br>
-Only people holding its capability link (<code>?k=…</code>). New artifacts are <code>private</code> unless you set <code>DEFAULT_VISIBILITY=public</code>. Rotate the link to revoke every copy already handed out (<code>artifacts rotate &lt;slug&gt;</code>). Links expire after <code>CAP_TOKEN_TTL_DAYS</code>, 30 by default. See <a href="docs/api.md#visibility">visibility</a>.
+New artifacts are private unless you set <code>DEFAULT_VISIBILITY=public</code>. The signed-in admin can open them on the dashboard host. Share the <code>?k=</code> link with readers. Links last 30 days by default (<code>CAP_TOKEN_TTL_DAYS</code>). Use <code>--ttl 90</code> with <code>publish</code>, <code>deploy</code> or <code>rotate</code> to choose a lifetime up to <code>CAP_TOKEN_MAX_TTL_DAYS</code> (365 by default). <code>--ttl never</code> requests that maximum. To let one link open a whole project, run <code>artifacts project-access Gallery shared</code>. See <a href="docs/api.md#visibility">visibility</a>.
 </details>
 
 <details>
@@ -262,7 +263,7 @@ Self-hosting is the product, and the open source version stays complete. If you 
 
 Uploaded HTML runs in the browser. That is the whole point, so the model is built to contain it:
 
-- **Serve artifacts from their own origin.** Point artifact URLs at a domain that hosts nothing else, so a published page can never touch the dashboard's session cookie.
+- **Serve artifacts from their own origin.** Point artifact URLs at a domain that hosts nothing else, because scripts on the dashboard origin can read private artifacts while you are signed in.
 - **Writes need a scoped API key.** Publishing carries a bearer key; the admin dashboard uses a separate HttpOnly, SameSite=Strict session cookie.
 - **Reads rely on unguessable slugs.** Public artifacts are reachable by anyone with the link and carry `noindex`, but there is no listing to browse. Don't publish secrets.
 - **Credential routes are throttled.** Login and unlock rate-limit per client IP and hash passwords off the event loop. A caller below `publish` scope gets a 256 kB body parser instead of the 10 MB one, and a cap of 20 large bodies a minute per client IP, both checked before the body is parsed. Put a CDN or edge limiter in front for volumetric attacks.

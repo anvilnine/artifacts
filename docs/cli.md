@@ -20,8 +20,9 @@ export ARTIFACTS_API_KEY=...
 ## Commands
 
 ```
-artifacts publish <file> [--slug s] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image]
-artifacts deploy <dir|zip> [--slug s] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
+artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image]
+artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
+artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
 artifacts update <slug> <file> [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa]
 artifacts list [--tag t] [--project p]
 artifacts rename <slug> <new-slug>
@@ -29,10 +30,11 @@ artifacts disable <slug> | enable <slug>
 artifacts frame <slug> <on|off|default>
 artifacts pdf <slug> <standard|presentation|minimal|download-on|download-off|default>
 artifacts visibility <slug> <public|private|password> [--password pw]
-artifacts rotate <slug>          # invalidate every share link already handed out
+artifacts rotate <slug> [--ttl days|never]  # invalidate every share link already handed out
 artifacts expire <slug> <ISO-date|never>
 artifacts tag <slug> <a,b,c|none>
 artifacts project <slug> <name|none>
+artifacts project-access <name> shared|separate
 artifacts preview <slug> [image|--clear] [--description <d|none>] [--og-image <url|none>]
 artifacts delete <slug>
 artifacts source <slug> [-o file]
@@ -173,6 +175,30 @@ The same verb carries the five branding flags. A flag you leave out is not sent,
 Add `?raw=1` to any artifact URL to view it without the frame (this is the URL the frame's iframe loads).
 
 ## Visibility
+
+```sh
+artifacts deploy ./dist --slug gallery --project Gallery --ttl 90
+artifacts deploy ./dist --slug gallery --replace
+artifacts rotate gallery --ttl never
+artifacts project-access Gallery shared
+artifacts project-access Gallery separate
+```
+
+Create the site once. On later uploads, `--replace` sends a directory or ZIP to
+`PUT /api/artifacts/:slug/zip`. Use only `--slug` and optional `--ttl` with
+`--replace`. The server keeps the settings, old links and cookies. A failed
+upload leaves the old files live. For gated sites, `deploy` prints just the URL
+so scripts can use it as a link. Public deploys still print the file count too.
+
+`--ttl` sets the lifetime of the returned link. Use a positive whole number of days
+or `never` for the server maximum. The default is 30 days and the maximum is 365
+unless the operator changes them. Only `CAP_TOKEN_MAX_TTL_DAYS=never` permits
+a link with no time limit. `--expires` sets the artifact's own deadline.
+
+Use a `full` key for `project-access`. Projects start with separate access.
+In shared mode, open one member's link or enter its password to visit the rest
+by their bare URLs. Only the exact project path shares access. [Revocation and
+cookie scope](api.md#visibility) apply to existing projects too.
 
 Each artifact is `private` (the **default** — viewed through a capability `?k=` link, no password), `public` (bare link is access), or `password` (a shared password you hand out). Publish/visibility/deploy print the shareable `url` — a tokened capability link for `private`/`password`, the bare link for `public`. Set it at creation with `publish --visibility public` / `--visibility password --password <pw>`, or change it later with `artifacts visibility <slug> <level> [--password pw]`. `artifacts rotate <slug>` bumps the artifact's epoch, invalidating every link you have already shared, and prints a fresh one. See [visibility](api.md#visibility) for how the gate, capability link, and unlock cookie work.
 

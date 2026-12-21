@@ -2,7 +2,7 @@
 //   - rotate, then public, then private: going public deleted the epoch and going private seeded
 //     it at 0 again, which is the epoch every link minted before the rotate carries;
 //   - delete, then publish again on the same slug: the new artifact started at epoch 0 too, so a
-//     link to the deleted artifact opened the new one. A zip site can only be redeployed that way.
+//     link to the deleted artifact opened the new one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 

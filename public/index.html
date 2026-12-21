@@ -4295,7 +4295,7 @@
               : a.type === 'zip' ? '' : `<button class="btn" type="button" data-act="replace">${ic('upload')}Replace content</button>`}
             <button class="btn" type="button" data-act="dup">${ic('dup')}Duplicate</button>
           </div>
-          ${a.type === 'zip' ? `<p class="hint" style="margin-top:10px">A zipped site cannot be replaced in place. Publish the new zip beside it, or delete this one first and reuse the slug.</p>` : `<p class="hint" style="margin-top:10px">Replacing keeps the link, the access and every setting above.</p>`}
+          ${a.type === 'zip' ? `<p class="hint" style="margin-top:10px">Keep existing links with <code>artifacts deploy ./dist --slug ${esc(a.slug)} --replace</code>.</p>` : `<p class="hint" style="margin-top:10px">Replacing keeps the link, the access and every setting above.</p>`}
         </div>
         ${a.type === 'zip' ? '' : `<section class="panel" aria-labelledby="versionHeading">
           <h2 id="versionHeading" tabindex="-1">Version history</h2><div id="versions">Loading…</div>
