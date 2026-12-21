@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.7.0
+
 ### Added
 
 - Replace a ZIP site with `artifacts deploy ./dist --slug gallery --replace` or
@@ -10,7 +12,6 @@
   `artifacts project-access Gallery shared` to let readers unlock a project with one link.
 - Choose a link lifetime with `--ttl` on publish, deploy and rotate. The default
   stays at 30 days. `CAP_TOKEN_MAX_TTL_DAYS` sets the maximum, 365 by default.
-
 - Drag tabs to reorder them within the pinned or unpinned group. Press Cmd+B
   or Ctrl+B on desktop to collapse or expand the sidebar.
 - Preview and restore earlier file contents from Details. Restore keeps the address,
@@ -33,6 +34,11 @@
 
 ### Changed
 
+- For private and password-protected ZIP sites, `deploy` now prints just the URL.
+  Scripts can pass it straight to a browser without removing a file count.
+- Upgrade all servers before uploading ZIPs. Older servers cannot read new ZIP
+  directories. Existing sites need no migration.
+
 - Desk cards now have the same Open button as List. If the browser blocks a new tab,
   the dashboard stays open and tells you how to retry.
 - Browse the project tree in the sidebar or use **+** to search by path. Each project
@@ -40,6 +46,13 @@
   stays open. Closing a tab leaves the project and its files intact.
 - The desktop sidebar remembers when you collapse it. Connect and Settings now sit
   above the account menu.
+
+### Fixed
+
+- Changing visibility revokes earlier links and unlocks, even after switching back.
+- Project folders and bulk selection respond faster in large libraries.
+
+## 1.6.3
 
 ### Fixed
 
