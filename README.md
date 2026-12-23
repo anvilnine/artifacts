@@ -37,13 +37,13 @@
 
 ## About
 
-AI assistants produce a lot of shareable output: dashboards, prototypes, reports, small apps. Claude's hosted artifacts work well, but the URLs live on someone else's infrastructure. This is the self-hosted version. You POST content, it serves the rendered result at an unguessable URL on a domain you control.
+AI assistants produce a lot of shareable output: dashboards, prototypes, reports, small apps. Claude's hosted artifacts work well, but the URLs live on someone else's infrastructure. This is the self-hosted version. You POST content, it serves the rendered result at an unguessable URL on a domain you control. The full app is free under the MIT license, and you run the server. A paid hosted version is planned: see [Self-hosted or Cloud](#self-hosted-or-cloud).
 
 It runs as one container with a single admin account and, by default, no database. Each artifact is a directory of plain files under `/data`, so backing up that directory backs up everything. On hosts that wipe local disk on restart, point it at durable external storage instead (an S3-compatible bucket, a git remote, or Postgres) by setting `STORAGE_BACKEND`. See [deploying](docs/deploy.md#storage-backends).
 
 ## Features
 
-- **Content types.** HTML, JSX/TSX (a single React component, no build step), Markdown, BPMN 2.0 process maps, PDF, zipped static sites, and APK, AAB and IPA app builds.
+- **Content types.** HTML, JSX/TSX (a single React component, no build step), Markdown, BPMN 2.0 process maps, PDF, zipped static sites, APK, AAB and IPA app builds, and DMG, PKG, MSIX and DEB desktop packages.
 - **Agent-native, human-friendly.** A built-in MCP server lets Claude Code, Codex, or any MCP client publish with one tool call. Humans get a drag-and-drop web UI at `/` (behind an admin login) and a [CLI](docs/cli.md).
 - **Two-tier auth.** An admin logs into the dashboard with a password; CLI and MCP carry scoped, revocable [API keys](docs/auth.md) (`read` / `publish` / `full`) with optional expiry, so you never share one master secret.
 - **Private by default, with per-artifact visibility.** A new artifact is `private`, shared through a signed capability link (`?k=…`) you can rotate to revoke. Switch any artifact to `public` (anyone with the bare link) or password-protected. Nothing is discoverable by default: unguessable slugs, `noindex` everywhere. See [visibility](docs/api.md#visibility).
@@ -288,9 +288,13 @@ It runs no browser, so it catches a syntax error or a deleted element but not a 
 
 PRs welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Hosted version
+## Self-hosted or Cloud
 
-Self-hosting is the product, and the open source version stays complete. If you would rather not run a server, [Anvil Nine](https://anvilnine.com) is building a managed version: same publishing flow, custom domains, backups handled for you. A waitlist page opens with the first cloud announcement; watch this repo's releases until then.
+Self-host to publish today. You get the full app and run the server yourself, with no software fee. Follow the [quick start](#quick-start).
+
+Dropkiln Cloud is a paid, invite-only pilot that [Anvil Nine](https://anvilnine.com) plans to run. It isn't open and has no price or launch date. It would accept HTML, PDF and zipped static sites only, with no Android, iOS or desktop installers and no custom domains.
+
+Read the [Cloud pilot plan](https://dropkiln.com/cloud/) before you join its email waitlist. Joining costs nothing and doesn't create an account.
 
 ## Security
 
