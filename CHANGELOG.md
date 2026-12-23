@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.8.0
+
 ### Added
 
 - T3 Code setup in Connect and inline MCP App cards for publishing, revising and
