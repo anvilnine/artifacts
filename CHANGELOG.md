@@ -14,7 +14,7 @@
 
 ### Changed
 
-- The Docker quick start builds from source with Compose. CI checks that signed-out users can pull the image and keep a file across a restart.
+- The Docker quick start builds from source with Compose. After each image push, CI tests a signed-out pull and fails if the image is private.
 
 ## 1.7.1
 

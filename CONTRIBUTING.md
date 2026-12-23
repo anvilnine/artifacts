@@ -48,8 +48,12 @@ identity checks at the end of `smoke.sh` fail if the two files ever disagree.
 ### Check the Docker image
 
 1. The package owner must set the visibility of the `anvilnine/artifacts` package on GHCR to **Public**.
-2. After pushing the image, run the check with Docker running locally, Bash, curl and OpenSSL.
-   Replace `1.7.1` with the release version without the leading `v`.
+2. Merge the app changes. While the package is private, the `docker` job on main fails
+   at the signed-out check after it pushes the image.
+3. Once the app guide is on main, deploy the site that links to it.
+
+After pushing the image, run the check with Docker running locally, Bash, curl and OpenSSL.
+Replace `1.7.1` with the release version without the leading `v`.
 
 ```bash
 scripts/check-image.sh ghcr.io/anvilnine/artifacts latest 1.7.1

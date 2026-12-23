@@ -7,16 +7,20 @@ How to run artifacts on your own infrastructure. ([← back to README](../README
 Build from source with Docker Compose. You need Git and OpenSSL.
 
 ```bash
-git clone \
-https://github.com/anvilnine/artifacts &&
-cd artifacts &&
-key=$(openssl rand -hex 32) &&
-sed "s/^ARTIFACTS_API_KEY=$/&$key/" \
-  .env.example > .env &&
-docker compose up -d --build
+( set -eC
+  git clone \
+    https://github.com/anvilnine/artifacts
+  cd artifacts
+  umask 077
+  key=$(openssl rand -hex 32)
+  sed "s/^ARTIFACTS_API_KEY=$/&$key/" \
+    .env.example > .env
+  docker compose up -d --build
+)
 ```
 
-Open http://localhost:3000 and create the admin account. The generated API key stays in `.env`.
+Open http://localhost:3000 and create the admin account. To start again, run
+`docker compose up -d --build` inside `artifacts` to reuse your saved key in `.env`.
 
 For a public host, set `BASE_URL` in `.env` to its HTTPS address and run `docker compose up -d` again.
 
@@ -25,7 +29,15 @@ For a public host, set `BASE_URL` in `.env` to its HTTPS address and run `docker
 ## Prebuilt image
 
 Use this option only after the [signed-out image check](../CONTRIBUTING.md#check-the-docker-image)
-passes for your tag. If Docker reports `unauthorized`, build from source with Compose above.
+passes for your tag. For a new install, use Compose above if the pull fails.
+
+**Already running the prebuilt image?** Build a replacement with `docker build -t artifacts-local .`
+in the source checkout. Save your current settings before stopping the old container. Run
+`artifacts-local` with the same volume, `BASE_URL` and `ARTIFACTS_API_KEY`. Reuse the saved key
+even if your original command generated it with OpenSSL.
+
+The example below is for a new installation. It generates a new key and uses `artifacts-data`.
+A fresh Compose install in `artifacts` uses a different volume, `artifacts_artifacts-data`.
 
 ```bash
 docker run -d -p 3000:3000 -v artifacts-data:/data \

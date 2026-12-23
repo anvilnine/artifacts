@@ -9,17 +9,16 @@ image=$1
 shift
 
 remove_container() {
-  docker rm -f "$name" >/dev/null
-  docker volume rm "$name" >/dev/null
-  name=
+  if [[ -s "$cidfile" ]]; then
+    docker rm -fv "$(<"$cidfile")" >/dev/null || return 1
+    rm "$cidfile"
+  fi
 }
 
 cleanup() {
   result=$?
   trap '' INT TERM
-  if [[ -n "$name" ]]; then
-    remove_container || result=1
-  fi
+  remove_container || result=1
   rm -rf "$config"
   if (( result != 0 )); then
     echo "Signed-out image check failed for $ref ($step)" >&2
@@ -28,7 +27,7 @@ cleanup() {
 }
 
 wait_for_health() {
-  base="http://$(docker port "$name" 3000/tcp)"
+  base="http://$(docker port "$id" 3000/tcp)"
   for ((i=0; i<60; i++)); do
     if curl -fs --max-time 2 "$base/healthz" >/dev/null; then return; fi
     sleep 0.5
@@ -37,10 +36,10 @@ wait_for_health() {
   return 1
 }
 
-name=
 ref=$image:$1
 step=setup
 config=$(mktemp -d "${TMPDIR:-/tmp}/dkd-image.XXXXXXXX")
+cidfile="$config/cid"
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -63,9 +62,14 @@ for tag in "$@"; do
   name="dkd-check-$(openssl rand -hex 8)"
   export ARTIFACTS_API_KEY
   ARTIFACTS_API_KEY=$(openssl rand -hex 32)
-  docker volume create "$name" >/dev/null
-  docker run -d --pull=never --name "$name" -p 127.0.0.1::3000 \
-    -v "$name:/data" -e ARTIFACTS_API_KEY "$ref" >/dev/null
+  # Let Docker record the ID before handling an interrupt. The image creates an anonymous /data volume.
+  (
+    trap '' INT TERM
+    docker create --pull=never --name "$name" --cidfile "$cidfile" \
+      -p 127.0.0.1::3000 -e ARTIFACTS_API_KEY "$ref" >/dev/null
+  )
+  id=$(<"$cidfile")
+  docker start "$id" >/dev/null
   wait_for_health
 
   step=publish
@@ -74,7 +78,7 @@ for tag in "$@"; do
     -d '{"type":"html","slug":"image-check","content":"<h1>persisted</h1>","visibility":"public"}' >/dev/null
 
   step=restart
-  docker restart -t 2 "$name" >/dev/null
+  docker restart -t 2 "$id" >/dev/null
   wait_for_health
   step=readback
   content=$(curl -fsS --max-time 15 "$base/a/image-check?raw=1")

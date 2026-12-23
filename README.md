@@ -114,16 +114,22 @@ It runs as one container with a single admin account and, by default, no databas
 Build from source with Docker Compose. You need Git and OpenSSL.
 
 ```bash
-git clone \
-https://github.com/anvilnine/artifacts &&
-cd artifacts &&
-key=$(openssl rand -hex 32) &&
-sed "s/^ARTIFACTS_API_KEY=$/&$key/" \
-  .env.example > .env &&
-docker compose up -d --build
+( set -eC
+  git clone \
+    https://github.com/anvilnine/artifacts
+  cd artifacts
+  umask 077
+  key=$(openssl rand -hex 32)
+  sed "s/^ARTIFACTS_API_KEY=$/&$key/" \
+    .env.example > .env
+  docker compose up -d --build
+)
 ```
 
-Open http://localhost:3000 and create the admin account. The generated API key stays in `.env`.
+Open http://localhost:3000 and create the admin account. To start again, run
+`docker compose up -d --build` inside `artifacts` to reuse your saved key in `.env`.
+
+For a public host, set `BASE_URL` in `.env` to its HTTPS address and run `docker compose up -d` again.
 
 For the [prebuilt image](docs/deploy.md#prebuilt-image), first [check that Docker can pull the tag while signed out](CONTRIBUTING.md#check-the-docker-image).
 
