@@ -30,7 +30,7 @@ Deploy the build output with the [CLI](../../docs/cli.md) (from this directory):
 export ARTIFACTS_URL=https://artifacts.example.com
 export ARTIFACTS_API_KEY=your-key
 artifacts deploy ./build/web --slug flutter-demo
-# https://artifacts.example.com/a/flutter-demo/ (N files)
+# https://artifacts.example.com/a/flutter-demo/?k=…
 ```
 
 ## Viewer frame

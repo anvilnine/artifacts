@@ -129,6 +129,8 @@ Build from source with Docker Compose. You need Git and OpenSSL.
 Open http://localhost:3000 and create the admin account. To start again, run
 `docker compose up -d --build` inside `artifacts` to reuse your saved key in `.env`.
 If that file is missing or empty, setup stopped early. Delete `artifacts` and paste the commands again.
+If you exported `ARTIFACTS_API_KEY` in a shell, run `unset ARTIFACTS_API_KEY` there before `docker compose`.
+Compose would use that value instead of the key in `.env`.
 
 For a public host, set `BASE_URL` in `.env` to its HTTPS address and run `docker compose up -d` again.
 
@@ -136,23 +138,42 @@ For the [prebuilt image](docs/deploy.md#prebuilt-image), first [check that Docke
 
 ### 2. Publish something
 
+In the dashboard, open **Connect** and create a key with the **Publish** scope. Copy it, run this
+command, then paste the key and press Enter. Nothing appears while you paste.
 
 ```bash
-curl -s -X POST https://artifacts.example.com/api/artifacts \
-  -H "Authorization: Bearer $ARTIFACTS_API_KEY" \
+printf 'Publish key: '; read -rs PUBLISH_KEY; echo
+```
+
+Publish a page from the same shell:
+
+```bash
+curl -sS -X POST http://localhost:3000/api/artifacts \
+  -H "Authorization: Bearer $PUBLISH_KEY" \
   -H "Content-Type: application/json" \
   -d '{"content": "<h1>hello</h1>", "type": "html", "slug": "hello", "tags": ["demo"]}'
-# {"slug":"hello","url":"https://artifacts.example.com/a/hello"}
 ```
+
+```json
+{"slug":"hello","url":"http://localhost:3000/a/hello?k=…","visibility":"private"}
+```
+
+Open the complete `url` from your response, including everything after `?k=`. New files are private,
+so the address without the key answers 404. The link works for 30 days unless you
+[choose another lifetime](docs/api.md#visibility).
+
+On a public host, use its address in place of `http://localhost:3000` here and in step 3.
 
 ### 3. Let an agent publish
 
-Add the MCP server to Claude Code. Codex and other clients are in [docs/mcp.md](docs/mcp.md).
+Add the MCP server to Claude Code from the same shell. Codex and other clients are in [docs/mcp.md](docs/mcp.md).
 
 ```bash
-claude mcp add --transport http artifacts https://artifacts.example.com/mcp \
-  --header "Authorization: Bearer ${ARTIFACTS_API_KEY}" --scope user
+claude mcp add --transport http artifacts http://localhost:3000/mcp \
+  --header "Authorization: Bearer $PUBLISH_KEY" --scope user
 ```
+
+Claude Code saves the key in `~/.claude.json`. A Publish key creates and updates files. It cannot delete them.
 
 ## Documentation
 

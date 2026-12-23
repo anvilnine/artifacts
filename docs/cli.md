@@ -206,10 +206,10 @@ Each artifact is `private` (the **default** — viewed through a capability `?k=
 
 ```bash
 artifacts publish page.html --slug hello
-# https://artifacts.example.com/a/hello
+# https://artifacts.example.com/a/hello?k=…
 
 artifacts deploy ./my-site --slug my-site
-# https://artifacts.example.com/a/my-site/ (12 files)
+# https://artifacts.example.com/a/my-site/?k=…
 
 artifacts expire hello 2026-12-31T00:00:00Z   # auto-410 after this date
 artifacts expire hello never                  # clear expiry

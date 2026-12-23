@@ -15,6 +15,7 @@
 ### Changed
 
 - The Docker quick start builds from source with Compose. After each image push, CI tests a signed-out pull and fails if the image is private.
+- The quick start runs on localhost from start to finish. It uses a Publish key and shows the complete private link. The prebuilt image example also starts on localhost.
 
 ## 1.7.1
 

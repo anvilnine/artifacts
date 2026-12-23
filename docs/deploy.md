@@ -22,8 +22,12 @@ Build from source with Docker Compose. You need Git and OpenSSL.
 Open http://localhost:3000 and create the admin account. To start again, run
 `docker compose up -d --build` inside `artifacts` to reuse your saved key in `.env`.
 If that file is missing or empty, setup stopped early. Delete `artifacts` and paste the commands again.
+If you exported `ARTIFACTS_API_KEY` in a shell, run `unset ARTIFACTS_API_KEY` there before `docker compose`.
+Compose would use that value instead of the key in `.env`.
 
 For a public host, set `BASE_URL` in `.env` to its HTTPS address and run `docker compose up -d` again.
+
+Next, [create a Publish key and publish a page](../README.md#2-publish-something).
 
 <a id="docker"></a>
 
@@ -51,9 +55,13 @@ A fresh Compose install in `artifacts` uses a different volume, `artifacts_artif
 ```bash
 docker run -d -p 3000:3000 -v artifacts-data:/data \
   -e ARTIFACTS_API_KEY=$(openssl rand -hex 32) \
-  -e BASE_URL=https://artifacts.example.com \
+  -e BASE_URL=http://localhost:3000 \
   ghcr.io/anvilnine/artifacts:latest
 ```
+
+Open http://localhost:3000 and create the admin account. Then
+[create a Publish key and publish a page](../README.md#2-publish-something).
+For a public host, set `BASE_URL` to its HTTPS address in the command above.
 
 ## bare node
 

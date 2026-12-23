@@ -307,7 +307,7 @@ curl -s -X POST "https://artifacts.example.com/api/artifacts/zip?slug=my-site" \
   -H "Authorization: Bearer $ARTIFACTS_API_KEY" \
   -H "Content-Type: application/zip" \
   --data-binary @site.zip
-# {"slug":"my-site","url":"https://artifacts.example.com/a/my-site/","files":12}
+# {"slug":"my-site","url":"https://artifacts.example.com/a/my-site/?k=…","files":12,"visibility":"private"}
 ```
 
 The archive is validated before anything is stored:
