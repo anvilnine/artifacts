@@ -387,13 +387,29 @@ curl -s -X POST "https://artifacts.example.com/api/artifacts/app?slug=kiln-beta&
 #  "visibility":"private","app":{"name":"Kiln","id":"com.example.kiln","version":"2.3.1","build":"42","size":42992811}}
 ```
 
-The CLI routes the three extensions there on its own (`artifacts publish Kiln.ipa`), and the
+The CLI routes app builds there on its own (`artifacts publish Kiln.ipa`), and the
 dashboard takes a dropped file or one picked from the New form, with an upload percentage while it
 goes up. These routes read their options from the query string, so for a password build (and a
 password zip site) the dashboard uploads it as private and sets the password with a `PATCH`
 straight after: a password in a URL ends up in proxy and tunnel logs.
 
-### What the server reads from the build
+### Desktop packages
+
+| System | Extension | Format check |
+|---|---|---|
+| macOS | `.dmg` | UDIF disk image trailer |
+| macOS | `.pkg` | Flat XAR package header |
+| Windows | `.msix` | ZIP with AppxManifest.xml, AppxBlockMap.xml and [Content_Types].xml |
+| Debian or Ubuntu | `.deb` | ar archive with a debian-binary 2.0 header |
+
+```bash
+artifacts publish Kiln.dmg --slug kiln-mac
+artifacts update kiln-mac Kiln.pkg
+```
+
+The download page shows the title, target system, size and SHA-256. Dropkiln checks the container format. It does not run the installer or verify its signature.
+
+### What the server reads from a mobile build
 
 The type comes from what is inside the archive, not from the file name:
 
@@ -421,7 +437,13 @@ the artifact title instead: the slug, unless you set one.
 
 ### The install page
 
-One page serves three readers. The server guesses which from the User-Agent so the first paint is
+Tester notes for the buttons
+
+- After you tap Install on iOS, confirm the prompt and check the Home Screen for progress.
+- For downloads up to 200 MB, supported browsers show the percentage while the page is open. Keep the page open until the browser offers the file. Use Try again if the save prompt did not open.
+- On iOS, for larger builds and in browsers without progress support, check the browser’s downloads.
+
+Mobile builds have three views. The server guesses which from the User-Agent so the first paint is
 right, and a few lines of script on the page fix the one case it gets wrong: an iPad in its default
 desktop mode reports itself as a Mac.
 
@@ -463,7 +485,8 @@ page carries its own header.
 | URL | What it serves |
 |---|---|
 | `/a/{slug}` | the install page |
-| `/a/{slug}/{Name}-{version}.{ext}` | the build, as an attachment under that name (what the page links to) |
+| `/a/{slug}/{Name}-{version}.{ext}` | the mobile build, with the version when available |
+| `/a/{slug}/{Title}.{ext}` | the desktop package, with the slug as a fallback |
 | `/a/{slug}/app.{ext}` | the same file at a name that never changes, for scripts |
 | `/a/{slug}/universal.apk` | AAB only, when conversion is enabled at upload |
 | `/a/{slug}/manifest.plist` | IPA only: the manifest iOS fetches after an Install tap |

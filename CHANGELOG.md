@@ -8,6 +8,9 @@
   browsing artifacts. Open an existing artifact with `get_artifact_card` to see
   its share link, a stored preview when available or a QR code for an app build.
   Copy link selects the URL for manual copying when the host blocks clipboard access.
+- Publish macOS DMG and PKG files, Windows MSIX packages and Debian or Ubuntu DEB packages from the dashboard, CLI or app API.
+- App download buttons show progress for files up to 200 MB in supported browsers. You can retry a failed download. Larger files and iOS downloads use the browser's download manager.
+- On iPhone and iPad, tapping Install changes the button to "Install requested". After you confirm the prompt, check the Home Screen for progress.
 
 ## 1.7.1
 

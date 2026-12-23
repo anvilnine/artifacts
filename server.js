@@ -894,7 +894,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
 }
 
 // ---------------------------------------------------------------------------
-// App builds (apk, aab, ipa)
+// App builds
 // ---------------------------------------------------------------------------
 
 // POST /api/artifacts/app makes a new artifact; PUT /api/artifacts/:slug/app swaps the build
@@ -937,7 +937,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   // door would delete its content as a side effect of an upload, so that stays a delete and a
   // fresh publish.
   if (existing && !isAppType(existing.type) && !restoring) {
-    throw new ApiError(400, `slug "${finalSlug}" is a ${existing.type} artifact; only an apk, aab or ipa can be replaced with a new build`);
+    throw new ApiError(400, `slug "${finalSlug}" is a ${existing.type} artifact; only an app build can be replaced with a new build`);
   }
 
   const universal = type === 'aab' ? await buildUniversalApk(buffer) : undefined;
@@ -1935,7 +1935,7 @@ const EXT_MIME = {
   mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg',
   mp4: 'video/mp4', webm: 'video/webm',
   pdf: 'application/pdf', wasm: 'application/wasm',
-  apk: APP_MIME.apk, aab: APP_MIME.aab, ipa: APP_MIME.ipa,
+  ...APP_MIME,
   webmanifest: 'application/manifest+json',
 };
 
@@ -2372,7 +2372,7 @@ function appQuery(query) {
 app.post('/api/artifacts/app', requireAuth('publish'), appBody, async (req, res, next) => {
   try {
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
-      throw new ApiError(400, 'raw build body required: send the .apk, .aab or .ipa file as the request body');
+      throw new ApiError(400, 'raw build body required: send the app build file as the request body');
     }
     res.status(201).json(await saveAppArtifact(req.body, appQuery(req.query)));
   } catch (err) {
@@ -2383,7 +2383,7 @@ app.post('/api/artifacts/app', requireAuth('publish'), appBody, async (req, res,
 app.put('/api/artifacts/:slug/app', requireAuth('publish'), appBody, async (req, res, next) => {
   try {
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
-      throw new ApiError(400, 'raw build body required: send the .apk, .aab or .ipa file as the request body');
+      throw new ApiError(400, 'raw build body required: send the app build file as the request body');
     }
     res.json(await saveAppArtifact(req.body, { ...appQuery(req.query), slug: req.params.slug }, { replace: true }));
   } catch (err) {

@@ -356,6 +356,7 @@
   .zipf b::before { content: ''; position: absolute; left: 0; top: -10px; width: 44px; height: 12px; border-radius: 6px 6px 0 0; background: var(--fold); box-shadow: inset 1.5px 1.5px 0 var(--edge), inset -1.5px 0 0 var(--edge); }
   .zipf b::after { content: ''; position: absolute; left: 50%; top: 8px; bottom: 10px; width: 10px; margin-left: -5px; background: repeating-linear-gradient(var(--edge) 0 4px, transparent 4px 8px); }
   .phone { margin: auto auto 0; width: 64px; height: 104px; flex: none; border-radius: 13px 13px 0 0; background: var(--slab); box-shadow: inset 0 0 0 1.5px var(--edge); display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 16px; }
+  .phone.monitor { width: 108px; max-width: 90%; height: 72px; padding-top: 8px; border-radius: 7px; margin: auto; }
   .phone .app { width: 28px; height: 28px; border-radius: 8px; background: var(--flame); box-shadow: inset 0 -9px 0 var(--core); }
   .phone .nm { width: 32px; height: 4px; border-radius: 2px; background: var(--slab-2); opacity: .7; }
   .phone .ver { font: 500 8.5px/1 var(--mono); color: var(--slab-2); max-width: 58px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1106,8 +1107,8 @@
     <div id="srcFile">
       <div class="drop" id="newDrop"><svg class="i" style="width:26px;height:26px;color:var(--acc-t)" aria-hidden="true"><use href="#i-upload"/></svg>
         <p class="picked" id="picked" hidden></p><p class="hint" id="pickHint">Drag files here, or</p>
-        <label class="btn"><input type="file" id="fileIn" class="sr" multiple accept=".html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa">Choose files</label>
-        <p class="hint">HTML, Markdown, JSX, TSX, BPMN, PDF (7 MB), a zipped site (50 MB), or an APK, AAB or IPA build.</p></div>
+        <label class="btn"><input type="file" id="fileIn" class="sr" multiple accept=".html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa,.dmg,.pkg,.msix,.deb">Choose files</label>
+        <p class="hint">HTML, Markdown, JSX, TSX, BPMN, PDF (7 MB), a zipped site (50 MB), or an app build (APK, AAB, IPA, DMG, PKG, MSIX, DEB).</p></div>
     </div>
     <div id="srcPaste" hidden>
       <label class="field"><span>Content <span class="detected" id="detected"></span></span><textarea id="content" rows="7" placeholder="&lt;h1&gt;Hello&lt;/h1&gt;, # Markdown, or a React component with a default export" spellcheck="false"></textarea></label>
@@ -1123,6 +1124,10 @@
           <option value="apk">Android build, APK (upload)</option>
           <option value="aab">Android bundle, AAB (upload)</option>
           <option value="ipa">iOS build, IPA (upload)</option>
+          <option value="dmg">macOS disk image, DMG (upload)</option>
+          <option value="pkg">macOS installer, PKG (upload)</option>
+          <option value="msix">Windows package, MSIX (upload)</option>
+          <option value="deb">Linux package, DEB (upload)</option>
         </select></label>
     </div>
     <div id="srcLink" hidden>
@@ -1278,14 +1283,15 @@
   // ---------------------------------------------------------------------------------------------
   // Vocabulary
   // ---------------------------------------------------------------------------------------------
+  const DESKTOP_TYPES = { dmg: 'macOS disk image', pkg: 'macOS installer', msix: 'Windows package', deb: 'Linux package' };
   const TYPES = {
     html: 'HTML', md: 'Markdown', jsx: 'React', tsx: 'React (TS)', bpmn: 'BPMN', pdf: 'PDF',
-    redirect: 'Redirect', zip: 'Zipped site', apk: 'Android app', aab: 'Android bundle', ipa: 'iPhone app',
+    redirect: 'Redirect', zip: 'Zipped site', apk: 'Android app', aab: 'Android bundle', ipa: 'iPhone app', ...DESKTOP_TYPES,
   };
   const VIS = { private: 'Private', password: 'Password', public: 'Public' };
-  const APP_TYPES = new Set(['apk', 'aab', 'ipa']);
+  const APP_TYPES = new Set(['apk', 'aab', 'ipa', ...Object.keys(DESKTOP_TYPES)]);
   const TEXT_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn']);
-  const TYPE_BY_EXT = { html: 'html', htm: 'html', jsx: 'jsx', tsx: 'tsx', md: 'md', markdown: 'md', bpmn: 'bpmn', pdf: 'pdf', zip: 'zip', apk: 'apk', aab: 'aab', ipa: 'ipa' };
+  const TYPE_BY_EXT = { html: 'html', htm: 'html', jsx: 'jsx', tsx: 'tsx', md: 'md', markdown: 'md', bpmn: 'bpmn', pdf: 'pdf', zip: 'zip', ...Object.fromEntries([...APP_TYPES].map((t) => [t, t])) };
   const AUTO_PREVIEW_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'zip']);
   // The server's PDF cap (PDF_MAX_BYTES in lib/pdf.js). A bigger file never reaches it: base64
   // costs 4 bytes for every 3, so past about 7.5 MB the 10 MB JSON limit answers first, with an
@@ -1347,7 +1353,8 @@
 
   // What the card prints in mono at the top: the slug with the extension the type implies.
   function fileName(a) {
-    const ext = { html: '.html', jsx: '.jsx', tsx: '.tsx', md: '.md', bpmn: '.bpmn', pdf: '.pdf', zip: '/', apk: '.apk', aab: '.aab', ipa: '.ipa' }[a.type];
+    if (APP_TYPES.has(a.type)) return a.slug + '.' + a.type;
+    const ext = { html: '.html', jsx: '.jsx', tsx: '.tsx', md: '.md', bpmn: '.bpmn', pdf: '.pdf', zip: '/' }[a.type];
     return a.slug + (ext || '');
   }
   function accessText(a) {
@@ -1472,6 +1479,7 @@
       case 'zip':
         return `<div class="zipf"><i></i><i></i><b></b></div>`;
       default:
+        if (Object.hasOwn(DESKTOP_TYPES, a.type)) return `<div class="phone monitor"><span class="app"></span><span class="get">Get ${a.type.toUpperCase()}</span></div>`;
         if (APP_TYPES.has(a.type)) return `<div class="phone"><span class="app"></span>${a.app && a.app.version ? `<span class="ver">v${esc(a.app.version)}</span>` : '<span class="nm"></span>'}<span class="get">${a.type === 'ipa' ? 'Install' : a.type === 'aab' ? 'Get AAB' : 'Get APK'}</span></div>`;
         return `<i class="ln-h"></i><i class="ln"></i><i class="ln m"></i>`;
     }
@@ -2608,6 +2616,7 @@
   }
   const timeHtml = (v) => `<time datetime="${esc(v || '')}" title="${esc(fmtFull(v))}">${esc(ago(v))}</time>`;
   function appLineOf(a) {
+    if (Object.hasOwn(DESKTOP_TYPES, a.type)) return TYPES[a.type] + ' · ' + a.type.toUpperCase();
     return a.app ? [a.app.name, a.app.version ? 'v' + a.app.version + (a.app.build && a.app.build !== a.app.version ? ' (' + a.app.build + ')' : '') : '', a.app.id].filter(Boolean).join(' · ') : '';
   }
   // The second line of a list row, and what a card says in words: where a shortlink goes, which build.
@@ -3633,7 +3642,7 @@
       qsa('input[name=vis]').forEach((r) => { r.checked = r.value === want; });
     }
     // Back on Paste after the type select jumped elsewhere (Redirect, PDF): show what fits.
-    if (v === 'paste' && ['redirect', 'pdf', 'apk', 'aab', 'ipa'].includes($('type').value)) {
+    if (v === 'paste' && ['redirect', 'pdf', ...APP_TYPES].includes($('type').value)) {
       NEW.typeTouched = false;
       $('type').value = detectType($('content').value) || 'html';
       if ($('type').value === 'redirect') $('type').value = 'html';
@@ -3655,7 +3664,7 @@
     const multi = src === 'file' && files.length > 1;
     // A redirect has no page to frame, an app's install page is never framed, and the zip and
     // app endpoints take no frame setting.
-    const noFrame = src === 'link' || (src === 'file' && files.some((f) => ['zip', 'apk', 'aab', 'ipa'].includes(extOf(f.name))));
+    const noFrame = src === 'link' || (src === 'file' && files.some((f) => ['zip', ...APP_TYPES].includes(extOf(f.name))));
     $('frameField').hidden = noFrame;
     $('slug').disabled = multi;
     $('title').disabled = multi;
@@ -3721,7 +3730,7 @@
     NEW.typeTouched = false;
     NEW.touched.clear();
     NEW.tags.set([]);
-    $('fileIn').accept = '.html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa';
+    $('fileIn').accept = '.html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa,.dmg,.pkg,.msix,.deb';
     $('newErr').textContent = '';
     $('detected').textContent = '';
     $('moreOpts').open = false;
@@ -3818,7 +3827,7 @@
   function fileSpec(file, fields) {
     const ext = extOf(file.name);
     const type = TYPE_BY_EXT[ext];
-    if (!type) return { error: '“' + file.name + '” is a .' + ext + ' file. Dropkiln publishes HTML, Markdown, JSX, TSX, BPMN, PDF, ZIP, APK, AAB and IPA.' };
+    if (!type) return { error: '“' + file.name + '” is a .' + ext + ' file. Dropkiln publishes HTML, Markdown, JSX, TSX, BPMN, PDF, ZIP, APK, AAB, IPA, DMG, PKG, MSIX and DEB.' };
     if (type === 'pdf' && file.size > PDF_MAX_BYTES) return { error: '“' + file.name + '” is ' + (file.size / 1048576).toFixed(1) + ' MB, over the 7 MB PDF limit.' };
     const f = { ...fields };
     if (type === 'zip' || APP_TYPES.has(type)) delete f.frame;
@@ -3886,7 +3895,7 @@
     if (v !== 'replace') return null;
     let r;
     if (spec.kind === 'app') {
-      const q = queryOf(null, { ...meta, visibility: vis === 'password' ? 'private' : vis });
+      const q = queryOf(null, { ...meta, visibility: vis === 'password' ? 'private' : vis }, spec.type);
       if (meta.project === '') q.set('project', '');
       r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + '/app?' + q, spec.file, 'application/octet-stream', onProgress);
     } else {
@@ -4590,13 +4599,15 @@
   function replaceBuild(a) {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.apk,.aab,.ipa';
+    input.accept = [...APP_TYPES].map((t) => '.' + t).join(',');
     input.addEventListener('change', async () => {
       const file = input.files[0];
       if (!file) return;
+      const type = extOf(file.name);
+      if (!APP_TYPES.has(type)) return toast('Choose an app build.', { error: true });
       toast('Uploading ' + file.name + '…');
       let last = 0;
-      const r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(a.slug) + '/app', file, 'application/octet-stream', (f) => {
+      const r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(a.slug) + '/app?type=' + type, file, 'application/octet-stream', (f) => {
         const pct = Math.floor(f * 100);
         if (pct - last >= 10) { last = pct; $('toastMsg').textContent = pct < 100 ? 'Uploading ' + file.name + ' · ' + pct + '%' : 'Reading the build…'; }
       });
