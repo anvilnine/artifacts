@@ -149,7 +149,7 @@ Only `s3` and `postgres` can back a fleet. `local` and `sqlite` are single-host,
 
 Do two things before the replicas start: set `ARTIFACTS_ADMIN_USERNAME` and `ARTIFACTS_ADMIN_PASSWORD` on every one of them, and make sure both HMAC secrets already exist in `auth.json`. Skip either and the fleet breaks a different way.
 
-The env seed closes the setup screen. An instance with no admin serves an unauthenticated one-time `POST /api/auth/setup` that hands whoever calls it a full-scope admin session. Each replica decides that from its own memory, so a replica that has not seen an admin will accept a second setup and overwrite the account that already exists. Seeding from env makes every replica answer `409`.
+The env seed closes the setup screen. An instance with no admin serves an unauthenticated one-time `POST /api/auth/setup` that hands whoever calls it a full-scope admin session. Whoever gets there first owns the fleet, so close it before the replicas are reachable. A second claim answers `409`, even on a replica that booted before the admin existed, because the claim is checked against the stored `auth.json`. That replica still shows the setup screen and refuses the admin's password until it writes to `auth.json` itself or restarts. Two claims sent to two replicas at the same moment can both pass, and the later write wins. Seeding from env avoids all of this: every replica boots with the admin already in place.
 
 The secrets have to pre-exist because a replica reads `auth.json` once at boot and never sees a secret written after it started. Log in on replica A before replica B has ever seen `adminSecret`, and B answers `401` to that cookie until it restarts. The env seed does not help here: it writes the account with both secrets still `null`.
 

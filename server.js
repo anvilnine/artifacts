@@ -2996,17 +2996,31 @@ app.get('/api/auth/session', (req, res) => {
   res.json({ authenticated: !!sessionPrincipal(req), needsSetup: !auth.admin });
 });
 
-// One-time admin creation: allowed only while no admin exists.
+// One-time admin creation: allowed only while no admin and no managed keys exist. The route is
+// open to anyone, so a record with keys but no admin (a hand edit, or keys minted before setup)
+// would hand every one of those keys to the first caller. The env seed still works there: only
+// the operator can set it.
+function assertClaimable(record) {
+  if (record.admin) throw new ApiError(409, 'admin account already exists');
+  if (record.keys.length) {
+    throw new ApiError(
+      409,
+      'this instance already has API keys, so setup is closed. Set ARTIFACTS_ADMIN_USERNAME and ' +
+        'ARTIFACTS_ADMIN_PASSWORD on the server and restart it to create the admin account',
+    );
+  }
+}
+
 app.post('/api/auth/setup', async (req, res, next) => {
+  const { username, password } = req.body || {};
   try {
-    if (auth.admin) throw new ApiError(409, 'admin account already exists');
-    const { username, password } = req.body || {};
+    assertClaimable(auth);
     validateCredentials(username, password);
     const admin = { username, ...(await hashPassword(password)) };
     await update((a) => {
       // Checked again against the stored record: hashing takes ~100ms, and on a fleet another
       // replica can be claimed inside that window.
-      if (a.admin) throw new ApiError(409, 'admin account already exists');
+      assertClaimable(a);
       a.admin = admin;
     });
     await ensureSessionSecret();
@@ -3016,6 +3030,9 @@ app.post('/api/auth/setup', async (req, res, next) => {
     logAuth('setup', { ip: clientIp(req), username, outcome: 'ok' });
     res.status(201).json({ username, csrf });
   } catch (err) {
+    if (err instanceof ApiError) {
+      logAuth('setup', { ip: clientIp(req), username: typeof username === 'string' ? username : null, outcome: 'fail' });
+    }
     next(err);
   }
 });
