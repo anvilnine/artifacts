@@ -112,6 +112,8 @@ It runs as one container with a single admin account and, by default, no databas
 ### 1. Run it
 
 Build from source with Docker Compose. You need Git and OpenSSL.
+If your shell exports `ARTIFACTS_API_KEY`, run `unset ARTIFACTS_API_KEY` before any `docker compose` command.
+Compose would use that value instead of the key in `.env`.
 
 ```bash
 ( set -eC
@@ -129,8 +131,7 @@ Build from source with Docker Compose. You need Git and OpenSSL.
 Open http://localhost:3000 and create the admin account. To start again, run
 `docker compose up -d --build` inside `artifacts` to reuse your saved key in `.env`.
 If the very first run stopped before it saved a key, rename the new `artifacts` folder and paste the commands again.
-If you exported `ARTIFACTS_API_KEY` in a shell, run `unset ARTIFACTS_API_KEY` there before `docker compose`.
-Compose would use that value instead of the key in `.env`.
+If port 3000 is taken, [use another one](docs/deploy.md#port-3000-is-taken).
 
 For a public host, set `BASE_URL` in `.env` to its HTTPS address and run `docker compose up -d` again.
 
@@ -138,8 +139,8 @@ For the [prebuilt image](docs/deploy.md#prebuilt-image), first [check that Docke
 
 ### 2. Publish something
 
-In the dashboard, open **Connect** and create a key with the **Publish** scope. Copy it, run this
-command, then paste the key and press Enter. Nothing appears while you paste.
+In the dashboard, open **Connect** and create a key with the **Publish** scope. Press **Copy** next to
+the key. Run this command, then paste the key and press Enter. Nothing appears while you paste.
 
 ```bash
 printf 'Publish key: '; read -rs PUBLISH_KEY; echo
@@ -158,11 +159,14 @@ curl -sS -X POST http://localhost:3000/api/artifacts \
 {"slug":"hello","url":"http://localhost:3000/a/hello?k=…","visibility":"private"}
 ```
 
-Open the complete `url` from your response, including everything after `?k=`. New files are private,
-so the address without the key answers 404. The link works for 30 days unless you
-[choose another lifetime](docs/api.md#visibility).
+Open the complete `url` from your response. The browser then drops `?k=…` from the address bar. The
+short address still opens for you, but a new visitor needs the full link. Share the `url` from the
+response, not the address bar. It works for 30 days unless you [choose another lifetime](docs/api.md#visibility).
 
-On a public host, use its address in place of `http://localhost:3000` here and in step 3.
+A `localhost` link opens only on this machine. On a public host, use its address in place of
+`http://localhost:3000` here and in step 3.
+
+If the response says `unauthorized`, [check the key](docs/deploy.md#unauthorized).
 
 ### 3. Let an agent publish
 
@@ -174,6 +178,7 @@ claude mcp add --transport http artifacts http://localhost:3000/mcp \
 ```
 
 Claude Code saves the key in `~/.claude.json`. A Publish key creates and updates files. It cannot delete them.
+To change the key later, [remove the server first](docs/deploy.md#replace-the-key-in-claude-code).
 
 ## Documentation
 

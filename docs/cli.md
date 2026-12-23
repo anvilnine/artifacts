@@ -172,7 +172,7 @@ Artifacts can render inside a slim top **frame** (title + copy-link + a hide tog
 The same verb carries the five branding flags. A flag you leave out is not sent, so one run can set one field without disturbing the rest, and `none` clears a field. A logo or favicon has to be a path on the server or a `data:` image URI: remote URLs are refused, because the viewer pages only load images from their own origin and a hotlinked logo would be a third-party request from every page someone opens. Full field rules in [the API reference](api.md#branding).
 - **Per item** — `artifacts frame <slug> on|off|default` (`default` clears the override so the item inherits the global default). `publish --frame on|off` sets it at creation time.
 
-Add `?raw=1` to any artifact URL to view it without the frame (this is the URL the frame's iframe loads).
+Add `?raw=1` to an artifact URL to view it without the frame (this is the URL the frame's iframe loads). If the link already has `?k=…`, add `&raw=1` instead.
 
 ## Visibility
 

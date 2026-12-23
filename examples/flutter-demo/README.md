@@ -37,7 +37,8 @@ artifacts deploy ./build/web --slug flutter-demo
 
 By default the host wraps every artifact in a slim [viewer frame](../../docs/formats.md#viewer-frame)
 (a toolbar over an iframe). Flutter runs fine inside it, but for an edge-to-edge full-screen app
-you can bypass the frame — append `?raw=1` to the URL, or turn it off for this artifact:
+you can bypass the frame. Append `&raw=1` to the private link above (`?raw=1` on a public URL), or turn
+it off for this artifact:
 
 ```bash
 artifacts frame flutter-demo off   # serve it bare; `on` or `default` re-enables

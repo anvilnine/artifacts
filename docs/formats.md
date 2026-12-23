@@ -369,8 +369,8 @@ for a working, fully self-contained Flutter web app.
 
 > **Full-screen apps and the viewer frame:** by default artifacts render inside the viewer frame
 > (below). A full-page app like Flutter runs fine inside the frame's iframe, but if you want it
-> edge-to-edge, append `?raw=1` to the URL or turn the frame off for that artifact
-> (`artifacts frame <slug> off`).
+> edge-to-edge, append `?raw=1` to the URL (`&raw=1` if it already has `?k=…`) or turn the frame off for
+> that artifact (`artifacts frame <slug> off`).
 
 ## App builds (APK, AAB, IPA)
 
@@ -671,4 +671,4 @@ The fields are for the preview card in a chat window, not for a search result.
 
 ## Viewer frame
 
-Every type above except redirects and app builds can render inside a slim top **frame** (a toolbar with the title, a copy-link button, and a hide toggle), with the artifact itself isolated in an iframe. Toggle it globally from the web UI's **Settings** panel (or `artifacts config`), and override it per artifact (`artifacts frame <slug> on|off|default`). Append `?raw=1` to any URL to view the artifact with no frame. Full behavior in [docs/api.md](api.md#viewer-frame).
+Every type above except redirects and app builds can render inside a slim top **frame** (a toolbar with the title, a copy-link button, and a hide toggle), with the artifact itself isolated in an iframe. Toggle it globally from the web UI's **Settings** panel (or `artifacts config`), and override it per artifact (`artifacts frame <slug> on|off|default`). Append `?raw=1` to a URL to view the artifact with no frame, or `&raw=1` if it already has `?k=…`. Full behavior in [docs/api.md](api.md#viewer-frame).

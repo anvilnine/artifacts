@@ -5,6 +5,8 @@ How to run artifacts on your own infrastructure. ([← back to README](../README
 ## Docker Compose (recommended)
 
 Build from source with Docker Compose. You need Git and OpenSSL.
+If your shell exports `ARTIFACTS_API_KEY`, run `unset ARTIFACTS_API_KEY` before any `docker compose` command.
+Compose would use that value instead of the key in `.env`.
 
 ```bash
 ( set -eC
@@ -22,8 +24,6 @@ Build from source with Docker Compose. You need Git and OpenSSL.
 Open http://localhost:3000 and create the admin account. To start again, run
 `docker compose up -d --build` inside `artifacts` to reuse your saved key in `.env`.
 If the very first run stopped before it saved a key, rename the new `artifacts` folder and paste the commands again.
-If you exported `ARTIFACTS_API_KEY` in a shell, run `unset ARTIFACTS_API_KEY` there before `docker compose`.
-Compose would use that value instead of the key in `.env`.
 
 For a public host, set `BASE_URL` in `.env` to its HTTPS address and run `docker compose up -d` again.
 
@@ -67,7 +67,49 @@ docker run -d -p 3000:3000 -v artifacts-data:/data \
 
 Open http://localhost:3000 and create the admin account. Then
 [create a Publish key and publish a page](../README.md#2-publish-something).
-For a public host, set `BASE_URL` to its HTTPS address in the command above.
+
+For a public host, set `BASE_URL` to its HTTPS address in the command above. If the container already
+exists, read its key and `-v` value with the two `docker inspect` commands above. Remove it with
+`docker rm -f CONTAINER`, then start it again with that key, that `-v` value and the new `BASE_URL`.
+
+## Quick start troubleshooting
+
+### Port 3000 is taken
+
+Docker says `port is already allocated`, or http://localhost:3000 opens another app. To use port 3001
+with Compose, save this as `docker-compose.override.yml` inside `artifacts`:
+
+```yaml
+services:
+  artifacts:
+    ports: !override
+      - "3001:3000"
+```
+
+Set `BASE_URL=http://localhost:3001` in `.env` so new links use the same port. Leave `PORT` alone.
+Then run `docker compose up -d`. This was tested with Docker Compose 2.40.
+
+With the prebuilt image, change the command to `-p 3001:3000` and `BASE_URL=http://localhost:3001`.
+
+Use `http://localhost:3001` in the rest of the quick start.
+
+### `unauthorized`
+
+The key is empty, wrong, expired, disabled or revoked. Run the `Publish key:` command again in the
+shell you publish from and paste the key. If that fails, look at the key in **Connect**. Enable it if it
+is disabled. Otherwise create a new one.
+
+### Replace the key in Claude Code
+
+`claude mcp add` reports success even when the key is wrong, and it will not replace a server that
+already exists. Keys from **Connect** expire after 90 days unless you choose another date.
+Remove the old entry:
+
+```bash
+claude mcp remove artifacts --scope user
+```
+
+Paste the right key at the `Publish key:` prompt, then run [step 3](../README.md#3-let-an-agent-publish) again.
 
 ## bare node
 
