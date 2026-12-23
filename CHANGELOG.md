@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Publish macOS DMG and PKG files, Windows MSIX packages and Debian or Ubuntu DEB packages from the dashboard, CLI or app API.
+- App download buttons show transfer progress and offer a retry if the download fails. iOS shows "Install requested" when you tap Install.
+
 ## 1.7.1
 
 ### Changed
