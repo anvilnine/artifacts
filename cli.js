@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 
 import AdmZip from 'adm-zip';
 
-import { APP_TYPES, DESKTOP_PLATFORMS, isAppType } from './lib/app-build.js';
+import { APP_TYPES, DESKTOP_PLATFORMS, isAppType } from './lib/app-types.js';
 import { sweepOrphans, SWEEP_MIN_AGE_MS } from './lib/artifact-files.js';
 import { brandingPatchFromFlags } from './lib/branding.js';
 import { previewReach } from './lib/social.js';
