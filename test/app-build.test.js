@@ -158,6 +158,13 @@ function slots(meta, extra = {}) {
   });
 }
 
+test('install page: release notes are escaped and stay out of the way when absent', () => {
+  const app = inspectAppBuild(fixture('sample.apk')).app;
+  assert.equal(slots({ slug: 's', type: 'apk', app }).NOTES, '');
+  const s = slots({ slug: 's', type: 'apk', app: { ...app, releaseNotes: '<img src=x>\nFaster' } });
+  assert.match(s.NOTES, /&lt;img src=x&gt;\nFaster/);
+});
+
 test('install page: an installable IPA gets an Install button and the profile steps', () => {
   const app = inspectAppBuild(makeIpa({ profile: { kind: 'adhoc' } })).app;
   const s = slots({ slug: 's', type: 'ipa', title: 'Kiln Demo', app, updatedAt: '2026-11-18T00:00:00Z' });

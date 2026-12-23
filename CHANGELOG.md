@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- The Docker quick start builds from source with Compose. After each image push, CI tests a signed-out pull and fails if the image is private.
+- The quick start runs on localhost from start to finish. It uses a Publish key and shows the complete private link. The prebuilt image example also starts on localhost.
+
+### Fixed
+
+- Connect copies CLI and Claude Code commands without shell prompts or comments. The CLI uses the key on display or the one set in your shell. Manual copying preserves line breaks when the browser blocks clipboard access.
+
+## 1.8.0
+
 ### Added
 
 - T3 Code setup in Connect and inline MCP App cards for publishing, revising and
@@ -11,15 +22,17 @@
 - Publish macOS DMG and PKG files, Windows MSIX packages and Debian or Ubuntu DEB packages from the dashboard, CLI or app API.
 - App download buttons show progress for files up to 200 MB in supported browsers. You can retry a failed download. Larger files and iOS downloads use the browser's download manager.
 - On iPhone and iPad, tapping Install changes the button to "Install requested". After you confirm the prompt, check the Home Screen for progress.
+- Add release notes to an app build so testers see what changed before they install. Write them in the dashboard, with `--notes` in the CLI or as `releaseNotes` in the API. A new build clears the old notes. Restoring an earlier build brings its notes back.
+- Select files on the desk and press Copy links to copy all their links at once. Disabled and expired files are left out.
+- Cancel an app download while its progress shows on the page.
+- The install page marks a new build when this browser downloaded an earlier one from the same link.
+- Copy a build's SHA-256 from the install page.
+- Share from the install page, the viewer frame or the file menu in browsers with a share sheet.
+- Expiry labels show the time left next to the date, such as "Expires in 3 days".
 
 ### Changed
 
-- The Docker quick start builds from source with Compose. After each image push, CI tests a signed-out pull and fails if the image is private.
-- The quick start runs on localhost from start to finish. It uses a Publish key and shows the complete private link. The prebuilt image example also starts on localhost.
-
-### Fixed
-
-- Connect copies CLI and Claude Code commands without shell prompts or comments. The CLI uses the key on display or the one set in your shell. Manual copying preserves line breaks when the browser blocks clipboard access.
+- On a private build's install page, a visitor's QR code and Share link stop working when that visitor's own access ends. The QR code used to carry a fresh link with the server's default lifetime.
 
 ## 1.7.1
 

@@ -61,6 +61,7 @@
     border: 1px solid var(--bar-border); background: transparent;
     color: var(--bar-muted); font-size: 13px; font-family: inherit; cursor: pointer;
   }
+  #bar button[hidden] { display: none; }
   #bar button:hover { background: var(--bar-hover); color: var(--bar-fg); }
 
   #frame { flex: 1 1 auto; width: 100%; border: 0; }
@@ -108,6 +109,14 @@
 
     document.getElementById('hide').addEventListener('click', function () { setHidden(true); });
     document.getElementById('reveal').addEventListener('click', function () { setHidden(false); });
+
+    var shareBtn = document.getElementById('share');
+    if (shareBtn && navigator.share) {
+      shareBtn.hidden = false;
+      shareBtn.addEventListener('click', function () {
+        navigator.share({ title: document.title, url: location.origin + location.pathname }).catch(function () {});
+      });
+    }
 
     document.getElementById('copy')?.addEventListener('click', function () {
       var url = location.origin + location.pathname; // canonical URL, no ?raw=1

@@ -443,8 +443,19 @@ the artifact title instead: the slug, unless you set one.
 Tester notes for the buttons
 
 - After you tap Install on iOS, confirm the prompt and check the Home Screen for progress.
-- For downloads up to 200 MB, supported browsers show the percentage while the page is open. Keep the page open until the browser offers the file. Use Try again if the save prompt did not open.
+- For downloads up to 200 MB, supported browsers show the percentage while the page is open. Keep the page open until the browser offers the file. Cancel download stops it and saves nothing. Use Try again if the save prompt did not open.
 - On iOS, for larger builds and in browsers without progress support, check the browser’s downloads.
+
+The page also shows:
+
+- **Release notes**, above the buttons, when the build has them. See [Release notes](#release-notes).
+- **New build available**, when this browser downloaded a different build from the same link. The
+  record stays in that browser. It says "requested" for iOS installs, because iOS does not report
+  whether the prompt was accepted. If the version number is lower, the page says the link now has
+  an older build.
+- **Share**, in browsers with a share sheet. On a private build the link carries a key. For a
+  visitor, that key lasts as long as their own access, up to 7 days.
+- **Copy** next to each SHA-256.
 
 Mobile builds have three views. The server guesses which from the User-Agent so the first paint is
 right, and a few lines of script on the page fix the one case it gets wrong: an iPad in its default
@@ -458,7 +469,7 @@ desktop mode reports itself as a Mac.
   prompt and the Install tap. A build signed with a different key than the copy already installed
   will not update it, and the page says so.
 - **A computer**: a QR code that opens the page on a phone, and a plain download link. The code
-  carries the capability link for a private build, which the reader already holds, and the bare
+  carries the same link as Share for a private build, and the bare
   link for a password build, so the phone asks for the password.
 - **Any device, AAB**: the page offers a signed universal APK when
   [conversion is enabled](deploy.md#universal-apk-conversion). The original bundle stays available.
@@ -519,6 +530,21 @@ token, `?t=…`.
 slug, the link, visibility, tags, project and title. The page shows the new version on the next
 view. From the CLI that is `artifacts update kiln-beta Kiln.ipa`, and the file's page in the dashboard
 has **Upload new build**.
+
+### Release notes
+
+Release notes are plain text, up to 4,000 characters. Line breaks are kept and markup is shown as
+typed. Add them in the dashboard when you publish or upload a build, or edit them later in Details.
+From the CLI:
+
+```bash
+artifacts update kiln-beta Kiln.ipa --notes "Fixes sign-in after a password reset"
+```
+
+Notes belong to one build. An upload without notes clears the old ones. Restoring an earlier build
+from version history brings its notes back.
+
+### Changing the kind of build
 
 The new build can be a different kind (an APK in place of an IPA); the old file is deleted. A page
 or a site cannot be turned into an app build this way, and an app build cannot be overwritten by a
