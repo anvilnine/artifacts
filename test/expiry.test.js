@@ -8,7 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { artifactExpired } from '../lib/expiry.js';
+import { artifactExpired, timeLeft } from '../lib/expiry.js';
 
 // `false` and `0` are the two that separate this from the shorter `if (!meta.expiresAt)` guard:
 // both are falsy, so that version reads them as "no expiry" and the artifact serves forever.
@@ -21,3 +21,12 @@ test('an unreadable expiresAt counts as expired', () => {
   }
 });
 
+
+test('time left agrees with the date printed beside it and never rounds up to a longer unit', () => {
+  const now = Date.parse('2026-12-24T23:30:00Z');
+  assert.equal(timeLeft('2026-12-27T00:10:00Z', now), '3 days');
+  assert.equal(timeLeft('2026-12-25T23:30:00Z', now), '1 day');
+  assert.equal(timeLeft('2026-12-25T23:29:00Z', now), '23 hours');
+  assert.equal(timeLeft('2026-12-24T23:30:20Z', now), '1 minute');
+  assert.equal(timeLeft('2026-12-24T23:30:00Z', now), '');
+});

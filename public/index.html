@@ -330,6 +330,7 @@
   .s-private { color: var(--st-private); } .s-password { color: var(--warn); } .s-disabled { color: var(--danger); } .s-public { color: var(--ok); }
   .tag-exp { display: inline-flex; align-items: center; gap: 6px; font: 500 10.5px/1 var(--mono); padding: 5px 8px 5px 16px; color: var(--flame-t); background: var(--paper); border: 1.5px solid currentColor; border-radius: 3px 5px 5px 3px; clip-path: polygon(9px 0, 100% 0, 100% 100%, 9px 100%, 0 50%); position: relative; transform: rotate(2deg); white-space: nowrap; }
   .tag-exp::before { content: ''; position: absolute; left: 7px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px currentColor; }
+  .tag-exp:not(.gone) { line-height: 1.25; padding-block: 3px; }
   .tag-exp.gone { color: var(--danger); }
   .hatch { position: absolute; inset: 0; background: repeating-linear-gradient(-45deg, transparent 0 7px, color-mix(in srgb, var(--danger) 22%, transparent) 7px 9px); }
 
@@ -712,6 +713,7 @@
     .bulk { left: 8px; right: 8px; width: auto; transform: none; max-width: none; bottom: calc(76px + env(safe-area-inset-bottom)); padding: 10px; gap: 8px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .bulk strong { grid-column: 1 / -1; margin: 0; display: flex; align-items: center; min-height: 36px; padding-right: 44px; }
     .bulk .btn, .bulk .btn:hover { width: 100%; height: 44px; padding: 0 8px; }
+    .bulk #bCopy { grid-column: 1 / -1; }
     .bulk #bClear { position: absolute; top: 6px; right: 6px; width: 40px; height: 40px; }
     .toasts { left: 12px; right: 12px; max-width: none; align-items: stretch; bottom: calc(84px + env(safe-area-inset-bottom)); }
     body.has-bulk .toasts { bottom: calc(84px + var(--bulk-h, 160px) + env(safe-area-inset-bottom)); }
@@ -919,6 +921,7 @@
           <!-- Fixed to the bottom of the screen, but here in the reading order: right after the filters, before the files. -->
           <div class="bulk" id="bulk" role="region" aria-label="Bulk actions" hidden>
             <strong id="selCount" tabindex="-1"></strong>
+            <button class="btn" type="button" id="bCopy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>Copy links</button>
             <button class="btn" type="button" id="bMove"><svg class="i" aria-hidden="true"><use href="#i-move"/></svg>Move</button>
             <button class="btn" type="button" id="bTag"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>Tag</button>
             <button class="btn" type="button" id="bVis"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Access</button>
@@ -1138,6 +1141,7 @@
       <label class="field"><span>Title</span><input type="text" id="title" placeholder="Uses the file name if empty" maxlength="200"></label>
       <label class="field"><span>Slug</span><input type="text" id="slug" placeholder="Made up if empty" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="slugHint newErr"><span class="hint" id="slugHint" hidden></span></label>
     </div>
+    <label class="field" id="notesField" hidden><span>Release notes</span><textarea id="releaseNotes" rows="4" maxlength="4000" placeholder="What changed in this build"></textarea></label>
     <div class="field"><label for="project">Project</label><select id="project"></select>
       <input type="text" id="projectNew" hidden placeholder="e.g. Acme/Website" autocomplete="off" spellcheck="false" aria-label="New project path" aria-describedby="projectNewHint"><span class="hint" id="projectNewHint" hidden>Made when you publish. A / nests it, up to four deep.</span></div>
     <fieldset><legend>Who can open it</legend>
@@ -1328,6 +1332,14 @@
     if (m < 10080) return Math.round(m / 1440) + 'd ago';
     return fmtDate(t);
   }
+  // "3 days", for a deadline still ahead. From a day out it counts calendar days, to agree with
+  // the date printed beside it.
+  function timeLeft(v) {
+    const end = Date.parse(v), left = end - Date.now();
+    if (left < 36e5) return plural(Math.max(1, Math.ceil(left / 6e4)), 'minute');
+    if (left < DAY) return plural(Math.floor(left / 36e5), 'hour');
+    return plural(Math.round((new Date(end).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / DAY), 'day');
+  }
   // Calendar days are the reader's own, never UTC: at 17:00 in Los Angeles "today" is still today.
   const pad2 = (n) => String(n).padStart(2, '0');
   const dayOf = (d) => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
@@ -1494,7 +1506,7 @@
     if (a.disabled) s += `<span class="stamp s-disabled">${ic('off')}Disabled</span>`;
     if (a.visibility === 'private' || a.visibility === 'password') s += `<span class="stamp s-${a.visibility}">${ic(a.visibility === 'private' ? 'lock' : 'key')}${VIS[a.visibility]}</span>`;
     else if (withPublic) s += `<span class="stamp s-public">${ic('globe')}Public</span>`;
-    if (typeof a.expiresAt === 'string' && a.expiresAt) s += expired(a) ? `<span class="tag-exp gone">Expired ${esc(fmtDate(a.expiresAt))}</span>` : `<span class="tag-exp">Exp ${esc(fmtDate(a.expiresAt))}</span>`;
+    if (typeof a.expiresAt === 'string' && a.expiresAt) s += expired(a) ? `<span class="tag-exp gone">Expired ${esc(fmtDate(a.expiresAt))}</span>` : `<span class="tag-exp"><span>Expires in ${timeLeft(a.expiresAt)}<br>${esc(fmtDate(a.expiresAt))}</span></span>`;
     return s;
   }
   function pvFail(img) {
@@ -1660,8 +1672,9 @@
   // When the clipboard refuses, the link is still the user's: show it, selected, to copy by hand.
   function copyByHand(url, what) {
     const box = document.createElement('div');
-    box.innerHTML = `<label class="field"><span>${esc(what || 'Link')}</span><input type="text" readonly></label>`;
-    const input = qs('input', box);
+    const many = url.includes('\n');
+    box.innerHTML = `<label class="field"><span>${esc(what || 'Link')}</span>${many ? '<textarea rows="6" readonly></textarea>' : '<input type="text" readonly>'}</label>`;
+    const input = qs('input, textarea', box);
     input.value = url;
     ask({ title: 'Copy it by hand', body: 'This browser would not let the page write to the clipboard. The text is selected: press Ctrl+C or Cmd+C.', node: box, okText: 'Done', noCancel: true, focus: input });
     setTimeout(() => input.select(), 60);
@@ -1701,6 +1714,13 @@
       if (minted) return copyByHand(minted, 'Private link');
       p.catch((err) => toast(err.message + '. Reload and try again.', { error: true }));
     });
+  }
+  // The phone's own share sheet. Closing it is not a failure.
+  function shareFile(a) {
+    if (a.disabled || expired(a)) return toast('“' + titleOf(a) + '” is ' + (a.disabled ? 'disabled' : 'expired') + ' and cannot be shared.', { error: true });
+    const send = (url) => navigator.share({ title: titleOf(a), url });
+    const p = a.visibility === 'private' ? mintLink(a).then(send) : send(canonicalLink(a));
+    p.catch((err) => { if (err.name !== 'AbortError') toast('Could not share this file. Copy its link instead.', { error: true }); });
   }
   // Open in a new tab. Gated files open through a fresh key link, so the owner lands on the page
   // rather than the door. The tab is reserved during the click, before anything is awaited.
@@ -2688,7 +2708,7 @@
   });
 
   function accessHtml(a) {
-    const date = a.expiresAt ? ` <span class="hint">${expired(a) ? 'on' : 'until'} ${esc(fmtDate(a.expiresAt))}</span>` : '';
+    const date = a.expiresAt ? ` <span class="hint">${expired(a) ? 'on ' + esc(fmtDate(a.expiresAt)) : 'expires in ' + timeLeft(a.expiresAt) + ' · ' + esc(fmtDate(a.expiresAt))}</span>` : '';
     return `<span class="acc ${accessClass(a)}">${ic(accessIcon(a))}${esc(accessText(a))}</span>${date}`;
   }
   function previewButton(a, cls) {
@@ -2733,6 +2753,7 @@
       { label: 'Preview', icon: 'eye', act: () => { anchor.focus(); inspectFile(a.slug); } },
       { label: 'Details', icon: 'files', act: () => { location.hash = '#a/' + encodeURIComponent(a.slug); } },
       { label: 'Copy link (C)', icon: 'copy', act: () => copyLink(a) },
+      ...(navigator.share ? [{ label: 'Share', icon: 'share', act: () => shareFile(a) }] : []),
       { label: 'Open in new tab', icon: 'open', act: () => openFile(a) },
       { label: stars.has(a.slug) ? 'Unstar' : 'Star', icon: 'star', act: () => toggleStar(a) },
       { label: 'Move to Trash', icon: 'trash', act: () => trashFiles([a]) },
@@ -2834,7 +2855,7 @@
     const off = a.disabled || expired(a);
     const proj = a.project ? leafOf(a.project) : 'No project';
     const extra = a.type === 'redirect' && a.target ? ', goes to ' + a.target : APP_TYPES.has(a.type) && a.app ? ', ' + appLineOf(a) : '';
-    const sr = ', ' + (TYPES[a.type] || a.type) + ', ' + accessText(a) + (typeof a.expiresAt === 'string' && a.expiresAt && !expired(a) ? ', expires ' + fmtDate(a.expiresAt) : '') + extra;
+    const sr = ', ' + (TYPES[a.type] || a.type) + ', ' + accessText(a) + (typeof a.expiresAt === 'string' && a.expiresAt && !expired(a) ? ', expires in ' + timeLeft(a.expiresAt) + ', ' + fmtDate(a.expiresAt) : '') + extra;
     const tip = a.type === 'redirect' && a.target ? ` title="${esc('Goes to ' + a.target)}"` : '';
     return `<li class="card${sel ? ' sel' : ''}${off ? ' off' : ''}${S.landed.has(a.slug) ? ' landed' : ''}" data-s="${esc(a.slug)}" draggable="true"><div class="sheet">
       ${fileMenuButton(a)}<span class="fname">${stars.has(a.slug) ? "★ " : ""}${esc(fileName(a))}</span>
@@ -3148,6 +3169,24 @@
   // What a bulk action acts on: the files that are both selected and on screen.
   const selected = () => { const vis = new Set(S.shown || []); return S.items.filter((a) => S.sel.has(a.slug) && vis.has(a.slug)); };
   $('bClear').addEventListener('click', () => { clearSelection(); announce('Selection cleared.'); $('search').focus(); });
+  $('bCopy').addEventListener('click', () => {
+    const picked = selected(), list = picked.filter((a) => !a.disabled && !expired(a));
+    if (!list.length) return toast('Disabled and expired files have no working link to copy.', { error: true });
+    const lines = (urls) => urls.length === 1 ? urls[0] : list.map((a, i) => titleOf(a) + (a.app && a.app.version ? ' ' + a.app.version + (a.app.build && a.app.build !== a.app.version ? ' (' + a.app.build + ')' : '') : '') + '\n' + urls[i]).join('\n\n');
+    let text = '';
+    const p = Promise.all(list.map((a) => a.visibility === 'private' ? mintLink(a) : canonicalLink(a))).then((urls) => (text = lines(urls)));
+    copyText(p).then((ok) => {
+      if (ok) {
+        const left = picked.length - list.length;
+        return toast([plural(list.length, 'link') + ' copied.',
+          list.some((a) => a.visibility === 'private') && 'Anyone with a private link can open that file.',
+          list.some((a) => a.visibility === 'password') && 'Send passwords separately.',
+          left && plural(left, 'disabled or expired file') + ' left out.'].filter(Boolean).join(' '));
+      }
+      if (text) return copyByHand(text, 'Links');
+      p.catch((err) => toast(err.message + '. No links were copied. Try again.', { error: true }));
+    });
+  });
   $('bMove').addEventListener('click', async () => {
     const list = selected();
     const to = await pickProject('Move ' + plural(list.length, 'file'), sharedProject(list));
@@ -3666,6 +3705,7 @@
     // app endpoints take no frame setting.
     const noFrame = src === 'link' || (src === 'file' && files.some((f) => ['zip', ...APP_TYPES].includes(extOf(f.name))));
     $('frameField').hidden = noFrame;
+    $('notesField').hidden = !(src === 'file' && files.length && files.every((f) => APP_TYPES.has(extOf(f.name))));
     $('slug').disabled = multi;
     $('title').disabled = multi;
     $('slugHint').hidden = !multi;
@@ -3757,6 +3797,7 @@
     const d = $('description').value.replace(/\s+/g, ' ').trim();
     if (d) f.description = d;
     if ($('ogImage').value.trim()) f.ogImage = $('ogImage').value.trim();
+    if (!$('notesField').hidden && $('releaseNotes').value.trim()) f.releaseNotes = $('releaseNotes').value.trim();
     return f;
   }
   $('newForm').addEventListener('submit', async (e) => {
@@ -3857,7 +3898,14 @@
       const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(r.data.slug), { visibility: 'password', password: pw });
       if (!p.ok) r.warn = 'Published as Private: the password could not be set (' + errText(p) + '). Set it on the file’s page.';
     }
+    if (r.ok) await sendNotes(r, r.data.slug, spec.fields.releaseNotes);
     return r;
+  }
+  // Release notes follow the build in a body: long ones do not fit in a URL.
+  async function sendNotes(r, slug, releaseNotes) {
+    if (!releaseNotes) return;
+    const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), { releaseNotes });
+    if (!p.ok) r.warn = [r.warn, 'The release notes were not saved (' + errText(p) + '). Add them on the file’s page.'].filter(Boolean).join(' ');
   }
   async function sendSpec(spec, slug, onProgress) {
     if (spec.kind === 'zip' || spec.kind === 'app') return sendRaw(spec, slug, onProgress);
@@ -3908,6 +3956,7 @@
       const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), { visibility: 'password', password: f.password });
       if (!p.ok) r.warn = 'Updated, but the password could not be set (' + errText(p) + '). Set it on the file’s page.';
     }
+    if (r.ok && spec.kind === 'app') await sendNotes(r, slug, f.releaseNotes);
     if (r.ok) { r.replaced = true; if (!r.data.slug) r.data.slug = slug; }
     return r;
   }
@@ -4264,7 +4313,7 @@
         <div class="share"><div style="min-width:0">
           <p class="kick" style="margin:0">${esc(linkLabel)}</p>
           <div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}${a.visibility === 'private' ? '<span class="k">?k=…</span>' : ''}</code><button class="btn sm" type="button" data-act="copy" title="${copyLabel}" aria-label="${copyLabel}"${unavailable ? ' disabled' : ''}>${ic('copy')}Copy</button>${navigator.share && !unavailable ? `<button class="btn sm ib" type="button" data-act="share" aria-label="Share">${ic('share')}</button>` : ''}<button class="btn btn-ghost sm ib" type="button" data-act="open" aria-label="Open in a new tab"${unavailable ? ' disabled' : ''}>${ic('open')}</button></div>
-          <p class="hint">${esc(unavailable ? (a.disabled ? 'Disabled: the link answers “nothing here” until you enable it.' : 'Expired: the link answers 410 until you clear or extend the expiry.') : linkHint)}${!unavailable && a.expiresAt ? ' Expires ' + esc(fmtFull(a.expiresAt)) + '.' : ''}</p>
+          <p class="hint">${esc(unavailable ? (a.disabled ? 'Disabled: the link answers “nothing here” until you enable it.' : 'Expired: the link answers 410 until you clear or extend the expiry.') : linkHint)}${!unavailable && a.expiresAt ? ' Expires in ' + timeLeft(a.expiresAt) + ', on ' + esc(fmtFull(a.expiresAt)) + '.' : ''}</p>
           <div class="acts-row" style="margin-top:10px"><button class="btn sm" type="button" data-act="qr">${ic('qr')}QR code</button>${a.type !== 'redirect' ? `<button class="btn sm" type="button" data-act="embed">${ic('code')}Embed</button>` : ''}</div>
         </div>
         ${pub || a.visibility === 'password' ? `<button class="qrbtn" type="button" data-act="qr" aria-label="Show the QR code larger"><img src="/api/artifacts/${encodeURIComponent(a.slug)}/qr?scale=4&margin=2" alt=""></button>` : `<p class="hint noqr">No QR for a private link: the key would be in the picture.</p>`}
@@ -4280,6 +4329,7 @@
             <label class="field" data-pw hidden style="margin:10px 0 0"><span>Password</span><input type="password" data-f="password" autocomplete="new-password"><span class="hint" data-pwhint></span></label>
           </fieldset>
           <div class="field"><label for="dExpires">Expires</label><span class="colorrow"><input type="date" id="dExpires" data-f="expires" value="${esc(exp.day === '?' ? '' : exp.day)}" min="${isoDay(0)}"><input type="time" data-f="expTime" value="${esc(exp.time)}" aria-label="Expiry time (optional)" title="Time of day, optional. Empty means the end of the day."></span><span class="presets" role="group" aria-label="Expiry presets"><button type="button" data-ed="7">1 week</button><button type="button" data-ed="30">30 days</button><button type="button" data-ed="90">90 days</button><button type="button" data-ed="0">Never</button></span></div>
+          ${APP_TYPES.has(a.type) ? `<label class="field"><span>Release notes</span><textarea data-f="releaseNotes" rows="5" maxlength="4000" placeholder="What changed in this build">${esc(a.app && a.app.releaseNotes || '')}</textarea></label>` : ''}
           ${frameable ? `<fieldset><legend>Viewer frame</legend><div class="seg" role="radiogroup" aria-label="Viewer frame" style="margin-top:6px">${[['auto', 'Server default'], ['on', 'On'], ['off', 'Off']].map(([k, l]) => `<label><input type="radio" name="dFrame" value="${k}"${fstate === k ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div><p class="hint" style="margin-top:6px">The slim bar with the title, a theme switch and a download link. Server default is ${S.frame.enabled ? (S.frame.default ? 'on' : 'off') : 'off (frames are off for the server)'}.</p></fieldset>` : ''}
           ${a.type === 'pdf' ? `<div class="row2"><label class="field"><span>PDF view</span><select data-f="pdfMode"><option value="standard">Standard, with toolbar</option><option value="presentation">Presentation, a page at a time</option><option value="minimal">Minimal, document only</option></select></label>
             <label class="field"><span>Download</span><select data-f="pdfDl"><option value="on">Offer the file</option><option value="off">Hide the buttons</option></select></label></div><p class="hint" style="margin:-6px 0 14px">Hiding the buttons is not protection: the file's own URL still answers with the bytes.</p>` : ''}
@@ -4306,7 +4356,7 @@
               : a.type === 'zip' ? '' : `<button class="btn" type="button" data-act="replace">${ic('upload')}Replace content</button>`}
             <button class="btn" type="button" data-act="dup">${ic('dup')}Duplicate</button>
           </div>
-          ${a.type === 'zip' ? `<p class="hint" style="margin-top:10px">Keep existing links with <code>artifacts deploy ./dist --slug ${esc(a.slug)} --replace</code>.</p>` : `<p class="hint" style="margin-top:10px">Replacing keeps the link, the access and every setting above.</p>`}
+          ${a.type === 'zip' ? `<p class="hint" style="margin-top:10px">Keep existing links with <code>artifacts deploy ./dist --slug ${esc(a.slug)} --replace</code>.</p>` : `<p class="hint" style="margin-top:10px">Replacing keeps the link, the access and every setting above${APP_TYPES.has(a.type) ? ' except the release notes' : ''}.</p>`}
         </div>
         ${a.type === 'zip' ? '' : `<section class="panel" aria-labelledby="versionHeading">
           <h2 id="versionHeading" tabindex="-1">Version history</h2><div id="versions">Loading…</div>
@@ -4386,6 +4436,10 @@
         const curM = (a.pdf && a.pdf.mode) || 'standard', curDl = !(a.pdf && a.pdf.download === false);
         if (m !== curM || dl !== curDl) { body.pdf = { mode: m, download: dl }; local.pdf = { mode: m, download: dl }; }
       }
+      if (f('releaseNotes')) {
+        const notes = f('releaseNotes').value.trim();
+        if (notes !== (a.app && a.app.releaseNotes || '')) { body.releaseNotes = notes; local.app = { ...a.app, releaseNotes: notes || undefined }; }
+      }
       if (f('description')) {
         const d = f('description').value.replace(/\s+/g, ' ').trim();
         if (d !== (a.description || '')) { body.description = d; local.description = d || undefined; }
@@ -4416,10 +4470,7 @@
       const act = b.dataset.act;
       if (act === 'copy') copyLink(a);
       else if (act === 'open') openFile(a);
-      else if (act === 'share') {
-        if (a.visibility === 'private') mintLink(a).then((u) => navigator.share({ title: titleOf(a), url: u })).catch(() => {});
-        else navigator.share({ title: titleOf(a), url: canonicalLink(a) }).catch(() => {});
-      }
+      else if (act === 'share') shareFile(a);
       else if (act === 'qr') openQr(a);
       else if (act === 'embed') openEmbed(a);
       else if (act === 'pv-up') pickPreview(a);
@@ -4605,6 +4656,11 @@
       if (!file) return;
       const type = extOf(file.name);
       if (!APP_TYPES.has(type)) return toast('Choose an app build.', { error: true });
+      const box = document.createElement('div');
+      box.innerHTML = '<label class="field"><span>Release notes (optional)</span><textarea rows="5" maxlength="4000" placeholder="What changed in this build"></textarea></label>';
+      const notes = qs('textarea', box);
+      const releaseNotes = await ask({ title: 'Upload ' + file.name + '?', body: 'The link stays the same. The notes replace the ones on the current build.', node: box, read: () => notes.value.trim(), okText: 'Upload', focus: notes });
+      if (releaseNotes === null) return;
       toast('Uploading ' + file.name + '…');
       let last = 0;
       const r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(a.slug) + '/app?type=' + type, file, 'application/octet-stream', (f) => {
@@ -4612,7 +4668,9 @@
         if (pct - last >= 10) { last = pct; $('toastMsg').textContent = pct < 100 ? 'Uploading ' + file.name + ' · ' + pct + '%' : 'Reading the build…'; }
       });
       if (!r.ok) return toast(errText(r, 'Upload failed'), { error: true });
+      await sendNotes(r, a.slug, releaseNotes);
       await refresh();
+      if (r.warn) return toast('The new build is live. ' + r.warn, { error: true });
       toast('New build' + (r.data.app && r.data.app.version ? ' ' + r.data.app.version : '') + ' is live at the same link.');
     });
     input.click();

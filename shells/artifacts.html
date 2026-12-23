@@ -148,6 +148,12 @@
   function openLink(url) {
     request('ui/open-link', { url }).catch(() => manualLink(url));
   }
+  function expiryText(end) {
+    const date = end.toLocaleDateString();
+    if (end <= Date.now()) return 'Expired ' + date;
+    const days = Math.round((new Date(end).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
+    return 'Expires ' + (days ? 'in ' + days + (days === 1 ? ' day' : ' days') : 'today') + ' (' + date + ')';
+  }
   function display(result) {
     if (result.isError) return statusLine('Dropkiln could not complete this request.');
     const text = result.content?.[0]?.text;
@@ -163,7 +169,7 @@
     el('back').hidden = !library;
     el('access').textContent = item.visibility;
     el('title').textContent = item.title || item.slug;
-    const expiry = item.expiresAt && 'Expires ' + new Date(item.expiresAt).toLocaleDateString();
+    const expiry = item.expiresAt && expiryText(new Date(item.expiresAt));
     el('info').textContent = [item.type.toUpperCase(), item.version, item.build && 'Build ' + item.build,
       item.project, item.title && item.slug, expiry].filter(Boolean).join(' · ');
     const image = el('image');
