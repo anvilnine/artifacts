@@ -37,14 +37,21 @@ expect_code() { # expect_code <expected> <actual> <label>
 # not listed or the field is absent, so comparing the value also catches a row that vanished.
 # Parsed with node, not grep: a '{' inside a target or a title splits any text scan of the
 # payload, and a query string may legitimately carry one.
+# A list that cannot be read names the slug and field, and prints a word so that a check for an
+# empty value fails instead of passing on a read that never happened.
 list_field() { # list_field <slug> <field>
-  curl -s "$BASE/api/artifacts" -H "$AUTH" | node -e '
+  local rows
+  rows=$(curl -sSf "$BASE/api/artifacts" -H "$AUTH") || {
+    echo unread
+    fail "list_field $1 $2: GET /api/artifacts did not answer with a list"
+  }
+  node -e '
     let s = "";
     process.stdin.on("data", (d) => { s += d; }).on("end", () => {
       const row = JSON.parse(s).find((a) => a.slug === process.argv[1]);
       const v = row ? row[process.argv[2]] : undefined;
       process.stdout.write(v === undefined ? "" : String(v));
-    });' "$1" "$2"
+    });' "$1" "$2" <<<"$rows"
 }
 
 # unauthenticated write -> 401
