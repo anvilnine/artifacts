@@ -9,16 +9,15 @@ image=$1
 shift
 
 remove_container() {
-  if [[ -s "$cidfile" ]]; then
-    docker rm -fv "$(<"$cidfile")" >/dev/null || return 1
-    rm "$cidfile"
-  fi
+  local created
+  created=$(docker ps -aq --filter "label=dropkiln-check=$run") || return 1
+  if [[ -n "$created" ]]; then docker rm -fv "$created" >/dev/null; fi
 }
 
 cleanup() {
   result=$?
   trap '' INT TERM
-  remove_container || result=1
+  if [[ -n "$run" ]] && ! remove_container; then result=1; fi
   rm -rf "$config"
   if (( result != 0 )); then
     echo "Signed-out image check failed for $ref ($step)" >&2
@@ -39,7 +38,7 @@ wait_for_health() {
 ref=$image:$1
 step=setup
 config=$(mktemp -d "${TMPDIR:-/tmp}/dkd-image.XXXXXXXX")
-cidfile="$config/cid"
+run=
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -59,16 +58,16 @@ for tag in "$@"; do
   PATH="$config" "$docker_bin" pull "$ref"
 
   step=start
-  name="dkd-check-$(openssl rand -hex 8)"
+  # The label marks what this run created, so cleanup never touches anything else.
+  run=$(openssl rand -hex 16)
   export ARTIFACTS_API_KEY
   ARTIFACTS_API_KEY=$(openssl rand -hex 32)
-  # Let Docker record the ID before handling an interrupt. The image creates an anonymous /data volume.
-  (
+  # Finish creating before handling an interrupt. The image creates an anonymous /data volume.
+  id=$(
     trap '' INT TERM
-    docker create --pull=never --name "$name" --cidfile "$cidfile" \
-      -p 127.0.0.1::3000 -e ARTIFACTS_API_KEY "$ref" >/dev/null
+    docker create --pull=never --label "dropkiln-check=$run" \
+      -p 127.0.0.1::3000 -e ARTIFACTS_API_KEY "$ref"
   )
-  id=$(<"$cidfile")
   docker start "$id" >/dev/null
   wait_for_health
 

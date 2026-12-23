@@ -21,6 +21,7 @@ Build from source with Docker Compose. You need Git and OpenSSL.
 
 Open http://localhost:3000 and create the admin account. To start again, run
 `docker compose up -d --build` inside `artifacts` to reuse your saved key in `.env`.
+If that file is missing or empty, setup stopped early. Delete `artifacts` and paste the commands again.
 
 For a public host, set `BASE_URL` in `.env` to its HTTPS address and run `docker compose up -d` again.
 
@@ -31,10 +32,18 @@ For a public host, set `BASE_URL` in `.env` to its HTTPS address and run `docker
 Use this option only after the [signed-out image check](../CONTRIBUTING.md#check-the-docker-image)
 passes for your tag. For a new install, use Compose above if the pull fails.
 
-**Already running the prebuilt image?** Build a replacement with `docker build -t artifacts-local .`
-in the source checkout. Save your current settings before stopping the old container. Run
-`artifacts-local` with the same volume, `BASE_URL` and `ARTIFACTS_API_KEY`. Reuse the saved key
-even if your original command generated it with OpenSSL.
+**Already running the prebuilt image?** Build a replacement from source and keep your data, key and
+address. Find the container's name with `docker ps`, then read its settings while it still exists:
+
+```bash
+docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' CONTAINER
+docker inspect -f '{{range .Mounts}}{{.Name}} -> {{.Destination}}{{println}}{{end}}' CONTAINER
+```
+
+The first command prints your API key, including one that `openssl` generated in the original
+command. Clone the repo, run `docker build -t artifacts-local .` inside it, then stop the old
+container. Start `artifacts-local` with the same volume, `ARTIFACTS_API_KEY`, `BASE_URL` and any
+other settings you had. Remove the old container once your files open.
 
 The example below is for a new installation. It generates a new key and uses `artifacts-data`.
 A fresh Compose install in `artifacts` uses a different volume, `artifacts_artifacts-data`.
