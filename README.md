@@ -128,7 +128,7 @@ Build from source with Docker Compose. You need Git and OpenSSL.
 
 Open http://localhost:3000 and create the admin account. To start again, run
 `docker compose up -d --build` inside `artifacts` to reuse your saved key in `.env`.
-If that file is missing or empty, setup stopped early. Delete `artifacts` and paste the commands again.
+If the very first run stopped before it saved a key, rename the new `artifacts` folder and paste the commands again.
 If you exported `ARTIFACTS_API_KEY` in a shell, run `unset ARTIFACTS_API_KEY` there before `docker compose`.
 Compose would use that value instead of the key in `.env`.
 

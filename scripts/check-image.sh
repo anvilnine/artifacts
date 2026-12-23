@@ -11,7 +11,8 @@ shift
 remove_container() {
   local created
   created=$(docker ps -aq --filter "label=dropkiln-check=$run") || return 1
-  if [[ -n "$created" ]]; then docker rm -fv "$created" >/dev/null; fi
+  if [[ -n "$created" ]]; then docker rm -fv "$created" >/dev/null || return 1; fi
+  run=
 }
 
 cleanup() {
