@@ -125,6 +125,21 @@
   }
   .btn-quiet:hover { border-color: var(--line-strong); }
   .btn .dim { font-weight: 500; opacity: 0.72; }
+  .btn[aria-disabled="true"] { cursor: progress; }
+  .btn[data-state="transfer"] {
+    background-image: linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor);
+    background-size: calc((100% - 32px) * var(--progress, 0)) 3px, calc(100% - 32px) 1px;
+    background-position: left 16px bottom 6px, left 16px bottom 7px;
+    background-repeat: no-repeat;
+  }
+  .btn[data-state="sent"] {
+    background: var(--info-bg); color: var(--info-fg); transition: none;
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+    flex-wrap: wrap;
+  }
+  .btn[data-state="sent"]::before { content: '✓'; }
+  .btn[data-state="sent"] .dim { font-size: 13px; text-decoration: underline; }
+  .btn[data-state="error"] { background: var(--stop-bg); color: var(--stop-fg); }
   .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   /* ---- notes and steps ---- */
@@ -251,6 +266,76 @@
     var p = /iPhone|iPad|iPod/.test(ua) || ipad ? 'ios' : /Android/.test(ua) ? 'android' : 'desktop';
     b.classList.remove('p-ios', 'p-android', 'p-desktop');
     b.classList.add('p-' + p);
+
+    for (const link of document.querySelectorAll('.panel a.btn')) {
+      const install = link.protocol === 'itms-services:';
+      const kind = install ? 'Install' : link.pathname.split('.').pop().toUpperCase();
+      const bytes = Number(link.dataset.bytes);
+      link.setAttribute('aria-live', 'polite');
+
+      function sent(message) {
+        link.dataset.state = 'sent';
+        link.textContent = message;
+        setTimeout(() => {
+          link.removeAttribute('aria-disabled');
+          const retry = document.createElement('span');
+          retry.className = 'dim';
+          retry.textContent = 'Try again';
+          link.append(retry);
+        }, 1500);
+      }
+
+      link.addEventListener('click', (event) => {
+        if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (link.hasAttribute('aria-disabled')) {
+          event.preventDefault();
+          return;
+        }
+        link.setAttribute('aria-disabled', 'true');
+        // Keep native navigation for iOS, large builds and retries after a browser blocks a save.
+        if (install || p === 'ios' || !bytes || bytes > 200 * 1024 * 1024 ||
+            !('download' in link) || !URL.createObjectURL || link.dataset.state === 'sent') {
+          sent(install ? 'Install requested' : kind + ' download requested');
+          return;
+        }
+
+        event.preventDefault();
+        link.dataset.state = 'transfer';
+        link.style.removeProperty('--progress');
+        link.textContent = 'Starting ' + kind + ' download…';
+        const request = new XMLHttpRequest();
+        request.open('GET', link.href);
+        request.responseType = 'blob';
+        let lastPercent = -1;
+        request.onprogress = (e) => {
+          if (request.status !== 200) return;
+          const percent = Math.min(100, Math.floor(100 * e.loaded / (e.lengthComputable ? e.total : bytes)));
+          if (percent === lastPercent) return;
+          lastPercent = percent;
+          link.style.setProperty('--progress', percent / 100);
+          link.textContent = 'Downloading ' + kind + ' · ' + percent + '%';
+        };
+        function failed() {
+          link.removeAttribute('aria-disabled');
+          link.dataset.state = 'error';
+          link.textContent = kind + ' download failed · Retry';
+        }
+        request.onerror = request.onabort = request.ontimeout = failed;
+        request.onload = () => {
+          const name = /filename="([^"]+)"/i.exec(request.getResponseHeader('Content-Disposition') || '');
+          if (request.status !== 200 || !name || !request.response?.size) return failed();
+          const save = document.createElement('a');
+          save.href = URL.createObjectURL(request.response);
+          save.download = name[1];
+          document.body.append(save);
+          save.click();
+          save.remove();
+          setTimeout(() => URL.revokeObjectURL(save.href), 60000);
+          sent(kind + ' download ready');
+        };
+        request.send();
+      });
+    }
   })();
 </script>
 </body>

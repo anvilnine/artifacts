@@ -31,6 +31,22 @@ try {
   assert.equal((await s.api('POST', '/api/artifacts/app?slug=sample&visibility=public', readFileSync(apk), {
     'Content-Type': 'application/octet-stream',
   })).status, 201);
+  const phone = await b.newPage({ userAgent: 'Mozilla/5.0 (Android)' });
+  await phone.goto(s.base + '/a/sample');
+  const button = phone.locator('#install');
+  await phone.route('**/*.apk', route => route.fulfill({ status: 404 }), { times: 1 });
+  await button.click();
+  await phone.waitForSelector('#install[data-state=error]');
+  let requests = 0;
+  phone.on('request', req => { if (req.url().endsWith('.apk')) requests++; });
+  const saved = phone.waitForEvent('download');
+  await button.evaluate(el => { el.click(); el.click(); });
+  const download = await saved;
+  assert.deepEqual(readFileSync(await download.path()), readFileSync(apk));
+  assert.equal(requests, 1);
+  assert.equal(await button.getAttribute('data-state'), 'sent');
+  await phone.close();
+  console.log('failed APK download can retry and a double tap downloads one copy');
   for (const path of ['Acme/Reports', 'Studio']) {
     assert.equal((await s.api('POST', '/api/projects', { path })).status, 201);
   }

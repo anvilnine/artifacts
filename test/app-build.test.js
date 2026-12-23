@@ -92,6 +92,28 @@ test('inspectAppBuild refuses what is not a build, and a type that does not matc
   assert.throws(() => inspectAppBuild(makeIpa({ info: noId })), /CFBundleIdentifier/);
 });
 
+test('desktop packages need the matching container even when the caller supplies a type', () => {
+  const dmg = Buffer.alloc(1024);
+  dmg.write('koly', 512);
+  dmg.writeUInt32BE(512, 520);
+  const pkg = Buffer.alloc(128);
+  pkg.write('xar!');
+  pkg.writeUInt16BE(28, 4);
+  pkg.writeUInt16BE(1, 6);
+  pkg.writeBigUInt64BE(100n, 8);
+  const deb = Buffer.from('!<arch>\ndebian-binary   0           0     0     100644  4         `\n2.0\ncontrol.tar.xz');
+  const msix = new AdmZip();
+  for (const name of ['AppxManifest.xml', 'AppxBlockMap.xml', '[Content_Types].xml']) {
+    msix.addFile(name, Buffer.from('<xml/>'));
+  }
+  for (const [type, file] of Object.entries({ dmg, pkg, deb, msix: msix.toBuffer() })) {
+    assert.equal(inspectAppBuild(file).type, type);
+    assert.throws(() => inspectAppBuild(file, { expect: 'apk' }), /named but the file/);
+    assert.throws(() => inspectAppBuild(file.subarray(0, 28), { expect: type }), { status: 400 });
+  }
+  assert.equal(appDownloadName({ type: 'pkg', title: 'Kiln\r\n"Beta"' }), 'Kiln-Beta.pkg');
+});
+
 test('an entry that inflates past the cap is refused before it fills memory', () => {
   const zip = new AdmZip();
   zip.addFile('AndroidManifest.xml', Buffer.alloc(5 * 1024 * 1024));

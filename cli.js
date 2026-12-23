@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util';
 
 import AdmZip from 'adm-zip';
 
+import { APP_TYPES, DESKTOP_PLATFORMS, isAppType } from './lib/app-types.js';
 import { sweepOrphans, SWEEP_MIN_AGE_MS } from './lib/artifact-files.js';
 import { brandingPatchFromFlags } from './lib/branding.js';
 import { previewReach } from './lib/social.js';
@@ -15,10 +16,10 @@ import { createStorage } from './storage/index.js';
 const USAGE = `artifacts — publish to a self-hosted artifacts instance
 
 Usage:
-  artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image]
+  artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image]
   artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
   artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
-  artifacts update <slug> <file> [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa]
+  artifacts update <slug> <file> [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}]
   artifacts list [--tag t] [--project p]
   artifacts rename <slug> <new-slug>
   artifacts disable <slug>
@@ -46,7 +47,7 @@ Usage:
 Maintenance (runs on the server host against its own storage, not over HTTP):
   artifacts sweep [--apply] [--older-than <hours>]
 
-An .apk, .aab or .ipa file publishes an install page. \`update\` with one swaps the build and keeps
+App builds publish an install or download page. \`update\` with one swaps the build and keeps
 the link.
 
 Connection (flags override env):
@@ -58,13 +59,12 @@ Minting keys (keys create/list/revoke) requires the bootstrap admin key.`;
 
 const EXT_TYPES = {
   '.html': 'html', '.htm': 'html', '.jsx': 'jsx', '.tsx': 'tsx', '.md': 'md', '.markdown': 'md',
-  '.bpmn': 'bpmn', '.pdf': 'pdf', '.apk': 'apk', '.aab': 'aab', '.ipa': 'ipa',
+  '.bpmn': 'bpmn', '.pdf': 'pdf',
+  ...Object.fromEntries(APP_TYPES.map((type) => ['.' + type, type])),
 };
 
 // App builds go to their own endpoint as the raw file, with the other settings in the query
 // string, the way a zip deploy does.
-const APP_TYPES = new Set(['apk', 'aab', 'ipa']);
-
 async function sendAppBuild(method, apiPath, file, type, settings) {
   const params = new URLSearchParams({ type });
   for (const [k, v] of Object.entries(settings)) if (v !== undefined && v !== '') params.set(k, v);
@@ -165,7 +165,7 @@ function fail(message) {
 function inferType(file) {
   if (opts.type) return opts.type;
   const type = EXT_TYPES[path.extname(file).toLowerCase()];
-  if (!type) fail(`cannot infer type from "${file}": pass --type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa`);
+  if (!type) fail(`cannot infer type from "${file}": pass --type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}`);
   return type;
 }
 
@@ -225,10 +225,10 @@ switch (command) {
       fail('--visibility must be public, private, or password');
     }
     const publishType = inferType(args[0]);
-    if (APP_TYPES.has(publishType)) {
+    if (isAppType(publishType)) {
       await sendAppBuild('POST', '/api/artifacts/app', args[0], publishType, {
         slug: opts.slug,
-        title: opts.title,
+        title: opts.title ?? (Object.hasOwn(DESKTOP_PLATFORMS, publishType) ? path.parse(args[0]).name : undefined),
         tags: opts.tags,
         project: opts.project,
         description: opts.description,
@@ -304,7 +304,7 @@ switch (command) {
   case 'update': {
     need(2, '<slug> <file> [--title t] [--type t]');
     const updateType = inferType(args[1]);
-    if (APP_TYPES.has(updateType)) {
+    if (isAppType(updateType)) {
       await sendAppBuild('PUT', `/api/artifacts/${args[0]}/app`, args[1], updateType, {
         title: opts.title,
         tags: opts.tags,
