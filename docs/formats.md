@@ -383,8 +383,11 @@ few hundred:
 ```bash
 curl -s -X POST "https://artifacts.example.com/api/artifacts/app?slug=kiln-beta&visibility=private" \
   -H "Authorization: Bearer $ARTIFACTS_API_KEY" --data-binary @Kiln.ipa
-# {"slug":"kiln-beta","url":"https://artifacts.example.com/a/kiln-beta?k=…","type":"ipa",
-#  "visibility":"private","app":{"name":"Kiln","id":"com.example.kiln","version":"2.3.1","build":"42","size":42992811}}
+```
+
+```json
+{"slug":"kiln-beta","url":"https://artifacts.example.com/a/kiln-beta?k=…","type":"ipa",
+ "visibility":"private","app":{"name":"Kiln","id":"com.example.kiln","version":"2.3.1","build":"42","size":42992811}}
 ```
 
 The CLI routes app builds there on its own (`artifacts publish Kiln.ipa`), and the

@@ -17,6 +17,10 @@
 - The Docker quick start builds from source with Compose. After each image push, CI tests a signed-out pull and fails if the image is private.
 - The quick start runs on localhost from start to finish. It uses a Publish key and shows the complete private link. The prebuilt image example also starts on localhost.
 
+### Fixed
+
+- Connect copies CLI and Claude Code commands without shell prompts or comments. The CLI uses the key on display or the one set in your shell. Manual copying preserves line breaks when the browser blocks clipboard access.
+
 ## 1.7.1
 
 ### Changed

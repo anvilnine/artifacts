@@ -36,7 +36,7 @@ the reliable pairing, so use `GIT_USERNAME` + `GIT_PASSWORD` (not `GIT_TOKEN`, w
 `x-access-token` username is a GitHub convention). **Never put credentials in `GIT_REMOTE_URL`** —
 it is rejected at boot.
 
-```bash
+```dotenv
 STORAGE_BACKEND=git
 GIT_REMOTE_URL=https://forgejo.example.com/you/artifacts-store.git
 GIT_USERNAME=you
@@ -52,7 +52,7 @@ GIT_BRANCH=main            # optional, defaults to main
 traffic never hits the public internet:
 
 ```bash
-GIT_REMOTE_URL=http://<forgejo-service>:3000/you/artifacts-store.git
+GIT_REMOTE_URL=http://forgejo:3000/you/artifacts-store.git
 ```
 
 Bare-node example:
@@ -60,7 +60,7 @@ Bare-node example:
 ```bash
 STORAGE_BACKEND=git \
 GIT_REMOTE_URL=https://forgejo.example.com/you/artifacts-store.git \
-GIT_USERNAME=you GIT_PASSWORD=<token> \
+GIT_USERNAME=you GIT_PASSWORD="${GIT_PASSWORD:?Set the Forgejo access token first}" \
 ARTIFACTS_API_KEY=$(openssl rand -hex 32) \
 BASE_URL=https://artifacts.example.com \
 node server.js

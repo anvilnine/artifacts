@@ -431,9 +431,10 @@ Because S3 object keys mirror the on-disk layout, no special tooling is needed â
 existing files up, then switch the backend:
 
 ```bash
-aws s3 sync ./data/artifacts s3://my-artifacts        # or: rclone sync, for R2/B2/etc.
-# then set STORAGE_BACKEND=s3 and the S3_* vars and restart
+aws s3 sync ./data/artifacts s3://my-artifacts
 ```
+
+For R2 or B2, use `rclone sync`. Then set `STORAGE_BACKEND=s3` and the `S3_*` variables and restart.
 
 ## Any Dockerfile PaaS
 

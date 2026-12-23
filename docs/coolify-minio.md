@@ -119,9 +119,12 @@ curl -s -X POST https://artifacts.example.com/api/artifacts \
   -H "Authorization: Bearer $ARTIFACTS_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"content":"<h1>minio ok</h1>","type":"html","slug":"minio-ok","visibility":"public"}'
+```
 
-# Redeploy the artifacts app in Coolify, then:
-curl -sS -o /dev/null -w '%{http_code}\n' https://artifacts.example.com/a/minio-ok   # still 200
+Redeploy the artifacts app in Coolify, then check for HTTP 200.
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' https://artifacts.example.com/a/minio-ok
 ```
 
 The artifact surviving a redeploy of the **app** (which has no volume) is the whole point — the

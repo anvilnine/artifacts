@@ -560,7 +560,9 @@
   /* ---- connect + settings ---- */
   .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
   .slab { position: relative; border-radius: 12px; background: var(--slab); color: var(--slab-ink); padding: 48px 16px 14px; font: 500 12.5px/1.75 var(--mono); overflow-x: auto; margin: 10px 0 0; box-shadow: inset 0 0 0 1.5px var(--slab-line); white-space: pre; }
-  .slab .p { color: var(--flame); } .slab .c { color: var(--slab-2); } .slab .s { color: #ADA3FF; }
+  .slab-wrap .slab { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .slab .p::before { content: "$ "; color: var(--flame); }
+  .slab .s { color: #ADA3FF; }
   .slab-wrap { position: relative; }
   .slab-wrap .btn, .slab-wrap .btn:hover { position: absolute; top: 8px; right: 8px; height: 30px; color: var(--slab-ink); box-shadow: inset 0 0 0 1.5px #4B4870; background: var(--slab); }
   .slab-wrap .btn:hover { background: #1B1A30; }
@@ -942,7 +944,7 @@
           </div></div>
           <div class="paths">
             <div class="panel"><p class="kick">1 · Browser</p><h2>Drop or paste</h2><p>Drop a file here, or paste HTML or Markdown. You get a private link back.</p></div>
-            <div class="panel"><p class="kick">2 · Terminal</p><h2>Use the CLI</h2><pre class="slab" style="padding-top:14px;font-size:12px"><span class="p">$</span> artifacts publish report.html</pre></div>
+            <div class="panel"><p class="kick">2 · Terminal</p><h2>Use the CLI</h2><pre class="slab" style="padding-top:14px;font-size:12px"><span class="p">artifacts publish report.html</span></pre></div>
             <div class="panel"><p class="kick">3 · Agent</p><h2>Connect an agent</h2><p>Create a Publish key, add the MCP server, and ask for a page. <a href="#connect">Set it up</a></p></div>
           </div>
         </div>
@@ -973,7 +975,7 @@
               </div>
               <div class="slab-wrap"><pre class="slab" id="mcpSnip"></pre><button class="btn sm" type="button" data-copy-el="mcpSnip"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>Copy</button></div>
               <p class="hint" id="t3Hint" style="margin-top:10px" hidden>In T3 Code, open Settings → Tools and add an HTTP MCP server named Dropkiln. Paste the URL above. Mark the Authorization header as Secret and enter <code>Bearer &lt;publish key&gt;</code>. Start a new session.</p>
-              <p class="hint" id="mcpHint" style="margin-top:10px">Set <code>ARTIFACTS_API_KEY</code> in the agent's environment. Give an agent a Publish key, not Full: Publish creates and updates but never deletes.</p>
+              <p class="hint" id="mcpHint" style="margin-top:10px"><span id="codexPath" hidden><code>~/.codex/config.toml</code><br></span>Set <code>ARTIFACTS_API_KEY</code> in the agent's environment. Give an agent a Publish key, not Full: Publish creates and updates but never deletes.</p>
             </div>
           </div>
           <div class="panel keys-panel"><p class="kick">API keys</p>
@@ -1660,10 +1662,11 @@
   // When the clipboard refuses, the link is still the user's: show it, selected, to copy by hand.
   function copyByHand(url, what) {
     const box = document.createElement('div');
-    box.innerHTML = `<label class="field"><span>${esc(what || 'Link')}</span><input type="text" readonly></label>`;
-    const input = qs('input', box);
+    const many = url.includes('\n');
+    box.innerHTML = `<label class="field"><span>${esc(what || 'Link')}</span>${many ? '<textarea rows="6" readonly></textarea>' : '<input type="text" readonly>'}</label>`;
+    const input = qs('input, textarea', box);
     input.value = url;
-    ask({ title: 'Copy it by hand', body: 'This browser would not let the page write to the clipboard. The text is selected: press Ctrl+C or Cmd+C.', node: box, okText: 'Done', noCancel: true, focus: input });
+    ask({ title: 'Copy it by hand', body: 'This browser would not let the page write to the clipboard. The text is selected: press Ctrl+C or Cmd+C.', node: box, okText: 'Done', noCancel: true, focus: input }).then(() => box.remove());
     setTimeout(() => input.select(), 60);
   }
 
@@ -4660,17 +4663,23 @@
   // Connect: CLI, MCP and API keys
   // ---------------------------------------------------------------------------------------------
   const spanC = (cls, t) => `<span class="${cls}">${esc(t)}</span>`;
-  function renderConnect() {
-    const base = S.baseUrl;
+  const shellArg = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
+  function cliExports(key) {
+    return [
+      'export ARTIFACTS_URL=' + shellArg(S.baseUrl),
+      'export ARTIFACTS_API_KEY=' + (key || '"${ARTIFACTS_API_KEY:?Set ARTIFACTS_API_KEY first}"'),
+    ];
+  }
+  function renderCli() {
+    const key = qs('.linkchip code', $('keyReveal'))?.textContent;
     $('cliSnip').innerHTML = [
-      spanC('c', '# install once'),
-      spanC('p', '$') + ' npm install -g github:anvilnine/artifacts',
-      spanC('c', '# point it at this server'),
-      spanC('p', '$') + ' export ARTIFACTS_URL=' + esc(base),
-      spanC('p', '$') + ' export ARTIFACTS_API_KEY=' + spanC('s', '<a key from this page>'),
-      spanC('c', '# publish'),
-      spanC('p', '$') + ' artifacts publish report.html',
-    ].join('\n');
+      'npm install -g github:anvilnine/artifacts',
+      ...cliExports(key),
+      'artifacts publish report.html',
+    ].map((cmd) => spanC('p', cmd)).join('\n');
+  }
+  function renderConnect() {
+    renderCli();
     renderMcp();
     if (!renderConnect.loaded) { renderConnect.loaded = true; loadKeys(); setKeyExpiry(90); }
   }
@@ -4678,11 +4687,12 @@
     const kind = (qs('input[name=mcpKind]:checked') || {}).value || 'claude';
     const url = S.baseUrl + '/mcp';
     const env = '$' + '{ARTIFACTS_API_KEY}';
+    $('codexPath').hidden = kind !== 'codex';
     $('t3Hint').hidden = kind !== 't3';
     $('mcpHint').hidden = kind === 't3';
     if (kind === 't3') $('mcpSnip').textContent = url;
-    else if (kind === 'claude') $('mcpSnip').innerHTML = spanC('p', '$') + ' claude mcp add --transport http artifacts ' + esc(url) + ' \\\n    --header "Authorization: Bearer ' + esc(env) + '" --scope user';
-    else if (kind === 'codex') $('mcpSnip').innerHTML = spanC('c', '# ~/.codex/config.toml') + '\n' + spanC('s', '[mcp_servers.artifacts]') + '\nurl = "' + esc(url) + '"\nbearer_token_env_var = "ARTIFACTS_API_KEY"';
+    else if (kind === 'claude') $('mcpSnip').innerHTML = spanC('p', 'claude mcp add --transport http artifacts ' + shellArg(url) + ' \\\n    --header "Authorization: Bearer ' + env + '" --scope user');
+    else if (kind === 'codex') $('mcpSnip').innerHTML = spanC('s', '[mcp_servers.artifacts]') + '\nurl = "' + esc(url) + '"\nbearer_token_env_var = "ARTIFACTS_API_KEY"';
     else $('mcpSnip').textContent = JSON.stringify({ mcpServers: { artifacts: { type: 'http', url, headers: { Authorization: 'Bearer ' + env } } } }, null, 2);
   }
   qsa('input[name=mcpKind]').forEach((r) => r.addEventListener('change', renderMcp));
@@ -4747,17 +4757,23 @@
     $('keyForm').reset();
     setKeyExpiry(90);
     const key = r.data.key;
-    const env = 'export ARTIFACTS_URL=' + S.baseUrl + '\nexport ARTIFACTS_API_KEY=' + key;
     $('keyReveal').innerHTML = `<div class="reveal"><p><b>Copy this key now.</b> It is shown once; the server keeps only a hash of it.</p>
       <div class="linkchip"><code>${esc(key)}</code><button class="btn sm" type="button" data-kc="key">${ic('copy')}Copy</button></div>
       <p class="cstate" role="status"></p>
       <div class="acts-row" style="margin-top:6px"><button class="btn sm" type="button" data-kc="env">${ic('copy')}Copy as environment variables</button><button class="btn btn-ghost sm" type="button" data-kdone>I saved it</button></div></div>`;
+    renderCli();
     const box = $('keyReveal');
     qsa('[data-kc]', box).forEach((b) => b.addEventListener('click', () => {
-      const text = b.dataset.kc === 'env' ? env : key;
-      copyText(text).then((ok) => { const st = qs('.cstate', box); st.className = 'cstate ' + (ok ? 'ok' : 'bad'); st.textContent = ok ? (b.dataset.kc === 'env' ? 'Both lines copied. Paste them into your shell.' : 'Key copied.') : 'Could not copy. Select the key and copy it by hand.'; });
+      const env = b.dataset.kc === 'env';
+      const text = env ? cliExports(key).join('\n') : key;
+      copyText(text).then((ok) => {
+        const st = qs('.cstate', box);
+        st.className = 'cstate ' + (ok ? 'ok' : 'bad');
+        st.textContent = ok ? (env ? 'Both lines copied. Paste them into your shell.' : 'Key copied.') : '';
+        if (!ok) copyByHand(text, env ? 'Environment variables' : 'API key');
+      });
     }));
-    qs('[data-kdone]', box).addEventListener('click', () => { box.innerHTML = ''; $('keyName').focus(); });
+    qs('[data-kdone]', box).addEventListener('click', () => { box.innerHTML = ''; renderCli(); $('keyName').focus(); });
     qs('[data-kc=key]', box).focus();
     loadKeys();
   });
@@ -5020,6 +5036,7 @@
     // After a session ended and someone signed in again, the key list is that of the new session.
     renderConnect.loaded = false;
     $('keyReveal').innerHTML = '';
+    $('cliSnip').textContent = '';
     route(true);
     await Promise.all([loadConfig(), loadData()]);
     if (S.route.name === 'file' && bySlug(S.route.slug)) remember(S.route.slug);

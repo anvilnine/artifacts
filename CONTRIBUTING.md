@@ -9,8 +9,9 @@ No build step. Node ≥ 22.
 ```bash
 npm install
 ARTIFACTS_API_KEY=test node server.js
-# UI at http://localhost:3000 (unlock with "test")
 ```
+
+Open http://localhost:3000.
 
 Or copy `.env.example` to `.env` and run `npm run dev`. Point `DATA_DIR` somewhere disposable if you don't want `./data` created.
 
@@ -20,8 +21,13 @@ One command runs everything a PR needs: the unit tests, then the end-to-end smok
 (`.github/workflows/smoke.sh`) against a throwaway server on a free port, torn down afterwards:
 
 ```bash
-npm run check          # ~20s
-npm run check -- unit  # unit tests only
+npm run check
+```
+
+To run only the unit tests, use the `unit` argument.
+
+```bash
+npm run check -- unit
 ```
 
 CI runs the same smoke suite against every storage backend and the Docker image.
@@ -34,10 +40,10 @@ No tests for defaults, types, copy, or library behaviour. The full policy is in
 
 ## Releasing
 
-Use npm to bump the version:
+Use npm to bump the version (`patch`, `minor` or `major`).
 
 ```bash
-npm version patch   # or minor / major
+npm version patch
 ```
 
 The `version` lifecycle script runs `scripts/sync-version.js`, which copies the new number into

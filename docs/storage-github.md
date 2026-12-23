@@ -44,7 +44,7 @@ GitHub → Settings → Developer settings → Fine-grained tokens → Generate:
 The token goes in `GIT_TOKEN`; the app sends it as the git password with username
 `x-access-token`. **Never put credentials in `GIT_REMOTE_URL`** — that is rejected at boot.
 
-```bash
+```dotenv
 STORAGE_BACKEND=git
 GIT_REMOTE_URL=https://github.com/you/artifacts-store.git
 GIT_TOKEN=github_pat_xxx

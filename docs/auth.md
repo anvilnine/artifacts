@@ -16,7 +16,7 @@ On first boot no admin exists. Either:
 - Open the dashboard — it shows a one-time **Create admin account** screen (username + password). Whoever creates it is the admin; no second account can be created afterward. If the instance already has managed keys but no admin, the screen refuses with a `409`, because the new admin would take over those keys. Seed the admin from env instead.
 - Or seed it from env before boot:
 
-```bash
+```dotenv
 ARTIFACTS_ADMIN_USERNAME=admin
 ARTIFACTS_ADMIN_PASSWORD=<a strong password>
 ```
@@ -60,7 +60,7 @@ A key carries one or more scopes; its effective level is the highest. Minting, l
 artifacts keys create laptop-cli --scopes publish
 artifacts keys create ci --scopes read,publish --expires 2027-01-01
 artifacts keys list
-artifacts keys revoke <id>
+artifacts keys revoke "${KEY_ID:?Set KEY_ID to the ID to revoke}"
 ```
 
 **REST** (admin session cookie or bootstrap bearer):

@@ -5,14 +5,21 @@ Everything the API does, from your terminal. ([← back to README](../README.md)
 Ships with the repo (`cli.js`, no extra dependencies). Run it via `node cli.js`, or without cloning:
 
 ```bash
-npx github:anvilnine/artifacts <command>
+npx github:anvilnine/artifacts --help
 ```
 
 ## Configuration
 
+In **Connect**, create a **Publish** key. While the key is visible, **Copy** under
+**Publish with the CLI** includes it in the commands for `report.html`.
+**Copy as environment variables** copies just the two exports. After **I saved it**,
+the CLI commands use the key set in your shell.
+
+To set the key by hand, press **Copy** next to the key, then paste it at the prompt.
+
 ```bash
 export ARTIFACTS_URL=https://artifacts.example.com
-export ARTIFACTS_API_KEY=...
+printf 'Publish key: '; read -rs ARTIFACTS_API_KEY; echo; export ARTIFACTS_API_KEY
 ```
 
 `--url` and `--key` flags override the env vars per invocation. `--key` accepts a scoped [managed key](auth.md) or the bootstrap `ARTIFACTS_API_KEY`; the `keys` subcommands below require the bootstrap admin key.
@@ -78,13 +85,29 @@ converting artifacts since before that was fixed still has them on disk: an `ind
 are copied into every duplicate, and on the git backend they are in every commit.
 
 It is the one verb that does not talk to a running server. It opens the same store the server
-uses, so run it on the host with the server's environment:
+uses, so run it on the host with the server's environment.
+
+Preview what the sweep would remove.
 
 ```bash
-DATA_DIR=/data node cli.js sweep                     # prints what it would remove, removes nothing
-DATA_DIR=/data node cli.js sweep --apply             # removes it
-DATA_DIR=/data node cli.js sweep --apply --older-than 1   # and lower the age floor to 1 hour
-# in the container:
+DATA_DIR=/data node cli.js sweep
+```
+
+Remove those files.
+
+```bash
+DATA_DIR=/data node cli.js sweep --apply
+```
+
+To lower the age floor to one hour, use this instead.
+
+```bash
+DATA_DIR=/data node cli.js sweep --apply --older-than 1
+```
+
+Run the sweep in the container with the default age limit.
+
+```bash
 docker compose exec app node cli.js sweep --apply
 ```
 
@@ -120,7 +143,7 @@ either one on an artifact that is already up:
 ```bash
 artifacts preview hello --description "Q3 numbers, one page"
 artifacts preview hello --og-image https://cdn.example.com/card.png
-artifacts preview hello --og-image none        # clear just the image
+artifacts preview hello --og-image none
 ```
 
 Either flag on its own leaves the other field alone. `none` clears a field, the same word `tag` and
@@ -130,8 +153,11 @@ either field is set.
 
 Setting a preview that nothing will render prints a warning to stderr:
 
+```bash
+artifacts preview hello --description "Q3 numbers, one page"
 ```
-$ artifacts preview hello --description "Q3 numbers, one page"
+
+```text
 hello description: Q3 numbers, one page
 warning: The frame is off for this artifact, so it serves its file untouched and the preview tags have nowhere to go. Turn the frame on to make the preview show.
 ```
@@ -148,8 +174,8 @@ The picture the dashboard shows on an artifact's card. Upload one with the same 
 or at publish time with `--preview`:
 
 ```bash
-artifacts preview hello shot.png       # upload or replace it
-artifacts preview hello --clear        # remove it
+artifacts preview hello shot.png
+artifacts preview hello --clear
 artifacts publish index.html --slug hello --preview shot.png
 ```
 
@@ -206,27 +232,37 @@ Each artifact is `private` (the **default** — viewed through a capability `?k=
 
 ```bash
 artifacts publish page.html --slug hello
-# https://artifacts.example.com/a/hello?k=…
+```
 
+```text
+https://artifacts.example.com/a/hello?k=…
+```
+
+```bash
 artifacts deploy ./my-site --slug my-site
-# https://artifacts.example.com/a/my-site/?k=…
+```
 
-artifacts expire hello 2026-12-31T00:00:00Z   # auto-410 after this date
-artifacts expire hello never                  # clear expiry
+```text
+https://artifacts.example.com/a/my-site/?k=…
+```
 
-artifacts tag hello demo,report               # replace tags
-artifacts list --tag demo                     # only artifacts tagged "demo"
+```bash
+artifacts expire hello 2026-12-31T00:00:00Z
+artifacts expire hello never
 
-artifacts project hello acme-redesign         # file it under a project
-artifacts list --project acme-redesign        # only that project's artifacts
+artifacts tag hello demo,report
+artifacts list --tag demo
 
-artifacts preview hello --description "Q3 numbers, one page"   # link preview text
-artifacts preview hello --og-image none                        # drop the preview image
+artifacts project hello acme-redesign
+artifacts list --project acme-redesign
 
-artifacts config --frame-enabled true --frame-default true   # turn the frame on globally
+artifacts preview hello --description "Q3 numbers, one page"
+artifacts preview hello --og-image none
+
+artifacts config --frame-enabled true --frame-default true
 artifacts config --brand-name Dropkiln --brand-accent '#0055ff'
-artifacts config --brand-logo /a/brand-kit/logo.png          # a path here, or a data: URI
-artifacts config --brand-footer none                         # clear one field
-artifacts frame hello off                                     # no frame for this one artifact
-artifacts frame hello default                                 # back to inheriting the default
+artifacts config --brand-logo /a/brand-kit/logo.png
+artifacts config --brand-footer none
+artifacts frame hello off
+artifacts frame hello default
 ```

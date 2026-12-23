@@ -33,13 +33,13 @@ Which scope depends on how you redeploy:
 
 Use a `publish` key unless the job also deletes previews on close.
 
+Run once as an admin with the bootstrap key in the environment.
+
 ```bash
-# Run once, by an admin, with the bootstrap key in the environment:
 artifacts keys create ci-preview --scopes publish --expires 2027-01-01
-# prints the token ONCE — copy it straight into the CI secret, it is not recoverable
 ```
 
-Store the printed token as a repository (or org) secret, e.g. `ARTIFACTS_KEY`:
+The token prints once. Store it as a repository (or org) secret, e.g. `ARTIFACTS_KEY`:
 
 ```bash
 printf '%s' "<the-token>" | gh secret set ARTIFACTS_KEY --repo you/your-site
@@ -196,8 +196,10 @@ cleanup still lapses on its own.
 ## Verify a deploy
 
 ```bash
-curl -sS -o /dev/null -w '%{http_code}\n' https://artifacts.example.com/a/my-site/   # expect 200
+curl -sS -o /dev/null -w '%{http_code}\n' https://artifacts.example.com/a/my-site/
 ```
+
+Expect HTTP 200.
 
 For a `private` preview, hit the full `?k=…` URL the deploy printed — the bare path returns `404`
 by design (a private artifact is indistinguishable from one that does not exist).

@@ -261,10 +261,11 @@ No build step. Node ≥ 22.
 
 ```bash
 npm install
-cp .env.example .env   # any ARTIFACTS_API_KEY works locally, e.g. "test"
-npm run dev
-# UI at http://localhost:3000
+cp .env.example .env
+ARTIFACTS_API_KEY=$(openssl rand -hex 32) npm run dev
 ```
+
+Open http://localhost:3000.
 
 Run the whole suite, unit tests plus the end-to-end smoke script against a throwaway server:
 
@@ -275,7 +276,7 @@ npm run check
 To point the smoke script at a server you already run:
 
 ```bash
-bash .github/workflows/smoke.sh http://localhost:3000 <your-key>
+bash .github/workflows/smoke.sh http://localhost:3000 "${ARTIFACTS_API_KEY:?Set the bootstrap key first}"
 ```
 
 A few cases cannot be reached over HTTP, such as a hand-edited `auth.json`. Those run as unit
