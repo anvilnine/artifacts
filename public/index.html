@@ -562,7 +562,7 @@
   .cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
   .slab { position: relative; border-radius: 12px; background: var(--slab); color: var(--slab-ink); padding: 48px 16px 14px; font: 500 12.5px/1.75 var(--mono); overflow-x: auto; margin: 10px 0 0; box-shadow: inset 0 0 0 1.5px var(--slab-line); white-space: pre; }
   .slab-wrap .slab { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .slab .p::before { content: "$ "; color: var(--flame); }
+  .slab .p::before { content: "$ "; content: "$ " / ""; color: var(--flame); }
   .slab .s { color: #ADA3FF; }
   .slab-wrap { position: relative; }
   .slab-wrap .btn, .slab-wrap .btn:hover { position: absolute; top: 8px; right: 8px; height: 30px; color: var(--slab-ink); box-shadow: inset 0 0 0 1.5px #4B4870; background: var(--slab); }
@@ -978,7 +978,7 @@
               </div>
               <div class="slab-wrap"><pre class="slab" id="mcpSnip"></pre><button class="btn sm" type="button" data-copy-el="mcpSnip"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>Copy</button></div>
               <p class="hint" id="t3Hint" style="margin-top:10px" hidden>In T3 Code, open Settings → Tools and add an HTTP MCP server named Dropkiln. Paste the URL above. Mark the Authorization header as Secret and enter <code>Bearer &lt;publish key&gt;</code>. Start a new session.</p>
-              <p class="hint" id="mcpHint" style="margin-top:10px"><span id="codexPath" hidden><code>~/.codex/config.toml</code><br></span>Set <code>ARTIFACTS_API_KEY</code> in the agent's environment. Give an agent a Publish key, not Full: Publish creates and updates but never deletes.</p>
+              <p class="hint" id="mcpHint" style="margin-top:10px"><span id="claudeHint">Set <code>ARTIFACTS_API_KEY</code> in your shell before pasting this command.</span><span id="agentHint" hidden><span id="codexPath" hidden><code>~/.codex/config.toml</code><br></span>Set <code>ARTIFACTS_API_KEY</code> in the agent's environment.</span> Give an agent a Publish key, not Full: Publish creates and updates but never deletes.</p>
             </div>
           </div>
           <div class="panel keys-panel"><p class="kick">API keys</p>
@@ -1645,6 +1645,7 @@
   function announce(msg) { $('live').textContent = ''; setTimeout(() => { $('live').textContent = msg; }, 30); }
 
   function fallbackCopy(text) {
+    const previous = document.activeElement;
     const ta = document.createElement('textarea');
     ta.value = text;
     ta.setAttribute('readonly', '');
@@ -1654,6 +1655,7 @@
     let ok = false;
     try { ok = document.execCommand('copy'); } catch {}
     ta.remove();
+    previous?.focus({ preventScroll: true });
     return ok;
   }
   // Called synchronously from the click. A string is written at once. A promise (a private link
@@ -1674,6 +1676,7 @@
   // When the clipboard refuses, the link is still the user's: show it, selected, to copy by hand.
   function copyByHand(url, what) {
     const box = document.createElement('div');
+    box.dataset.manualCopy = '';
     const many = url.includes('\n');
     box.innerHTML = `<label class="field"><span>${esc(what || 'Link')}</span>${many ? '<textarea rows="6" readonly></textarea>' : '<input type="text" readonly>'}</label>`;
     const input = qs('input, textarea', box);
@@ -2207,6 +2210,7 @@
     if ($('inspect').open) $('inspect').close();
     const prev = S.route;
     const r = parseRoute();
+    if (prev.name === 'connect' && r.name !== 'connect') leaveConnect();
     if (initial) {
       recent = savedSlugs('dk-recent:');
       stars = new Set(savedSlugs('dk-stars:'));
@@ -4721,17 +4725,33 @@
   // ---------------------------------------------------------------------------------------------
   const spanC = (cls, t) => `<span class="${cls}">${esc(t)}</span>`;
   const shellArg = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
+  const requiredKey = '${ARTIFACTS_API_KEY:?Set ARTIFACTS_API_KEY first}';
+  let revealedKey = null, connectVisit = 0, expiryTimer;
+  function clearKeyReveal() {
+    revealedKey = null;
+    $('keyReveal').replaceChildren();
+    renderCli();
+    const manual = qs('[data-manual-copy]', $('dAskBody'));
+    if (manual) { manual.remove(); $('dAsk').close(); }
+  }
+  // Ignore key creation and clipboard results from a previous visit.
+  function leaveConnect() { connectVisit++; clearKeyReveal(); }
+  addEventListener('pagehide', leaveConnect);
   function cliExports(key) {
     return [
       'export ARTIFACTS_URL=' + shellArg(S.baseUrl),
-      'export ARTIFACTS_API_KEY=' + (key || '"${ARTIFACTS_API_KEY:?Set ARTIFACTS_API_KEY first}"'),
+      'export ARTIFACTS_API_KEY=' + (key || '"' + requiredKey + '"'),
     ];
   }
   function renderCli() {
-    const key = qs('.linkchip code', $('keyReveal'))?.textContent;
+    clearTimeout(expiryTimer);
+    const k = revealedKey;
+    const remaining = k?.expiresAt ? Date.parse(k.expiresAt) - Date.now() : Infinity;
+    const canPublish = k && !k.disabled && remaining > 0 && k.scopes.some((s) => s === 'publish' || s === 'full');
+    if (canPublish && k.expiresAt) expiryTimer = setTimeout(renderCli, Math.min(remaining, 2147483647));
     $('cliSnip').innerHTML = [
       'npm install -g github:anvilnine/artifacts',
-      ...cliExports(key),
+      ...cliExports(canPublish ? k.key : null),
       'artifacts publish report.html',
     ].map((cmd) => spanC('p', cmd)).join('\n');
   }
@@ -4744,20 +4764,29 @@
     const kind = (qs('input[name=mcpKind]:checked') || {}).value || 'claude';
     const url = S.baseUrl + '/mcp';
     const env = '$' + '{ARTIFACTS_API_KEY}';
+    $('claudeHint').hidden = kind !== 'claude';
+    $('agentHint').hidden = kind === 'claude';
     $('codexPath').hidden = kind !== 'codex';
     $('t3Hint').hidden = kind !== 't3';
     $('mcpHint').hidden = kind === 't3';
     if (kind === 't3') $('mcpSnip').textContent = url;
-    else if (kind === 'claude') $('mcpSnip').innerHTML = spanC('p', 'claude mcp add --transport http artifacts ' + shellArg(url) + ' \\\n    --header "Authorization: Bearer ' + env + '" --scope user');
-    else if (kind === 'codex') $('mcpSnip').innerHTML = spanC('s', '[mcp_servers.artifacts]') + '\nurl = "' + esc(url) + '"\nbearer_token_env_var = "ARTIFACTS_API_KEY"';
+    else if (kind === 'claude') $('mcpSnip').innerHTML = spanC('p', 'claude mcp add --transport http artifacts ' + shellArg(url) + ' \\\n    --header "Authorization: Bearer ' + requiredKey + '" --scope user');
+    else if (kind === 'codex') $('mcpSnip').innerHTML = spanC('s', '[mcp_servers.artifacts]') + '\nurl = ' + esc(JSON.stringify(url)) + '\nbearer_token_env_var = "ARTIFACTS_API_KEY"';
     else $('mcpSnip').textContent = JSON.stringify({ mcpServers: { artifacts: { type: 'http', url, headers: { Authorization: 'Bearer ' + env } } } }, null, 2);
   }
   qsa('input[name=mcpKind]').forEach((r) => r.addEventListener('change', renderMcp));
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-copy-el]');
     if (!b) return;
-    const text = $(b.dataset.copyEl).textContent;
-    copyText(text).then((ok) => ok ? toast('Copied.') : copyByHand(text, 'Snippet'));
+    b.focus({ preventScroll: true });
+    const snippet = $(b.dataset.copyEl);
+    const text = snippet.textContent;
+    const version = connectVisit;
+    copyText(text).then((ok) => {
+      if (version !== connectVisit || text !== snippet.textContent) return;
+      if (ok) toast('Copied.');
+      else copyByHand(text, 'Snippet');
+    });
   });
 
   function setKeyExpiry(days) { $('keyExpiry').value = days ? isoDay(days) : ''; syncKeyExp(); }
@@ -4788,6 +4817,7 @@
       t.classList.add('busy');
       const r = await api('PATCH', '/api/keys/' + encodeURIComponent(t.dataset.ktoggle), { disabled: !t.dataset.off });
       if (!r.ok) { t.classList.remove('busy'); return toast(errText(r, 'Could not change the key'), { error: true }); }
+      if (revealedKey?.id === r.data.id) { revealedKey.disabled = r.data.disabled; renderCli(); }
       toast(t.dataset.off ? 'Key enabled.' : 'Key disabled. Anything using it gets 401 until you enable it.');
       return loadKeys();
     }
@@ -4797,6 +4827,7 @@
       if (!ok) return;
       const r = await api('DELETE', '/api/keys/' + encodeURIComponent(d.dataset.krevoke));
       if (!r.ok) return toast(errText(r, 'Could not revoke the key'), { error: true });
+      if (revealedKey?.id === d.dataset.krevoke) clearKeyReveal();
       toast('Key revoked.');
       loadKeys();
       $('keyName').focus();
@@ -4809,10 +4840,13 @@
     const day = $('keyExpiry').value;
     if (day && day < isoDay(0)) { $('keyErr').textContent = 'That date has passed. Pick a future date, or Never.'; return $('keyExpiry').focus(); }
     const scope = (qs('input[name=scope]:checked') || {}).value || 'publish';
+    const version = connectVisit;
     const r = await api('POST', '/api/keys', { name, scopes: [scope], expiresAt: day ? endOfDay(day) : undefined });
+    if (version !== connectVisit) return;
     if (!r.ok || !r.data.key) { $('keyErr').textContent = errText(r, 'Could not create the key'); return; }
     $('keyForm').reset();
     setKeyExpiry(90);
+    revealedKey = r.data;
     const key = r.data.key;
     $('keyReveal').innerHTML = `<div class="reveal"><p><b>Copy this key now.</b> It is shown once; the server keeps only a hash of it.</p>
       <div class="linkchip"><code>${esc(key)}</code><button class="btn sm" type="button" data-kc="key">${ic('copy')}Copy</button></div>
@@ -4821,16 +4855,18 @@
     renderCli();
     const box = $('keyReveal');
     qsa('[data-kc]', box).forEach((b) => b.addEventListener('click', () => {
+      b.focus({ preventScroll: true });
       const env = b.dataset.kc === 'env';
       const text = env ? cliExports(key).join('\n') : key;
       copyText(text).then((ok) => {
+        if (!b.isConnected) return;
         const st = qs('.cstate', box);
         st.className = 'cstate ' + (ok ? 'ok' : 'bad');
         st.textContent = ok ? (env ? 'Both lines copied. Paste them into your shell.' : 'Key copied.') : '';
         if (!ok) copyByHand(text, env ? 'Environment variables' : 'API key');
       });
     }));
-    qs('[data-kdone]', box).addEventListener('click', () => { box.innerHTML = ''; renderCli(); $('keyName').focus(); });
+    qs('[data-kdone]', box).addEventListener('click', () => { clearKeyReveal(); $('keyName').focus(); });
     qs('[data-kc=key]', box).focus();
     loadKeys();
   });
@@ -5035,6 +5071,7 @@
   // ---------------------------------------------------------------------------------------------
   let SETUP = false;
   function showLock(msg) {
+    leaveConnect();
     qsa('dialog[open]').forEach((d) => d.close());
     closeMenu(true);
     hideToast();
@@ -5092,8 +5129,7 @@
     S.loadError = '';
     // After a session ended and someone signed in again, the key list is that of the new session.
     renderConnect.loaded = false;
-    $('keyReveal').innerHTML = '';
-    $('cliSnip').textContent = '';
+    clearKeyReveal();
     route(true);
     await Promise.all([loadConfig(), loadData()]);
     if (S.route.name === 'file' && bySlug(S.route.slug)) remember(S.route.slug);

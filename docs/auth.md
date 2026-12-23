@@ -60,6 +60,11 @@ A key carries one or more scopes; its effective level is the highest. Minting, l
 artifacts keys create laptop-cli --scopes publish
 artifacts keys create ci --scopes read,publish --expires 2027-01-01
 artifacts keys list
+```
+
+To revoke a key, set `KEY_ID` to its ID from the list.
+
+```bash
 artifacts keys revoke "${KEY_ID:?Set KEY_ID to the ID to revoke}"
 ```
 

@@ -110,7 +110,7 @@ DATA_DIR=/data node cli.js sweep --apply --older-than 1
 Run the sweep in the container with the default age limit.
 
 ```bash
-docker compose exec app node cli.js sweep --apply
+docker compose exec artifacts node cli.js sweep --apply
 ```
 
 Set `STORAGE_BACKEND` and that backend's variables the same way if you are not on the default
@@ -247,6 +247,8 @@ artifacts deploy ./my-site --slug my-site
 ```text
 https://artifacts.example.com/a/my-site/?k=…
 ```
+
+An expired artifact returns HTTP 410. Use `never` to clear the expiry.
 
 ```bash
 artifacts expire hello 2026-12-31T00:00:00Z

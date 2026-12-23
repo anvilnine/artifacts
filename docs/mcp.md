@@ -103,9 +103,11 @@ expires or you revoke access.
 
 ## Claude Code
 
+Set `ARTIFACTS_API_KEY` in your shell before pasting this command.
+
 ```bash
 claude mcp add --transport http artifacts https://artifacts.example.com/mcp \
-  --header "Authorization: Bearer ${ARTIFACTS_API_KEY}" --scope user
+  --header "Authorization: Bearer ${ARTIFACTS_API_KEY:?Set ARTIFACTS_API_KEY first}" --scope user
 ```
 
 ## Codex CLI (`~/.codex/config.toml`)

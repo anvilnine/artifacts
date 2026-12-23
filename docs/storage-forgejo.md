@@ -49,7 +49,7 @@ GIT_BRANCH=main            # optional, defaults to main
 
 **Keep it on the private network.** If Forgejo and the app run on the same host/orchestrator
 (Docker, Coolify), point `GIT_REMOTE_URL` at Forgejo's **internal** address over `http` so git
-traffic never hits the public internet:
+traffic never hits the public internet. Replace `forgejo` in the URL with your service name.
 
 ```bash
 GIT_REMOTE_URL=http://forgejo:3000/you/artifacts-store.git

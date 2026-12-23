@@ -257,15 +257,18 @@ Set <code>TRUST_PROXY=cloudflare</code> to read <code>CF-Connecting-IP</code>, o
 
 ## Development
 
-No build step. Node ≥ 22.
+No build step. Use Node ≥ 22 and OpenSSL. The first run saves a bootstrap key in `.env`.
 
 ```bash
 npm install
-cp .env.example .env
-ARTIFACTS_API_KEY=$(openssl rand -hex 32) npm run dev
+unset ARTIFACTS_API_KEY
+if [ ! -f .env ]; then
+  (umask 077; sed "s/^ARTIFACTS_API_KEY=$/&$(openssl rand -hex 32)/" .env.example > .env)
+fi
+npm run dev
 ```
 
-Open http://localhost:3000.
+Open http://localhost:3000. Use a second terminal in the same directory for the tests.
 
 Run the whole suite, unit tests plus the end-to-end smoke script against a throwaway server:
 
@@ -273,10 +276,10 @@ Run the whole suite, unit tests plus the end-to-end smoke script against a throw
 npm run check
 ```
 
-To point the smoke script at a server you already run:
+To run the smoke script against the development server above, use its saved key.
 
 ```bash
-bash .github/workflows/smoke.sh http://localhost:3000 "${ARTIFACTS_API_KEY:?Set the bootstrap key first}"
+bash .github/workflows/smoke.sh http://localhost:3000 "$(sed -n 's/^ARTIFACTS_API_KEY=//p' .env)"
 ```
 
 A few cases cannot be reached over HTTP, such as a hand-edited `auth.json`. Those run as unit
