@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- The setup screen no longer creates an admin on an instance that already has API keys.
+  Set `ARTIFACTS_ADMIN_USERNAME` and `ARTIFACTS_ADMIN_PASSWORD` and restart instead.
+- A refused setup attempt now writes a `setup` line with `"outcome":"fail"` to the server
+  log.
+
 ## 1.7.0
 
 ### Added

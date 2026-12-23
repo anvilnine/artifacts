@@ -7,13 +7,13 @@ Two credential types, split by who is calling. ([← back to README](../README.m
 
 The original `ARTIFACTS_API_KEY` still works: it is the all-scope **bootstrap admin bearer** — a break-glass token that authenticates writes, the MCP endpoint, and key management. It is required at boot. Prefer minting scoped managed keys for daily use.
 
-Everything is stored under a reserved `auth.json` object through the same storage backend as your artifacts, so it survives a container restart on every backend (local/s3/git/postgres/sqlite) with no database migration. Passwords are scrypt-hashed; API keys are stored as sha256 hashes with only an `ah_xxxxxxxx…` prefix kept for display — the full token is shown once at creation and is not recoverable.
+Everything is stored under a reserved `auth.json` object through the same storage backend as your artifacts, so it is as durable as that backend, with no database migration. On `s3`, `git` and `postgres` it outlives the host. On `local` and `sqlite` it lives on the server's own disk: it survives a restart, but a new container without a mounted volume starts with no admin and no keys ([storage backends](deploy.md#storage-backends)). Passwords are scrypt-hashed; API keys are stored as sha256 hashes with only an `ah_xxxxxxxx…` prefix kept for display — the full token is shown once at creation and is not recoverable.
 
 ## First-run setup
 
 On first boot no admin exists. Either:
 
-- Open the dashboard — it shows a one-time **Create admin account** screen (username + password). Whoever creates it is the admin; no second account can be created afterward.
+- Open the dashboard — it shows a one-time **Create admin account** screen (username + password). Whoever creates it is the admin; no second account can be created afterward. If the instance already has managed keys but no admin, the screen refuses with a `409`, because the new admin would take over those keys. Seed the admin from env instead.
 - Or seed it from env before boot:
 
 ```bash
@@ -135,7 +135,7 @@ it read at boot, so it would keep using the old admin and the old keys until it 
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/auth/session` | `{ authenticated, needsSetup }` |
-| `POST` | `/api/auth/setup` | create the admin account (only while none exists) |
+| `POST` | `/api/auth/setup` | create the admin account (only while no admin and no managed keys exist) |
 | `POST` | `/api/auth/login` | `{ username, password }` → sets session cookie |
 | `POST` | `/api/auth/logout` | clears the cookie and refuses every session token issued so far |
 | `POST` | `/api/auth/password` | `{ currentPassword, newPassword }` (logged in) |
