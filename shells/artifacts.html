@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Dropkiln</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.45 system-ui,sans-serif; color: light-dark(#1b2033,#f4f5fb); --line: light-dark(#dfe3ed,#393e4a); --quiet: light-dark(#555e75,#b3bacd); }
+  * { box-sizing:border-box }
+  body { margin:0; padding:2px; overflow-wrap:anywhere }
+  main { border:1px solid var(--line); border-radius:16px; padding:16px; background:light-dark(#fafbfe,#191c23) }
+  header,nav { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+  header { font-weight:650; font-size:13px }
+  #access { margin-left:auto; font-weight:500; text-transform:capitalize }
+  h1 { font-size:19px; letter-spacing:-.03em; margin:16px 0 2px }
+  p { margin:0; color:var(--quiet); font-size:13px }
+  nav, input, img, #status:not(:empty) { margin-top:14px }
+  img { display:block; max-width:100%; max-height:200px; border-radius:8px; object-fit:contain }
+  img[hidden] { display:none }
+  button,input { font:inherit; color:inherit; background:transparent; border:1px solid var(--line); border-radius:9px; padding:9px 13px }
+  button { cursor:pointer; font-weight:550 }
+  button:hover { background:light-dark(#eceffa,#303542) }
+  #open { background:#315bea; color:white; border-color:transparent }
+  #open:hover { background:#2248ce }
+  button:disabled { opacity:.55; cursor:default }
+  input,.item { width:100% }
+  .item { display:block; text-align:left; border:0; border-bottom:1px solid var(--line); border-radius:0; padding:11px 2px }
+  #rows { max-height:310px; overflow:auto; margin-top:10px }
+  small { display:block; color:var(--quiet); font-weight:400 }
+</style>
+<main>
+  <header>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" width="23" height="23" aria-hidden="true" style="border-radius:5px">
+  <title>Dropkiln</title>
+  <rect width="1254" height="1254" fill="#2E16DF"/>
+  <path d="M263 97 H850 L1140 387 V990 A150 150 0 0 1 990 1140 H263 A150 150 0 0 1 113 990 V247 A150 150 0 0 1 263 97 Z" fill="#F0F0F2"/>
+  <path d="M850 97 L1140 387 V407 H904 A72 72 0 0 1 832 335 V97 Z" fill="#B9B6D3"/>
+  <path d="M850 97 L1140 387 H914 A64 64 0 0 1 850 323 Z" fill="#D9D7E4"/>
+  <path d="M312 1140 V918 A314 314 0 0 1 940 918 V1140 Z" fill="#0C0B15"/>
+  <path d="M462 1108 C420 1065 400 1010 405 960 C412 880 460 830 520 795 C585 757 640 715 612 665 C700 700 760 790 730 888 C765 875 778 855 778 833 C840 890 865 985 838 1040 C825 1070 808 1092 790 1108 Z" fill="#FF6A1A"/>
+  <path d="M540 1108 C505 1070 500 1020 518 975 C545 915 600 875 636 860 C625 895 640 925 668 950 C705 985 730 1030 715 1075 C708 1092 700 1100 692 1108 Z" fill="#FFD447"/>
+  <rect x="273" y="432" width="707" height="120" rx="60" fill="#0C0B15"/>
+  <path d="M470 252 H726 L818 344 V540 H410 V312 A60 60 0 0 1 470 252 Z" fill="#FAF9FA" stroke="#847FA9" stroke-width="14" stroke-linejoin="round"/>
+  <path d="M726 252 L818 344 H758 A32 32 0 0 1 726 312 Z" fill="#D7D5E7" stroke="#847FA9" stroke-width="14" stroke-linejoin="round"/>
+  <path d="M273 492 H980 A60 60 0 0 1 920 552 H333 A60 60 0 0 1 273 492 Z" fill="#0C0B15"/>
+</svg>
+    Dropkiln <span id="access"></span>
+  </header>
+  <section id="library" hidden>
+    <input type="search" id="search" aria-label="Filter artifacts" placeholder="Find a title, project or slug">
+    <div id="rows"></div>
+  </section>
+  <section id="card" hidden>
+    <h1 id="title"></h1>
+    <p id="info"></p>
+    <img id="image" hidden alt="">
+    <nav>
+      <button id="open">Open ↗</button>
+      <button id="copy">Copy link</button>
+      <button id="details">Details ↗</button>
+      <button id="back" hidden>Back to list</button>
+    </nav>
+  </section>
+  <p role="status" id="status">Loading…</p>
+  <input readonly hidden id="manual" aria-label="Share link">
+</main>
+<script>
+  const el = id => document.getElementById(id);
+  const statusLine = text => { el('status').textContent = text; };
+  const send = message => parent.postMessage({ jsonrpc: '2.0', ...message }, '*');
+  const pending = new Map();
+  let sequence = 0;
+  function request(method, params) {
+    const id = ++sequence;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { pending.delete(id); reject(); }, 10000);
+      pending.set(id, message => {
+        clearTimeout(timer);
+        if (message.error || message.result?.isError) reject();
+        else resolve(message.result);
+      });
+      send({ id, method, params });
+    });
+  }
+
+  function theme(context) {
+    if (context?.theme) document.documentElement.style.colorScheme = context.theme;
+  }
+  window.addEventListener('message', event => {
+    const msg = event.data;
+    if (event.source !== parent || msg?.jsonrpc !== '2.0') return;
+    if (msg.method === 'ui/notifications/tool-result') display(msg.params);
+    else if (msg.method === 'ui/notifications/host-context-changed') theme(msg.params);
+    else if (msg.method === 'ui/resource-teardown') send({ id: msg.id, result: {} });
+    else if (!msg.method && pending.has(msg.id)) {
+      pending.get(msg.id)(msg);
+      pending.delete(msg.id);
+    }
+  });
+  request('ui/initialize', {
+    protocolVersion: '2026-01-26', appInfo: { name: 'Dropkiln', version: '1.0.0' }, appCapabilities: {}
+  }).then(host => {
+    theme(host.hostContext);
+    send({ method: 'ui/notifications/initialized', params: {} });
+    new ResizeObserver(() => send({ method: 'ui/notifications/size-changed',
+      params: { height: document.body.offsetHeight } })).observe(document.body);
+  }).catch(() => statusLine('Open the link in the conversation.'));
+
+  let library;
+  function showList() {
+    el('library').hidden = false;
+    el('card').hidden = el('manual').hidden = true;
+    el('access').textContent = 'Library';
+    const query = el('search').value.toLowerCase().trim();
+    const rows = el('rows');
+    rows.replaceChildren();
+    for (const item of library) {
+      if (![item.title, item.project, item.slug].some(value => value?.toLowerCase().includes(query))) continue;
+      const button = document.createElement('button');
+      button.className = 'item';
+      button.textContent = item.title || item.slug;
+      const info = document.createElement('small');
+      info.textContent = [item.type.toUpperCase(), item.project, item.slug, item.visibility || 'public'].filter(Boolean).join(' · ');
+      button.append(info);
+      button.disabled = !!item.disabled || Date.parse(item.expiresAt) <= Date.now();
+      button.onclick = async () => {
+        statusLine('Opening…');
+        el('library').inert = true;
+        try {
+          display(await request('tools/call', { name: 'get_artifact_card', arguments: { slug: item.slug } }));
+        } catch { statusLine('Could not open this artifact. Ask for it in the thread.'); }
+        finally { el('library').inert = false; }
+      };
+      rows.append(button);
+    }
+    statusLine(rows.childElementCount ? '' : 'No matching artifacts.');
+  }
+  el('search').oninput = showList;
+  el('back').onclick = () => { showList(); el('search').focus(); };
+
+  function manualLink(url) {
+    const input = el('manual');
+    input.value = url;
+    input.hidden = false;
+    input.select();
+    statusLine('Copy the selected link.');
+  }
+  function openLink(url) {
+    request('ui/open-link', { url }).catch(() => manualLink(url));
+  }
+  function display(result) {
+    if (result.isError) return statusLine('Dropkiln could not complete this request.');
+    const text = result.content?.[0]?.text;
+    if (text?.startsWith('[')) {
+      library = JSON.parse(text);
+      return showList();
+    }
+    const item = result.structuredContent;
+    if (!item || !/^https?:\/\//i.test(text)) return statusLine('Use the link in the conversation.');
+    const url = new URL(text);
+    el('library').hidden = el('manual').hidden = true;
+    el('card').hidden = false;
+    el('back').hidden = !library;
+    el('access').textContent = item.visibility;
+    el('title').textContent = item.title || item.slug;
+    const expiry = item.expiresAt && 'Expires ' + new Date(item.expiresAt).toLocaleDateString();
+    el('info').textContent = [item.type.toUpperCase(), item.version, item.build && 'Build ' + item.build,
+      item.project, item.title && item.slug, expiry].filter(Boolean).join(' · ');
+    const image = el('image');
+    const { qr, preview } = result._meta || {};
+    image.hidden = true;
+    image.removeAttribute('src');
+    if (qr || /^data:image\/(png|jpeg|webp);base64,/.test(preview)) {
+      image.alt = qr ? 'Scan to open the build link' : 'Artifact preview';
+      image.src = qr ? 'data:image/png;base64,' + qr : preview;
+      image.hidden = false;
+    }
+    el('open').disabled = el('copy').disabled = !!item.unavailable;
+    el('open').onclick = () => openLink(url.href);
+    el('details').onclick = () => openLink(new URL('/#a/' + encodeURIComponent(item.slug), url).href);
+    el('copy').onclick = async () => {
+      try { await navigator.clipboard.writeText(url.href); statusLine('Link copied.'); }
+      catch { manualLink(url.href); }
+    };
+    statusLine(item.unavailable ? 'This artifact is unavailable.' :
+      item.visibility === 'public' ? '' : 'Anyone with this link can open it.');
+  }
+</script>
+</html>

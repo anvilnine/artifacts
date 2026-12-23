@@ -23,6 +23,7 @@ Every tool the server registers. `?` marks an optional argument.
 | `disable_artifact` | `slug` | confirmation (URL serves 404, content kept) |
 | `enable_artifact` | `slug` | confirmation |
 | `list_artifacts` | `tag?`, `project?` | JSON list |
+| `get_artifact_card` | `slug` | share URL and card for an active artifact (requires `read`) |
 | `get_artifact_source` | `slug` | JSON `{slug, type, title}`, then the source |
 | `delete_artifact` | `slug` | confirmation |
 
@@ -75,6 +76,30 @@ field and touch nothing else, use that row's tool instead of `update_artifact`.
 No MCP tool for zip sites, because the payload is a binary archive. Use the [CLI](cli.md) or the [zip endpoint](api.md#zip-sites-multi-file-static-projects). PDFs are better sent the same way, through the [CLI](cli.md) or the [PDF publish call](formats.md#pdf), even though the type is in the enum.
 
 **New artifacts default to `private`** (set `DEFAULT_VISIBILITY=public` on the server to change this). For a `private` or `password` artifact the returned URL is a capability link (`?k=<token>`) that is immediately viewable, so hand that whole URL out. Pass `visibility: "public"` to publish a bare link instead. See [visibility](api.md#visibility).
+
+## T3 Code
+
+1. In Dropkiln, open **Connect** and create a **Publish** key. Select **T3 Code** to copy your server URL.
+2. In T3 Code, open **Settings > Tools** and add an HTTP MCP server named `Dropkiln`. Use the URL you copied, such as `https://artifacts.example.com/mcp`.
+3. Add an `Authorization` header. Enter `Bearer ` followed by your key and mark the value **Secret**.
+4. Start a new session and ask your agent to publish a private draft.
+
+Supported [T3 Code sessions](https://t3.codes/docs/html-renders) with Codex or Claude Code
+show a card with **Open**, **Copy link** and **Details**. Details opens the dashboard
+where you can sign in to manage access and versions. Anyone holding a private link can
+open the artifact. Other clients still receive the URL as text.
+
+Ask for a revision in the same thread. Use `update_artifact` with the same slug and
+explicit original type. Existing access and expiry stay unchanged when omitted.
+The [companion skill](../.agents/skills/dropkiln-publish/SKILL.md) describes how to
+identify the draft from the conversation. Copy its directory into your project's
+`.agents/skills/` to reuse it.
+
+Ask for a project's files to search the results of `list_artifacts`. Selecting a file
+calls `get_artifact_card`. Cards can include a stored preview up to 256 KiB or a QR
+code for an uploaded app build. Treat the QR code like the share link. Interactive
+actions require a running agent session. The original link still works until it
+expires or you revoke access.
 
 ## Claude Code
 

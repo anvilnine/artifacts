@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- T3 Code setup in Connect and inline MCP App cards for publishing, revising and
+  browsing artifacts. Open an existing artifact with `get_artifact_card` to see
+  its share link, a stored preview when available or a QR code for an app build.
+
 ## 1.7.1
 
 ### Changed

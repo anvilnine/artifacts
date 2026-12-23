@@ -1524,7 +1524,7 @@ mcp_text() { # stdin: an MCP tool result -> stdout: its text content
 }
 
 mcp_tools=$(mcp_call 2 tools/list '{}')
-for tool in publish_artifact update_artifact rename_artifact set_artifact_expiry \
+for tool in publish_artifact update_artifact get_artifact_card rename_artifact set_artifact_expiry \
   set_artifact_tags set_artifact_project set_artifact_visibility disable_artifact \
   enable_artifact set_artifact_frame list_artifacts delete_artifact; do
   printf '%s' "$mcp_tools" | grepq "\"name\":\"$tool\"" || fail "MCP tools/list is missing $tool"
@@ -1644,6 +1644,21 @@ fi
 printf '%s' "$mcp_ro_list" | grepq 'ci-mcp' \
   || fail "MCP list_artifacts returned no artifacts for a read-scoped key ($(printf '%s' "$mcp_ro_list" | tr '\n' ' '))"
 echo "ok: MCP list_artifacts accepts a read-scoped key"
+
+mcp_card=$(mcp_call_as "$mcp_read_key" 81 tools/call '{"name":"get_artifact_card","arguments":{"slug":"ci-vis-default"}}')
+case "$(printf '%s' "$mcp_card" | mcp_text)" in
+  "$BASE/a/ci-vis-default?k="*) ;;
+  *) fail "MCP card lost the share link for a private artifact" ;;
+esac
+printf '%s' "$mcp_card" | grepq '"structuredContent":' || fail "MCP card returned no metadata"
+if printf '%s' "$mcp_card" | grepq -E '"(password|tokenEpoch|visibilityId|keyId)":'; then
+  fail "MCP card exposed internal metadata"
+fi
+curl -sf -X PATCH "$BASE/api/artifacts/ci-vis-default" -H "$AUTH" -H "$JSON" -d '{"disabled":true}' > /dev/null
+mcp_unavailable=$(mcp_call_as "$mcp_read_key" 82 tools/call '{"name":"get_artifact_card","arguments":{"slug":"ci-vis-default"}}')
+printf '%s' "$mcp_unavailable" | grepq '"isError":true' || fail "MCP card offered a disabled artifact"
+curl -sf -X DELETE "$BASE/api/artifacts/ci-vis-default" -H "$AUTH" > /dev/null
+echo "ok: MCP cards keep private access and refuse disabled artifacts"
 
 # publish sits one rank above read. The refusal arrives as a tool result carrying isError,
 # not as a JSON-RPC error, so a check for '"error"' would never match it.

@@ -185,6 +185,10 @@ function frameActive(meta) {
   return frame.enabled && (typeof meta.frame === 'boolean' ? meta.frame : frame.default);
 }
 
+const CARD_URI = 'ui://dropkiln/artifacts.html';
+const CARD_MIME = 'text/html;profile=mcp-app';
+const CARD_HTML = await fs.readFile(path.join(__dirname, 'shells', 'artifacts.html'), 'utf8');
+const CARD_META = { ui: { resourceUri: CARD_URI }, 'ui/resourceUri': CARD_URI };
 const JSX_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'jsx.html'), 'utf8');
 const MD_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'md.html'), 'utf8');
 const FRAME_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'frame.html'), 'utf8');
@@ -1068,7 +1072,7 @@ async function saveArtifact(input, opts = {}) {
   return withMetaChain(finalSlug, () => storeArtifact(finalSlug, input, opts));
 }
 
-async function storeArtifact(finalSlug, input, { replace = false, keyId = null } = {}) {
+async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false } = {}) {
   const ttlMs = capLifetime(input.ttl);
   const { content, type = 'html', title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf } = input;
   if (typeof content !== 'string' || !content.trim()) {
@@ -1247,7 +1251,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null }
   // the host case-folds, a bare host gains a slash, and everything else percent-encodes. Without
   // it a caller that wants to show the target has to guess or re-fetch the list.
   if (meta.target !== undefined) out.target = meta.target;
-  return out;
+  return card ? artifactCard(meta, out.url) : out;
 }
 
 // Copy an existing artifact into a new slug. Content bytes (source.* / index.html / site/*)
@@ -3209,6 +3213,22 @@ app.delete('/api/keys/:id', requireAdmin, async (req, res, next) => {
 // MCP (streamable HTTP, stateless)
 // ---------------------------------------------------------------------------
 
+function artifactCard(meta, url) {
+  const { slug, title, type, project, expiresAt, updatedAt } = meta;
+  const card = { slug, title, type, project, expiresAt, updatedAt, visibility: meta.visibility || 'public' };
+  if (meta.disabled || isExpired(meta)) card.unavailable = true;
+  const result = { content: [{ type: 'text', text: url }], structuredContent: card };
+  if (isAppType(type) && !card.unavailable) {
+    const { version, build } = appInfo(meta);
+    card.version = version;
+    card.build = build;
+    if (Buffer.byteLength(url) <= 666) {
+      result._meta = { qr: qrPng(url, { scale: 4 }).toString('base64') };
+    }
+  }
+  return result;
+}
+
 // `keyId` names the managed key that authenticated /mcp, so a redirect published through a
 // tool is counted against the same key a REST publish would be. Null for the bootstrap key.
 function createMcpServer(scopes = SCOPES, keyId = null) {
@@ -3223,9 +3243,40 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
     }
   };
 
+  server.registerResource('Dropkiln', CARD_URI, { mimeType: CARD_MIME }, async () => ({
+    contents: [{ uri: CARD_URI, mimeType: CARD_MIME, text: CARD_HTML }],
+  }));
+
+  server.registerTool(
+    'get_artifact_card',
+    {
+      title: 'Open artifact card',
+      description: 'Get a share link and card for an existing artifact by slug, including a QR code for app builds. Anyone with the returned link can open it.',
+      annotations: { readOnlyHint: true },
+      _meta: CARD_META,
+      inputSchema: { slug: z.string() },
+    },
+    async ({ slug }) => {
+      requireScope('read');
+      const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
+      if (!meta || meta.disabled || isExpired(meta)) throw new Error('Artifact unavailable');
+      if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
+      const result = artifactCard(meta, tokenedUrl(meta));
+      const preview = cleanPreview(meta.preview);
+      if (preview && !isAppType(meta.type) && preview.size <= 256 * 1024) {
+        const bytes = await storage.getBuffer(previewKey(slug, preview.type)).catch(() => null);
+        if (bytes && bytes.length <= 256 * 1024) {
+          result._meta = { preview: `data:${preview.type};base64,${bytes.toString('base64')}` };
+        }
+      }
+      return result;
+    },
+  );
+
   server.registerTool(
     'publish_artifact',
     {
+      _meta: CARD_META,
       title: 'Publish artifact',
       description:
         'Publish an HTML, JSX/TSX (single React component with default export), Markdown, or BPMN 2.0 artifact. Returns the share URL: bare for public, or a ?k= capability link for private and password, which opens the artifact on its own. Omit slug for a random unguessable one. type "redirect" instead publishes a short link: content is the absolute http(s) target, and the URL answers 301 once the visibility gate has let the request through. type "pdf" takes base64 bytes in content; prefer the CLI or the REST endpoint for that, because a multi-megabyte base64 string fills your context with nothing you can read. type "bpmn" takes BPMN 2.0 XML and draws it as a process diagram: leave out the BPMNDiagram section and the server lays it out (pools, lanes, gateways and message flows included), then stores the laid-out file. Invalid XML, unknown elements, duplicate ids and dangling references are refused with the reason.',
@@ -3273,14 +3324,14 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
     },
     async (args) => {
       requireScope('publish');
-      const { url } = await saveArtifact(args, { keyId });
-      return { content: [{ type: 'text', text: url }] };
+      return saveArtifact(args, { keyId, card: true });
     },
   );
 
   server.registerTool(
     'update_artifact',
     {
+      _meta: CARD_META,
       title: 'Update artifact',
       description:
         'Rewrite an existing artifact by slug. Only type resets when omitted: it becomes html, and changing the type deletes the files the old type owned, so pass it on every update of a jsx, tsx, md, bpmn, pdf or redirect artifact. A pdf refuses the update outright when type is omitted, because its bytes cannot be rebuilt from a reply. Every other field, title included, keeps its current value. Returns the share URL, tokened for private and password artifacts.',
@@ -3328,8 +3379,7 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
     },
     async (args) => {
       requireScope('publish');
-      const { url } = await saveArtifact(args, { replace: true, keyId });
-      return { content: [{ type: 'text', text: url }] };
+      return saveArtifact(args, { replace: true, keyId, card: true });
     },
   );
 
@@ -3492,6 +3542,7 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
   server.registerTool(
     'list_artifacts',
     {
+      _meta: CARD_META,
       title: 'List artifacts',
       description:
         'List all published artifacts. Each entry carries slug, type, title, createdAt, updatedAt, tags, and whichever of project, expiresAt, frame, visibility, disabled, files, target, description, ogImage and hasPassword the artifact has set. A public artifact has no visibility field at all. A redirect carries target, the URL its 301 points at, unless it was published before targets were stored on the artifact. description and ogImage are the link-preview fields. No passwords or tokens. Pass tag and/or project to filter.',

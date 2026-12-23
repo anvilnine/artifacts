@@ -964,13 +964,15 @@
               <p class="hint" style="margin-top:10px">Prints the link on stdout. <code>artifacts update &lt;slug&gt; &lt;file&gt;</code> replaces a file and keeps its link.</p>
             </div>
             <div class="panel"><p class="kick">Agents</p><h2>Add the MCP server</h2>
-              <div class="seg" role="radiogroup" aria-label="Agent" style="margin-top:12px">
+              <div class="seg" role="radiogroup" aria-label="Agent" style="margin-top:12px;flex-wrap:wrap">
                 <label><input type="radio" name="mcpKind" value="claude" checked><span>Claude Code</span></label>
                 <label><input type="radio" name="mcpKind" value="codex"><span>Codex</span></label>
+                <label><input type="radio" name="mcpKind" value="t3"><span>T3 Code</span></label>
                 <label><input type="radio" name="mcpKind" value="json"><span>JSON</span></label>
               </div>
               <div class="slab-wrap"><pre class="slab" id="mcpSnip"></pre><button class="btn sm" type="button" data-copy-el="mcpSnip"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>Copy</button></div>
-              <p class="hint" style="margin-top:10px">Set <code>ARTIFACTS_API_KEY</code> in the agent's environment. Give an agent a Publish key, not Full: Publish creates and updates but never deletes.</p>
+              <p class="hint" id="t3Hint" style="margin-top:10px" hidden>In T3 Code, open Settings → Tools and add an HTTP MCP server named Dropkiln. Paste the URL above. Mark the Authorization header as Secret and enter <code>Bearer &lt;publish key&gt;</code>. Start a new session.</p>
+              <p class="hint" id="mcpHint" style="margin-top:10px">Set <code>ARTIFACTS_API_KEY</code> in the agent's environment. Give an agent a Publish key, not Full: Publish creates and updates but never deletes.</p>
             </div>
           </div>
           <div class="panel keys-panel"><p class="kick">API keys</p>
@@ -4665,7 +4667,10 @@
     const kind = (qs('input[name=mcpKind]:checked') || {}).value || 'claude';
     const url = S.baseUrl + '/mcp';
     const env = '$' + '{ARTIFACTS_API_KEY}';
-    if (kind === 'claude') $('mcpSnip').innerHTML = spanC('p', '$') + ' claude mcp add --transport http artifacts ' + esc(url) + ' \\\n    --header "Authorization: Bearer ' + esc(env) + '" --scope user';
+    $('t3Hint').hidden = kind !== 't3';
+    $('mcpHint').hidden = kind === 't3';
+    if (kind === 't3') $('mcpSnip').textContent = url;
+    else if (kind === 'claude') $('mcpSnip').innerHTML = spanC('p', '$') + ' claude mcp add --transport http artifacts ' + esc(url) + ' \\\n    --header "Authorization: Bearer ' + esc(env) + '" --scope user';
     else if (kind === 'codex') $('mcpSnip').innerHTML = spanC('c', '# ~/.codex/config.toml') + '\n' + spanC('s', '[mcp_servers.artifacts]') + '\nurl = "' + esc(url) + '"\nbearer_token_env_var = "ARTIFACTS_API_KEY"';
     else $('mcpSnip').textContent = JSON.stringify({ mcpServers: { artifacts: { type: 'http', url, headers: { Authorization: 'Bearer ' + env } } } }, null, 2);
   }
