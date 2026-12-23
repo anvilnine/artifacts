@@ -2,21 +2,30 @@
 
 How to run artifacts on your own infrastructure. ([← back to README](../README.md))
 
-## docker compose (recommended)
+## Docker Compose (recommended)
+
+Build from source with Docker Compose. You need Git and OpenSSL.
 
 ```bash
-git clone https://github.com/anvilnine/artifacts && cd artifacts
-cp .env.example .env   # set ARTIFACTS_API_KEY and BASE_URL
-docker compose up -d
+git clone \
+https://github.com/anvilnine/artifacts &&
+cd artifacts &&
+key=$(openssl rand -hex 32) &&
+sed "s/^ARTIFACTS_API_KEY=$/&$key/" \
+  .env.example > .env &&
+docker compose up -d --build
 ```
 
-Compose reads `.env` from the project directory. You can also pass the variables inline instead:
+Open http://localhost:3000 and create the admin account. The generated API key stays in `.env`.
 
-```bash
-ARTIFACTS_API_KEY=$(openssl rand -hex 32) BASE_URL=https://artifacts.example.com docker compose up -d
-```
+For a public host, set `BASE_URL` in `.env` to its HTTPS address and run `docker compose up -d` again.
 
-## docker
+<a id="docker"></a>
+
+## Prebuilt image
+
+Use this option only after the [signed-out image check](../CONTRIBUTING.md#check-the-docker-image)
+passes for your tag. If Docker reports `unauthorized`, build from source with Compose above.
 
 ```bash
 docker run -d -p 3000:3000 -v artifacts-data:/data \

@@ -12,7 +12,7 @@
   <a href="https://github.com/anvilnine/artifacts/actions/workflows/ci.yml"><img src="https://github.com/anvilnine/artifacts/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <a href="package.json"><img src="https://img.shields.io/badge/node-%E2%89%A522-brightgreen.svg" alt="Node >= 22"></a>
-  <a href="#quick-start"><img src="https://img.shields.io/badge/docker-ghcr.io-2496ED.svg?logo=docker&logoColor=white" alt="Docker image on ghcr.io"></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/docker-compose-2496ED.svg?logo=docker&logoColor=white" alt="Docker Compose"></a>
   <a href="https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.anvilnine/artifacts"><img src="https://img.shields.io/badge/MCP-registry-E2552D.svg" alt="Listed in the MCP registry"></a>
 </p>
 
@@ -111,22 +111,21 @@ It runs as one container with a single admin account and, by default, no databas
 
 ### 1. Run it
 
-Clone, configure, start:
+Build from source with Docker Compose. You need Git and OpenSSL.
 
 ```bash
-git clone https://github.com/anvilnine/artifacts && cd artifacts
-cp .env.example .env   # set ARTIFACTS_API_KEY (openssl rand -hex 32) and BASE_URL
-docker compose up -d
+git clone \
+https://github.com/anvilnine/artifacts &&
+cd artifacts &&
+key=$(openssl rand -hex 32) &&
+sed "s/^ARTIFACTS_API_KEY=$/&$key/" \
+  .env.example > .env &&
+docker compose up -d --build
 ```
 
-Or skip the clone and run the image directly:
+Open http://localhost:3000 and create the admin account. The generated API key stays in `.env`.
 
-```bash
-docker run -d -p 3000:3000 -v artifacts-data:/data \
-  -e ARTIFACTS_API_KEY=$(openssl rand -hex 32) \
-  -e BASE_URL=https://artifacts.example.com \
-  ghcr.io/anvilnine/artifacts:latest
-```
+For the [prebuilt image](docs/deploy.md#prebuilt-image), first [check that Docker can pull the tag while signed out](CONTRIBUTING.md#check-the-docker-image).
 
 ### 2. Publish something
 

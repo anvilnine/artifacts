@@ -64,8 +64,8 @@ Bring it up, open the console (`:9001`), log in with the root creds, then:
 
 Add a second resource for this app:
 
-- **Source:** this repo with Build Pack **Dockerfile**, or the prebuilt image
-  `ghcr.io/anvilnine/artifacts:latest`.
+- **Source:** this repo with Build Pack **Dockerfile**. Use a prebuilt tag only after it
+  passes the [signed-out image check](../CONTRIBUTING.md#check-the-docker-image).
 - **Port:** `3000`. Point a domain at it (`https://artifacts.example.com`) through Coolify's proxy.
 - **No `/data` volume needed** — state lives in MinIO. (A volume does no harm, it just goes unused.)
 - **Healthcheck:** leave Coolify's container healthcheck **disabled**. `node:22-slim` has no

@@ -45,6 +45,21 @@ The `version` lifecycle script runs `scripts/sync-version.js`, which copies the 
 `server.js` reads its version out of package.json at boot, so nothing else needs an edit. The
 identity checks at the end of `smoke.sh` fail if the two files ever disagree.
 
+### Check the Docker image
+
+1. The package owner must set the visibility of the `anvilnine/artifacts` package on GHCR to **Public**.
+2. After pushing the image, run the check with Docker running locally, Bash, curl and OpenSSL.
+   Replace `1.7.1` with the release version without the leading `v`.
+
+```bash
+scripts/check-image.sh ghcr.io/anvilnine/artifacts latest 1.7.1
+```
+
+CI checks `latest` after a push to main and both tags after a release tag push.
+The script pulls each tag with an empty Docker config, waits for `/healthz`, publishes a file
+and reads it back after a restart. It removes its containers and volumes and leaves images
+in the local cache. If a pull returns `unauthorized`, check package visibility before recommending the image.
+
 ## Pull requests
 
 - Keep PRs focused — one change per PR.

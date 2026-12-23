@@ -12,6 +12,10 @@
 - App download buttons show progress for files up to 200 MB in supported browsers. You can retry a failed download. Larger files and iOS downloads use the browser's download manager.
 - On iPhone and iPad, tapping Install changes the button to "Install requested". After you confirm the prompt, check the Home Screen for progress.
 
+### Changed
+
+- The Docker quick start builds from source with Compose. CI checks that signed-out users can pull the image and keep a file across a restart.
+
 ## 1.7.1
 
 ### Changed
