@@ -5,7 +5,8 @@
 ### Added
 
 - Publish macOS DMG and PKG files, Windows MSIX packages and Debian or Ubuntu DEB packages from the dashboard, CLI or app API.
-- App download buttons show transfer progress and offer a retry if the download fails. iOS shows "Install requested" when you tap Install.
+- App download buttons show progress for files up to 200 MB in supported browsers. You can retry a failed download. Larger files and iOS downloads use the browser's download manager.
+- On iPhone and iPad, tapping Install changes the button to "Install requested". After you confirm the prompt, check the Home Screen for progress.
 
 ## 1.7.1
 
