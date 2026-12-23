@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.7.1
+
 ### Changed
 
 - The setup screen no longer creates an admin on an instance that already has API keys.
