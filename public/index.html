@@ -495,6 +495,8 @@
 
   /* pickers (move to project) */
   .plist { list-style: none; margin: 0 0 12px; padding: 6px; max-height: 300px; overflow: auto; border-radius: 12px; background: var(--well); box-shadow: inset 0 0 0 1.5px var(--hair); }
+  #batchList .trash-row { padding: 10px; }
+  #batchList .trash-row:last-child { border-bottom: 0; }
   .plist label { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 10px; border-radius: 8px; cursor: pointer; }
   .plist label:hover { background: var(--hover); }
   .plist label:has(input:checked), .plist a[aria-current] { background: var(--tint); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--acc-t); }
@@ -1189,6 +1191,16 @@
   <div id="tickets"></div>
   <div id="doneNext"></div>
   <div class="dlg-f" id="doneFoot"></div>
+</div></dialog>
+
+<dialog id="dBatch" aria-labelledby="batchTitle"><div class="dlg narrow">
+  <div class="dlg-h"><h2 id="batchTitle"></h2><button class="btn btn-ghost ib" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <ul id="batchList" class="plist" role="list" tabindex="0" aria-label="File status"></ul>
+  <div class="dlg-f">
+    <button class="btn" type="button" data-close>Close</button>
+    <button class="btn" type="button" id="batchUndo"></button>
+    <button class="btn btn-blue" type="button" id="batchRetry"></button>
+  </div>
 </div></dialog>
 
 <!-- GENERIC: confirm, prompt, choices, QR, embed, move -->
@@ -2051,18 +2063,18 @@
   const childrenOf = (p) => projectChildren.get(p) || [];
   const allPaths = () => [...S.projects.keys()];
 
-  async function loadData() {
+  async function loadData(quiet = false) {
     const [list, projs] = await Promise.all([
       api('GET', '/api/artifacts'),
       S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
     ]);
-    if (!list.ok) {
+    if (!list.ok || !Array.isArray(list.data)) {
       if (list.status === 401) return sessionLost();
       if (!S.loaded) S.loadError = errText(list);
-      else toast('Could not refresh the list: ' + errText(list), { error: true });
+      else if (!quiet) toast('Could not refresh the list: ' + errText(list), { error: true });
       return false;
     }
-    S.items = (Array.isArray(list.data) ? list.data : []).filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug));
+    S.items = list.data.filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug));
     if (projs) {
       if (projs.ok && Array.isArray(projs.data)) { S.projectsApi = true; S.registry = new Set(projs.data.map((p) => p.path).filter(Boolean)); }
       else if (projs.status === 404) { S.projectsApi = false; S.registry = new Set(); }
@@ -2136,16 +2148,8 @@
 
   async function trashFiles(list) {
     if (!list.length || !await confirmDlg('Move ' + (list.length === 1 ? '“' + titleOf(list[0]) + '”' : plural(list.length, 'file')) + ' to Trash?', 'Links stop working now. Trash reserves each address for 30 days, then deletes the files permanently.', 'Move to Trash', true)) return;
-    let failure;
-    for (const a of list) {
-      const r = await api('POST', '/api/artifacts/' + encodeURIComponent(a.slug) + '/trash', {});
-      if (!r.ok) { failure = r; break; }
-      S.sel.delete(a.slug);
-    }
-    if (S.route.name === 'file' && !failure && list.some(a => a.slug === S.route.slug)) { S.detailDirty = false; go('#trash'); }
-    await refresh();
-    if (failure) toast(errText(failure), { error: true });
-    else toast('Moved to Trash.');
+    const ok = await changeMany(list, { trash: true, message: 'Moved to Trash.' });
+    if (ok && S.route.name === 'file' && list.some(a => a.slug === S.route.slug)) { S.detailDirty = false; go('#trash'); }
   }
   let trashRequest = 0;
   async function loadTrash() {
@@ -3206,8 +3210,8 @@
     const input = qs('input', box);
     const tag = await ask({ title: 'Tag ' + plural(list.length, 'file'), node: box, read: () => cleanTag(input.value), okText: 'Add tag', focus: input, validate: (v) => v ? '' : 'Type a tag first.' });
     if (!tag) return;
-    const results = await patchMany(list.filter((a) => !(a.tags || []).includes(tag)), (a) => ({ tags: [...(a.tags || []), tag] }));
-    reportMany(results, 'Tagged ' + plural(list.length, 'file') + ' “' + tag + '”.');
+    await changeMany(list, { tag, patch: a => ({ tags: [...(a.tags || []), tag] }),
+      message: 'Tagged ' + plural(list.length, 'file') + ' “' + tag + '”.' });
   });
   $('bVis').addEventListener('click', async () => {
     const list = selected();
@@ -3224,18 +3228,14 @@
       body.password = pw;
     }
     if (v === 'public' && list.some(gated) && !(await confirmDlg('Make ' + plural(list.length, 'file') + ' public?', 'Anyone with a bare address can open them. Links you already sent keep working.', 'Make public'))) return;
-    const results = await patchMany(list, () => body, () => ({ visibility: v }));
-    reportMany(results, plural(list.length, 'file') + ' set to ' + VIS[v] + '.');
+    await changeMany(list, { patch: () => body, message: plural(list.length, 'file') + ' set to ' + VIS[v] + '.' });
   });
   $('bDisable').addEventListener('click', async () => {
-    const list = selected().filter((a) => !a.disabled);
-    if (!list.length) return toast('Every selected file is already disabled.');
-    const results = await patchMany(list, () => ({ disabled: true }), () => ({ disabled: true }));
-    const done = list.filter((a, i) => results[i].ok);
-    reportMany(results, plural(done.length, 'file') + ' disabled. Their links answer “nothing here” until you enable them.', done.length ? async () => {
-      const back = await patchMany(done, () => ({ disabled: false }), () => ({ disabled: undefined }));
-      reportMany(back, plural(done.length, 'file') + ' enabled again.');
-    } : null);
+    const list = selected(), count = list.filter(a => !a.disabled).length;
+    if (!count) return toast('Every selected file is already disabled.');
+    await changeMany(list, { patch: () => ({ disabled: true }),
+      message: plural(count, 'file') + ' disabled. Their links answer “nothing here” until you enable them.',
+      undo: done => changeMany(done, { patch: () => ({ disabled: false }), message: plural(done.length, 'file') + ' enabled again.' }) });
   });
   $('bDelete').addEventListener('click', async () => {
     const list = selected();
@@ -3250,28 +3250,151 @@
   const sharedProject = (list) => { const ps = [...new Set(list.map((a) => a.project || ''))]; return ps.length === 1 ? ps[0] : null; };
   const cleanTag = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/^-+/, '').slice(0, 32);
 
-  // PATCH a batch, a few at a time, applying each change locally as it lands. Order stays put.
-  async function patchMany(list, bodyFor, localFor) {
-    const results = new Array(list.length);
+  function batchState(a, op) {
+    const visibility = a.visibility === 'password' ? 'password protected' : a.visibility || 'public';
+    const access = a.disabled || expired(a) ? accessText(a).toLowerCase() + ', ' + visibility : visibility;
+    if (op.remove || op.trash) return 'still in the library (' + access + ')';
+    if (op.tag) return 'still missing the tag “' + op.tag + '”';
+    const patch = op.patch(a);
+    if ('project' in patch) return a.project ? 'still in ' + pathLabel(a.project) : 'still unfiled';
+    if ('disabled' in patch) return a.disabled ? 'still disabled' : 'still enabled (' + access + ')';
+    if (a.visibility === 'password' && patch.password) return 'password protected, new password unconfirmed';
+    return 'still ' + visibility + (a.disabled || expired(a) ? ' (' + accessText(a).toLowerCase() + ')' : '');
+  }
+
+  function matchesChange(a, op, before) {
+    if (op.remove || op.trash) return false;
+    if (op.tag) return (a.tags || []).includes(op.tag);
+    const patch = op.patch(a);
+    if ('project' in patch) return (a.project || '') === patch.project;
+    if ('disabled' in patch) return !!a.disabled === patch.disabled;
+    // Never skip an access request based on a cached visibility.
+    if (!before) return false;
+    // The list confirms a switch to password access, but cannot verify a rotation.
+    return (!patch.password || before.visibility !== 'password') && (a.visibility || 'public') === patch.visibility;
+  }
+
+  // A lost response can hide a successful write. Read back before offering another write.
+  async function checkChanges(failed, op) {
+    const loaded = await loadData(true);
+    const files = new Map(S.items.map(a => [a.slug, a]));
+    const missing = loaded && failed.some(({ a }) => !files.has(a.slug));
+    const trash = missing && await api('GET', '/api/trash');
+    for (const item of failed) {
+      const { a } = item;
+      const current = loaded && files.get(a.slug);
+      item.unknown = !loaded || (!current && (!trash.ok || !Array.isArray(trash.data)));
+      if (item.unknown) {
+        item.state = 'status unknown';
+      } else if (!current) {
+        const trashed = trash.data.some(t => t.slug === a.slug);
+        item.done = trashed ? op.trash : op.remove && item.status !== 404;
+        if (!trashed && op.remove && !item.done) forget(a.slug);
+        item.missing = true;
+        item.state = trashed ? 'in Trash' : 'no longer on this server';
+      } else if (current.createdAt !== a.createdAt) {
+        item.missing = true;
+        item.state = 'replaced by a different file';
+      } else {
+        item.a = current;
+        item.done = matchesChange(current, op, a);
+        item.state = batchState(current, op);
+      }
+    }
+  }
+
+  async function reportMany(failed, undoCount, remove) {
+    const d = $('dBatch'), retry = $('batchRetry'), undo = $('batchUndo');
+    // A delayed delete can finish while another report is open.
+    const closed = () => new Promise(resolve => d.addEventListener('closed', () => resolve(d.returnValue), { once: true }));
+    while (d.open) await closed();
+    const unknown = failed.some(item => item.unknown);
+    const first = failed.find(item => item.state.startsWith('still public')) || failed[0];
+    const n = failed.filter(item => item.state === first.state).length;
+    $('batchTitle').textContent = first.unknown ? 'Could not check ' + plural(n, 'file') :
+      plural(n, 'file') + (n === 1 ? ' is ' : ' are ') + first.state;
+    $('batchList').innerHTML = failed.map(({ a, state, error }) =>
+      `<li class="trash-row"><div><b>${esc(titleOf(a))}</b> · <code>${esc(a.slug)}</code><div>${esc(state)}</div><div class="hint">${esc(error)}</div></div></li>`).join('');
+    $('batchList').scrollTop = 0;
+    undo.hidden = !undoCount;
+    undo.textContent = 'Undo ' + plural(undoCount, 'change');
+    retry.hidden = !failed.some(item => !item.missing);
+    retry.textContent = unknown ? 'Check again' : remove ? 'Retry delete' : 'Retry';
+    retry.className = 'btn ' + (remove && !unknown ? 'btn-danger solid' : 'btn-blue');
+    undo.onclick = () => d.close('undo');
+    retry.onclick = () => d.close('retry');
+    d.returnValue = '';
+    openDlg(d, $('batchList'));
+    return closed();
+  }
+
+  async function sendChanges(pending, op) {
     let i = 0;
     const worker = async () => {
-      while (i < list.length) {
-        const k = i++;
-        const a = list[k];
-        const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), bodyFor(a));
-        results[k] = r;
-        if (r.ok) Object.assign(a, localFor ? localFor(a) : bodyFor(a), { updatedAt: new Date().toISOString() });
+      while (i < pending.length) {
+        const item = pending[i++], a = item.a;
+        if (item.missing) continue;
+        const url = '/api/artifacts/' + encodeURIComponent(a.slug);
+        const body = op.patch?.(a);
+        const r = op.remove ? await api('DELETE', url)
+          : op.trash ? await api('POST', url + '/trash', {}) : await api('PATCH', url, body);
+        if (op.remove) S.pendingDeletes.delete(a.slug);
+        item.status = r.status;
+        item.done = r.ok;
+        if (!r.ok) item.error = errText(r);
+        else if (body) {
+          const local = body.visibility ? { visibility: body.visibility } : body;
+          Object.assign(a, local, { updatedAt: new Date().toISOString() });
+        }
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
-    deriveProjects();
-    renderAll();
-    return results;
   }
-  function reportMany(results, okMsg, undo) {
-    const bad = results.filter((r) => !r.ok);
-    if (!bad.length) return toast(okMsg, undo ? { action: undo } : undefined);
-    toast((results.length - bad.length) + ' of ' + results.length + ' changed. ' + errText(bad[0]), { error: true });
+
+  async function changeMany(list, op) {
+    const done = [];
+    // Reading back a failure replaces the library objects, including successful ones.
+    const undo = () => {
+      const changed = new Map(done.map(a => [a.slug, a.createdAt]));
+      return op.undo(S.items.filter(a => changed.has(a.slug) && changed.get(a.slug) === a.createdAt));
+    };
+    let pending = list.filter(a => !matchesChange(a, op)).map(a => ({ a }));
+    let checking = false, partial = false;
+    while (pending.length) {
+      if (!checking) await sendChanges(pending, op);
+      const failed = pending.filter(item => !item.done && !item.missing);
+      if (failed.length) await checkChanges(failed, op);
+      if (document.body.dataset.state !== 'app') return false;
+      for (const item of pending) {
+        if (!item.done) continue;
+        done.push(item.a);
+        if (op.remove) forget(item.a.slug);
+      }
+      pending = pending.filter(item => !item.done);
+      partial ||= pending.length > 0;
+      if (partial || op.trash || op.remove) {
+        for (const a of list) S.sel.delete(a.slug);
+        for (const item of pending) if (!item.missing && bySlug(item.a.slug)) S.sel.add(item.a.slug);
+      }
+      if (op.remove && !partial) return true;
+      if (op.trash || op.remove) {
+        const gone = new Set(done.map(a => a.slug));
+        S.items = S.items.filter(a => !gone.has(a.slug));
+      }
+      deriveProjects();
+      renderAll();
+      if (!pending.length) break;
+      const choice = await reportMany(pending, op.undo && done.length, op.remove);
+      if (choice === 'undo') { await undo(); return false; }
+      if (choice !== 'retry') {
+        if (op.undo && done.length) toast(plural(done.length, 'file') + ' changed.', { action: undo });
+        return false;
+      }
+      checking = pending.some(item => item.unknown);
+    }
+    if (op.message) toast(op.message, op.undo && done.length ? { action: undo } : undefined);
+    else if (op.remove && partial) toast('Deleted ' + plural(done.length, 'file') + '.');
+    return true;
   }
 
   // Delete with a grace period: the cards go now, the DELETE goes when Undo has had its chance.
@@ -3279,20 +3402,7 @@
   // page sends whatever is still waiting, so nothing is half-deleted.
   let delBatch = null; // { list, row }
   async function sendDeletes(list) {
-    const failed = [];
-    for (const a of list) {
-      if (!S.pendingDeletes.has(a.slug)) continue;
-      const r = await api('DELETE', '/api/artifacts/' + encodeURIComponent(a.slug));
-      S.pendingDeletes.delete(a.slug);
-      if (r.ok) forget(a.slug);
-      if (!r.ok && r.status !== 404) failed.push([a, r]);
-    }
-    if (failed.length) {
-      for (const [a] of failed) S.items.push(a);
-      deriveProjects();
-      renderAll();
-      toast('Could not delete ' + plural(failed.length, 'file') + ': ' + errText(failed[0][1]), { error: true });
-    }
+    return changeMany(list.filter(a => S.pendingDeletes.has(a.slug)), { remove: true });
   }
   function deleteLater(list) {
     const slugs = new Set(list.map((a) => a.slug));
@@ -3308,7 +3418,7 @@
       list = delBatch.list.concat(list);
     }
     const batch = { list };
-    const msg = (list.length === 1 ? '“' + titleOf(list[0]) + '”' : plural(list.length, 'file')) + ' deleted.';
+    const msg = (list.length === 1 ? '“' + titleOf(list[0]) + '”' : plural(list.length, 'file')) + ' will be deleted.';
     batch.row = undoToast(msg, () => {
       if (delBatch === batch) delBatch = null;
       for (const a of batch.list) { S.pendingDeletes.delete(a.slug); if (!bySlug(a.slug)) S.items.push(a); }
@@ -3327,7 +3437,7 @@
       delBatch.list = delBatch.list.filter((a) => !now.includes(a));
       if (!delBatch.list.length) { delBatch.row._finished = true; clearTimeout(delBatch.row._timer); delBatch.row.remove(); delBatch = null; }
     }
-    await sendDeletes(now);
+    return sendDeletes(now);
   }
   addEventListener('pagehide', () => {
     for (const slug of S.pendingDeletes.keys()) api('DELETE', '/api/artifacts/' + encodeURIComponent(slug), undefined, { keepalive: true });
@@ -3341,12 +3451,9 @@
     const list = slugs.map(bySlug).filter((a) => a && (a.project || '') !== to);
     if (!list.length) return toast('Already in ' + pathLabel(to) + '.');
     const before = new Map(list.map((a) => [a.slug, a.project || '']));
-    const results = await patchMany(list, () => ({ project: to }), () => ({ project: to || undefined }));
-    const moved = list.filter((a, i) => results[i].ok);
-    reportMany(results, 'Moved ' + (moved.length === 1 ? '“' + titleOf(moved[0]) + '”' : plural(moved.length, 'file')) + ' to ' + pathLabel(to) + '.', moved.length ? async () => {
-      const back = await patchMany(moved, (a) => ({ project: before.get(a.slug) }), (a) => ({ project: before.get(a.slug) || undefined }));
-      reportMany(back, 'Moved back.');
-    } : null);
+    await changeMany(list, { patch: () => ({ project: to }),
+      message: 'Moved ' + (list.length === 1 ? '“' + titleOf(list[0]) + '”' : plural(list.length, 'file')) + ' to ' + pathLabel(to) + '.',
+      undo: done => changeMany(done, { patch: a => ({ project: before.get(a.slug) }), message: 'Moved back.' }) });
   }
 
   // A list of every project, radio buttons, plus "new project inside the one picked".
@@ -3420,22 +3527,46 @@
   }
   async function renameProject(from, to, opts) {
     if (from === to) return true;
+    const list = S.items.filter(a => under(a.project, from));
+    const destinations = new Map(list.map(a => [a.slug, to + a.project.slice(from.length)]));
+    const move = { patch: a => ({ project: destinations.get(a.slug) }) };
     if (S.projectsApi) {
       // The target exists (or, as the server may say, a rename stopped part way): offer to move
       // everything into it, which the server does with merge.
       const offer = () => confirmDlg('Move everything into ' + pathLabel(to) + '?', pathLabel(to) + ' already exists. Its files stay, and everything in ' + pathLabel(from) + ' joins them. Links to the files do not change.', 'Merge into it');
       let merge = false;
       if (S.projects.has(to)) { if (!(await offer())) return false; merge = true; }
-      let r = await api('POST', '/api/projects/rename', merge ? { from, to, merge } : { from, to });
-      if (r.status === 409 && !merge && /merge/i.test(errText(r))) {
-        if (!(await offer())) return false;
-        r = await api('POST', '/api/projects/rename', { from, to, merge: true });
+      for (;;) {
+        const r = await api('POST', '/api/projects/rename', merge ? { from, to, merge } : { from, to });
+        if (r.ok) break;
+        if (r.status === 409 && !merge && /already exists/i.test(errText(r))) {
+          if (!(await offer())) return false;
+          merge = true;
+          continue;
+        }
+        // The server moves files before the folder registry. A merge retries only the
+        // files left under the old path and finishes moving empty folders.
+        const failed = list.map(a => ({ a, error: errText(r) }));
+        do {
+          await checkChanges(failed, move);
+          if (document.body.dataset.state !== 'app') return false;
+          renderAll();
+          const left = failed.filter(item => !item.done);
+          if (!left.length) break;
+          if (await reportMany(left) !== 'retry') return false;
+        } while (failed.some(item => item.unknown));
+        if (!S.projects.has(from) && S.projects.has(to) && failed.every(item => item.done)) break;
+        if (!failed.some(item => !item.done && under(item.a.project, from))) {
+          toast(errText(r), { error: true });
+          return false;
+        }
+        if (!merge && S.projects.has(to)) {
+          if (!failed.some(item => item.done) && !(await offer())) return false;
+          merge = true;
+        }
       }
-      if (!r.ok) { toast(errText(r), { error: true }); return false; }
     } else {
-      const list = S.items.filter((a) => under(a.project, from));
-      const results = await patchMany(list, (a) => ({ project: to + a.project.slice(from.length) }));
-      if (results.some((r) => !r.ok)) { reportMany(results, ''); return false; }
+      if (!await changeMany(list, move)) return false;
       for (const p of [...S.localFolders]) if (under(p, from)) { S.localFolders.delete(p); S.localFolders.add(to + p.slice(from.length)); }
     }
     for (const p of [...S.expanded]) if (under(p, from)) { S.expanded.delete(p); S.expanded.add(to + p.slice(from.length)); }
@@ -3480,7 +3611,7 @@
         const pend = [...S.pendingDeletes.values()].filter((a) => under(a.project, p)).length;
         const body = (childrenOf(p).length ? 'Its empty sub-projects go with it.' : 'It is empty, so no file is touched.') + (pend ? ' The ' + plural(pend, 'file') + ' you just deleted from it go for good now, with no Undo.' : '');
         if (!(await confirmDlg('Delete ' + leafOf(p) + '?', body, 'Delete project', true))) return;
-        await flushDeletes((a) => under(a.project, p));
+        if (await flushDeletes((a) => under(a.project, p)) === false) return;
         if (S.projectsApi) {
           const r = await api('DELETE', '/api/projects?path=' + encodeURIComponent(p));
           // 404: it went with its last file (a folder that only a file kept alive).
