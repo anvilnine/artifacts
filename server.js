@@ -3244,7 +3244,10 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
   };
 
   server.registerResource('Dropkiln', CARD_URI, { mimeType: CARD_MIME }, async () => ({
-    contents: [{ uri: CARD_URI, mimeType: CARD_MIME, text: CARD_HTML }],
+    contents: [{
+      uri: CARD_URI, mimeType: CARD_MIME, text: CARD_HTML,
+      _meta: { ui: { permissions: { clipboardWrite: {} } } },
+    }],
   }));
 
   server.registerTool(

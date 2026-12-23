@@ -1529,6 +1529,22 @@ for tool in publish_artifact update_artifact get_artifact_card rename_artifact s
   enable_artifact set_artifact_frame list_artifacts delete_artifact; do
   printf '%s' "$mcp_tools" | grepq "\"name\":\"$tool\"" || fail "MCP tools/list is missing $tool"
 done
+# Follow the same resource reference as the host. Without clipboardWrite the sandbox blocks Copy.
+mcp_card_uri=$(printf '%s' "$mcp_tools" | node -e '
+  const line = require("node:fs").readFileSync(0, "utf8").split("\n").find(s => s.startsWith("data:"));
+  const tools = JSON.parse(line.slice(5)).result.tools;
+  const names = ["publish_artifact", "update_artifact", "list_artifacts", "get_artifact_card"];
+  const refs = names.map(name => tools.find(t => t.name === name)?._meta?.ui?.resourceUri);
+  if (!refs[0]?.startsWith("ui://") || new Set(refs).size !== 1) process.exit(1);
+  process.stdout.write(JSON.stringify({ uri: refs[0] }));
+') || fail "MCP tools did not advertise the same card resource"
+mcp_call 80 resources/read "$mcp_card_uri" | node -e '
+  const line = require("node:fs").readFileSync(0, "utf8").split("\n").find(s => s.startsWith("data:"));
+  const card = JSON.parse(line.slice(5)).result.contents[0];
+  if (card.mimeType !== "text/html;profile=mcp-app" || !card.text || !card._meta?.ui?.permissions?.clipboardWrite) process.exit(1);
+' || fail "MCP Apps host cannot load the card with clipboard access"
+echo "ok: MCP tools share a readable card with clipboard access"
+
 # Compare the served list against what the checkout registers, the same way the version
 # checks above compare the instance against package.json. Catches a tool that was added to
 # server.js but never reached the client. A tool going missing is caught by the hard-coded
