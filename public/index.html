@@ -1673,9 +1673,11 @@
   // Called synchronously from the click. A string is written at once. A promise (a private link
   // still being minted) goes into a ClipboardItem, so the write starts inside the gesture and
   // Safari keeps the permission; browsers without one get the await-then-write path.
+  let copyTurn = 0; // A refused write must not fall back to old text once a newer copy or a cleared key replaced it.
   async function copyText(textOrPromise) {
+    const turn = ++copyTurn;
     if (typeof textOrPromise === 'string') {
-      try { await navigator.clipboard.writeText(textOrPromise); return true; } catch { return fallbackCopy(textOrPromise); }
+      try { await navigator.clipboard.writeText(textOrPromise); return true; } catch { return turn === copyTurn && fallbackCopy(textOrPromise); }
     }
     if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
       try {
@@ -4859,6 +4861,7 @@
   const requiredKey = '${ARTIFACTS_API_KEY:?Set ARTIFACTS_API_KEY first}';
   let revealedKey = null, connectVisit = 0, expiryTimer;
   function clearKeyReveal() {
+    copyTurn++;
     revealedKey = null;
     $('keyReveal').replaceChildren();
     renderCli();
