@@ -69,8 +69,10 @@ Open http://localhost:3000 and create the admin account. Then
 [create a Publish key and publish a page](../README.md#2-publish-something).
 
 For a public host, set `BASE_URL` to its HTTPS address in the command above. If the container already
-exists, read its key and `-v` value with the two `docker inspect` commands above. Remove it with
-`docker rm -f CONTAINER`, then start it again with that key, that `-v` value and the new `BASE_URL`.
+exists, run the two `docker inspect` commands above and save what they print. Remove it with
+`docker rm -f CONTAINER`, then start it again with the same key, `-v` value and any other settings you
+had, plus the new `BASE_URL`. If you see the setup screen, a setting is missing: stop the container and
+check the list before you create an account.
 
 ## Quick start troubleshooting
 
