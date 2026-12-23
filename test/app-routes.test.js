@@ -131,10 +131,35 @@ test('app builds: upload, page, private install flow, replace and refusals', asy
   assert.deepEqual(Buffer.from(await recovered.arrayBuffer()), ipaBytes);
   assert.equal((await fetch(local(srv, ipaUrl))).status, 404);
 
+  // Notes describe one build: a new build drops them, and restoring the old one brings them back.
+  const setNotes = (slug, releaseNotes) => srv.api('PATCH', `/api/artifacts/${slug}`, { releaseNotes });
+  const notesOf = async (slug) => (await (await srv.api('GET', '/api/artifacts')).json()).find((a) => a.slug === slug).app.releaseNotes;
+  assert.equal((await setNotes('kiln-ipa', 'Fixed <b>login</b>\r\nFaster start')).status, 200);
+  assert.equal((await setNotes('kiln-ipa', 'x'.repeat(4001))).status, 400);
+  assert.equal(await notesOf('kiln-ipa'), 'Fixed <b>login</b>\nFaster start');
+  assert.equal((await srv.api('PUT', '/api/artifacts/kiln-ipa/app', fixture('sample.apk'))).status, 200);
+  assert.equal(await notesOf('kiln-ipa'), undefined);
+  const withNotes = (await (await srv.api('GET', history)).json()).versions[0];
+  assert.equal((await srv.api('POST', `${history}/${withNotes.id}/restore`)).status, 200);
+  assert.equal(await notesOf('kiln-ipa'), 'Fixed <b>login</b>\nFaster start');
+  const noted = await srv.api('PUT', '/api/artifacts/kiln-ipa/app?releaseNotes=Second+build', makeIpa());
+  assert.equal(noted.status, 200);
+
+  // A visitor's page shares a private build for no longer than their own access lasts.
+  const short = await srv.api('PATCH', '/api/artifacts/kiln-ipa', { rotateToken: true, ttl: 1 });
+  const opened = await fetch(local(srv, (await short.json()).url), { redirect: 'manual' });
+  const visitor = opened.headers.get('set-cookie').split(';')[0];
+  const shared = await (await fetch(`${srv.base}/a/kiln-ipa`, { headers: { Cookie: visitor } })).text();
+  assert.match(shared, /Second build/);
+  const key = shared.match(/data-url="[^"]*\?k=([^."]+)/)[1];
+  const { exp } = JSON.parse(Buffer.from(key, 'base64url'));
+  assert.ok(exp > Date.now() && exp <= Date.now() + 24 * 60 * 60 * 1000);
+
   // A build cannot replace a page.
   assert.equal((await srv.api('POST', '/api/artifacts', { slug: 'a-page', content: '<p>x</p>' })).status, 201);
   const overPage = await srv.api('PUT', '/api/artifacts/a-page/app', fixture('sample.apk'));
   assert.equal(overPage.status, 400);
+  assert.equal((await setNotes('a-page', 'x')).status, 400);
   assert.equal((await srv.api('PUT', '/api/artifacts/nope-nope/app', fixture('sample.apk'))).status, 404);
 
   // A copy brings the build and what was read from it.

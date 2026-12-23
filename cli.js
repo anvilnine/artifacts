@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util';
 
 import AdmZip from 'adm-zip';
 
+import { parseReleaseNotes } from './lib/app-build.js';
 import { APP_TYPES, DESKTOP_PLATFORMS, isAppType } from './lib/app-types.js';
 import { sweepOrphans, SWEEP_MIN_AGE_MS } from './lib/artifact-files.js';
 import { brandingPatchFromFlags } from './lib/branding.js';
@@ -16,10 +17,10 @@ import { createStorage } from './storage/index.js';
 const USAGE = `artifacts — publish to a self-hosted artifacts instance
 
 Usage:
-  artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image]
+  artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text]
   artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
   artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
-  artifacts update <slug> <file> [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}]
+  artifacts update <slug> <file> [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--notes text]
   artifacts list [--tag t] [--project p]
   artifacts rename <slug> <new-slug>
   artifacts disable <slug>
@@ -48,7 +49,7 @@ Maintenance (runs on the server host against its own storage, not over HTTP):
   artifacts sweep [--apply] [--older-than <hours>]
 
 App builds publish an install or download page. \`update\` with one swaps the build and keeps
-the link.
+the link. --notes shows testers what changed. An update without it clears the old notes.
 
 Connection (flags override env):
   --url   server origin        [env: ARTIFACTS_URL]
@@ -66,6 +67,9 @@ const EXT_TYPES = {
 // App builds go to their own endpoint as the raw file, with the other settings in the query
 // string, the way a zip deploy does.
 async function sendAppBuild(method, apiPath, file, type, settings) {
+  // Checked before the upload, because the notes go up after it.
+  let releaseNotes;
+  try { releaseNotes = parseReleaseNotes(opts.notes ?? ''); } catch (err) { fail(err.message.replace('releaseNotes', '--notes')); }
   const params = new URLSearchParams({ type });
   for (const [k, v] of Object.entries(settings)) if (v !== undefined && v !== '') params.set(k, v);
   const out = JSON.parse(await api(method, `${apiPath}?${params}`, {
@@ -76,6 +80,8 @@ async function sendAppBuild(method, apiPath, file, type, settings) {
   const version = app.version ? ` ${app.version}${app.build && app.build !== app.version ? ` (${app.build})` : ''}` : '';
   console.log(out.url);
   console.error(`${app.name || out.slug}${version} · ${out.type}`);
+  // In a body: long notes do not fit in a URL, and URLs end up in proxy logs.
+  if (releaseNotes) await apiJson('PATCH', `/api/artifacts/${out.slug}`, { releaseNotes });
   return out;
 }
 
@@ -112,6 +118,7 @@ const { values: opts, positionals } = parseArgs({
     scale: { type: 'string' },
     margin: { type: 'string' },
     preview: { type: 'string' },
+    notes: { type: 'string' },
     clear: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   },
@@ -240,6 +247,7 @@ switch (command) {
       }).then((out) => opts.preview && uploadPreviewImage(out.slug, opts.preview));
       break;
     }
+    if (opts.notes) fail('--notes only applies to app builds');
     const content = await readContent(args[0], publishType);
     const out = await apiJson('POST', '/api/artifacts', {
       content,
@@ -316,6 +324,7 @@ switch (command) {
       });
       break;
     }
+    if (opts.notes) fail('--notes only applies to app builds');
     const content = await readContent(args[1], updateType);
     const out = await apiJson('PUT', `/api/artifacts/${args[0]}`, {
       content,

@@ -41,6 +41,7 @@ import {
   inspectAppBuild,
   ipaInstallBlocker,
   isAppType,
+  parseReleaseNotes,
 } from './lib/app-build.js';
 import { appPageSlots, guessPlatform } from './lib/app-page.js';
 import { buildUniversalApk } from './lib/universal-apk.js';
@@ -524,23 +525,32 @@ function withInstallToken(urlPath, token) {
   return token ? `${urlPath}?t=${encodeURIComponent(token)}` : urlPath;
 }
 
+// How long a link shared from a private build's page may work. An owner's session gets the server
+// default; a visitor passes on no more time than their own unlock cookie has left.
+function shareTtl(req, meta) {
+  if (sessionPrincipal(req)) return undefined;
+  const name = unlockValid(req, meta) ? unlockCookieName(meta.slug) : projectCookieName(meta.project);
+  return (verifySession(readCookie(req, name), auth.sessionSecret)?.exp ?? 0) - Date.now();
+}
+
 // The install page, built per request from meta.json. Each view of a gated build mints a fresh
 // install token, so the links on the page always have hours left on them.
 function buildAppHtml(meta, req) {
   const token = needsInstallToken(meta) ? signInstallToken(meta) : '';
   const { universalApk } = appBuildFiles(meta);
   const manifestUrl = `${BASE_URL}${withInstallToken(`/a/${meta.slug}/manifest.plist`, token)}`;
-  // What the QR code opens on the phone. A private build gets its capability link, which the
+  // What the QR code opens on the phone and the Share button sends. A private build gets its capability link, which the
   // reader of this page already holds. A password build gets the bare link and asks the phone
   // for the password, so the code on the screen is not a way around it.
-  const qrTarget = meta.visibility === 'private' ? tokenedUrl(meta) : canonicalUrl(meta);
+  const shareUrl = meta.visibility === 'private' ? tokenedUrl(meta, shareTtl(req, meta)) : canonicalUrl(meta);
   const slots = appPageSlots(meta, {
     urls: {
       download: withInstallToken(appFilePath(meta), token),
       universalApk: universalApk ? withInstallToken(`/a/${meta.slug}/universal.apk`, token) : undefined,
       install: `itms-services://?action=download-manifest&url=${encodeURIComponent(manifestUrl)}`,
     },
-    qrSvg: qrSvg(qrTarget, { scale: 4, margin: 0 }),
+    shareUrl,
+    qrSvg: qrSvg(shareUrl, { scale: 4, margin: 0 }),
     https: BASE_URL.startsWith('https://'),
     platform: guessPlatform(req.get('user-agent') || ''),
   });
@@ -633,7 +643,7 @@ function buildFrameHtml(meta, rawUrl) {
     TITLE: escapeHtml(meta.title || meta.slug),
     SOCIAL: socialTags(meta, canonicalUrl(meta), socialBranding(config.current.branding, BASE_URL)),
     RAW_URL: escapeHtml(rawUrl),
-    COPY_BTN: meta.visibility === 'private' ? '' : '<button id="copy" type="button" title="Copy link to this artifact">Copy link</button>',
+    COPY_BTN: meta.visibility === 'private' ? '' : '<button id="copy" type="button" title="Copy link to this artifact">Copy link</button><button id="share" type="button" title="Share this artifact" aria-label="Share this artifact" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7l6.6-3.4M8.7 13.3l6.6 3.4"/></svg></button>',
     THEME_BTN: meta.type === 'md' || meta.type === 'bpmn'
       ? '<button id="theme" type="button" title="Cycle theme (auto, light, dark)">Auto</button>'
       : '',
@@ -917,12 +927,13 @@ async function saveAppArtifact(buffer, input, { replace = false } = {}) {
 
 async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, restoring = false }) {
   const ttlMs = capLifetime(input.ttl);
-  const { title, description, ogImage, expiresAt, tags, project, visibility, password } = input;
+  const { title, description, ogImage, expiresAt, tags, project, visibility, password, releaseNotes } = input;
   const expiry = expiresAt !== undefined ? parseExpiresAt(expiresAt) : undefined;
   const tagList = tags !== undefined ? parseTags(tags) : undefined;
   const projectName = project !== undefined ? parseProject(project) : undefined;
   const summary = description !== undefined ? parseDescription(description) : undefined;
   const previewImage = ogImage !== undefined ? parseOgImage(ogImage) : undefined;
+  const notes = releaseNotes !== undefined ? parseReleaseNotes(releaseNotes) : '';
   if (visibility !== undefined && !VISIBILITIES.includes(visibility)) {
     throw new ApiError(400, 'visibility must be public, private, or password');
   }
@@ -942,6 +953,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
 
   const universal = type === 'aab' ? await buildUniversalApk(buffer) : undefined;
   if (universal) app.universalApk = { size: universal.size, sha256: universal.sha256 };
+  if (notes) app.releaseNotes = notes;
   const now = new Date().toISOString();
   const meta = {
     ...existing,
@@ -1546,6 +1558,11 @@ async function parsePatch(patch, meta) {
     changes.pdf = pdfSettingsForMeta(parsePdfSettings(patch.pdf, pdfSettings(meta)));
   }
 
+  if (patch.releaseNotes !== undefined) {
+    if (!isAppType(meta.type)) throw new ApiError(400, 'releaseNotes only apply to an app build');
+    changes.releaseNotes = parseReleaseNotes(patch.releaseNotes) || undefined; // '' clears it
+  }
+
   if (patch.expiresAt !== undefined) {
     changes.expiresAt = parseExpiresAt(patch.expiresAt);
   }
@@ -1659,6 +1676,7 @@ async function applyPatch(slug, patch, newSlug) {
     else meta.frame = changes.frame;
   }
   if ('pdf' in changes) meta.pdf = changes.pdf;
+  if ('releaseNotes' in changes) meta.app = { ...meta.app, releaseNotes: changes.releaseNotes };
   if ('expiresAt' in changes) meta.expiresAt = changes.expiresAt;
   if ('tags' in changes) meta.tags = changes.tags;
   if ('project' in changes) meta.project = changes.project;
@@ -2365,8 +2383,8 @@ async function uploadZip(req, res, next) {
 const appBody = express.raw({ type: () => true, limit: appMaxBytes() });
 
 function appQuery(query) {
-  const { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl } = query;
-  return { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl };
+  const { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes } = query;
+  return { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes };
 }
 
 app.post('/api/artifacts/app', requireAuth('publish'), appBody, async (req, res, next) => {
@@ -2426,10 +2444,10 @@ function versionAction(action) {
           throw new ApiError(409, 'access changed since the version was selected');
         }
         // Reuse normal publish validation and keep today's access rules, even after conversion.
-        const { type, bytes } = await readVersion(storage, meta, id);
+        const { type, bytes, releaseNotes } = await readVersion(storage, meta, id);
         if (isAppType(type)) {
           const { app } = inspectAppBuild(bytes, { expect: type });
-          await storeAppArtifact(bytes, slug, type, app, {}, { replace: true, restoring: true });
+          await storeAppArtifact(bytes, slug, type, app, { releaseNotes }, { replace: true, restoring: true });
         } else {
           const content = bytes.toString(type === 'pdf' ? 'base64' : 'utf8');
           await storeArtifact(slug, { type, content }, { replace: true });

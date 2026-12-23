@@ -77,6 +77,27 @@
   /* ---- header ---- */
   .hero { padding: 28px 24px 24px; }
   .id { display: flex; align-items: center; gap: 16px; }
+  .share {
+    flex: 0 0 auto; align-self: flex-start;
+    margin-left: auto; width: 44px; height: 44px;
+    display: grid; place-items: center;
+    border: 1px solid var(--line); border-radius: 12px;
+    background: var(--quiet-bg); color: var(--fg); cursor: pointer;
+  }
+  .share:hover { border-color: var(--line-strong); }
+  .share svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  [hidden] { display: none !important; }
+
+  .notes { margin-top: 20px; }
+  .notes h2 { margin: 0 0 4px; font: 600 14px/1.4 Inter, system-ui, sans-serif; }
+  .notes p { margin: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .notes .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+  .notes button, .copy {
+    border: 0; background: none; color: var(--accent); cursor: pointer;
+    font: 600 13px/1.4 Inter, system-ui, sans-serif;
+  }
+  .notes button { min-height: 44px; padding: 0; margin-bottom: -14px; }
+  .copy { float: right; min-width: 64px; min-height: 44px; margin: -12px -10px -8px 8px; padding: 0 10px; text-align: right; }
   .tile {
     flex: 0 0 auto;
     width: 72px; height: 72px;
@@ -140,7 +161,8 @@
   .btn[data-state="sent"]::before { content: '✓'; }
   .btn[data-state="sent"] .dim { font-size: 13px; text-decoration: underline; }
   .btn[data-state="error"] { background: var(--stop-bg); color: var(--stop-fg); }
-  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.btn { width: 100%; cursor: pointer; }
+  button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   /* ---- notes and steps ---- */
   .note {
@@ -150,6 +172,8 @@
     font-size: 14px;
   }
   .note-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-line); }
+  .note-new { margin-top: 20px; border-color: var(--accent); }
+  .note-new strong { display: block; font-weight: 600; color: var(--fg); }
   .note-stop { background: var(--stop-bg); color: var(--stop-fg); border-color: var(--stop-line); }
   .note-quiet { background: transparent; border-color: transparent; padding: 0 2px; color: var(--muted); font-size: 12px; }
 
@@ -219,6 +243,7 @@
   dd.wrap { overflow-wrap: anywhere; }
   .hash { color: var(--muted); font-size: 12px; }
 
+  @media (max-width: 480px) { .id { gap: 12px; } }
   @media (min-width: 820px) {
     body { padding-top: 64px; }
     main { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; gap: 20px; }
@@ -228,7 +253,7 @@
   @media (prefers-reduced-motion: reduce) { .btn { transition: none; } .btn:active { transform: none; } }
 </style>
 </head>
-<body class="p-{{PLATFORM}} t-{{TYPE}} {{QR_CLASS}}">
+<body class="p-{{PLATFORM}} t-{{TYPE}} {{QR_CLASS}}" data-build="{{BUILD_SHA}}" data-version="{{BUILD_VERSION}}">
 <main>
   <section class="card hero" aria-labelledby="app-name">
     <div class="id">
@@ -237,7 +262,11 @@
         <h1 id="app-name">{{NAME}}</h1>
         <div class="sub">{{SUBLINE}}</div>
       </div>
+      <button class="share" id="share" type="button" aria-label="Share" title="Share" data-url="{{SHARE_URL}}" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7l6.6-3.4M8.7 13.3l6.6 3.4"/></svg></button>
     </div>
+
+    <p class="note note-new" id="newer" hidden></p>
+    {{NOTES}}
 
     <div class="panel for-ios">{{PANEL_IOS}}</div>
     <div class="panel for-android">{{PANEL_ANDROID}}</div>
@@ -267,13 +296,83 @@
     b.classList.remove('p-ios', 'p-android', 'p-desktop');
     b.classList.add('p-' + p);
 
+    const share = document.getElementById('share');
+    share.hidden = !navigator.share;
+    share.addEventListener('click', () => {
+      navigator.share({ title: document.title, url: share.dataset.url }).catch(() => {});
+    });
+
+    const notes = document.getElementById('notes-text');
+    notes?.classList.add('clamp');
+    if (notes && notes.scrollHeight > notes.clientHeight + 1) {
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.textContent = 'Show more';
+      more.setAttribute('aria-controls', notes.id);
+      more.setAttribute('aria-expanded', 'false');
+      more.addEventListener('click', () => {
+        const clamped = notes.classList.toggle('clamp');
+        more.textContent = clamped ? 'Show more' : 'Show less';
+        more.setAttribute('aria-expanded', String(!clamped));
+      });
+      notes.after(more);
+    }
+
+    // navigator.clipboard is missing on plain HTTP, where a hidden field still copies.
+    async function copy(text) {
+      try { await navigator.clipboard.writeText(text); return true; } catch {}
+      const field = document.createElement('textarea');
+      field.value = text;
+      field.readOnly = true;
+      field.style.cssText = 'position:fixed;top:0;opacity:0';
+      document.body.append(field);
+      field.select();
+      const ok = document.execCommand('copy');
+      field.remove();
+      return ok;
+    }
+    for (const button of document.querySelectorAll('[data-copy]')) {
+      button.setAttribute('aria-live', 'polite');
+      button.addEventListener('click', async () => {
+        const ok = await copy(button.dataset.copy);
+        button.focus();
+        button.textContent = ok ? 'Copied' : 'Copy failed';
+        if (!ok) getSelection().selectAllChildren(button.previousElementSibling);
+        setTimeout(() => { button.textContent = 'Copy'; }, 1500);
+      });
+    }
+
+    // The build this browser last took from this link. A page cannot see what is installed, and
+    // iOS never reports whether the install prompt was accepted.
+    const newer = document.getElementById('newer');
+    const storeKey = 'dropkiln-build:' + location.pathname;
+    const { build, version } = b.dataset;
+    let last = null;
+    try { last = JSON.parse(localStorage.getItem(storeKey)); } catch {}
+    if (build && last?.build && last.build !== build) {
+      const title = document.createElement('strong');
+      const older = version && last.version && version.localeCompare(last.version, 'en', { numeric: true }) < 0;
+      title.textContent = older ? 'This link now has an older build' : 'New build available';
+      const when = new Date(last.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+      newer.append(title, 'You last ' + (last.install ? 'requested ' : 'downloaded ') +
+        (last.version || 'a build') + ' on ' + when + '.');
+      newer.hidden = false;
+    }
+    function remember(install) {
+      newer.hidden = true;
+      if (!build) return;
+      try { localStorage.setItem(storeKey, JSON.stringify({ build, version, install, at: Date.now() })); } catch {}
+    }
+
     for (const link of document.querySelectorAll('.panel a.btn')) {
+      const label = link.innerHTML;
       const install = link.protocol === 'itms-services:';
       const kind = install ? 'Install' : link.pathname.split('.').pop().toUpperCase();
       const bytes = Number(link.dataset.bytes);
       link.setAttribute('aria-live', 'polite');
 
       function sent(message) {
+        remember(install);
         link.dataset.state = 'sent';
         link.textContent = message;
         setTimeout(() => {
@@ -304,6 +403,13 @@
         link.style.removeProperty('--progress');
         link.textContent = 'Starting ' + kind + ' download…';
         const request = new XMLHttpRequest();
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'btn btn-quiet';
+        cancel.textContent = 'Cancel download';
+        cancel.addEventListener('click', () => request.abort());
+        link.after(cancel);
+        request.onloadend = () => cancel.remove();
         request.open('GET', link.href);
         request.responseType = 'blob';
         let lastPercent = -1;
@@ -320,7 +426,13 @@
           link.dataset.state = 'error';
           link.textContent = kind + ' download failed · Retry';
         }
-        request.onerror = request.onabort = request.ontimeout = failed;
+        request.onerror = request.ontimeout = failed;
+        request.onabort = () => {
+          link.removeAttribute('aria-disabled');
+          delete link.dataset.state;
+          link.innerHTML = label;
+          link.focus();
+        };
         request.onload = () => {
           const name = /filename="([^"]+)"/i.exec(request.getResponseHeader('Content-Disposition') || '');
           if (request.status !== 200 || !name || !request.response?.size) return failed();
