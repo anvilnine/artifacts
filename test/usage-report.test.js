@@ -55,6 +55,14 @@ test('a report that was being counted does not go out after an admin turned repo
   assert.equal(sent.length, 1);
 });
 
+test('turning reports on is saved and said when the files cannot be counted', async () => {
+  const { usage, sent } = setup({ listMetas: async () => { throw new Error('store is down'); } });
+  await usage.setEnabled(true);
+  const { report, reporting } = await usage.status({ partly: true });
+  assert.deepEqual([report, reporting.enabled, reporting.lastError, sent.length], [null, true, 'the files could not be counted', 0]);
+  await assert.rejects(usage.status(), /store is down/);
+});
+
 test('the size of a site that an older version replaced is not known', async () => {
   const site = { slug: 's', type: 'zip', bytes: 5, bytesOf: 'one', createdAt: '2026-01-01T00:00:00Z', updatedAt: 'a' };
   const { usage } = setup({ listMetas: async () => [{ ...site, siteId: 'one' }, { ...site, slug: 't', siteId: 'two' }] });

@@ -5846,19 +5846,19 @@
   function showUsage({ report: u, reporting: r }) {
     const size = (n) => (n < 1e6 ? Math.ceil(n / 1e3).toLocaleString() + ' KB' : n < 1e9 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e9).toFixed(1) + ' GB');
     const files = (n) => n.toLocaleString() + (n === 1 ? ' file' : ' files');
-    $('useState').textContent = files(u.artifacts) + ', ' + size(u.bytes) + ' of content. ' + files(u.publishedLast24h) + ' added in the last 24 hours.'
+    if (u) $('useState').textContent = files(u.artifacts) + ', ' + size(u.bytes) + ' of content. ' + files(u.publishedLast24h) + ' added in the last 24 hours.'
       + (u.unmeasured ? ' The size leaves out ' + files(u.unmeasured) + ' this server could not measure.' : '')
       + ' Pins, earlier versions and Trash are not counted.';
-    useRows('useTypes', Object.entries(u.types).sort((a, b) => b[1] - a[1]).map(([k, n]) => [USE_TYPES[k] || k.toUpperCase(), n]));
-    useRows('useSizes', Object.keys(USE_SIZES).filter((k) => u.sizes[k]).map((k) => [USE_SIZES[k], u.sizes[k]]));
-    $('useTables').hidden = !u.artifacts;
+    if (u) useRows('useTypes', Object.entries(u.types).sort((a, b) => b[1] - a[1]).map(([k, n]) => [USE_TYPES[k] || k.toUpperCase(), n]));
+    if (u) useRows('useSizes', Object.keys(USE_SIZES).filter((k) => u.sizes[k]).map((k) => [USE_SIZES[k], u.sizes[k]]));
+    if (u) $('useTables').hidden = !u.artifacts;
     $('useReport').checked = r.enabled && r.available;
     $('useReport').disabled = !r.available;
     $('useReportState').textContent = !r.available ? 'This server has no report address. Set USAGE_REPORT_URL and restart it to use this.'
       : !r.enabled ? 'Off. Reports would go to ' + r.url : r.lastError ? 'The last report was not sent: ' + r.lastError + '. The server tries again within a day.'
       : r.lastSentAt ? 'Last report sent ' + new Date(r.lastSentAt).toLocaleString() + ' to ' + r.url : 'On. The next report goes to ' + r.url;
-    $('usePayload').textContent = JSON.stringify(u, null, 2);
-    $('usePayloadBox').hidden = false;
+    if (u) $('usePayload').textContent = JSON.stringify(u, null, 2);
+    $('usePayloadBox').hidden = !$('usePayload').textContent;
   }
   let useTurn = 0; // A count that was asked for before the switch was pressed must not set it back.
   async function loadUsage() {

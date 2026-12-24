@@ -3666,7 +3666,8 @@ app.get('/api/usage', requireAuth('full'), async (req, res, next) => {
 app.put('/api/usage', requireAdmin, async (req, res, next) => {
   try {
     await usage.setEnabled(req.body?.enabled);
-    res.json(await usage.status());
+    // The setting is saved. A store that cannot list its files must not make this look like a failure.
+    res.json(await usage.status({ partly: true }));
   } catch (err) {
     next(err);
   }
