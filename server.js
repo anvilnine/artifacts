@@ -52,7 +52,7 @@ import { createConfigStore } from './lib/config.js';
 import { ApiError, clientFacingError } from './lib/errors.js';
 import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
 import { artifactExpired } from './lib/expiry.js';
-import { contentRevision, readSource, rejectUnsupportedRevision, RevisionConflict } from './lib/revision.js';
+import { contentRevision, readSource, readStored, rejectUnsupportedRevision, RevisionConflict } from './lib/revision.js';
 import { compareVersion, readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
 import { activePins, cleanPins, commitPins, createPin, pinExpiry, pinKey, retirePins } from './lib/pins.js';
 import { purgeTrash, trashDeadline } from './lib/trash.js';
@@ -1072,10 +1072,17 @@ const { withMetaChain, withMetaChains } = createWriteQueue({ ceilingMs: WRITE_CE
 
 // Never reuse a timestamp for two writes in this process, even after delete and republish.
 let lastUpdate = 0;
+const futureStamps = new Set();
 function nextUpdatedAt(meta) {
   lastUpdate = Math.max(Date.now(), lastUpdate + 1);
-  // A file dated ahead of the clock stays ahead alone. Its date must not spread to other files.
-  return new Date(Math.max(lastUpdate, (Date.parse(meta?.updatedAt) || 0) + 1)).toISOString();
+  // A file dated ahead of the clock stays ahead alone. Its date must not spread to other files,
+  // and two such files must not share a stamp: one can take over the other's slug.
+  let next = Math.max(lastUpdate, (Date.parse(meta?.updatedAt) || 0) + 1);
+  if (next > lastUpdate) {
+    while (futureStamps.has(next)) next += 1;
+    futureStamps.add(next);
+  }
+  return new Date(next).toISOString();
 }
 
 function checkUpdatedAt(meta, expected) {
@@ -1294,6 +1301,8 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // it a caller that wants to show the target has to guess or re-fetch the list.
   if (meta.target !== undefined) out.target = meta.target;
   out.revision = contentRevision(type, body);
+  out.updatedAt = meta.updatedAt;
+  if (existing) out.previousUpdatedAt = existing.updatedAt;
   return card ? artifactCard(meta, out.url, out.revision) : out;
 }
 
@@ -1731,6 +1740,7 @@ async function applyPatch(slug, patch, newSlug, expected) {
   if (renaming || changes.rotateToken || wasHidden || meta.disabled || isExpired(meta)) retirePins(meta);
   seedTokenEpoch(meta, previousVisibility);
 
+  const previousUpdatedAt = meta.updatedAt;
   meta.updatedAt = nextUpdatedAt(meta);
   await storage.put(`${activeSlug}/meta.json`, JSON.stringify(meta, null, 2), {
     contentType: 'application/json',
@@ -1743,7 +1753,7 @@ async function applyPatch(slug, patch, newSlug, expected) {
   // expired, never produced a picture of what is live now. Take one when the card has none.
   const nowVisible = !meta.disabled && !isExpired(meta);
   if ((renaming || (wasHidden && nowVisible)) && wantsAutoPreview(meta)) queueAutoPreview(meta.slug, meta);
-  return { slug: meta.slug, updatedAt: meta.updatedAt, url: tokenedUrl(meta, ttlMs), visibility: meta.visibility || 'public' };
+  return { slug: meta.slug, updatedAt: meta.updatedAt, previousUpdatedAt, url: tokenedUrl(meta, ttlMs), visibility: meta.visibility || 'public' };
 }
 
 // Chained too. A delete running beside a patch emptied the namespace between the patch's read
@@ -2562,13 +2572,15 @@ async function managePins(action, slug, id, body = {}) {
         pin.expiresAt = pinExpiry(body.expiresAt, maxMs);
       }
     }
+    const previousUpdatedAt = meta.updatedAt;
     await commitPins(storage, meta, nextUpdatedAt(meta));
+    const saved = { slug, updatedAt: meta.updatedAt, previousUpdatedAt };
     if (action === 'revoke') {
       // The revoke already committed. The hourly scan retries a failed delete.
       await cleanPins(storage, meta).catch(err => console.error('Could not remove pin', slug, id, err));
-      return { revoked: id, updatedAt: meta.updatedAt };
+      return { revoked: id, ...saved };
     }
-    return { ...link(pin), updatedAt: meta.updatedAt };
+    return { ...link(pin), ...saved };
   });
 }
 
@@ -2602,9 +2614,10 @@ function versionAction(action) {
           // One queued read, so a page never pairs an old type with a newer revision.
           info.type = meta.type;
           info.updatedAt = meta.updatedAt;
-          const source = await readSource(storage, meta);
-          if (source) info.revision = contentRevision(meta.type, source);
-          else if (meta.type !== 'zip' && !isAppType(meta.type)) info.revision = null;
+          if (meta.type !== 'zip' && !isAppType(meta.type)) {
+            const source = await readStored(storage, meta);
+            info.revision = source && contentRevision(meta.type, source);
+          }
           return info;
         }
         if (action === 'limit') return setVersionLimit(storage, meta, req.body?.limit);
@@ -2624,8 +2637,8 @@ function versionAction(action) {
           await storeAppArtifact(bytes, slug, type, app, { releaseNotes, expectedRevision }, { replace: true, restoring: true });
         } else {
           const content = bytes.toString(type === 'pdf' ? 'base64' : 'utf8');
-          const { revision } = await storeArtifact(slug, { type, content, expectedRevision }, { replace: true });
-          return { slug, type, revision };
+          const { revision, updatedAt, previousUpdatedAt } = await storeArtifact(slug, { type, content, expectedRevision }, { replace: true });
+          return { slug, type, revision, updatedAt, previousUpdatedAt };
         }
         return { slug, type };
       };

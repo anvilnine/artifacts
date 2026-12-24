@@ -1245,6 +1245,9 @@
 
   // One shape for every answer: {ok, status, data}. A network failure is status 0, never a throw,
   // so callers branch on one thing.
+  // This page's own writes, old stamp to new, so an earlier Undo can follow them. The server names
+  // the stamp each write replaced, so somebody else's change in between breaks the chain.
+  const ownWrites = new Map();
   async function api(method, url, body, opts) {
     opts = opts || {};
     const init = { method, headers: { ...csrfHeader() }, cache: 'no-store' };
@@ -1264,6 +1267,7 @@
       // Any 401 from the API means the session is gone, reads included (a key list or the
       // settings that fail to load); the wrong current password is the one 401 that is not.
       if (res.status === 401 && url !== '/api/auth/password') sessionLost();
+      if (res.ok && data.previousUpdatedAt) ownWrites.set(data.slug + ' ' + data.previousUpdatedAt, data.updatedAt);
       return { ok: res.ok, status: res.status, data };
     } catch {
       return { ok: false, status: 0, data: { error: 'Network error. Check your connection and try again.' } };
@@ -2105,6 +2109,11 @@
     return `<div class="empty-desk"><h2>Could not load your files</h2><p>${esc(S.loadError)}</p><button class="btn" type="button" data-reload>Try again</button></div>`;
   }
   async function refresh() { if (await loadData() || !S.loaded) renderAll(); }
+  // After a conflict. A new type can drop a field, so typed text has to be settled first.
+  function reloadFile() {
+    if (S.detailDirty) return toast('The file changed somewhere else. Save or discard your changes, then reload it.', { error: true });
+    return refresh();
+  }
   document.addEventListener('click', (e) => { if (e.target.closest('[data-reload]')) refresh(); });
 
   // Order is decided when the list loads or the sort changes, never by an edit: changing a tag
@@ -3369,9 +3378,6 @@
     return new Promise(resolve => d.addEventListener('closed', () => resolve(d.returnValue), { once: true }));
   }
 
-  // Our own checked writes, old stamp to new, so an earlier Undo follows them. A write from
-  // anywhere else breaks the chain, and the server refuses the Undo.
-  const ownWrites = new Map();
   function ownStamp(a) {
     let stamp = a.updatedAt;
     for (let next; (next = ownWrites.get(a.slug + ' ' + stamp));) stamp = next;
@@ -3393,7 +3399,6 @@
         item.error = '';
         if (body) {
           const local = body.visibility ? { visibility: body.visibility } : body;
-          ownWrites.set(a.slug + ' ' + a.updatedAt, r.data.updatedAt);
           item.saved = { ...a, ...local, updatedAt: r.data.updatedAt };
           Object.assign(bySlug(a.slug) || a, local, { updatedAt: r.data.updatedAt });
         } else {
@@ -4376,16 +4381,25 @@
     return `<nav class="crumbs" aria-label="Breadcrumb">${html}</nav>`;
   }
   // A redraw of the file page (after Disable, a new preview, Repoint, a refresh) keeps whatever is
-  // typed into the Details form and not saved yet.
+  // typed into the Details form and not saved yet. Untouched fields take the new record's values,
+  // or saving would put back what somebody else changed.
   function snapForm(form) {
     const active = document.activeElement;
-    return {
+    const was = form._base;
+    const snap = {
       fields: qsa('input[data-f], select[data-f], textarea[data-f]', form).map((el) => [el.dataset.f, el.value]),
       radios: qsa('input[type=radio]:checked', form).map((r) => [r.name, r.value]),
       tags: form._tagEd ? form._tagEd.get() : null,
       open: qsa('details', form).map((d) => d.open),
       focus: active && form.contains(active) && active.dataset.f ? active.dataset.f : '',
     };
+    if (!was) return snap;
+    const same = (list) => new Set(list.map((pair) => JSON.stringify(pair)));
+    const fields = same(was.fields), radios = same(was.radios);
+    snap.fields = snap.fields.filter((pair) => !fields.has(JSON.stringify(pair)));
+    snap.radios = snap.radios.filter((pair) => !radios.has(JSON.stringify(pair)));
+    if (snap.tags && snap.tags.join() === was.tags.join()) snap.tags = null;
+    return snap;
   }
   function restoreForm(form, snap) {
     for (const [k, val] of snap.fields) {
@@ -4500,10 +4514,11 @@
     if (!box.isConnected) return;
     if (!result.ok) { box.textContent = errText(result); return; }
     const { limit, versions, type, updatedAt, revision } = result.data;
-    // The file moved on since the list loaded. Show it as it is now before anything can replace it.
-    if (type !== a.type || updatedAt !== a.updatedAt) return refresh();
-    if (a.revision === undefined) a.revision = revision;
-    box.innerHTML = `<div class="retention">
+    // The content moved on since this page read it. Say so and leave the page, and anything typed
+    // into it, alone. Until a reload, a replacement keeps failing its check.
+    const moved = (type && type !== a.type) || (a.revision && revision && revision !== a.revision);
+    if (!moved && a.revision === undefined) a.revision = revision;
+    box.innerHTML = `${moved ? '<p class="hint" role="status">The content changed somewhere else. <button type="button" class="btn sm" data-file-reload>Reload file</button></p>' : ''}<div class="retention">
       <label for="keepVersions">Versions to keep</label>
       <select id="keepVersions">${Array.from({length: 10}, (_, i) => `<option${limit === i + 1 ? ' selected' : ''}>${i + 1}</option>`).join('')}</select>
       <button type="button" class="btn sm" disabled data-save-limit>Save</button>
@@ -4512,6 +4527,7 @@
     <div class="version-row"><div><b>Current · ${esc(a.type)}</b><div class="hint">${esc(fmtFull(a.updatedAt))}</div></div>
       ${canPin(a.type) ? '<button type="button" class="btn sm" data-pin disabled>Pin version</button>' : ''}</div>
     <div data-pins></div>`;
+    if (moved) qs('[data-file-reload]', box).onclick = reloadFile;
     const select = qs('select', box), save = qs('[data-save-limit]', box);
     select.onchange = () => { save.disabled = Number(select.value) === limit; };
     save.onclick = async () => {
@@ -4570,7 +4586,7 @@
         const r = await api('POST', url + '/restore', { visibility, expectedRevision });
         if (!r.ok) {
           toast(r.data.currentRevision ? 'Not restored. The file changed after you opened the comparison. Choose Restore again to see the new changes.' : errText(r), { error: true });
-          return r.status === 409 ? refresh() : undefined;
+          return r.status === 409 ? reloadFile() : undefined;
         }
         await refresh();
         qs('#versionHeading', $('vFile'))?.focus({ preventScroll: true });
@@ -4685,7 +4701,9 @@
     if (versions) loadVersions(a, versions);
     wireDetail(a, v);
     wirePreviews(v);
-    if (snap) restoreForm(qs('#detailForm', v), snap);
+    const form = qs('#detailForm', v);
+    form._base = snapForm(form);
+    if (snap) restoreForm(form, snap);
   }
 
   function wireDetail(a, v) {
@@ -4962,7 +4980,7 @@
         if (r.status === 409) { conflict = true; return 'The file changed somewhere else. Copy your text if you need it, then close this to see the new version.'; }
         return r.ok ? '' : errText(r, 'Could not replace it');
       } });
-    if (ok === null) return conflict ? refresh() : undefined;
+    if (ok === null) return conflict ? reloadFile() : undefined;
     await refresh();
     toast('Replaced. Same link, new content.');
   }
@@ -5011,7 +5029,7 @@
         a.revision = r.data.revision;
         return '';
       } });
-    if (url === null) return conflict ? refresh() : undefined;
+    if (url === null) return conflict ? reloadFile() : undefined;
     await refresh();
     toast('Repointed to ' + a.target + '.');
   }

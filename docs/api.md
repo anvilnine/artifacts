@@ -10,8 +10,8 @@ POST   /api/artifacts/zip    raw zip body (?ttl=&slug=&title=&description=&ogIma
 POST   /api/artifacts/app    raw .apk/.aab/.ipa/.dmg/.pkg/.msix/.deb body (?ttl=&type=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=&releaseNotes=) → 201 {slug, url, type, visibility, app}   [publish]
 PUT    /api/artifacts/:slug/zip  raw zip body (?ttl=) → 200 {slug, url, files, visibility}   [publish]
 PUT    /api/artifacts/:slug/app  raw build body, same query fields except slug: swaps the build, keeps the link → {slug, url, type, visibility, app}   [publish]
-PUT    /api/artifacts/:slug  {content, type, expectedRevision?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → {slug, url, visibility, revision}   [publish]
-PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, releaseNotes?, visibility?, password?, rotateToken?, ttl?} → {slug, url, visibility, updatedAt}   [publish]
+PUT    /api/artifacts/:slug  {content, type, expectedRevision?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → {slug, url, visibility, revision, updatedAt, previousUpdatedAt}   [publish]
+PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, releaseNotes?, visibility?, password?, rotateToken?, ttl?} → {slug, url, visibility, updatedAt, previousUpdatedAt}   [publish]
 GET    /api/artifacts/:slug/versions                  → {limit, versions, type, updatedAt, revision?}   [full]
 PATCH  /api/artifacts/:slug/versions {limit: 1..10}   → {limit, versions}   [full]
 GET    /api/artifacts/:slug/versions/:id              → {id, type, updatedAt, size, excerpt}   [full]
@@ -137,13 +137,13 @@ It identifies no person. The address after the redirect only works in an unlocke
 POST   /api/artifacts/:slug/pins      {expectedRevision, versionId?, expiresAt?} → 201   [publish, full for versionId]
 GET    /api/artifacts/:slug/pins      → {pins, defaultExpiry}                             [full]
 PATCH  /api/artifacts/:slug/pins/:id  {expiresAt} → same link with new expiry             [full]
-DELETE /api/artifacts/:slug/pins/:id  → {revoked, updatedAt}                              [full]
+DELETE /api/artifacts/:slug/pins/:id  → {revoked, slug, updatedAt, previousUpdatedAt}                              [full]
 ```
 
 Send the live `expectedRevision` from the source read, even when selecting an earlier `versionId`
 from the version list. A save in between returns `409` with `currentRevision`. A missing version
 returns `404`. The create and edit responses include `id`, `type`, `revision`, `size` in bytes,
-`createdAt`, `expiresAt`, `url` and the file's new `updatedAt`. Listing returns active pins with
+`createdAt`, `expiresAt` and `url`, plus the file's `slug`, `updatedAt` and `previousUpdatedAt`. Listing returns active pins with
 their signed URLs. Pin changes advance the file's `updatedAt` and leave its content revision alone.
 
 - HTML, JSX, TSX, Markdown, BPMN and PDF only. ZIP sites, builds and redirects return `400`.
@@ -372,7 +372,7 @@ Each artifact has one of three access levels, set with the `visibility` field on
 - **`private`** (default) — viewed through a **capability link**: the write returns `url` with a `?k=<token>` grant. Opening it sets a per-slug unlock cookie and `302`s to a clean URL. Without a valid token or cookie every serve path (`/a/:slug`, `?raw=1`, `/source`, zip assets) returns a byte-identical `404` — no password, no prompt, no existence leak. No per-artifact secret is stored.
 - **`password`** — the link plus a shared password. `visibility: "password"` requires a `password` field; the top-level URL returns a prompt that accepts that per-artifact password, sub-resources `404` until unlocked.
 
-Write responses include `slug`, `url` and `visibility`. Publishing a redirect also returns `target`. PATCH returns the new `updatedAt`. The `url` includes a token for private and password files. Public files use the bare link. Mint a fresh link later without mutating the artifact via `GET /api/artifacts/:slug/link` → `{ url }`. An artifact whose `expiresAt` has passed answers `410` there instead of minting a link nobody can open.
+Write responses include `slug`, `url` and `visibility`. Publishing a redirect also returns `target`. JSON PUT and PATCH also return the new `updatedAt` and, for an existing file, `previousUpdatedAt`, the value the write replaced. The `url` includes a token for private and password files. Public files use the bare link. Mint a fresh link later without mutating the artifact via `GET /api/artifacts/:slug/link` → `{ url }`. An artifact whose `expiresAt` has passed answers `410` there instead of minting a link nobody can open.
 
 **Revocation.** `PATCH /api/artifacts/:slug {"rotateToken": true}` bumps a per-artifact epoch, invalidating every issued capability token **and** every live unlock cookie for that slug immediately; it returns a fresh `url`. Changing visibility revokes grants issued under the previous visibility. A valid dashboard session also opens private and password views on the same host. It cannot open disabled, deleted or expired content.
 
