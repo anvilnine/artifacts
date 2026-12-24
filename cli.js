@@ -345,6 +345,7 @@ switch (command) {
     });
     console.log(out.url);
     if (out.revision) console.error('revision:', out.revision);
+    else if (expectedRevision !== undefined) console.error('warning: this server is too old to check --expected-revision, so the file was replaced without the check');
     if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
     break;
   }

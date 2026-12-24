@@ -3174,7 +3174,7 @@
   }) : null;
   if (bulkRO) bulkRO.observe($('bulk'));
   // A delete countdown can expire during another batch. Keep its writes behind that report.
-  let batchWork;
+  let batchWork, bulkFocus;
   async function runBatch(action) {
     const work = batchWork = Promise.resolve(batchWork).catch(() => {}).then(action);
     syncBulk();
@@ -3188,7 +3188,10 @@
     $('bulk').hidden = !on;
     document.body.classList.toggle('has-bulk', on);
     $('selCount').textContent = batchWork ? 'Applying changes…' : plural(n, 'file') + ' selected';
+    // A disabled button drops focus. Hold it on the status, then give it back.
+    if (batchWork && $('bulk').contains(document.activeElement) && document.activeElement !== $('selCount')) { bulkFocus = document.activeElement; $('selCount').focus({ preventScroll: true }); }
     for (const b of qsa('button', $('bulk'))) b.disabled = !!batchWork;
+    if (!batchWork && bulkFocus) { if (document.activeElement === $('selCount')) bulkFocus.focus({ preventScroll: true }); bulkFocus = null; }
     const pa = qs('[data-pickall]');
     if (pa) {
       const shown = S.shown || [];
@@ -3329,7 +3332,8 @@
           item.done = true;
         } else {
           item.state = batchState(current, op);
-          item.retry = !conflict && !matches;
+          // The list cannot show a new password, but an unchanged stamp says the write never landed.
+          item.retry = !conflict && (!matches || op.visibility === 'password');
           if (op.visibility && matches && op.visibility !== 'password') {
             item.state = 'unconfirmed (last listed as ' + op.visibility + ')';
           }
@@ -3364,6 +3368,14 @@
     return new Promise(resolve => d.addEventListener('closed', () => resolve(d.returnValue), { once: true }));
   }
 
+  // Our own checked writes, old stamp to new, so an earlier Undo follows them. A write from
+  // anywhere else breaks the chain, and the server refuses the Undo.
+  const ownWrites = new Map();
+  function ownStamp(a) {
+    let stamp = a.updatedAt;
+    for (let next; (next = ownWrites.get(a.slug + ' ' + stamp));) stamp = next;
+    return stamp;
+  }
   const changeUrl = (a, trash) => '/api/artifacts/' + encodeURIComponent(a.slug) +
     (trash ? '/trash' : '') + '?updatedAt=' + encodeURIComponent(a.updatedAt);
 
@@ -3380,6 +3392,7 @@
         item.error = '';
         if (body) {
           const local = body.visibility ? { visibility: body.visibility } : body;
+          ownWrites.set(a.slug + ' ' + a.updatedAt, r.data.updatedAt);
           item.saved = { ...a, ...local, updatedAt: r.data.updatedAt };
           Object.assign(bySlug(a.slug) || a, local, { updatedAt: r.data.updatedAt });
         } else {
@@ -3400,6 +3413,7 @@
         if (!checking) await sendChanges(items.filter(item => item.retry), op);
         partial ||= items.some(item => item.result && !item.result.ok);
         if (partial) await checkChanges(items, op);
+        else if (op.trash) await loadData(true); // An emptied project leaves the sidebar.
         if (op.trash || op.remove) {
           const gone = new Set(items.filter(item => item.done).map(item => item.a.slug));
           S.items = S.items.filter(a => !gone.has(a.slug));
@@ -3408,12 +3422,13 @@
         const pending = partial ? items.filter(item => !item.done) : [];
         if (partial || op.trash || op.remove) {
           for (const a of list) S.sel.delete(a.slug);
-          for (const item of pending) if (item.retry || item.unknown) S.sel.add(item.a.slug);
+          // A delete fails after its countdown. By then the selection is a new one.
+          if (!op.remove) for (const item of pending) if (item.retry || item.unknown) S.sel.add(item.a.slug);
         }
         deriveProjects();
         renderAll();
         const saved = items.filter(item => item.done && item.saved?.updatedAt).map(item => item.saved);
-        const undo = op.undo && saved.length ? () => op.undo(saved) : null;
+        const undo = op.undo && saved.length ? () => op.undo(saved.map(a => ({ ...a, updatedAt: ownStamp(a) }))) : null;
         if (!pending.length) {
           const message = op.message || (op.remove && partial && 'No files remain at the selected addresses.');
           if (message) toast(message, undo ? { action: undo } : undefined);
@@ -4093,11 +4108,12 @@
     if (!a || a.type === 'zip' || spec.kind === 'zip') return null;
     if (APP_TYPES.has(spec.type) !== APP_TYPES.has(a.type)) return null;
     let expectedRevision = a.revision;
-    if (spec.kind !== 'app' && !expectedRevision) {
+    const changed = async () => { await loadData(true); renderAll(); return { ok: false, data: { error: 'The file changed somewhere else. Check it, then publish again.' } }; };
+    if (spec.kind !== 'app' && expectedRevision === undefined) {
       const current = await api('GET', '/api/artifacts/' + encodeURIComponent(slug) + '/versions');
       if (!current.ok) return current;
+      if (current.data.type !== a.type) return changed();
       expectedRevision = current.data.revision;
-      if (!expectedRevision) return { ok: false, data: { error: 'Reload the file before replacing it.' } };
     }
     const ex = spec.explicit || {};
     const f = spec.fields;
@@ -4127,6 +4143,7 @@
       const body = { content: spec.content, type: spec.type, expectedRevision, ...meta };
       if (vis) { body.visibility = vis; if (vis === 'password') body.password = f.password; }
       r = await api('PUT', '/api/artifacts/' + encodeURIComponent(slug), body);
+      if (r.status === 409) return changed();
     }
     if (r.ok && spec.kind === 'app' && vis === 'password') {
       const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), { visibility: 'password', password: f.password });
@@ -4417,8 +4434,10 @@
     const result = await api('GET', base);
     if (!box.isConnected) return;
     if (!result.ok) { box.textContent = errText(result); return; }
-    const { limit, versions, revision } = result.data;
-    a.revision ??= revision;
+    const { limit, versions, type, updatedAt, revision } = result.data;
+    // The file moved on since the list loaded. Show it as it is now before anything can replace it.
+    if (type !== a.type || updatedAt !== a.updatedAt) return refresh();
+    if (a.revision === undefined) a.revision = revision;
     box.innerHTML = `<div class="retention">
       <label for="keepVersions">Versions to keep</label>
       <select id="keepVersions">${Array.from({length: 10}, (_, i) => `<option${limit === i + 1 ? ' selected' : ''}>${i + 1}</option>`).join('')}</select>
@@ -4462,10 +4481,11 @@
       qs('[data-version-restore]', row).onclick = async () => {
         if (S.detailDirty) return toast('Save or discard your changes before restoring a version.', { error: true });
         let expectedRevision = a.revision, node;
-        if (a.disabled || expired(a)) {
+        if (a.disabled || expired(a) || expectedRevision === null) {
           node = document.createElement('p');
           node.className = 'hint';
-          node.textContent = 'Changes are not shown while the file is ' + (a.disabled ? 'disabled.' : 'expired.');
+          node.textContent = expectedRevision === null ? 'The stored source is missing. Restoring this version repairs the file.'
+            : 'Changes are not shown while the file is ' + (a.disabled ? 'disabled.' : 'expired.');
         } else {
           const c = await api('GET', url + '/compare');
           if (!row.isConnected || S.route.slug !== a.slug) return;
@@ -4473,14 +4493,17 @@
           expectedRevision = c.data.revision;
           node = versionDiffNode(c.data);
         }
-        if (!expectedRevision && !APP_TYPES.has(a.type)) return toast('Reload the file before restoring it.', { error: true });
+        if (expectedRevision === undefined && !APP_TYPES.has(a.type)) return toast('Reload the file before restoring it.', { error: true });
         const visibility = a.visibility || 'public';
         const reach = visibility === 'public' ? 'Anyone with the link can read public content.' : visibility === 'password' ? 'The current password still applies.' : 'The file stays private.';
         const message = 'This replaces the content at /a/' + a.slug + ' with the ' + version.type + ' version. ' + reach + ' Expiry and disabled settings stay the same. Revoked keys stay revoked.';
         if (!await ask({ title: 'Restore ' + when + '?', body: message, node, okText: 'Confirm restore', danger: true })) return;
         if (!row.isConnected || S.route.slug !== a.slug) return;
         const r = await api('POST', url + '/restore', { visibility, expectedRevision });
-        if (!r.ok) return toast(r.data.currentRevision ? 'Not restored. The file changed after you opened the comparison. Choose Restore again to see the new changes.' : errText(r), { error: true });
+        if (!r.ok) {
+          toast(r.data.currentRevision ? 'Not restored. The file changed after you opened the comparison. Choose Restore again to see the new changes.' : errText(r), { error: true });
+          return r.status === 409 ? refresh() : undefined;
+        }
         await refresh();
         qs('#versionHeading', $('vFile'))?.focus({ preventScroll: true });
         toast('Restored at the same address.');
@@ -4840,7 +4863,8 @@
 
   async function replaceContent(a) {
     const expectedRevision = a.revision;
-    if (!expectedRevision) return toast('Wait for the file to load or refresh the page.', { error: true });
+    let conflict = false;
+    if (expectedRevision === undefined) return toast('Wait for the file to load or refresh the page.', { error: true });
     const box = document.createElement('div');
     const name = 'rc' + Math.random().toString(36).slice(2, 6);
     const isPdf = a.type === 'pdf';
@@ -4849,7 +4873,7 @@
       <div data-src="paste" hidden><label class="field"><span>New ${esc(TYPES[a.type])} source</span><textarea rows="7" spellcheck="false"></textarea></label></div>
       <p class="hint">${isPdf ? 'Up to 7 MB.' : 'A file of another text type converts this one: its old source is removed.'} The link, access, project and tags stay.</p>`;
     qsa(`input[name=${name}]`, box).forEach((r) => r.addEventListener('change', () => qsa('[data-src]', box).forEach((d) => { d.hidden = d.dataset.src !== r.value; })));
-    const ok = await ask({ title: 'Replace “' + titleOf(a) + '”', node: box, okText: 'Replace',
+    const ok = await ask({ title: 'Replace “' + titleOf(a) + '”', body: expectedRevision === null ? 'The stored source is missing. New content repairs the file at the same address.' : undefined, node: box, okText: 'Replace',
       validate: async () => {
         const src = (qs(`input[name=${name}]:checked`, box) || { value: 'file' }).value;
         let content, type = a.type;
@@ -4864,9 +4888,10 @@
           if (!content.trim()) return 'Paste the new source.';
         }
         const r = await api('PUT', '/api/artifacts/' + encodeURIComponent(a.slug), { content, type, expectedRevision });
+        if (r.status === 409) { conflict = true; return 'The file changed somewhere else. Copy your text if you need it, then close this to see the new version.'; }
         return r.ok ? '' : errText(r, 'Could not replace it');
       } });
-    if (ok === null) return;
+    if (ok === null) return conflict ? refresh() : undefined;
     await refresh();
     toast('Replaced. Same link, new content.');
   }
@@ -4900,7 +4925,8 @@
   }
   async function retarget(a) {
     const expectedRevision = a.revision;
-    if (!expectedRevision) return toast('Wait for the file to load or refresh the page.', { error: true });
+    let conflict = false;
+    if (expectedRevision === undefined) return toast('Wait for the file to load or refresh the page.', { error: true });
     const url = await ask({ title: 'Repoint “' + titleOf(a) + '”', body: 'Where this slug sends visitors. The slug stays, so shared, printed and QR links keep working.', input: { label: 'Goes to', value: a.target || '', url: true, type: 'url', placeholder: 'https://example.com/where-it-goes' }, okText: 'Repoint',
       validate: async (v) => {
         const u = v.trim();
@@ -4908,13 +4934,14 @@
         if (why) return why;
         // A PUT, not a PATCH: the target is the content, validated like a publish.
         const r = await api('PUT', '/api/artifacts/' + encodeURIComponent(a.slug), { content: u, type: 'redirect', expectedRevision });
+        if (r.status === 409) conflict = true;
         if (!r.ok) return errText(r).replace(/^content /, 'target ');
         a.target = r.data.target || u;
         a.revision = r.data.revision;
         return '';
       } });
-    if (url === null) return;
-    renderAll();
+    if (url === null) return conflict ? refresh() : undefined;
+    await refresh();
     toast('Repointed to ' + a.target + '.');
   }
   async function renameSlug(a) {

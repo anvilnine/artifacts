@@ -8,9 +8,11 @@ its type and `visibility: "private"` unless the user requested different access.
 user's project if known. Keep local paths, conversation text and thread IDs out of metadata.
 
 For "update it", use the slug and type from the relevant result in this conversation.
-If several artifacts fit, ask which one. Fetch `get_artifact_source` if the original
-type or source is missing. Call `update_artifact` with that slug, the explicit original
-type and the revised content. Omit access settings unless asked to change them.
+If several artifacts fit, ask which one. Read it with `get_artifact_source` before you
+edit, unless you hold the `revision` from your own last write. Call `update_artifact` with
+that slug, the explicit original type, the revised content and that revision as
+`expectedRevision`. On a conflict, someone else saved first: read the source again and
+reapply your changes to it. Omit access settings unless asked to change them.
 Never create a second artifact to work around a failed update.
 
 For "show my project", call `list_artifacts` with the project name. For a specific

@@ -1070,8 +1070,9 @@ const { withMetaChain, withMetaChains } = createWriteQueue({ ceilingMs: WRITE_CE
 // Never reuse a timestamp for two writes in this process, even after delete and republish.
 let lastUpdate = 0;
 function nextUpdatedAt(meta) {
-  lastUpdate = Math.max(Date.now(), lastUpdate + 1, (Date.parse(meta?.updatedAt) || 0) + 1);
-  return new Date(lastUpdate).toISOString();
+  lastUpdate = Math.max(Date.now(), lastUpdate + 1);
+  // A file dated ahead of the clock stays ahead alone. Its date must not spread to other files.
+  return new Date(Math.max(lastUpdate, (Date.parse(meta?.updatedAt) || 0) + 1)).toISOString();
 }
 
 function checkUpdatedAt(meta, expected) {
@@ -1486,7 +1487,10 @@ function publicMeta(meta) {
   const out = {};
   for (const f of PUBLIC_META_FIELDS) if (meta[f] !== undefined) out[f] = meta[f];
   if (meta.password) out.hasPassword = true;
-  if (meta.type === 'redirect' && typeof meta.target === 'string') out.revision = contentRevision(meta.type, meta.target);
+  if (meta.type === 'redirect' && typeof meta.target === 'string') {
+    // The same normalized target the write check hashes. An unreadable one gets no revision here.
+    try { out.revision = contentRevision(meta.type, parseRedirectTarget(meta.target)); } catch {}
+  }
   const preview = cleanPreview(meta.preview);
   if (preview) out.preview = preview;
   return out;
@@ -2479,8 +2483,12 @@ function versionAction(action) {
         if (!meta || meta.slug !== slug) throw new ApiError(404, 'artifact not found');
         if (action === 'list') {
           const info = versionList(meta);
+          // One queued read, so a page never pairs an old type with a newer revision.
+          info.type = meta.type;
+          info.updatedAt = meta.updatedAt;
           const source = await readSource(storage, meta);
           if (source) info.revision = contentRevision(meta.type, source);
+          else if (meta.type !== 'zip' && !isAppType(meta.type)) info.revision = null;
           return info;
         }
         if (action === 'limit') return setVersionLimit(storage, meta, req.body?.limit);

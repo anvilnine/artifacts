@@ -12,7 +12,7 @@ PUT    /api/artifacts/:slug/zip  raw zip body (?ttl=) → 200 {slug, url, files,
 PUT    /api/artifacts/:slug/app  raw build body, same query fields except slug: swaps the build, keeps the link → {slug, url, type, visibility, app}   [publish]
 PUT    /api/artifacts/:slug  {content, type, expectedRevision?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → {slug, url, visibility, revision}   [publish]
 PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, releaseNotes?, visibility?, password?, rotateToken?, ttl?} → {slug, url, visibility, updatedAt}   [publish]
-GET    /api/artifacts/:slug/versions                  → {limit, versions, revision?}   [full]
+GET    /api/artifacts/:slug/versions                  → {limit, versions, type, updatedAt, revision?}   [full]
 PATCH  /api/artifacts/:slug/versions {limit: 1..10}   → {limit, versions}   [full]
 GET    /api/artifacts/:slug/versions/:id              → {id, type, updatedAt, size, excerpt}   [full]
 GET    /api/artifacts/:slug/versions/:id/compare      → {id, type, updatedAt, size, live, revision?, identical?, hunks, cut}   [full]
@@ -99,8 +99,9 @@ normalized redirect target or the decoded PDF. Restoring identical bytes and typ
 the same revision. Changes to tags, title, project, access, expiry or the link leave it valid.
 The dashboard uses `?updatedAt=` separately for actions on the whole record, including tag edits.
 
-`GET /api/artifacts/:slug/versions` includes the live file's `revision`. Pass it as
-`expectedRevision` when restoring a version to guard the file you replace. ZIP sites and
+`GET /api/artifacts/:slug/versions` includes the live file's `type`, `updatedAt` and `revision`. Pass that
+revision as `expectedRevision` when restoring a version to guard the file you replace. A `null` revision
+means the stored source is missing. Sending `null` back repairs the file only while it is still missing. ZIP sites and
 app builds have no revision. Their raw upload routes reject `?expectedRevision=` with `400`.
 
 ### Comparing a version
