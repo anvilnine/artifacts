@@ -20,7 +20,7 @@ Usage:
   artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text]
   artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
   artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
-  artifacts update <slug> <file> [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--notes text]
+  artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--notes text]
   artifacts list [--tag t] [--project p]
   artifacts rename <slug> <new-slug>
   artifacts disable <slug>
@@ -99,6 +99,7 @@ const { values: opts, positionals } = parseArgs({
     expires: { type: 'string' },
     ttl: { type: 'string' },
     replace: { type: 'boolean' },
+    'expected-revision': { type: 'string' },
     scopes: { type: 'string' },
     type: { type: 'string' },
     frame: { type: 'string' },
@@ -132,6 +133,8 @@ if (opts.help || !command) {
   process.exit(command ? 0 : 1);
 }
 
+const expectedRevision = opts['expected-revision'];
+if (expectedRevision !== undefined && command !== 'update') fail('--expected-revision requires update of a single file');
 if (opts.replace && command !== 'deploy') fail('--replace requires deploy');
 if (opts.ttl !== undefined) {
   if (!['publish', 'deploy', 'rotate'].includes(command)) fail('--ttl requires publish, deploy, or rotate');
@@ -265,6 +268,7 @@ switch (command) {
       ...(opts.password !== undefined && { password: opts.password }),
     });
     console.log(out.url);
+    if (out.revision) console.error('revision:', out.revision);
     if (opts.preview) await uploadPreviewImage(out.slug, opts.preview);
     if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
     break;
@@ -313,6 +317,7 @@ switch (command) {
     need(2, '<slug> <file> [--title t] [--type t]');
     const updateType = inferType(args[1]);
     if (isAppType(updateType)) {
+      if (expectedRevision !== undefined) fail('App builds do not support --expected-revision');
       await sendAppBuild('PUT', `/api/artifacts/${args[0]}/app`, args[1], updateType, {
         title: opts.title,
         tags: opts.tags,
@@ -329,6 +334,7 @@ switch (command) {
     const out = await apiJson('PUT', `/api/artifacts/${args[0]}`, {
       content,
       type: updateType,
+      expectedRevision,
       ...(opts.title && { title: opts.title }),
       ...(opts.tags !== undefined && { tags: opts.tags }),
       ...(opts.project !== undefined && { project: opts.project }),
@@ -338,6 +344,7 @@ switch (command) {
       ...(opts.password !== undefined && { password: opts.password }),
     });
     console.log(out.url);
+    if (out.revision) console.error('revision:', out.revision);
     if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
     break;
   }
@@ -614,6 +621,8 @@ switch (command) {
     }
     const body = Buffer.from(await res.arrayBuffer());
     if (!res.ok) fail(`${res.status} ${res.statusText}: ${body.toString('utf8').trim()}`);
+    const revision = res.headers.get('X-Artifact-Revision');
+    if (revision) console.error('revision:', revision);
     if (opts.output) {
       await fs.writeFile(opts.output, body);
       console.log(opts.output);

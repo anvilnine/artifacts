@@ -2687,6 +2687,7 @@
       try {
         const res = await fetch('/api/artifacts/' + encodeURIComponent(slug) + '/source', { headers: csrfHeader(), signal: request.signal });
         if (!res.ok) throw new Error();
+        a.revision = res.headers.get('X-Artifact-Revision');
         const reader = res.body.getReader();
         const { value } = await reader.read();
         await reader.cancel();
@@ -4090,6 +4091,13 @@
     const a = bySlug(slug);
     if (!a || a.type === 'zip' || spec.kind === 'zip') return null;
     if (APP_TYPES.has(spec.type) !== APP_TYPES.has(a.type)) return null;
+    let expectedRevision = a.revision;
+    if (spec.kind !== 'app' && !expectedRevision) {
+      const current = await api('GET', '/api/artifacts/' + encodeURIComponent(slug) + '/versions');
+      if (!current.ok) return current;
+      expectedRevision = current.data.revision;
+      if (!expectedRevision) return { ok: false, data: { error: 'Reload the file before replacing it.' } };
+    }
     const ex = spec.explicit || {};
     const f = spec.fields;
     const meta = {};
@@ -4115,7 +4123,7 @@
       r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + '/app?' + q, spec.file, 'application/octet-stream', onProgress);
     } else {
       if (spec.content === undefined) spec.content = spec.type === 'pdf' ? await readDataUrl(spec.file) : await spec.file.text();
-      const body = { content: spec.content, type: spec.type, ...meta };
+      const body = { content: spec.content, type: spec.type, expectedRevision, ...meta };
       if (vis) { body.visibility = vis; if (vis === 'password') body.password = f.password; }
       r = await api('PUT', '/api/artifacts/' + encodeURIComponent(slug), body);
     }
@@ -4379,7 +4387,9 @@
     const result = await api('GET', base);
     if (!box.isConnected) return;
     if (!result.ok) { box.textContent = errText(result); return; }
-    const { limit, versions } = result.data;
+    const { limit, versions, revision } = result.data;
+    a.revision ??= revision;
+    const expectedRevision = a.revision;
     box.innerHTML = `<div class="retention">
       <label for="keepVersions">Versions to keep</label>
       <select id="keepVersions">${Array.from({length: 10}, (_, i) => `<option${limit === i + 1 ? ' selected' : ''}>${i + 1}</option>`).join('')}</select>
@@ -4422,12 +4432,13 @@
       };
       qs('[data-version-restore]', row).onclick = async () => {
         if (S.detailDirty) return toast('Save or discard your changes before restoring a version.', { error: true });
+        if (!expectedRevision && !APP_TYPES.has(a.type)) return toast('Reload the file before restoring it.', { error: true });
         const visibility = a.visibility || 'public';
         const reach = visibility === 'public' ? 'Anyone with the link can read public content.' : visibility === 'password' ? 'The current password still applies.' : 'The file stays private.';
         const message = 'This replaces the content at /a/' + a.slug + ' with the ' + version.type + ' version. ' + reach + ' Expiry and disabled settings stay the same. Revoked keys stay revoked.';
         if (!await confirmDlg('Restore ' + when + '?', message, 'Confirm restore', true)) return;
         if (!row.isConnected || S.route.slug !== a.slug) return;
-        const r = await api('POST', url + '/restore', { visibility });
+        const r = await api('POST', url + '/restore', { visibility, expectedRevision });
         if (!r.ok) return toast(errText(r), { error: true });
         await refresh();
         qs('#versionHeading', $('vFile'))?.focus({ preventScroll: true });
@@ -4787,6 +4798,8 @@
   }
 
   async function replaceContent(a) {
+    const expectedRevision = a.revision;
+    if (!expectedRevision) return toast('Wait for the file to load or refresh the page.', { error: true });
     const box = document.createElement('div');
     const name = 'rc' + Math.random().toString(36).slice(2, 6);
     const isPdf = a.type === 'pdf';
@@ -4809,7 +4822,7 @@
           content = qs('textarea', box).value;
           if (!content.trim()) return 'Paste the new source.';
         }
-        const r = await api('PUT', '/api/artifacts/' + encodeURIComponent(a.slug), { content, type });
+        const r = await api('PUT', '/api/artifacts/' + encodeURIComponent(a.slug), { content, type, expectedRevision });
         return r.ok ? '' : errText(r, 'Could not replace it');
       } });
     if (ok === null) return;
@@ -4845,15 +4858,18 @@
     input.click();
   }
   async function retarget(a) {
+    const expectedRevision = a.revision;
+    if (!expectedRevision) return toast('Wait for the file to load or refresh the page.', { error: true });
     const url = await ask({ title: 'Repoint “' + titleOf(a) + '”', body: 'Where this slug sends visitors. The slug stays, so shared, printed and QR links keep working.', input: { label: 'Goes to', value: a.target || '', url: true, type: 'url', placeholder: 'https://example.com/where-it-goes' }, okText: 'Repoint',
       validate: async (v) => {
         const u = v.trim();
         const why = badTarget(u);
         if (why) return why;
         // A PUT, not a PATCH: the target is the content, validated like a publish.
-        const r = await api('PUT', '/api/artifacts/' + encodeURIComponent(a.slug), { content: u, type: 'redirect' });
+        const r = await api('PUT', '/api/artifacts/' + encodeURIComponent(a.slug), { content: u, type: 'redirect', expectedRevision });
         if (!r.ok) return errText(r).replace(/^content /, 'target ');
         a.target = r.data.target || u;
+        a.revision = r.data.revision;
         return '';
       } });
     if (url === null) return;

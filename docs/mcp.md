@@ -12,8 +12,8 @@ Every tool the server registers. `?` marks an optional argument.
 
 | Tool | Args | Returns |
 |---|---|---|
-| `publish_artifact` | `content`, `type?`, `slug?`, `title?`, `description?`, `ogImage?`, `expiresAt?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private/password) |
-| `update_artifact` | `slug`, `content`, `type?`, `title?`, `description?`, `ogImage?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private/password) |
+| `publish_artifact` | `content`, `type?`, `slug?`, `title?`, `description?`, `ogImage?`, `expiresAt?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private/password) and `structuredContent.revision` |
+| `update_artifact` | `slug`, `content`, `type?`, `expectedRevision?`, `title?`, `description?`, `ogImage?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private/password) and `structuredContent.revision` |
 | `rename_artifact` | `slug`, `newSlug` | new share URL (tokened for private/password) |
 | `set_artifact_expiry` | `slug`, `expiresAt` (ISO 8601, or `null` to clear) | confirmation |
 | `set_artifact_tags` | `slug`, `tags` (full list; empty array clears) | confirmation |
@@ -24,7 +24,7 @@ Every tool the server registers. `?` marks an optional argument.
 | `enable_artifact` | `slug` | confirmation |
 | `list_artifacts` | `tag?`, `project?` | JSON list |
 | `get_artifact_card` | `slug` | share URL and card for an active artifact (requires `read`) |
-| `get_artifact_source` | `slug` | JSON `{slug, type, title}`, then the source |
+| `get_artifact_source` | `slug` | JSON `{slug, type, title, revision}`, then the source |
 | `delete_artifact` | `slug` | confirmation |
 
 `type` is `html` (the default), `jsx`, `tsx`, `md`, `bpmn`, `pdf`, or `redirect`. **pdf** is accepted but is a poor fit here, for the reason zip sites have no tool at all: the payload is binary, and base64 for a multi-megabyte file fills a client's context with nothing an agent can read. Use the [CLI](cli.md) (`artifacts publish q3.pdf`) or the [REST endpoint](api.md) to put the bytes up. The enum carries `pdf` so that a deliberate change of type is expressible in both directions, not as an invitation to paste megabytes. A pdf published elsewhere lists, renames, expires and deletes through these tools like any other artifact.
@@ -34,13 +34,21 @@ lanes, tasks, gateways, flows) and leave out the `<bpmndi:BPMNDiagram>` section:
 out and stores the laid-out file. A file it cannot draw comes back as a tool error naming the
 problem, such as a flow pointing at an id that does not exist, so the agent can fix it and try
 again. To revise a map later, including one somebody has since tidied in a modeller, read it back
-with `get_artifact_source` first and send the edited XML to `update_artifact` with `type: "bpmn"`.
+with `get_artifact_source` first and send the edited XML to `update_artifact` with `type: "bpmn"`
+and the revision you read as `expectedRevision`.
 See [BPMN process maps](formats.md#bpmn-process-maps).
 
-`get_artifact_source` needs the `read` scope. It returns two text blocks: JSON with `slug`, `type`
-and `title`, then the stored source. For a redirect the source is its target. A pdf, an app build
+`get_artifact_source` needs the `read` scope. It returns two text blocks: JSON with `slug`, `type`,
+`title` and `revision`, then the stored source. For a redirect the source is its target. A pdf, an app build
 or a zip site is refused, because the first two are binary and a zip site is many files; use the
 [CLI](cli.md) `source` command for a pdf or a build.
+
+Pass the `revision` you read as `expectedRevision` to `update_artifact`. Keep the original
+`type`. On success, use `structuredContent.revision` for the next edit. On conflict, the tool
+sets `isError` and returns JSON with `status` 409, `error` and `currentRevision`. Call
+`get_artifact_source` again and reapply your edit to the latest source before retrying.
+Omitting `expectedRevision` allows an unconditional write. Only the type and content
+affect the [revision](api.md#editing-a-single-file). The check covers one server process.
 
 App builds (`apk`, `aab`, `ipa`) have no publish tool: a build is tens of megabytes of binary.
 Publish one with the [CLI](cli.md) (`artifacts publish Kiln.ipa`) or `POST /api/artifacts/app`.
@@ -90,7 +98,7 @@ where you can sign in to manage access and versions. Anyone holding a private li
 open the artifact. Other clients still receive the URL as text.
 
 Ask for a revision in the same thread. Use `update_artifact` with the same slug and
-explicit original type. Existing access and expiry stay unchanged when omitted.
+explicit original type. Pass the revision you edited as `expectedRevision`. Existing access and expiry stay unchanged when omitted.
 The [companion skill](../.agents/skills/dropkiln-publish/SKILL.md) describes how to
 identify the draft from the conversation. Copy its directory into your project's
 `.agents/skills/` to reuse it.

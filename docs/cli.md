@@ -30,7 +30,7 @@ printf 'Publish key: '; read -rs ARTIFACTS_API_KEY; echo; export ARTIFACTS_API_K
 artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text]
 artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
 artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
-artifacts update <slug> <file> [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--notes text]
+artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--notes text]
 artifacts list [--tag t] [--project p]
 artifacts rename <slug> <new-slug>
 artifacts disable <slug> | enable <slug>
@@ -63,6 +63,17 @@ Mobile builds (`.apk`, `.aab`, `.ipa`) and [desktop packages](formats.md#desktop
 ```bash
 artifacts update kiln-beta build/ios/ipa/Kiln.ipa
 ```
+
+For single files, `source`, `publish` and `update` print `revision: <value>` on stderr.
+The source bytes, output path or share URL stay on stdout. Keep the revision you read
+and pass it back when saving. For example, after `artifacts source plan -o plan.md`,
+edit the file and run `artifacts update plan plan.md --expected-revision "$revision"`
+with `revision` set to that value.
+
+A stale update exits with an error and shows HTTP 409 and `currentRevision`. Keep your edits,
+read the latest source into a separate file and reapply your changes before retrying.
+A successful update prints the next revision. Omit the flag to overwrite unconditionally.
+ZIP sites and app builds do not support [revision checks](api.md#editing-a-single-file).
 
 For private or password-protected artifacts, `source` uses your configured read key. Public source still works without a key.
 

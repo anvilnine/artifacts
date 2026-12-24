@@ -5,17 +5,17 @@ Full HTTP reference, including zip-site deploys. ([← back to README](../README
 The `/api/artifacts*` and `/api/config` routes accept **either** an `Authorization: Bearer <key>` (a scoped [managed key](auth.md) or the bootstrap `ARTIFACTS_API_KEY`) **or** a valid admin session cookie plus its `X-Artifacts-Csrf` token (how the dashboard calls them; see [auth](auth.md)). `/mcp` is bearer-only. Each write route enforces a minimum scope (below). Reads under `/a/` are public unless the artifact's [visibility](#visibility) is set.
 
 ```
-POST   /api/artifacts        {ttl?, content, type: html|jsx|tsx|md|bpmn|pdf|redirect, slug?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → 201 {slug, url, visibility}   [publish]
+POST   /api/artifacts        {ttl?, content, type: html|jsx|tsx|md|bpmn|pdf|redirect, slug?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → 201 {slug, url, visibility, revision}   [publish]
 POST   /api/artifacts/zip    raw zip body (?ttl=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=) → 201 {slug, url, files, visibility}   [publish]
 POST   /api/artifacts/app    raw .apk/.aab/.ipa/.dmg/.pkg/.msix/.deb body (?ttl=&type=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=&releaseNotes=) → 201 {slug, url, type, visibility, app}   [publish]
 PUT    /api/artifacts/:slug/zip  raw zip body (?ttl=) → 200 {slug, url, files, visibility}   [publish]
 PUT    /api/artifacts/:slug/app  raw build body, same query fields except slug: swaps the build, keeps the link → {slug, url, type, visibility, app}   [publish]
-PUT    /api/artifacts/:slug  {content, type, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → {slug, url, visibility}   [publish]
+PUT    /api/artifacts/:slug  {content, type, expectedRevision?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → {slug, url, visibility, revision}   [publish]
 PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, releaseNotes?, visibility?, password?, rotateToken?, ttl?} → {slug, url, visibility, updatedAt}   [publish]
-GET    /api/artifacts/:slug/versions                  → {limit, versions}   [full]
+GET    /api/artifacts/:slug/versions                  → {limit, versions, revision?}   [full]
 PATCH  /api/artifacts/:slug/versions {limit: 1..10}   → {limit, versions}   [full]
 GET    /api/artifacts/:slug/versions/:id              → {id, type, updatedAt, size, excerpt}   [full]
-POST   /api/artifacts/:slug/versions/:id/restore {visibility?} → {slug, type}   [full]
+POST   /api/artifacts/:slug/versions/:id/restore {visibility?, expectedRevision?} → {slug, type, revision?}   [full]
 GET    /api/trash                         [full]
 POST   /api/artifacts/:slug/trash         [full]
 POST   /api/trash/:slug/restore           [full]
@@ -53,7 +53,7 @@ Semantics:
 - Body limits by caller: a key with `publish` scope or better, and an admin session, get 10 MB of JSON (50 MB on the zip route, `APP_MAX_MB` on the app routes, 200 MB by default). Everyone else gets 256 kB, because no route here takes a bigger body below `publish` scope. The credential routes (`/api/auth/*`, `/a/:slug/unlock`) get 16 kB whoever is calling.
 - Over whichever body limit applied is a `413` with `{"error":"body too large: the limit on this request is 256 kb"}`, naming the limit the request actually hit rather than every limit there is. A body the JSON parser refuses is a `400` with `{"error":"invalid JSON body: expected a JSON object"}`, which includes a bare `null`, `"x"`, `5` or `true`: the parser is in strict mode, so only an object or an array counts as a body. A body the parser refuses before it gets that far answers its own `4xx` carrying the parser's own message, and the full set is `invalid JSON body: expected a JSON object` (400), `unsupported charset "X"` (415), `unsupported content encoding "X"` (415), `content encoding unsupported` (415), `request aborted` (400) and `request size did not match content length` (400). Each one repeats only what the request itself carried. Everything else is a `500` with `{"error":"internal server error"}` and nothing else, apart from the one `503` in the write-queue bullet below, so a 5xx still never means your request was malformed.
 - Large bodies from a caller below `publish` scope are capped: 20 a minute per client IP, counting any request that carries a body and declares 256 kB or more in `Content-Length`, whatever its method or route. A chunked body declares no length and never counts; the 256 kB parser below is what bounds it. Over the budget is a `429` with `Retry-After` and `{"error":"too many large publishes, try again later"}`. The check runs above the body parser, so a refused request is never buffered. A key that may publish and an admin session never count against it, and an ordinary write is a few kB and never touches it. See [rate limiting and the edge](deploy.md#rate-limiting-and-the-edge).
-- Writes to one slug run one at a time, so a `PUT`, `PATCH`, `DELETE` or duplicate waits for the write ahead of it. One write gets 3 minutes, which clears the longest publish this server can be asked to make (a zip deploy is one handler writing every file in the archive). A storage call that has not answered by then answers `503` with `{"error":"the storage backend did not answer in time; retry"}` and `Retry-After: 5`. The server is fine and that one call is not, which is why it is worth retrying. The slug is not handed on: the stalled call is still running and cannot be cancelled, so letting the next write land underneath it meant the stalled one put its own snapshot back on top and undid a visibility flip or a token rotation with a `200` on it. It may still land later, so a retry can find the change already made.
+- Within one server process, writes to one slug run one at a time, so a `PUT`, `PATCH`, `DELETE` or duplicate waits for the write ahead of it. One write gets 3 minutes, which clears the longest publish this server can be asked to make (a zip deploy is one handler writing every file in the archive). A storage call that has not answered by then answers `503` with `{"error":"the storage backend did not answer in time; retry"}` and `Retry-After: 5`. The server is fine and that one call is not, which is why it is worth retrying. The slug is not handed on: the stalled call is still running and cannot be cancelled, so letting the next write land underneath it meant the stalled one put its own snapshot back on top and undid a visibility flip or a token rotation with a `200` on it. It may still land later, so a retry can find the change already made.
 - Everyone queued behind that write hears the same `503` at the same moment, and their writes are dropped where they stand rather than run later. Otherwise the caller in front got its answer and the callers in line got nothing at all: their writes never started, so their clocks never ran, and nothing else here closes an idle socket. A failure that is not a storage timeout (a `404` on a missing slug, a `409` on a taken one) belongs to the caller that made it and does not travel down the queue.
 - `type` is required on a `PUT` of anything that is not html. A `PUT` replaces the artifact, and `type` falls back to `html` when the body leaves it out, so an update that omits it rewrites a jsx, tsx, md or redirect artifact as an html page and deletes the files the old type owned, the source you uploaded among them. Every other optional field goes the other way and keeps its stored value when omitted (`title`, `tags`, `project`, `description`, `ogImage`, `frame`, `visibility`, `pdf`), which is what makes this one easy to miss. Two types refuse the call instead of converting: a pdf answers `400` (below), and a zip site refuses an inline `PUT` at all. `PATCH` never touches the body or the type, so reach for it when you only want to change metadata.
 - `type: "pdf"` takes the file base64-encoded in `content` (a `data:application/pdf;base64,` prefix and wrapped lines are both fine). Max 7 MB measured on the decoded bytes. Two checks on the decoded body, both a `400`: it has to start with `%PDF-`, and it has to carry `%%EOF` in its last 1 KB, which is what a truncated upload fails. Nothing beyond those two is parsed. `GET /a/:slug` is a viewer page around the browser's own PDF viewer, `GET /a/:slug/file.pdf` is the file, and `?download=1` on it sends the same bytes as an attachment. Full behavior in [PDF](formats.md#pdf).
@@ -81,6 +81,29 @@ Semantics:
   - `DELETE /api/projects?path=<path>` removes an empty project and every created path under it. A `409` names how many artifacts are still at or under it; move or delete those first.
   - Created paths live in one reserved key next to `config.json` (`DATA_DIR/artifacts/projects.json` on the local backend). Nothing is written until the first project is created, and a hand-edited entry this build refuses is skipped.
   - Known limit: project writes are ordered within one process only. Two replicas creating, deleting or renaming projects at the same moment each read, change and write `projects.json`, and the last write wins, so an empty folder one of them created can disappear. Artifacts are not affected (their `project` lives on each artifact). `config.json` behaves the same way.
+
+## Editing a single file
+
+Read `X-Artifact-Revision` from `GET /a/:slug/source` or `GET /api/artifacts/:slug/source`.
+The body still contains the source alone. Send that value as `expectedRevision` in the JSON
+body of `PUT /api/artifacts/:slug`, along with the original `type` and your edited `content`.
+A successful publish or update returns `revision` for your next edit.
+
+If the file changed, the server returns `409` with `error` and `currentRevision`. It leaves the
+file, timestamp, history and preview alone. Read the source again and reapply your edit.
+Omitting `expectedRevision` allows an unconditional write.
+
+The revision covers the type and stored bytes, including any layout added to BPMN, the
+normalized redirect target or the decoded PDF. Restoring identical bytes and type returns
+the same revision. Changes to tags, title, project, access, expiry or the link leave it valid.
+The dashboard uses `?updatedAt=` separately for actions on the whole record, including tag edits.
+
+`GET /api/artifacts/:slug/versions` includes the live file's `revision`. Pass it as
+`expectedRevision` when restoring a version to guard the file you replace. ZIP sites and
+app builds have no revision. Their raw upload routes reject `?expectedRevision=` with `400`.
+
+One server process checks the revision inside its write queue. Two processes sharing
+storage can still accept competing edits. Route writes through one process for this check.
 
 ## Preview images
 

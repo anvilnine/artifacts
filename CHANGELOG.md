@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Source reads now include a revision. Send it with an API, MCP or CLI update to catch edits made since you read the file. The dashboard checks it when you replace a file, repoint a redirect or restore a version over a single file.
+
 ### Changed
 
 - The Docker quick start builds from source with Compose. After each image push, CI tests a signed-out pull and fails if the image is private.

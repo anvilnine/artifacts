@@ -52,6 +52,7 @@ import { createConfigStore } from './lib/config.js';
 import { ApiError, clientFacingError } from './lib/errors.js';
 import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
 import { artifactExpired } from './lib/expiry.js';
+import { contentRevision, readSource, rejectUnsupportedRevision, RevisionConflict } from './lib/revision.js';
 import { readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
 import { purgeTrash, trashDeadline } from './lib/trash.js';
 import { qrPng, qrSvg } from './lib/qr.js';
@@ -991,7 +992,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   await writeContent(storage, existing, meta, async () => {
     if (universal) await storage.put(files.universalApk, universal.bytes, { contentType: APP_MIME.apk });
     await storage.put(files.source, buffer, { contentType: APP_MIME[type] });
-  });
+  }, input.expectedRevision);
   if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   await dropStaleObjects(storage, finalSlug, existing?.type, type, { oldApp: existing?.app, newApp: app });
   await storage.flush?.();
@@ -1140,6 +1141,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   if (replace && !existing) {
     throw new ApiError(404, `slug "${finalSlug}" not found`);
   }
+  if (existing?.type === 'zip' || isAppType(existing?.type)) rejectUnsupportedRevision(input.expectedRevision);
   if (existing?.type === 'zip') {
     throw new ApiError(400, 'cannot replace a zip site with inline content; use PUT /api/artifacts/:slug/zip');
   }
@@ -1258,7 +1260,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     await storage.put(`${finalSlug}/source.${SOURCE_EXT[type]}`, body, {
       contentType: type === 'pdf' ? 'application/pdf' : 'text/plain; charset=utf-8',
     });
-  });
+  }, input.expectedRevision);
   // The old type's objects are unreachable now that meta names the new one, so drop them. After
   // the meta write and before flush; the ordering and the swallowed failure are explained in
   // lib/artifact-files.js.
@@ -1276,7 +1278,8 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // the host case-folds, a bare host gains a slash, and everything else percent-encodes. Without
   // it a caller that wants to show the target has to guess or re-fetch the list.
   if (meta.target !== undefined) out.target = meta.target;
-  return card ? artifactCard(meta, out.url) : out;
+  out.revision = contentRevision(type, body);
+  return card ? artifactCard(meta, out.url, out.revision) : out;
 }
 
 // Copy an existing artifact into a new slug. Content bytes (source.* / index.html / site/*)
@@ -1473,6 +1476,7 @@ function publicMeta(meta) {
   const out = {};
   for (const f of PUBLIC_META_FIELDS) if (meta[f] !== undefined) out[f] = meta[f];
   if (meta.password) out.hasPassword = true;
+  if (meta.type === 'redirect' && typeof meta.target === 'string') out.revision = contentRevision(meta.type, meta.target);
   const preview = cleanPreview(meta.preview);
   if (preview) out.preview = preview;
   return out;
@@ -2023,12 +2027,10 @@ function pipeStream(req, res, stream) {
   stream.pipe(res);
 }
 
-// Serve one storage object as an artifact response. The route has already validated meta
-// and set ARTIFACT_HEADERS. serveObject owns Content-Type (the app's strict map, or an
-// absolute forceType override used by /source) and Range. It never throws — an unsafe key
-// (only reachable via user-controlled zip sub-paths) or a missing object becomes a 404.
-async function serveObject(req, res, key, { forceType } = {}) {
-  const contentType = forceType || mimeForKey(key);
+// The route has validated meta and set ARTIFACT_HEADERS. A missing object or
+// an unsafe key from a ZIP sub-path gets a 404.
+async function serveObject(req, res, key) {
+  const contentType = mimeForKey(key);
   try {
     const rangeHeader = req.headers.range;
     if (rangeHeader) {
@@ -2245,40 +2247,39 @@ async function serveSource(req, res, next, authenticated) {
   if (isExpired(meta)) return expiredFor(req, res);
   if (meta.type === 'zip') return authenticated ? notFound(res) : next(); // zip sites serve /source as a site path
   res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
-  // A redirect's "source" is its target, and the docs say so, so it answers with the same value
-  // the 301 uses rather than the stored bytes. Streaming the body here let /source name one
-  // destination while the Location header sent visitors to another.
-  if (meta.type === 'redirect') {
-    const target = await resolveRedirectTarget({ meta, readSource: () => storage.getBuffer(`${slug}/source.url`) });
-    if (target === null) return notFound(res);
-    return res.type('text/plain; charset=utf-8').send(target);
-  }
-  // A pdf's source is the file that was uploaded, so it answers with the PDF itself rather
-  // than the text/plain every other type gets. As an attachment: the point of /source is to
-  // hand the bytes over, and Content-Disposition also keeps the response from being rendered
-  // by a plugin on the artifact origin.
-  if (meta.type === 'pdf') {
-    // The full artifact headers, not the two set above: this is the one /source that is served
-    // as its own type rather than forced to text/plain, so it gets the same policy the file
-    // route gets. The two above are a subset of them.
-    res.set(ARTIFACT_HEADERS);
-    res.set('Content-Disposition', `attachment; filename="${pdfDownloadName(meta)}"`);
-    return serveObject(req, res, `${slug}/source.pdf`);
-  }
-  // An app build's source is the build itself, sent the way the pdf's is: as its own type, as
-  // an attachment, under the name the install page's download button uses.
+  // Keep large builds streaming under the same filename as the install page download.
   if (isAppType(meta.type)) {
     res.set(ARTIFACT_HEADERS);
     res.set('Content-Disposition', `attachment; filename="${appDownloadName(meta)}"`);
     return serveObject(req, res, appBuildFiles(meta).source);
   }
-  // meta.type comes off disk unvalidated, and a bare SOURCE_EXT lookup walks the prototype, so a
-  // hand-edited "constructor" built a key out of a function body. Same guard ownedKeys uses.
-  if (!Object.hasOwn(SOURCE_EXT, meta.type)) return notFound(res);
-  // forceType keeps source inert: an HTML/JSX source is served as text/plain, never executed.
-  serveObject(req, res, `${slug}/source.${SOURCE_EXT[meta.type]}`, {
-    forceType: 'text/plain; charset=utf-8',
-  });
+  // Inline sources are bounded by the JSON upload limit. Serve and hash one snapshot,
+  // even when a concurrent replacement lands between reading it and sending the response.
+  let bytes;
+  try {
+    bytes = await readSource(storage, meta);
+  } catch (err) {
+    if (err instanceof UnsafeKeyError) return missing(req, res);
+    throw err;
+  }
+  if (!bytes) return missing(req, res);
+  if (meta.type === 'pdf') {
+    res.set(ARTIFACT_HEADERS);
+    res.set('Content-Disposition', `attachment; filename="${pdfDownloadName(meta)}"`);
+    res.type('application/pdf');
+  } else {
+    res.type('text/plain; charset=utf-8');
+  }
+  res.set('X-Artifact-Revision', contentRevision(meta.type, bytes));
+  if (meta.type === 'redirect') return res.send(bytes.toString('utf8'));
+  res.set('Accept-Ranges', 'bytes');
+  const range = parseRange(req.headers.range, bytes.length);
+  if (range === 'invalid') return res.status(416).set('Content-Range', `bytes */${bytes.length}`).end();
+  if (range) {
+    res.status(206).set('Content-Range', `bytes ${range.start}-${range.end}/${bytes.length}`);
+    bytes = bytes.subarray(range.start, range.end + 1);
+  }
+  res.set('Content-Length', String(bytes.length)).end(bytes);
 }
 
 app.get('/a/:slug/*', zipSites.track, async (req, res) => {
@@ -2384,6 +2385,7 @@ app.put('/api/artifacts/:slug/zip', requireAuth('publish'), zipBody, uploadZip);
 
 async function uploadZip(req, res, next) {
   try {
+    rejectUnsupportedRevision(req.query.expectedRevision);
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
       throw new ApiError(400, 'raw zip body required (Content-Type: application/zip)');
     }
@@ -2401,6 +2403,7 @@ async function uploadZip(req, res, next) {
 const appBody = express.raw({ type: () => true, limit: appMaxBytes() });
 
 function appQuery(query) {
+  rejectUnsupportedRevision(query.expectedRevision);
   const { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes } = query;
   return { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes };
 }
@@ -2451,7 +2454,12 @@ function versionAction(action) {
       const run = async () => {
         const meta = await readMeta(slug);
         if (!meta || meta.slug !== slug) throw new ApiError(404, 'artifact not found');
-        if (action === 'list') return versionList(meta);
+        if (action === 'list') {
+          const info = versionList(meta);
+          const source = await readSource(storage, meta);
+          if (source) info.revision = contentRevision(meta.type, source);
+          return info;
+        }
         if (action === 'limit') return setVersionLimit(storage, meta, req.body?.limit);
         if (action === 'preview') {
           if (meta.disabled) throw new ApiError(404, 'artifact not found');
@@ -2462,17 +2470,19 @@ function versionAction(action) {
           throw new ApiError(409, 'access changed since the version was selected');
         }
         // Reuse normal publish validation and keep today's access rules, even after conversion.
+        const expectedRevision = req.body?.expectedRevision;
         const { type, bytes, releaseNotes } = await readVersion(storage, meta, id);
         if (isAppType(type)) {
           const { app } = inspectAppBuild(bytes, { expect: type });
-          await storeAppArtifact(bytes, slug, type, app, { releaseNotes }, { replace: true, restoring: true });
+          await storeAppArtifact(bytes, slug, type, app, { releaseNotes, expectedRevision }, { replace: true, restoring: true });
         } else {
           const content = bytes.toString(type === 'pdf' ? 'base64' : 'utf8');
-          await storeArtifact(slug, { type, content }, { replace: true });
+          const { revision } = await storeArtifact(slug, { type, content, expectedRevision }, { replace: true });
+          return { slug, type, revision };
         }
         return { slug, type };
       };
-      const data = action === 'list' || action === 'preview' ? await run() : await withMetaChain(slug, run);
+      const data = action === 'preview' ? await run() : await withMetaChain(slug, run);
       res.set('Cache-Control', 'no-store').json(data);
     } catch (err) {
       next(err);
@@ -3249,9 +3259,10 @@ app.delete('/api/keys/:id', requireAdmin, async (req, res, next) => {
 // MCP (streamable HTTP, stateless)
 // ---------------------------------------------------------------------------
 
-function artifactCard(meta, url) {
+function artifactCard(meta, url, revision) {
   const { slug, title, type, project, expiresAt, updatedAt } = meta;
   const card = { slug, title, type, project, expiresAt, updatedAt, visibility: meta.visibility || 'public' };
+  if (revision) card.revision = revision;
   if (meta.disabled || isExpired(meta)) card.unavailable = true;
   const result = { content: [{ type: 'text', text: url }], structuredContent: card };
   if (isAppType(type) && !card.unavailable) {
@@ -3373,10 +3384,11 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
       _meta: CARD_META,
       title: 'Update artifact',
       description:
-        'Rewrite an existing artifact by slug. Only type resets when omitted: it becomes html, and changing the type deletes the files the old type owned, so pass it on every update of a jsx, tsx, md, bpmn, pdf or redirect artifact. A pdf refuses the update outright when type is omitted, because its bytes cannot be rebuilt from a reply. Every other field, title included, keeps its current value. Returns the share URL, tokened for private and password artifacts.',
+        'Rewrite an artifact by slug. Pass the type you read from get_artifact_source and send its revision as expectedRevision. On a conflict, reread the source and reapply your changes before retrying. Omitting type converts the file to html and deletes the old source. A pdf requires an explicit type. Other omitted fields keep their values. Returns the share URL and structuredContent.revision for your next edit.',
       inputSchema: {
         slug: z.string(),
         content: z.string(),
+        expectedRevision: z.string().optional().describe('The revision of the source you edited. Omit for an unconditional write.'),
         // Optional rather than .default('html') the way publish_artifact has it: a default is
         // filled in by the schema, so the server could not tell "type omitted" from "type
         // html", and a pdf rewrote itself as HTML with its bytes deleted before anything got
@@ -3418,7 +3430,13 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
     },
     async (args) => {
       requireScope('publish');
-      return saveArtifact(args, { replace: true, keyId, card: true });
+      try {
+        return await saveArtifact(args, { replace: true, keyId, card: true });
+      } catch (err) {
+        if (!(err instanceof RevisionConflict)) throw err;
+        const conflict = { status: 409, error: err.message, currentRevision: err.currentRevision };
+        return { isError: true, content: [{ type: 'text', text: JSON.stringify(conflict) }] };
+      }
     },
   );
 
@@ -3609,13 +3627,13 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
     {
       title: 'Get artifact source',
       description:
-        'Read back the source of an artifact by slug: the HTML, JSX/TSX, Markdown or BPMN XML as stored, or a redirect\'s target. The first content block is JSON naming slug, type and title; pass that type to update_artifact. A bpmn published without layout comes back with the layout the server added. pdf, app builds (apk, aab, ipa) and zip sites are refused: the first two are binary and a zip site is many files.',
+        'Read back the source of an artifact by slug: the HTML, JSX/TSX, Markdown or BPMN XML as stored, or a redirect\'s target. The first content block is JSON naming slug, type, title and revision. Pass type and revision (as expectedRevision) to update_artifact. On conflict, reread the source and reapply your edit. BPMN includes any layout the server added. PDFs, app builds and ZIP sites have no editable text source.',
       inputSchema: { slug: z.string() },
     },
     async ({ slug }) => {
       requireScope('read');
       const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
-      if (!meta || meta.disabled) throw new Error(`artifact "${slug}" not found`);
+      if (!meta || meta.slug !== slug || meta.disabled) throw new Error(`artifact "${slug}" not found`);
       if (isExpired(meta)) throw new Error(`artifact "${slug}" has expired`);
       if (meta.type === 'zip') {
         throw new Error('a zip site is many files with no single source: fetch the files from its URL instead');
@@ -3626,14 +3644,10 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
       if (isAppType(meta.type)) {
         throw new Error(`an ${meta.type} is a binary app build: download it with the CLI instead (artifacts source ${slug} -o app.${meta.type})`);
       }
-      let text;
-      if (meta.type === 'redirect') {
-        text = await resolveRedirectTarget({ meta, readSource: () => storage.getBuffer(`${slug}/source.url`) });
-      } else if (Object.hasOwn(SOURCE_EXT, meta.type)) {
-        text = (await storage.getBuffer(`${slug}/source.${SOURCE_EXT[meta.type]}`))?.toString('utf8');
-      }
-      if (text == null) throw new Error(`artifact "${slug}" has no readable source`);
-      const head = { slug: meta.slug, type: meta.type, title: meta.title };
+      const bytes = await readSource(storage, meta);
+      if (!bytes) throw new Error(`artifact "${slug}" has no readable source`);
+      const text = bytes.toString('utf8');
+      const head = { slug: meta.slug, type: meta.type, title: meta.title, revision: contentRevision(meta.type, bytes) };
       return { content: [{ type: 'text', text: JSON.stringify(head) }, { type: 'text', text }] };
     },
   );
@@ -3784,6 +3798,7 @@ app.use((err, req, res, next) => {
   if (answer) {
     // A storage call that ran out of time names how long to wait; nothing else here does.
     if (answer.retryAfter) res.set('Retry-After', String(answer.retryAfter));
+    if (err instanceof RevisionConflict) return res.status(409).json({ error: answer.message, currentRevision: err.currentRevision });
     return res.status(answer.status).json({ error: answer.message });
   }
   console.error(err);

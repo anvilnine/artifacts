@@ -185,6 +185,70 @@ curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$stamp_body" >/
 curl -sf -X DELETE "$item" -H "$AUTH" >/dev/null
 echo "ok: PATCH, Trash and DELETE accept matching or omitted timestamps"
 
+# Two edits of one draft must not silently overwrite each other.
+BASE="$BASE" KEY="$KEY" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const root = process.env.BASE + '/api/artifacts';
+const slug = 'ci-revision';
+const item = root + '/' + slug;
+const call = (method, url, body) => fetch(url, {
+  method, headers: { Authorization: 'Bearer ' + process.env.KEY, 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+const get = async url => (await call('GET', url)).json();
+const row = async () => {
+  // An earlier automatic preview can finish while the two clients are editing.
+  const { preview, ...record } = (await get(root)).find(a => a.slug === slug);
+  return record;
+};
+const read = async content => {
+  const source = await call('GET', item + '/source');
+  assert.equal(await source.text(), content);
+  const revision = source.headers.get('X-Artifact-Revision');
+  assert.ok(revision);
+  return revision;
+};
+const save = (expectedRevision, content, extra) =>
+  call('PUT', item, { type: 'md', content, expectedRevision, ...extra });
+const expiresAt = '2099-01-01T00:00:00.000Z';
+const created = await call('POST', root, { slug, type: 'md', content: 'A', visibility: 'private', expiresAt });
+assert.equal(created.status, 201);
+try {
+  const { revision, url } = await created.json();
+  const first = await read('A'), second = await read('A');
+  assert.equal(first, revision);
+  assert.equal((await call('PATCH', item, { tags: ['review'] })).status, 200);
+  const saved = await save(first, 'B');
+  assert.equal(saved.status, 200);
+  const b = await saved.json();
+  const before = await row(), history = await get(item + '/versions');
+  assert.deepEqual(before.tags, ['review']);
+  assert.equal(before.type, 'md');
+  assert.equal(before.visibility, 'private');
+  assert.equal(before.expiresAt, expiresAt);
+  const stale = await save(second, 'stale', { type: 'html', visibility: 'public', expiresAt: null });
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json()).currentRevision, b.revision);
+  assert.deepEqual(await row(), before);
+  assert.deepEqual(await get(item + '/versions'), history);
+  const link = new URL(url);
+  assert.equal((await fetch(process.env.BASE + link.pathname + link.search, { redirect: 'manual' })).status, 302);
+  const latest = await read('B');
+  assert.equal(latest, b.revision);
+  const retry = await save(latest, 'B edited');
+  assert.equal(retry.status, 200);
+  const next = (await retry.json()).revision;
+  assert.equal(next, await read('B edited'));
+  const race = await Promise.all([save(next, 'left'), save(next, 'right')]);
+  assert.deepEqual(race.map(r => r.status).sort(), [200, 409]);
+  const winner = race.findIndex(r => r.ok);
+  assert.equal((await race[winner].json()).revision, await read(['left', 'right'][winner]));
+} finally {
+  assert.equal((await call('DELETE', item)).status, 200);
+}
+JS
+echo "ok: stale edits preserve the draft and history, rereading permits retry, one concurrent edit wins"
+
 # disable -> public read 404
 curl -sf -X PATCH "$BASE/api/artifacts/ci-smoke" -H "$AUTH" -H "$JSON" -d '{"disabled":true}' > /dev/null
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-smoke")
