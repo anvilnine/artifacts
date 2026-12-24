@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- Create an API key from anywhere in the dashboard. Press Cmd+K or Ctrl+K, type `token` and select **New API key**.
+
+### Changed
+
+- The wider command palette groups actions, pages, projects and files. Use the arrow keys to select a result while you type.
+
 ## 1.8.0
 
 ### Added

@@ -52,7 +52,9 @@ A key carries one or more scopes; its effective level is the highest. Minting, l
 
 ## Managing keys
 
-**Dashboard:** **Connect** in the sidebar → name the key, pick one scope, pick an expiry (30 days, 90 days, a year, never or a date), Create. The full token is shown once, with Copy buttons for the key and for the two `export` lines; nothing is copied until you press one. Disable or revoke from the list above the form.
+**Dashboard:** Press **Cmd+K** (**Ctrl+K** on Windows or Linux), type `token`, and select **New API key** to create a key without leaving the current view. You can also open **Connect** in the sidebar.
+
+Name the key, pick one scope and an expiry (30 days, 90 days, a year, never or a date), then select **Create key**. Copy the full token or the two `export` lines before you close the form. The dashboard shows the token only once. You can disable or revoke keys in **Connect**.
 
 **CLI** (needs the bootstrap admin key):
 
