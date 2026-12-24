@@ -107,6 +107,10 @@
   .field { display: grid; gap: 6px; margin: 0 0 14px; min-width: 0; }
   .field > span:first-child, .field > label:first-child, legend { font-weight: 600; font-size: 13px; }
   .hint { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+  .base-notice { margin-bottom: 14px; padding: 10px 12px; border-radius: 10px; background: var(--warn-bg); color: var(--ink); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+  .base-notice code { color: var(--warn); }
+  body:has(dialog[open] .base-notice) main .base-notice,
+  body:has(#dAsk[open] .base-notice) #dDone .base-notice { visibility: hidden; }
   .err { color: var(--danger); font-size: 13px; line-height: 1.4; }
   .err:empty { display: none; }
   input[type=text], input[type=search], input[type=password], input[type=date], input[type=time], input[type=url], input:not([type]), select, textarea {
@@ -987,6 +991,7 @@
             <button class="btn ib" type="button" id="bClear" aria-label="Clear selection"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
           </div>
           <p id="deleteUnknown" role="status" hidden>Could not verify deletion. Showing the last known files. <button class="btn sm" data-reload>Check again</button></p>
+          <div id="libraryNotice" hidden></div>
           <div id="items"></div>
         </div>
       </section>
@@ -1018,6 +1023,7 @@
       <!-- CONNECT -->
       <section class="view" id="vConnect" hidden aria-labelledby="conTitle">
         <div class="page-head"><div><h1 id="conTitle">Connect</h1><p>Publish from your terminal or let an agent do it. Both use an API key from this page.</p></div></div>
+        <div id="connectNotice"></div>
         <div class="cols">
           <div>
             <div class="panel"><p class="kick">Terminal</p><h2>Publish with the CLI</h2>
@@ -1503,6 +1509,20 @@
   const canonicalLink = (a) => S.baseUrl + '/a/' + a.slug + (a.type === 'zip' ? '/' : '');
   const hostOf = () => { try { return new URL(S.baseUrl).host; } catch { return location.host; } };
 
+  function localAddress(hostname) {
+    const host = hostname.replace(/\.$/, '');
+    return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || host === '[::]' ||
+      host === '0.0.0.0' || /^127(?:\.\d+){3}$/.test(host);
+  }
+  function baseNotice() {
+    let base;
+    try { base = new URL(S.baseUrl); } catch { return ''; }
+    if (!localAddress(base.hostname) || localAddress(location.hostname)) return '';
+    return `<p class="base-notice" role="note">Shared links, QR codes and the MCP address use <code>${esc(base.origin)}</code> and won’t work on other devices.
+      Set a reachable address such as <code>BASE_URL=${esc(location.origin)}</code>, then restart the server.
+      <a href="https://github.com/anvilnine/artifacts/blob/main/docs/deploy.md#links-point-to-localhost" target="_blank" rel="noopener noreferrer">Deployment guide</a></p>`;
+  }
+
   // Preview pictures are fetched with the CSRF header (the server refuses a cookie-only read of
   // one), kept as data: URLs per slug and version (the page's CSP allows data: images, not blob:),
   // and loaded only when a card comes near the screen. A new version replaces the old entry.
@@ -1775,7 +1795,7 @@
     const box = document.createElement('div');
     box.dataset.manualCopy = '';
     const many = url.includes('\n');
-    box.innerHTML = `<label class="field"><span>${esc(what || 'Link')}</span>${many ? '<textarea rows="6" readonly></textarea>' : '<input type="text" readonly>'}</label>`;
+    box.innerHTML = `${url.includes(S.baseUrl) ? baseNotice() : ''}<label class="field"><span>${esc(what || 'Link')}</span>${many ? '<textarea rows="6" readonly></textarea>' : '<input type="text" readonly>'}</label>`;
     const input = qs('input, textarea', box);
     input.value = url;
     ask({ title: 'Copy it by hand', body: 'This browser would not let the page write to the clipboard. The text is selected: press Ctrl+C or Cmd+C.', node: box, okText: 'Done', noCancel: true, focus: input }).then(() => box.remove());
@@ -3177,6 +3197,7 @@
   function renderLibrary() {
     const r = S.route;
     const scope = S.items.filter(inScope);
+    $('libraryNotice').hidden = true;
     const box = qs('#items');
     box.dataset.built = '';
     fileElements.clear();
@@ -3280,6 +3301,7 @@
     const showSec = (n, on) => { const el = sec(n); if (el) el.hidden = !on; };
     qsa('tr[data-fold]', box).forEach((tr) => { tr.hidden = !folders.length; });
     showSec('folders', !!folders.length);
+    $('libraryNotice').hidden = !shown.length;
     showSec('fileslabel', !!folders.length && !!shown.length);
     showSec('nofiles', !!folders.length && !shown.length);
     showSec('files', !!shown.length || (S.view === 'list' && !!folders.length));
@@ -4508,6 +4530,7 @@
   }
   function fillTicket(t, a, mintedUrl, replaced) {
     const url = shareUrlFor(a, mintedUrl);
+    if (!$('tickets').querySelector('.linkchip')) $('tickets').insertAdjacentHTML('afterbegin', baseNotice());
     t.classList.remove('err');
     t.innerHTML = `<p class="fname">${esc(fileName(a))}</p><div class="tt">${esc(titleOf(a))}${replaced ? ' <span class="badge ok">new version</span>' : ''}</div>
       <div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button" data-tcopy>${ic('copy')}Copy</button>${navigator.share ? `<button class="btn sm" type="button" data-tshare>${ic('share')}Share</button>` : ''}<a class="btn btn-ghost sm ib" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="Open in a new tab">${ic('open')}</a></div>
@@ -4976,6 +4999,7 @@
           <span class="hint">${esc(pvSrc)}</span>
         </div>
         <div class="share"><div style="min-width:0">
+          ${baseNotice()}
           <p class="kick" style="margin:0">${esc(linkLabel)}</p>
           <div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}${a.visibility === 'private' ? '<span class="k">?k=…</span>' : ''}</code><button class="btn sm" type="button" data-act="copy" title="${copyLabel}" aria-label="${copyLabel}"${unavailable ? ' disabled' : ''}>${ic('copy')}Copy</button>${navigator.share && !unavailable ? `<button class="btn sm ib" type="button" data-act="share" aria-label="Share">${ic('share')}</button>` : ''}<button class="btn btn-ghost sm ib" type="button" data-act="open" aria-label="Open in a new tab"${unavailable ? ' disabled' : ''}>${ic('open')}</button></div>
           <p class="hint">${esc(unavailable ? (a.disabled ? 'Disabled: the link answers “nothing here” until you enable it.' : 'Expired: the link answers 410 until you clear or extend the expiry.') : linkHint)}${!unavailable && a.expiresAt ? ' Expires in ' + timeLeft(a.expiresAt) + ', on ' + esc(fmtFull(a.expiresAt)) + '.' : ''}</p>
@@ -5173,7 +5197,7 @@
         // password, so the owner gets the bare address, which still asks for it.
         const url = a.visibility === 'password' ? canonicalLink(a) : r.data.url;
         const box = document.createElement('div');
-        box.innerHTML = `<div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button">${ic('copy')}Copy</button></div><p class="cstate" role="status"></p>`;
+        box.innerHTML = `${baseNotice()}<div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button">${ic('copy')}Copy</button></div><p class="cstate" role="status"></p>`;
         qs('button', box).addEventListener('click', () => copyText(url).then((ok) => { const st = qs('.cstate', box); st.className = 'cstate ' + (ok ? 'ok' : 'bad'); st.textContent = ok ? copyMessage(a, url) : 'Could not copy; select the link by hand.'; if (!ok) copyByHand(url); }));
         ask({ title: 'Link rotated', body: a.visibility === 'password' ? 'Old key links and unlocked browsers need the password again. The address stays the same and still asks for it.' : 'Every old link is dead. Here is a fresh one to share; nothing was copied yet.', node: box, noOk: true, cancelText: 'Done' });
       }
@@ -5207,7 +5231,7 @@
     const canonical = canonicalLink(a);
     const box = document.createElement('div');
     box.style.cssText = 'display:grid;justify-items:center;gap:12px';
-    box.innerHTML = `<img src="/api/artifacts/${encodeURIComponent(a.slug)}/qr?scale=8" alt="QR code for ${esc(canonical)}" style="width:232px;height:232px;background:#fff;border-radius:10px;padding:8px;box-shadow:inset 0 0 0 1.5px var(--hair)">
+    box.innerHTML = `${baseNotice()}<img src="/api/artifacts/${encodeURIComponent(a.slug)}/qr?scale=8" alt="QR code for ${esc(canonical)}" style="width:232px;height:232px;background:#fff;border-radius:10px;padding:8px;box-shadow:inset 0 0 0 1.5px var(--hair)">
       <code class="mono" style="font-size:12px;color:var(--muted);overflow-wrap:anywhere;text-align:center">${esc(canonical)}</code>
       <div class="acts-row"><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr?format=png&scale=12" download="${esc(a.slug)}.png">${ic('upload')}PNG</a><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr" download="${esc(a.slug)}.svg">${ic('upload')}SVG</a></div>`;
     qs('img', box).addEventListener('error', () => { box.innerHTML = '<p class="hint">The QR code could not be loaded. The file may have been deleted; reload the page.</p>'; });
@@ -5223,7 +5247,7 @@
     const label = String(titleOf(a)).replace(/["'<>&]/g, ' ').replace(/\s+/g, ' ').trim() || a.slug;
     const snippet = '<iframe src="' + src + '" title="' + label + '" width="100%" height="600" style="border:0" loading="lazy"></iframe>';
     const box = document.createElement('div');
-    box.innerHTML = `<label class="field"><span>Embed code</span><textarea rows="4" readonly spellcheck="false"></textarea></label><div class="acts-row"><button class="btn sm" type="button" data-c>${ic('copy')}Copy snippet</button><a class="btn btn-ghost sm" target="_blank" rel="noopener" data-o>${ic('open')}Open what it loads</a></div><p class="cstate" role="status"></p>`;
+    box.innerHTML = `${baseNotice()}<label class="field"><span>Embed code</span><textarea rows="4" readonly spellcheck="false"></textarea></label><div class="acts-row"><button class="btn sm" type="button" data-c>${ic('copy')}Copy snippet</button><a class="btn btn-ghost sm" target="_blank" rel="noopener" data-o>${ic('open')}Open what it loads</a></div><p class="cstate" role="status"></p>`;
     const ta = qs('textarea', box);
     ta.value = snippet;
     ta.addEventListener('focus', () => ta.select());
@@ -5685,6 +5709,7 @@
     const cfg = r.data;
     S.cfg = cfg;
     if (cfg.baseUrl) S.baseUrl = cfg.baseUrl;
+    $('connectNotice').innerHTML = $('libraryNotice').innerHTML = baseNotice();
     if (cfg.frame) S.frame = { enabled: !!cfg.frame.enabled, default: !!cfg.frame.default };
     S.previewsAuto = !!(cfg.previews && cfg.previews.auto);
     $('whoHost').textContent = hostOf();

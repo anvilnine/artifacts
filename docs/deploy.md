@@ -76,6 +76,23 @@ check the list before you create an account.
 
 ## Quick start troubleshooting
 
+### Links point to localhost
+
+Keep the quick start settings if you only use this computer. On another device, `localhost`
+points to that device. If you open the dashboard through a network address while the server
+still uses localhost, Connect and the sharing controls show a warning.
+
+Set `BASE_URL` to the address people use to reach the server, including the scheme and any
+port. For example, behind an HTTPS proxy, use `BASE_URL=https://artifacts.example.com`.
+Leave off the path, query and fragment.
+
+With Compose, edit `.env` and run `docker compose up -d` again. For a
+[prebuilt image](#prebuilt-image), recreate the container with the new value.
+For Node, restart the server with the updated environment.
+
+Reload the dashboard, copy fresh links and replace any QR codes you shared. Update the
+CLI and MCP addresses from **Connect**. The CLI and MCP also return links built from `BASE_URL`.
+
 ### Port 3000 is taken
 
 Docker says `port is already allocated`, or http://localhost:3000 opens another app. To use port 3001
