@@ -4,14 +4,15 @@ set -euo pipefail
 # Docker would read the lines pasted after this command.
 exec </dev/null
 
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 project=dropkiln-demo
+volume=${project}_artifacts-data
 export DEMO_PORT=${DEMO_PORT:-3210}
 
 # --env-file keeps the .env of a real install in this folder out of the demo.
 compose() {
   docker compose --project-directory "$root" --env-file /dev/null -p "$project" \
-    -f "$root/docker-compose.yml" -f "$root/examples/local-demo/compose.yml" "$@"
+    -f "$root/examples/local-demo/compose.yml" "$@"
 }
 
 fail() {
@@ -29,6 +30,9 @@ action=${1:-up}
 if [[ $# -gt 1 || ( "$action" != up && "$action" != down ) ]]; then
   fail "Usage: bash examples/local-demo/demo.sh [down]"
 fi
+if ! [[ "$DEMO_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( DEMO_PORT > 65535 )); then
+  fail "DEMO_PORT must be a number from 1 to 65535."
+fi
 command -v docker >/dev/null || fail "Docker is not installed. The demo needs Docker with Compose."
 docker compose version >/dev/null 2>&1 || fail "This Docker has no Compose plugin. The demo needs it."
 docker info >/dev/null 2>&1 || fail "Docker is not running. Start it, then run this again."
@@ -37,9 +41,17 @@ docker info >/dev/null 2>&1 || fail "Docker is not running. Start it, then run t
 if [[ "$(existing)" != "$(existing --filter label=dropkiln.demo)" ]]; then
   fail "Something else uses the Compose project name $project. Nothing was changed."
 fi
+# A volume that Compose did not make has no project label, but Compose would still use it.
+if [[ -n "$(docker volume ls -q --filter "name=^$volume\$")" && -z "$(docker volume ls -q --filter "name=^$volume\$" --filter label=dropkiln.demo)" ]]; then
+  fail "The Docker volume $volume exists and is not from this demo. Nothing was changed."
+fi
 
 if [[ "$action" == down ]]; then
   ARTIFACTS_API_KEY=unused compose down --volumes --rmi local
+  # Every update of the app left the image before it.
+  for image in $(docker image ls -q --filter label=dropkiln.demo | sort -u); do
+    docker image rm "$image" >/dev/null
+  done
   echo "The demo is gone: container, network, files and image."
   exit 0
 fi

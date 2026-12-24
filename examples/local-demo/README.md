@@ -21,6 +21,10 @@ It prints the dashboard address with a login, and these links:
 | Markdown | Pickup notes with a table and a checklist |
 | Zipped site | A small shop page made of four files |
 
+This demo serves files and the dashboard from one address. While you are signed in, a script in a file
+can read your private files as you. Add only files you trust. A server you keep should have
+[an address of its own for files](../../SECURITY.md).
+
 Things to try:
 
 - Open the private link in a private window. The browser drops `?k=…` from the address bar. Paste that
@@ -48,15 +52,18 @@ Give the same port the next time. The links it printed contain the port.
 bash examples/local-demo/demo.sh down
 ```
 
-This deletes the container, its network, the image and every file in the demo, including ones you
+This deletes the container, its network, its images and every file in the demo, including ones you
 added. Docker's build cache and this folder stay.
 
 ## What it leaves alone
 
-The demo has its own Compose project, `dropkiln-demo`, and its own volume. It does not read or write
-your `.env`, so you can run it from the folder of a real install. It listens on `127.0.0.1` only, so
-other devices cannot open it. If another Compose project already has the name `dropkiln-demo`, the
+The demo has its own Compose file and project, `dropkiln-demo`, and its own volume. It does not read or
+change your `docker-compose.yml` or `.env`, so you can run it from the folder of a real install. It listens on `127.0.0.1` only, so
+other devices cannot open it. If another Compose project or volume already has the demo's name, the
 script stops.
+
+If you open your own install at `127.0.0.1` too, signing in to the demo signs you out there, because
+browsers share cookies between ports. Nothing else changes. Sign in again, or open the demo in a private window.
 
 Pages in the viewer frame ask Google Fonts for a typeface, on a real install too. Without a
 connection they use a system font.

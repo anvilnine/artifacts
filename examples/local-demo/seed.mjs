@@ -1,6 +1,6 @@
 // Runs inside the demo container. Adds the sample files once, then prints where to look.
 import crypto from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import AdmZip from 'adm-zip';
 
 const server = 'http://127.0.0.1:3000';
@@ -20,6 +20,12 @@ async function call(method, path, body) {
   const data = await res.json();
   if (!res.ok) throw Object.assign(new Error(`${method} ${path}: ${res.status} ${data.error}`), { status: res.status });
   return data;
+}
+
+// A run stopped halfway through a write must not leave half a file.
+async function save(state) {
+  await writeFile(`${stateFile}.new`, JSON.stringify(state), { mode: 0o600 });
+  await rename(`${stateFile}.new`, stateFile);
 }
 
 async function waitForServer() {
@@ -57,7 +63,7 @@ async function seed(state) {
   await call('PUT', '/api/artifacts/print-queue', { type: 'html', content: first.replace('16:00', '16:30') });
 
   state.seeded = true;
-  await writeFile(stateFile, JSON.stringify(state));
+  await save(state);
 }
 
 const link = (slug) => call('GET', `/api/artifacts/${slug}/link`).then((file) => file.url, () => 'no longer there');
@@ -66,7 +72,7 @@ await waitForServer();
 let state = await readFile(stateFile, 'utf8').then(JSON.parse, () => null);
 if (!state) {
   state = { password: crypto.randomBytes(9).toString('hex') };
-  await writeFile(stateFile, JSON.stringify(state), { mode: 0o600 });
+  await save(state);
 }
 const login = { username: 'demo', password: state.password };
 if (!state.seeded) {
