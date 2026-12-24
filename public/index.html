@@ -4564,17 +4564,23 @@
       };
       qs('[data-version-restore]', row).onclick = async () => {
         if (S.detailDirty) return toast('Save or discard your changes before restoring a version.', { error: true });
-        let expectedRevision = a.revision, node;
+        let expectedRevision = a.revision, updatedAt = a.updatedAt, node;
         if (a.disabled || expired(a) || expectedRevision === null) {
           node = document.createElement('p');
           node.className = 'hint';
           node.textContent = expectedRevision === null ? 'The stored source is missing. Restoring this version repairs the file.'
             : 'Changes are not shown while the file is ' + (a.disabled ? 'disabled.' : 'expired.');
         } else {
+          const buttons = qsa('[data-version-restore]', box);
+          buttons.forEach((b) => { b.disabled = true; });
           const c = await api('GET', url + '/compare');
-          if (!row.isConnected || S.route.slug !== a.slug) return;
+          buttons.forEach((b) => { b.disabled = false; });
+          if (document.activeElement === document.body) qs('[data-version-restore]', row).focus({ preventScroll: true });
+          // Something else opened while this loaded. Leave it alone.
+          if (!row.isConnected || S.route.slug !== a.slug || qs('dialog[open]')) return;
           if (!c.ok) return toast(errText(c), { error: true });
           expectedRevision = c.data.revision;
+          updatedAt = c.data.live.updatedAt;
           node = versionDiffNode(c.data);
         }
         if (expectedRevision === undefined && !APP_TYPES.has(a.type)) return toast('Reload the file before restoring it.', { error: true });
@@ -4583,7 +4589,8 @@
         const message = 'This replaces the content at /a/' + a.slug + ' with the ' + version.type + ' version. ' + reach + ' Expiry and disabled settings stay the same. Revoked keys stay revoked.';
         if (!await ask({ title: 'Restore ' + when + '?', body: message, node, okText: 'Confirm restore', danger: true })) return;
         if (!row.isConnected || S.route.slug !== a.slug) return;
-        const r = await api('POST', url + '/restore', { visibility, expectedRevision });
+        // A build has no revision, so its restore is tied to the record that was compared.
+        const r = await api('POST', url + '/restore', { visibility, expectedRevision, updatedAt: APP_TYPES.has(a.type) ? updatedAt : undefined });
         if (!r.ok) {
           toast(r.data.currentRevision ? 'Not restored. The file changed after you opened the comparison. Choose Restore again to see the new changes.' : errText(r), { error: true });
           return r.status === 409 ? reloadFile() : undefined;

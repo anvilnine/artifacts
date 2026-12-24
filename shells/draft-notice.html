@@ -30,7 +30,7 @@
     if (window.parent !== window) return;
     var path = location.pathname.replace(/\/$/, '');
     var MIN_GAP = 3000;
-    var last = -MIN_GAP, asked = 0, state = '', dismissed = '';
+    var last = -MIN_GAP, asked = 0, later = 0, state = '', dismissed = '';
     var box, text, load, close, frame;
 
     // The revision on screen. The frame's page can be newer than the frame, and the server names
@@ -41,7 +41,7 @@
       try {
         var nav = frame.contentWindow.performance.getEntriesByType('navigation')[0];
         var url = new URL(nav.name);
-        return url.pathname === path ? url.searchParams.get('revision') : null;
+        return url.pathname.replace(/\/$/, '') === path ? url.searchParams.get('dk-revision') : null;
       } catch (e) { return null; }
     }
 
@@ -52,24 +52,35 @@
       var on = !!next && next !== dismissed;
       box.className = on ? 'on' : '';
       text.textContent = on ? message : '';
-      load.hidden = !on || next === 'gone';
+      load.hidden = !on || next === 'gone' || next === 'shut';
       close.hidden = !on;
     }
 
     function check() {
       var revision = shown();
-      if (document.hidden || !revision || performance.now() - last < MIN_GAP) return;
+      if (document.hidden || !revision) return;
+      // A quick second return waits for the gap instead of getting lost.
+      var wait = last + MIN_GAP - performance.now();
+      if (wait > 0) {
+        if (!later) later = setTimeout(function () { later = 0; check(); }, wait);
+        return;
+      }
       last = performance.now();
       var turn = ++asked;
       fetch(location.origin + path + '/source', { method: 'HEAD', cache: 'no-store', redirect: 'manual' }).then(function (res) {
         if (turn !== asked || shown() !== revision) return;
         var latest = res.headers.get('X-Artifact-Revision');
-        if (res.status === 404 || res.status === 410) {
+        if (res.status === 410) {
           show('gone', 'This draft is no longer available. This copy stays until you close or reload the page.');
-        } else if (res.ok && latest !== revision) {
-          show(latest || 'newer', 'A newer draft is available.');
+        } else if (res.status === 404) {
+          // The server does not say whether the file or the reader's access is gone.
+          show('shut', 'You cannot open this draft right now. It may have been removed, or your access may have ended. This copy stays until you close or reload the page.');
+        } else if (res.ok && !latest) {
+          // An app build took its place and is sent as a file. Any other answer without a revision
+          // is not about this draft, such as a proxy's sign-in page.
+          if (/^attachment/.test(res.headers.get('Content-Disposition') || '')) show('newer', 'A newer draft is available.');
         } else if (res.ok) {
-          show('');
+          show(latest === revision ? '' : latest, 'A newer draft is available.');
         }
       }).catch(function () {}); // unreachable: the next return asks again
     }
@@ -111,6 +122,14 @@
       }
       window.addEventListener('focus', check);
       document.addEventListener('visibilitychange', check);
+      // Back draws the page from the browser's cache and sends neither event.
+      window.addEventListener('pageshow', function (event) {
+        var nav = performance.getEntriesByType('navigation')[0];
+        if (event.persisted || document.wasDiscarded || (nav && nav.type === 'back_forward')) check();
+      });
+      // The server refuses a PDF that was replaced while its page was loading. Say so without
+      // waiting for a return.
+      if (document.querySelector('object[data]')) window.addEventListener('load', check);
     });
   })();
 </script>

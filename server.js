@@ -487,7 +487,7 @@ function buildPdfHtml(meta, revision, fileUrl = pdfFileUrl(meta.slug)) {
     HIDE_BAR_IN_FRAME: flags.hideBarInFrame ? '1' : '',
     // Escaped because the open parameters are joined with "&", which is a bare ampersand
     // inside an attribute otherwise.
-    EMBED_URL: escapeHtml(fileUrl + flags.hash),
+    EMBED_URL: escapeHtml(fileUrl + (revision ? `?${REVISION_PARAM}=${revision}` : '') + flags.hash),
     // The <object>'s fallback is what a browser that refuses application/pdf shows, and what
     // the shell's probe swaps in when a browser accepts the type and then paints nothing.
     // With downloads off there is nothing to offer there, and saying so beats a page that
@@ -2207,8 +2207,17 @@ app.use('/a/:slug', async (req, res, next) => {
   }
 });
 
-function rawRevisionUrl(slug, revision) {
-  return `/a/${slug}?raw=1${revision ? `&revision=${revision}` : ''}`;
+// The viewer frame's page names the revision it shows in its own address. The name is prefixed so
+// it never takes a parameter the uploaded page uses itself.
+const REVISION_PARAM = 'dk-revision';
+const askedRevision = (req) => {
+  const value = req.query[REVISION_PARAM];
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? value : undefined;
+};
+function labelUrl(req, revision) {
+  const at = req.originalUrl.indexOf('?');
+  const kept = at < 0 ? [] : req.originalUrl.slice(at + 1).split('&').filter((p) => p && !p.startsWith(REVISION_PARAM));
+  return `${req.path}?${[...kept, `${REVISION_PARAM}=${revision}`].join('&')}`;
 }
 
 app.get('/a/:slug', zipSites.track, async (req, res) => {
@@ -2281,7 +2290,7 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
     }
     const source = await readSource(storage, meta).catch(() => null);
     const revision = source && contentRevision(meta.type, source);
-    const rawUrl = meta.type === 'zip' ? `/a/${slug}/?raw=1` : rawRevisionUrl(slug, revision);
+    const rawUrl = meta.type === 'zip' ? `/a/${slug}/?raw=1` : `/a/${slug}?raw=1${revision ? `&${REVISION_PARAM}=${revision}` : ''}`;
     res.set({
       'Content-Security-Policy': FRAME_CSP,
       'X-Content-Type-Options': 'nosniff',
@@ -2300,15 +2309,15 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
     }
     return serveObject(req, res, `${siteRoot(meta)}/index.html`);
   }
-  // The viewer frame sends the revision it expects, and is redirected to the one it is getting.
-  // Hashed before index.html or file.pdf is read: a save landing in between can only make this
-  // older than the page, so the reader may hear of a draft they already have, never miss one.
-  const wanted = req.query.revision;
-  const buf = wanted !== undefined || ['md', 'bpmn', 'pdf'].includes(meta.type)
+  // The viewer frame sends the revision it expects, and is redirected to the one it is getting. A
+  // page in the frame that links to itself drops the label and gets it back the same way.
+  const wanted = askedRevision(req);
+  const inFrame = frameActive(meta) && req.get('sec-fetch-dest') === 'iframe' && req.get('sec-fetch-site') === 'same-origin';
+  const buf = wanted || inFrame || ['md', 'bpmn', 'pdf'].includes(meta.type)
     ? await readSource(storage, meta).catch(() => null)
     : null;
   const revision = buf && contentRevision(meta.type, buf);
-  if (wanted !== undefined && revision && wanted !== revision) return res.redirect(302, rawRevisionUrl(slug, revision));
+  if ((wanted || inFrame) && revision && wanted !== revision) return res.redirect(302, labelUrl(req, revision));
   if (meta.type === 'md') {
     if (!buf) return notFound(res);
     res.set('Cache-Control', 'no-cache'); // reflect global config changes on next view
@@ -2324,6 +2333,12 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
     if (!buf) return notFound(res);
     res.set('Cache-Control', 'no-cache'); // the page reflects a settings change on next view
     return res.type('html').send(buildPdfHtml(meta, revision));
+  }
+  // A labelled page is made from the bytes that were hashed. index.html is stored before the
+  // source, so reading it here could show one draft under another draft's label.
+  if (wanted && buf) {
+    const text = buf.toString('utf8');
+    return res.type('html').send(meta.type === 'html' ? text : buildJsxHtml(text, meta.title || slug));
   }
   serveObject(req, res, `${slug}/index.html`);
 });
@@ -2368,6 +2383,10 @@ async function serveSource(req, res, next, authenticated) {
   }
   res.set('X-Artifact-Revision', contentRevision(meta.type, bytes));
   if (meta.type === 'redirect') return res.send(bytes.toString('utf8'));
+  sendBytes(req, res, bytes);
+}
+
+function sendBytes(req, res, bytes) {
   res.set('Accept-Ranges', 'bytes');
   const range = parseRange(req.headers.range, bytes.length);
   if (range === 'invalid') return res.status(416).set('Content-Range', `bytes */${bytes.length}`).end();
@@ -2397,6 +2416,15 @@ app.get('/a/:slug/*', zipSites.track, async (req, res) => {
     res.set(ARTIFACT_HEADERS);
     if (wantsPdfDownload(req.query.download)) {
       res.set('Content-Disposition', `attachment; filename="${pdfDownloadName(meta)}"`);
+    }
+    // The viewer names the draft its page is about. Refuse any other, ranges included, so the
+    // page never shows one file under another file's label.
+    const wanted = askedRevision(req);
+    if (wanted) {
+      const bytes = await readSource(storage, meta).catch(() => null);
+      if (!bytes) return notFound(res);
+      if (contentRevision('pdf', bytes) !== wanted) return res.status(409).type('text/plain').send('a newer draft replaced this file');
+      return sendBytes(req, res.type('application/pdf'), bytes);
     }
     return serveObject(req, res, `${slug}/source.pdf`);
   }
@@ -2630,6 +2658,7 @@ function versionAction(action) {
           throw new ApiError(409, 'access changed since the version was selected');
         }
         // Reuse normal publish validation and keep today's access rules, even after conversion.
+        checkUpdatedAt(meta, req.body?.updatedAt);
         const expectedRevision = req.body?.expectedRevision;
         const { type, bytes, releaseNotes } = await readVersion(storage, meta, id);
         if (isAppType(type)) {

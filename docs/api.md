@@ -16,7 +16,7 @@ GET    /api/artifacts/:slug/versions                  → {limit, versions, type
 PATCH  /api/artifacts/:slug/versions {limit: 1..10}   → {limit, versions}   [full]
 GET    /api/artifacts/:slug/versions/:id              → {id, type, updatedAt, size, excerpt}   [full]
 GET    /api/artifacts/:slug/versions/:id/compare      → {id, type, updatedAt, size, live, revision?, identical?, hunks, cut}   [full]
-POST   /api/artifacts/:slug/versions/:id/restore {visibility?, expectedRevision?} → {slug, type, revision?}   [full]
+POST   /api/artifacts/:slug/versions/:id/restore {visibility?, expectedRevision?, updatedAt?} → {slug, type, revision?}   [full]
 GET    /api/trash                         [full]
 POST   /api/artifacts/:slug/trash         [full]
 POST   /api/trash/:slug/restore           [full]
@@ -121,7 +121,8 @@ It returns up to 400 lines, and up to about 400 characters of each.
 
 `hunks` is `null` when the type changes and for PDFs and app builds. `type` and `size` describe the
 version, and `live` holds the same two fields for the live file. `identical` is present when both
-have the same type and are not app builds. A live app build has no `revision`.
+have the same type and are not app builds. A live app build has no `revision`. Send the returned
+`live.updatedAt` as `updatedAt` with the restore instead, and a build uploaded since gives `409`.
 
 One server process checks the revision inside its write queue. Two processes sharing
 storage can still accept competing edits. Route writes through one process for this check.
@@ -233,11 +234,11 @@ on as `previews: {auto: true|false}`.
 
 `GET /a/:slug` can wrap the artifact in a slim top frame (title + copy-link + hide toggle) that loads the artifact in an iframe. `?raw=1` returns the bare artifact — it's the URL the frame's iframe points at, and the escape hatch for embedding. Redirects are the exception: they are never framed, and `?raw=1` still answers the 301.
 
-The frame loads `?raw=1&revision=<revision>`. If the live file has another revision, the server redirects to the address that names it, so the frame knows which draft is on screen.
+The frame loads `?raw=1&dk-revision=<revision>`. If the live file has another revision, or the page in the frame linked to itself and dropped the label, the server redirects to the address that names it. The page is then made from the same bytes, so the frame knows which draft is on screen. Other query parameters are kept.
 
 ### Newer draft notice
 
-A reader can keep a draft open while the author saves another. When the reader returns to the tab, the page sends one `HEAD /a/:slug/source` and compares `X-Artifact-Revision` with the draft on screen. A different revision shows "A newer draft is available." with a button that loads it. The page never reloads by itself. It checks only on return, at most once every 3 seconds. If the file was disabled, expired, deleted or its link was revoked, the notice says that the draft is no longer available and the old text stays.
+A reader can keep a draft open while the author saves another. When the reader returns to the tab, or comes Back to the page, it sends one `HEAD /a/:slug/source` and compares `X-Artifact-Revision` with the draft on screen. A different revision shows "A newer draft is available." with a button that loads it. The page never reloads by itself. It checks only on return, at most once every 3 seconds. A return inside that gap is checked when the gap ends. A PDF page also checks once after loading. An expired file is reported as no longer available. For a `404` the notice says that the draft cannot be opened right now, because it may have been removed or the reader's access may have ended. The old text stays in both cases.
 
 | View | Notice |
 |---|---|

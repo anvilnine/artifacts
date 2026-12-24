@@ -742,7 +742,7 @@ curl -s "$BASE/a/ci-conv?raw=1" | grepq '<h1>step md</h1>' || fail "md conversio
 # the direction out of it has to take that path away and the direction into it has to serve it.
 # The base64 is inline because the pdf block that holds PDF_B64 runs later in this file.
 convert_to pdf 'JVBERi0xLjQKMSAwIG9iago8PC9UeXBlL0NhdGFsb2cvUGFnZXMgMiAwIFI+PgplbmRvYmoKMiAwIG9iago8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PgplbmRvYmoKMyAwIG9iago8PC9UeXBlL1BhZ2UvUGFyZW50IDIgMCBSL01lZGlhQm94WzAgMCAzMDAgMjAwXS9Db250ZW50cyA0IDAgUi9SZXNvdXJjZXM8PC9Gb250PDwvRjEgNSAwIFI+Pj4+Pj4KZW5kb2JqCjQgMCBvYmoKPDwvTGVuZ3RoIDQxPj5zdHJlYW0KQlQgL0YxIDI0IFRmIDMwIDEwMCBUZCAoc21va2UgcGRmKSBUaiBFVAplbmRzdHJlYW0KZW5kb2JqCjUgMCBvYmoKPDwvVHlwZS9Gb250L1N1YnR5cGUvVHlwZTEvQmFzZUZvbnQvSGVsdmV0aWNhPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU0IDAwMDAwIG4gCjAwMDAwMDAxMDUgMDAwMDAgbiAKMDAwMDAwMDIxNyAwMDAwMCBuIAowMDAwMDAwMzA0IDAwMDAwIG4gCnRyYWlsZXIKPDwvU2l6ZSA2L1Jvb3QgMSAwIFI+PgpzdGFydHhyZWYKMzY3CiUlRU9GCg=='
-curl -s "$BASE/a/ci-conv?raw=1" | grepq -F 'data="/a/ci-conv/file.pdf#' || fail "pdf conversion lost the viewer page"
+curl -s "$BASE/a/ci-conv?raw=1" | grepq -F 'data="/a/ci-conv/file.pdf?dk-revision=' || fail "pdf conversion lost the viewer page"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-conv/file.pdf")
 expect_code 200 "$code" "the conversion walk's pdf hop"
 curl -s "$BASE/a/ci-conv/source" | head -c 5 | grepq '%PDF-' || fail "pdf conversion lost source.pdf"
@@ -1356,11 +1356,11 @@ try {
   assert.deepEqual(seen.hunks[0].lines.slice(-2), ['-new', '+<b>old</b>']);
   assert.deepEqual(await state(), before);
   // The viewer names the draft it serves, but only to somebody who can open it.
-  const raw = process.env.BASE + '/a/ci-compare?raw=1&revision=';
-  assert.equal((await fetch(raw + 'stale', { redirect: 'manual' })).status, 404);
+  const raw = process.env.BASE + '/a/ci-compare?raw=1&dk-revision=', stale = '0'.repeat(64);
+  assert.equal((await fetch(raw + stale, { redirect: 'manual' })).status, 404);
   await call('PATCH', item, { visibility: 'public' });
-  const named = await fetch(raw + 'stale', { redirect: 'manual' });
-  assert.ok(named.headers.get('location').endsWith('revision=' + revision));
+  const named = await fetch(raw + stale, { redirect: 'manual' });
+  assert.ok(named.headers.get('location').endsWith('dk-revision=' + revision));
   assert.equal((await fetch(raw + revision, { redirect: 'manual' })).status, 200);
   await call('PUT', item, { type: 'md', content: page('newer') });
   assert.equal((await call('POST', url + '/restore', { expectedRevision: seen.revision })).status, 409);
