@@ -273,6 +273,10 @@ runs your Playwright tests and publishes the HTML report, also when tests fail. 
 red. Each push updates the report at the same link. To see it work first, use the
 [sample project](../examples/playwright-report/README.md).
 
+**Use a server for this repository's previews and reports.** The `publish` key can read and change every
+file on the server, and anyone who can push a branch can use it. A report can also hold an HTML file
+that a test attached, which runs on the server's own address.
+
 In a repository with Playwright tests and a `package-lock.json`:
 
 1. Store a `publish` key as the secret `ARTIFACTS_KEY`.
@@ -283,30 +287,44 @@ In a repository with Playwright tests and a `package-lock.json`:
      https://raw.githubusercontent.com/anvilnine/artifacts/main/examples/playwright-report/.github/workflows/playwright-report.yml
    ```
 
-3. Set `ARTIFACTS_URL` in it. If another repository publishes reports to the same server, change
-   `tests-pr-` in `SLUG` too. Otherwise the two overwrite each other.
+3. Set `ARTIFACTS_URL` in it. Keep names that start with `tests-pr-` for this workflow: it replaces
+   any site that has the name, and the report then takes that site's access, also a public one. If another
+   repository publishes reports to the same server, change `tests-pr-` in `SLUG`. For a second copy of the
+   file in one repository, change `name` and `SLUG`.
 4. Turn on `screenshot: 'only-on-failure'` under `use` in your Playwright config. It is off by default.
 
 The access rules, the comment and the queue are those of Pattern B. A private link never appears in
 the pull request. Copy it from the dashboard, where the report is listed as `tests-pr-<number>`.
 Forks and Dependabot skip the job, so keep your normal test job for them.
 
-**End date.** The report closes 14 days after the last push. Set `DAYS` for another period. Each push
-sets the date again and replaces one you chose in the dashboard. Closing the pull request does not
+**End date.** The report closes 14 days after the last run. Set `DAYS` for another period. Each push
+or rerun sets the date again and replaces one you chose in the dashboard. Closing the pull request does not
 delete the report, and the files stay on the server after the end date. To delete the report on close, add
 `types: [opened, synchronize, reopened, closed]` to the trigger, the last step of Pattern B to the job,
 and its `ARTIFACTS_CLEANUP_KEY`.
 
-**What the report holds.** Screenshots, error messages, parts of your test code and everything the
-tests print. Use test accounts and made-up data.
+**What the report holds.** Use test accounts and made-up data, because a report holds:
 
-- The workflow runs the tests with `--trace off`, whatever your config says. A trace stores page
+- everything the tests type, also passwords that come from CI secrets
+- the text of the page when a test fails
+- screenshots, error messages, parts of your test code and everything the tests print
+
+The workflow keeps these out:
+
+- **Traces.** The tests run with `--trace off`, whatever your config says. A trace stores page
   content and network requests with their headers and cookies.
-- In GitHub Actions, Playwright adds the commit author's name and email address and the diff to the
-  report. The workflow runs the tests without the `GITHUB_ACTIONS` variable to stop that. In another
-  CI service, set `captureGitInfo: { commit: false, diff: false }` in the Playwright config.
-- A test that attaches a ZIP file, such as a trace it recorded itself, stops the upload. The server
-  refuses files a static site cannot have.
+- **The author and the diff.** In GitHub Actions, Playwright adds the commit author's name and email address and the diff to the
+  report. The workflow runs the tests without the `GITHUB_ACTIONS` variable to stop that. A
+  `captureGitInfo` setting in your Playwright config still wins. Remove it, or set it to
+  `{ commit: false, diff: false }`. In another CI service, set it to that yourself.
+
+A test file that turns traces on with `test.use`, or attaches a ZIP file, stops the upload. The server
+refuses files a static site cannot have.
+
+**One job per report.** Shards that each publish would replace each other's report. Merge them first with
+[`playwright merge-reports`](https://playwright.dev/docs/test-sharding#merging-reports-from-multiple-shards) and publish the result.
+
+**An open report.** A push replaces its screenshots. Reload the page to see them.
 
 **When the upload fails**, the last report and the comment stay. The log of **Publish the report** says why:
 
@@ -314,10 +332,13 @@ tests print. Use test accounts and made-up data.
 |---|---|
 | `API key required` | The secret is missing or has another name |
 | `HTTP 401` | The key is wrong, expired or revoked |
-| `HTTP 404` | The server is older than the CLI. Update it |
+| `HTTP 404` | `ARTIFACTS_URL` is not the address of your server, or the server is older than the CLI. Check the address first |
+| `HTTP 409` | The name is taken, for example by a report in Trash. Restore or delete it there |
+| `its end date did not change` | The new report is up with its former end date. Run the job again |
 | `fetch failed` | The runner cannot reach `ARTIFACTS_URL` |
 | `ENOENT ... 'playwright-report'` | Playwright stopped before it wrote a report. Read the test step |
-| `unsupported files for static hosting` | A test attached a file type that is [not allowed](api.md#zip-sites-multi-file-static-projects) |
+| `unsupported files for static hosting` | A test attached a file type that is [not allowed](api.md#zip-sites-multi-file-static-projects), such as `.zip`, `.log` or a file without an extension. Playwright gives it a new name but keeps the extension. Attach text as `.txt` |
+| `HTTP 413` or `too many files` | The report is over the [size or file limit](api.md#zip-sites-multi-file-static-projects). Videos are the usual cause |
 
 ## Runners: hosted or self-hosted
 

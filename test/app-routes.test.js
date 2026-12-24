@@ -48,7 +48,7 @@ test('app builds: upload, page, private install flow, replace and refusals', asy
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /Kiln Demo/);
-  assert.match(html, /href="\/a\/kiln-apk\/Kiln-Demo-2\.3\.1\.apk" download/);
+  assert.match(html, /href="\/a\/kiln-apk\/Kiln-Demo-2\.3\.1\.apk\?build=[0-9a-f]{12}" download/);
   // Never framed, even though frames default on.
   assert.doesNotMatch(html, /\?raw=1/);
   const dl = await fetch(`${srv.base}/a/kiln-apk/Kiln-Demo-2.3.1.apk`);

@@ -521,7 +521,7 @@ SHA-256 (first 12): 5cd89515ca96
 
 The page sends nothing, and the tester pastes the report where they like. The build lines leave out
 the address, access keys and anything about the tester or their device. A detail the build does not
-have is skipped, and a link in the app's name is left out. So is a title that only repeats the slug, because the slug can be all it takes to
+have is skipped, and a link in the app's name is left out, like any word with `=`, which could be a key. So is a title that only repeats the slug, because the slug can be all it takes to
 open a public page. If the browser refuses the copy, the page shows the report selected in a field.
 
 An AAB with a universal APK reports `APK made from an AAB`, because that is the file a phone runs.

@@ -2443,7 +2443,7 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts/app?s
 expect_code 201 "$code" "publish an apk"
 page=$(curl -s "$BASE/a/ci-apk")
 echo "$page" | grepq -F 'Kiln Demo' || fail "the apk install page does not name the app"
-echo "$page" | grepq -F 'href="/a/ci-apk/Kiln-Demo-2.3.1.apk" download' || fail "the apk install page has no download link"
+echo "$page" | grepq -E 'href="/a/ci-apk/Kiln-Demo-2\.3\.1\.apk\?build=[0-9a-f]+" download' || fail "the apk install page has no download link"
 APP_DL=$(mktemp)
 curl -sf -o "$APP_DL" "$BASE/a/ci-apk/Kiln-Demo-2.3.1.apk" || fail "the apk download failed"
 cmp -s "$APP_DL" "$APP_FIXTURE" || fail "the apk download is not the uploaded file"

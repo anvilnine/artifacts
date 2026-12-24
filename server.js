@@ -570,8 +570,8 @@ function buildAppHtml(meta, req) {
   const shareUrl = meta.visibility === 'private' ? tokenedUrl(meta, shareTtl(req, meta)) : canonicalUrl(meta);
   const slots = appPageSlots(meta, {
     urls: {
-      download: withInstallToken(appFilePath(meta), token),
-      universalApk: universalApk ? withInstallToken(`/a/${meta.slug}/universal.apk`, token) : undefined,
+      download: withBuild(withInstallToken(appFilePath(meta), token), meta),
+      universalApk: universalApk ? withBuild(withInstallToken(`/a/${meta.slug}/universal.apk`, token), meta) : undefined,
       install: `itms-services://?action=download-manifest&url=${encodeURIComponent(manifestUrl)}`,
     },
     shareUrl,
@@ -595,10 +595,11 @@ async function serveAppFile(req, res, meta) {
   // then. A miss makes iOS report a failed install, which beats installing what the page never showed.
   if (req.query.build !== undefined && req.query.build !== buildMark(meta)) return notFound(res);
   // The file is stored before its record. Opened under the lock, the bytes and the mark belong together.
+  // The size catches a server that stopped between the two.
   const send = req.query.build === undefined ? (key) => serveObject(req, res, key)
-    : (key) => withMetaChain(meta.slug, async () => {
+    : (key, size) => withMetaChain(meta.slug, async () => {
       const now = await readMeta(meta.slug);
-      return now && buildMark(now) === req.query.build ? serveObject(req, res, key) : notFound(res);
+      return now && buildMark(now) === req.query.build ? serveObject(req, res, key, size) : notFound(res);
     });
   if (meta.type === 'ipa' && rel === 'manifest.plist') {
     // The IPA URL inside carries a token when the build is gated: the one this request came
@@ -615,17 +616,18 @@ async function serveAppFile(req, res, meta) {
   const files = appBuildFiles(meta);
   if (files.universalApk && rel === 'universal.apk') {
     res.set('Content-Disposition', `attachment; filename="${appDownloadName({ ...meta, type: 'apk' })}"`);
-    return send(files.universalApk);
+    return send(files.universalApk, meta.app.universalApk.size);
   }
   if (rel === appDownloadName(meta) || rel === `app.${meta.type}`) {
     res.set('Content-Disposition', `attachment; filename="${appDownloadName(meta)}"`);
-    return send(files.source);
+    return send(files.source, appInfo(meta).size);
   }
   // The name holds the version, so a page left open or a saved link asks for a name that is gone.
   // It gets the current build under its own name.
   if (/^[\w.-]+$/.test(rel) && rel.endsWith(`.${meta.type}`) && rel !== 'universal.apk') {
     res.set('Cache-Control', 'no-store');
-    return res.redirect(302, withInstallToken(appFilePath(meta), installTokenValid(req, meta) ? req.query.t : ''));
+    const to = withInstallToken(appFilePath(meta), installTokenValid(req, meta) ? req.query.t : '');
+    return res.redirect(302, req.query.build === undefined ? to : withBuild(to, meta));
   }
   return notFound(res);
 }
@@ -1853,8 +1855,7 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
   if (renaming) {
     await checkSettled(slug, meta);
     const record = (m) => storage.put(`${slug}/meta.json`, JSON.stringify(m, null, 2), { contentType: 'application/json' });
-    // The ID tells this attempt from an earlier one to the same address, which a backup can bring back.
-    await record({ ...meta, renamingTo: newSlug, renameId: crypto.randomUUID(), renameAt: new Date().toISOString() });
+    await record({ ...meta, renamingTo: newSlug });
     undo = async () => {
       const there = await readStoredMeta(newSlug);
       // The last write was stored and only its answer was lost. The rename is done.
@@ -1868,8 +1869,6 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
     await storage.move(slug, newSlug).catch(failed);
     meta.slug = newSlug;
     delete meta.renamingTo;
-    delete meta.renameId;
-    delete meta.renameAt;
     activeSlug = newSlug;
   }
 
@@ -1997,14 +1996,13 @@ async function settleRename(slug) {
   if (from?.slug === meta.slug && from.createdAt === meta.createdAt) {
     // The original is still there, and this folder is what the move left, unless it holds more. A
     // backup can bring back an older original, also one with the mark of an earlier attempt, and an
-    // older version of the app reuses such a mark. So the contents decide. A response from before
-    // this attempt that only this folder has was deleted from the original. A later one is new. A
-    // read that fails leaves the decision to a later try.
+    // older version of the app reuses such a mark. So the contents decide, and a response the
+    // original lacks counts as new even if the owner deleted it there: two servers' clocks cannot
+    // tell. A read that fails leaves the decision to a later try.
     let leftover = from.updatedAt >= meta.updatedAt;
     if (leftover) {
-      const same = from.renamingTo === slug && typeof from.renameId === 'string' && from.renameId === meta.renameId;
       const kept = new Set((await readFeedback(storage, from.slug)).map((r) => r.id));
-      leftover = (await readFeedback(storage, slug)).every((r) => kept.has(r.id) || (same && r.createdAt <= meta.renameAt));
+      leftover = (await readFeedback(storage, slug)).every((r) => kept.has(r.id));
     }
     if (leftover) {
       await storage.deleteSlug(`${slug}/versions`);
@@ -2022,8 +2020,6 @@ async function settleRename(slug) {
   }
   meta.slug = slug;
   delete meta.renamingTo;
-  delete meta.renameId;
-  delete meta.renameAt;
   retirePins(meta);
   meta.updatedAt = nextUpdatedAt(meta);
   await commitPins(storage, meta);
@@ -2048,8 +2044,6 @@ async function settleMark(slug) {
     const meta = await readStoredMeta(slug);
     if (meta?.slug !== slug || meta.renamingTo !== to) return;
     delete meta.renamingTo;
-    delete meta.renameId;
-    delete meta.renameAt;
     await commitPins(storage, meta);
   });
 }
@@ -2351,13 +2345,14 @@ function pipeStream(req, res, stream) {
 
 // The route has validated meta and set ARTIFACT_HEADERS. A missing object or
 // an unsafe key from a ZIP sub-path gets a 404.
-async function serveObject(req, res, key) {
+async function serveObject(req, res, key, size) {
   const contentType = mimeForKey(key);
   try {
     const rangeHeader = req.headers.range;
     if (rangeHeader) {
       const info = await storage.head(key);
       if (!info) return missing(req, res);
+      if (size !== undefined && info.size !== size) return notFound(res);
       const range = parseRange(rangeHeader, info.size);
       if (range === 'invalid') {
         return res.status(416).set('Content-Range', `bytes */${info.size}`).end();
@@ -2376,6 +2371,10 @@ async function serveObject(req, res, key) {
     }
     const got = await storage.get(key);
     if (!got) return missing(req, res);
+    if (size !== undefined && got.size != null && got.size !== size) {
+      got.stream.destroy();
+      return notFound(res);
+    }
     res.status(200).set({ 'Content-Type': contentType, 'Accept-Ranges': 'bytes' });
     if (got.size != null) res.set('Content-Length', String(got.size));
     await pipeStream(req, res, got.stream);

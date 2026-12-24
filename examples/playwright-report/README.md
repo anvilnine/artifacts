@@ -21,11 +21,18 @@ From this folder, with a [Publish key](../../docs/auth.md) and the [CLI](../../d
 ```bash
 export ARTIFACTS_URL=https://artifacts.example.com
 export ARTIFACTS_API_KEY=your-key
-artifacts deploy playwright-report --slug boats --upsert
+artifacts deploy playwright-report --slug boats --visibility private
 ```
 
-The command prints a private link. Open it in another browser and choose the failed test.
-Fix the bug in `shop/shop.js` (`> 5` should be `>= 5`), run the tests again and repeat the last command.
+The command prints a private link. If it says that the name is taken, choose another slug.
+Open the link in another browser and choose the failed test.
+
+Fix the bug in `shop/shop.js` (`> 5` should be `>= 5`) and run the tests again. Then replace the report:
+
+```bash
+artifacts deploy playwright-report --slug boats --replace
+```
+
 The same link shows the new report.
 
 ## Publish one from every pull request

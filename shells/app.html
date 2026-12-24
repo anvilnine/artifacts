@@ -448,6 +448,7 @@
       newer.hidden = true;
       if (!build) return;
       try { localStorage.setItem(storeKey, JSON.stringify({ build, version, install, at: Date.now() })); } catch {}
+      lastRequest();
     }
 
     // The links on this page keep their address when a new build goes up. This page describes the
@@ -480,6 +481,8 @@
       return fetch(location.pathname, { method: 'HEAD', cache: 'no-store' })
         .then((res) => judge(res.status, res.headers.get('X-Artifact-Build'), order), () => judge(0, null, order));
     }
+    // The addresses arrive with the build in them, for a browser without scripts. Here they lose it, so
+    // a copied link stays general, and every click puts it back.
     const bound = (href) => href + (href.includes('?') ? '&' : '?') + 'build=' + b.dataset.mark;
     // Never takes the keyboard from somebody who is writing a report.
     function point(el) { if (!report.contains(document.activeElement)) el.focus(); }
@@ -497,6 +500,13 @@
       const kind = install ? 'Install' : link.pathname.split('.').pop().toUpperCase();
       const bytes = Number(link.dataset.bytes);
       let checked = false;
+      if (!install) link.href = link.href.replace(/[?&]build=[^&]*$/, '');
+      // Names the build for the request the browser is about to make.
+      function name() {
+        const plain = link.href;
+        link.href = bound(plain);
+        setTimeout(() => { link.href = plain; }, 0);
+      }
       link.setAttribute('aria-live', 'polite');
 
       function sent(message) {
@@ -512,13 +522,16 @@
         }, 1500);
       }
 
+      // The middle button, which opens a new tab.
+      if (!install) link.addEventListener('auxclick', (event) => { if (event.button === 1) name(); });
       link.addEventListener('click', (event) => {
         if (!replaced.hidden) {
           event.preventDefault();
           point(reload);
           return;
         }
-        if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (event.defaultPrevented) return;
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return install || name();
         if (link.hasAttribute('aria-disabled')) {
           event.preventDefault();
           return;
@@ -545,13 +558,9 @@
         if (install || p === 'ios' || big) {
           sent(install ? 'Install requested' : kind + ' download requested');
           // The browser is already fetching. Both kinds of request name this build, so they bring that
-          // one or an error. The address goes back after the click, so a copied link stays general.
+          // one or an error.
           requested = true;
-          if (!install) {
-            const plain = link.href;
-            link.href = bound(link.href);
-            setTimeout(() => { link.href = plain; }, 0);
-          }
+          if (!install) name();
           check();
           return;
         }
