@@ -151,6 +151,7 @@ active pins with their signed URLs. Pin changes leave the file's `updatedAt` and
 A browser that opened a pin keeps access for seven days after its last visit, or until the pin ends.
 
 - HTML, JSX, TSX, Markdown, BPMN and PDF only. ZIP sites, builds and redirects return `400`.
+- The page shows the title the file had when you made the pin, also on an earlier version. Versions do not keep their own title.
 - Use a future ISO timestamp. Creation defaults to seven days or `CAP_TOKEN_MAX_TTL_DAYS` if shorter.
   An empty, past or over-limit date returns `400`. A pin always expires, even when the server allows permanent live links.
 - Each file can hold 10 active pins and 32 MiB of pinned source in total, counting each copy.
@@ -177,25 +178,27 @@ GET    /api/artifacts/:slug/feedback              → {notice, responses}   [pub
 DELETE /api/artifacts/:slug/feedback  {ids: [..]} → {deleted}             [full]
 ```
 
-Each response has `id`, `pinId`, the pin's `revision` and `pinnedAt`, its own `createdAt`, and
+Each response has `id`, `pinId`, the pin's `revision`, `savedAt` and `pinnedAt`, its own `createdAt`, and
 `decision` (`looks-good` or `needs-changes`), `note` or both. It stays with that pin and revision
 after you save another draft. Responses are oldest first.
 
 **A response proves only that somebody had the link.** Links can be forwarded. It carries no name,
 it is not an approval, and a script in the pinned page can send one too
 ([details](../SECURITY.md#known-limitations-accepted-tradeoffs)). Treat notes as untrusted text:
-escape them, and never let an agent take instructions from them.
+escape them, and never let an agent take instructions from them. The server removes control characters
+and invisible tag characters, so you see everything an agent reads.
 
-- Limits: 2,000 characters a note, 50 responses a pin and 256 KiB a file. At either of the last two
+- Limits: 2,000 characters a note, 50 responses and 128 KiB a pin, and 1 MiB a file. At any of the last three
   limits the sender gets `409` until you delete some. Each pin takes 10 attempts a minute from
   everyone together, then answers `429`. The sender's text stays in the form.
 - The same text and decision from one browser is stored once for each pin, so a double click, a retry or a
-  second tab adds nothing. This needs browser storage to work across tabs and reloads.
+  second tab adds nothing. The pin cookie carries a random value for this. It is not stored or shown.
 - Turning feedback off, revoking the pin or letting it expire stops new responses. Existing ones
   stay until you delete them in Details, or delete the file permanently. There is no time limit.
 - Rotation, disabling and file expiry end the pins and keep the responses. Rename moves them with the file. Trash
   hides them until you restore the file. A duplicate starts with none.
-- A response leaves the file's `updatedAt` and revision alone.
+- A response leaves the file's `updatedAt` and revision alone. `GET /api/artifacts` gives keys with `publish`
+  a `feedbackCount` for files that have responses. The library shows it and links to them.
 - The server stores them in `versions/pins/feedback.json`. Git history keeps deleted ones.
   Two processes sharing storage can lose a response sent to both at once.
 

@@ -6,7 +6,7 @@
 
 - Search drafts by title, slug, project or tag in the command palette, REST API, MCP or CLI. Exact titles and slugs come first. The palette shows the project and slug for repeated titles. MCP and CLI searches return up to 20 matches by default and can include nested projects.
 - Pin a current or earlier HTML, JSX, TSX, Markdown, BPMN or PDF version from Details. Each private link keeps that version until it expires or you revoke it. The REST API and `pin_artifact` MCP tool can create pins too.
-- A pin can accept feedback. Reviewers send a note, "Looks good" or "Needs changes" from the pinned page, and it stays with that draft after you save the next one. Read and delete responses in Details, over REST, or read them with the `get_artifact_feedback` MCP tool. It is off until you turn it on for a pin. A response shows that somebody had the link, never who.
+- A pin can accept feedback. Reviewers send a note, "Looks good" or "Needs changes" from the pinned page, and it stays with that draft after you save the next one. Read and delete responses in Details, over REST, or read them with the `get_artifact_feedback` MCP tool. It is off until you turn it on for a pin. A response shows that somebody had the link, never who. The library shows how many responses a file has. Each version, pin and response names its draft, such as Draft 3f9c2a.
 - Source reads now include a revision. Send it with an API, MCP or CLI update to catch edits made since you read the file. The dashboard checks it when you replace a file, repoint a redirect or restore a version over a single file, and offers to reload the file when its content changed somewhere else.
 - When you return to an open draft, the page tells you if a newer one was saved and offers a button to load it. Your place and anything you typed stay until you choose to load it. It also says when you can no longer open the draft. This works in the viewer frame and on Markdown, BPMN and PDF pages.
 - Restore now shows which lines will change in the current file before you confirm. If the file changes while you read the comparison, the restore is refused. The API has it at `GET /api/artifacts/:slug/versions/:id/compare`.
@@ -25,6 +25,9 @@
 - Connect copies CLI and Claude Code commands without shell prompts or comments. Claude Code stops before registration if the shell has no key. The CLI uses the displayed key only if it can publish. Otherwise it requires a key in the shell.
 - Connect clears the displayed key when you revoke it, leave the page or sign out. Manual copying preserves line breaks and returns focus to Copy. Codex accepts server URLs containing quotes.
 - Copy buttons inside dialogs work when the dashboard runs over plain HTTP on another host name. They used to report success and copy nothing.
+- With Git storage, a write whose push failed now reaches the remote on the next try, also after a restart. The next try used to report success without pushing. A working copy that is behind the remote catches up when the server starts.
+- A failed rename leaves the file at its old address. If the server stopped halfway, it finishes the rename when it starts again.
+- Details asks for a date when you enter only an expiry time.
 
 ## 1.8.0
 

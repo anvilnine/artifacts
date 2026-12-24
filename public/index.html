@@ -571,6 +571,7 @@
   .panel { background: var(--paper); border-radius: 14px; padding: 20px; box-shadow: inset 0 0 0 1.5px var(--hair), inset 0 1.5px 0 var(--rim); margin-bottom: 18px; min-width: 0; }
   [data-pins] h3 { margin: 22px 0 0; font-size: 15px; }
   .version-row, .retention { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .fb-count { position: relative; z-index: 2; font-size: 12.5px; font-weight: 600; color: var(--acc-t); text-decoration: underline; text-underline-offset: 2px; }
   .feedback-note { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .version-row { border-top: 1.5px solid var(--hair); padding-top: 12px; margin-top: 12px; }
   .version-row > div, .version-row > b, .retention label { flex: 1 1 150px; }
@@ -2178,7 +2179,9 @@
   }
   async function refresh() { if (await loadData() || !S.loaded) renderAll(); }
   // After a conflict. A new type can drop a field, so typed text has to be settled first.
-  async function reloadFile() {
+  let reloading = null;
+  const reloadFile = () => reloading ||= reloadForm().finally(() => { reloading = null; });
+  async function reloadForm() {
     if (S.detailDirty) return toast('The file changed somewhere else. Save or discard your changes, then reload it.', { error: true });
     // The form is about to be replaced, so nothing can be typed into it meanwhile.
     const form = qs('#detailForm', $('vFile'));
@@ -3024,6 +3027,9 @@
   function fileActions(a) {
     return `<button class="btn" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}" title="Copy link">${ic('copy')}</button><button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab" title="Open in new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}</button>`;
   }
+  // Not "unread": the server does not know what the owner has seen.
+  const feedbackLink = (a) => a.feedbackCount ? `<a class="fb-count" href="#a/${encodeURIComponent(a.slug)}" data-feedback="${esc(a.slug)}" aria-label="${plural(a.feedbackCount, 'response')} from reviewers of ${esc(titleOf(a))}, ${esc(a.slug)}">${plural(a.feedbackCount, 'response')}</a>` : '';
+  addEventListener('click', (e) => { const link = e.target.closest?.('[data-feedback]'); if (link) S.showFeedback = link.dataset.feedback; });
   function cardHtml(a) {
     const sel = S.sel.has(a.slug);
     const off = a.disabled || expired(a);
@@ -3035,7 +3041,7 @@
       ${fileMenuButton(a)}<span class="fname">${stars.has(a.slug) ? "★ " : ""}${esc(fileName(a))}</span>
       <div class="pv">${pvInner(a)}${a.disabled ? '<span class="hatch"></span>' : ''}<div class="stamps" aria-hidden="true">${stampsHtml(a, true)}</div>${previewButton(a, 'peek')}</div>
       <a class="ttl" href="#a/${encodeURIComponent(a.slug)}"${tip}>${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>
-      ${tagsHtml(a, false)}
+      ${feedbackLink(a)}${tagsHtml(a, false)}
       <div class="foot"><span class="meta"><span class="mp">${esc(proj)} · </span>${timeHtml(a.updatedAt)}</span>
         ${fileActions(a)}
         <label class="pick" title="Select"><input type="checkbox" data-pick="${esc(a.slug)}"${sel ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></label>
@@ -3061,7 +3067,7 @@
     const sel = S.sel.has(a.slug);
     return `<tr class="${sel ? 'sel' : ''}" data-s="${esc(a.slug)}">
       <td><label class="pick" title="Select"><input type="checkbox" data-pick="${esc(a.slug)}"${sel ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></label></td>
-      <td class="t">${fileMenuButton(a)}${stars.has(a.slug) ? "★ " : ""}<a href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}</a><div class="sub" title="${esc(subLine(a))}">${esc(subLine(a))}</div>${tagsHtml(a, true)}</td>
+      <td class="t">${fileMenuButton(a)}${stars.has(a.slug) ? "★ " : ""}<a href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}</a><div class="sub" title="${esc(subLine(a))}">${esc(subLine(a))}</div>${feedbackLink(a)}${tagsHtml(a, true)}</td>
       <td class="c-type"><span class="ty">${esc(a.type)}</span></td>
       <td class="c-proj">${esc(a.project ? pathLabel(a.project) : '')}</td>
       <td class="access">${accessHtml(a)}</td>
@@ -4539,6 +4545,7 @@
       radios: qsa('input[type=radio]:checked', form).map((r) => [r.name, r.value]),
       tags: form._tagEd ? form._tagEd.get() : null,
       open: qsa('details', form).map((d) => d.open),
+      warned: form._warned || [],
       focus: active && form.contains(active) && active.dataset.f ? active.dataset.f : '',
     };
     if (!was) return snap;
@@ -4599,6 +4606,8 @@
     box.append(pre);
     return box;
   }
+  // Names a draft the same way on version rows, pins and feedback.
+  const draftId = (revision) => revision ? 'Draft ' + esc(revision.slice(0, 6)) : '';
   const canPin = type => ['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf'].includes(type);
 
   async function loadPins(a, box) {
@@ -4623,7 +4632,7 @@
       const done = await ask({
         node: pin ? undefined : node,
         title: pin ? 'Change pin expiry' : 'Pin this version?',
-        body: pin ? 'The same link will use the new expiry.' : 'Anyone with this private link can open a fixed copy until the link or file expires.',
+        body: pin ? 'The same link will use the new expiry.' : 'Anyone with this private link can open a fixed copy until the link or file expires.' + (versionId ? ' It shows the file’s current title.' : ''),
         input: { type: 'datetime-local', label: 'Expires in your local time', value: local.toISOString().slice(0, 16) },
         okText: pin ? 'Save expiry' : 'Create pin',
         validate: async value => {
@@ -4649,7 +4658,7 @@
       const row = document.createElement('div');
       row.className = 'version-row';
       row.innerHTML = `<div><b>Pin ${esc(pin.id.slice(0, 8))}</b>
-        <div class="hint">${esc(pin.type)} · ${pin.revision === a.revision ? 'Current draft' : 'Draft from ' + esc(fmtFull(pin.savedAt))}<br>Pinned ${esc(fmtFull(pin.createdAt))}<br>Expires ${esc(fmtFull(pin.expiresAt))}${pin.feedback ? '<br>Accepts feedback' : ''}</div></div>
+        <div class="hint">${esc(pin.type)} · ${draftId(pin.revision)}${pin.revision === a.revision ? ' · Current draft' : ' from ' + esc(fmtFull(pin.savedAt))}<br>Pinned ${esc(fmtFull(pin.createdAt))}<br>Expires ${esc(fmtFull(pin.expiresAt))}${pin.feedback ? '<br>Accepts feedback' : ''}</div></div>
         <button type="button" class="btn sm" data-pin-copy>Copy link</button>
         <button type="button" class="btn sm" data-pin-edit>Change expiry</button>
         <button type="button" class="btn sm" data-pin-feedback>${pin.feedback ? 'Stop feedback' : 'Accept feedback'}</button>
@@ -4678,6 +4687,7 @@
     }
 
     const responses = feedback.data.responses || [];
+    if (feedback.ok) a.feedbackCount = responses.length;
     if (feedback.ok && !responses.length) return;
     const section = document.createElement('div');
     section.innerHTML = `<h3>Feedback</h3><p class="hint">${feedback.ok ? 'Anyone with a pin link could have sent this. It does not show who they are, and it is not an approval.' : esc(errText(feedback))}</p>`;
@@ -4694,7 +4704,7 @@
       row.className = 'version-row';
       const title = { 'looks-good': 'Looks good', 'needs-changes': 'Needs changes' }[r.decision] || 'Note';
       row.innerHTML = `<div><b>${title}</b>${r.note ? `<p class="feedback-note" dir="auto">${esc(r.note)}</p>` : ''}
-        <div class="hint">On ${r.revision === a.revision ? 'the current draft' : 'an earlier draft'}, pin ${esc(r.pinId.slice(0, 8))}<br>Pinned ${esc(fmtFull(r.pinnedAt))}<br>Sent ${esc(fmtFull(r.createdAt))}</div></div>
+        <div class="hint">${draftId(r.revision)}${r.revision === a.revision ? ' · Current draft' : ' from ' + esc(fmtFull(r.savedAt))}<br>Sent ${esc(fmtFull(r.createdAt))}</div></div>
         <button type="button" class="btn sm btn-danger">Delete</button>`;
       qs('button', row).onclick = remove([r.id], 'Delete this feedback?');
       section.append(row);
@@ -4709,6 +4719,12 @@
       section.append(all);
     }
     list.append(section);
+    if (S.showFeedback === a.slug) {
+      S.showFeedback = '';
+      const heading = qs('h3', section);
+      heading.tabIndex = -1;
+      heading.focus();
+    }
   }
 
   async function loadVersions(a, box) {
@@ -4727,7 +4743,7 @@
       <button type="button" class="btn sm" disabled data-save-limit>Save</button>
     </div>
     <p class="hint">Includes the current version. Older copies are deleted automatically.</p>
-    <div class="version-row"><div><b>Current · ${esc(a.type)}</b><div class="hint">${esc(fmtFull(a.updatedAt))}</div></div>
+    <div class="version-row"><div><b>Current · ${esc(a.type)}</b><div class="hint">${esc(fmtFull(a.updatedAt))}${a.revision ? ' · ' + draftId(a.revision) : ''}</div></div>
       ${canPin(a.type) ? '<button type="button" class="btn sm" data-pin disabled>Pin version</button>' : ''}</div>
     <div data-pins></div>`;
     if (moved) qs('[data-file-reload]', box).onclick = reloadFile;
@@ -4752,7 +4768,7 @@
       const when = fmtFull(version.updatedAt);
       const url = base + '/' + encodeURIComponent(version.id);
       row.className = 'version-row';
-      row.innerHTML = `<div><b>${esc(when)}</b><div class="hint">${esc(summary)}</div></div>
+      row.innerHTML = `<div><b>${esc(when)}</b><div class="hint">${esc(summary)}${version.revision ? ' · ' + draftId(version.revision) : ''}</div></div>
         <button type="button" class="btn sm" data-version-preview${expired(a) || a.disabled ? ' disabled' : ''}>Preview</button>
         ${canPin(a.type) && canPin(version.type) ? `<button type="button" class="btn sm" data-pin="${esc(version.id)}" disabled>Pin version</button>` : ''}
         <button type="button" class="btn sm" data-version-restore>Restore</button>`;
@@ -4915,7 +4931,8 @@
     form._base = snapForm(form);
     if (snap) {
       const at = (base, is) => JSON.stringify([...base.fields, ...base.radios].filter((pair) => is(pair[0])));
-      const both = (snap.pairs || []).filter(({ is }) => at(old._base, is) !== at(form._base, is)).map(({ what }) => what);
+      const both = (snap.pairs || []).filter(({ what, is }) => snap.warned.includes(what) || at(old._base, is) !== at(form._base, is)).map(({ what }) => what);
+      form._warned = both;
       restoreForm(form, snap);
       if (both.length) qs('[data-ferr]', form).textContent = 'The ' + both.join(' and ') + ' also changed somewhere else. Your edit is still here. Check it before you save.';
     }
@@ -4965,6 +4982,8 @@
       }
       const day = f('expires').value, time = f('expTime').value;
       const was = expiryParts(a.expiresAt);
+      // Never clears both. A time alone is unfinished, and saving it would clear a date set elsewhere.
+      if (!day && time) { ferr.textContent = 'Choose a date for this time, or select Never.'; f('expires').focus(); return; }
       if (day !== was.day || (day && time !== was.time)) {
         const iso = day ? endOfDay(day, time) : null;
         if (iso && Date.parse(iso) <= Date.now()) { ferr.textContent = 'That expiry has already passed. Pick a later day or time.'; f('expires').focus(); return; }

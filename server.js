@@ -56,7 +56,7 @@ import { artifactExpired } from './lib/expiry.js';
 import { contentRevision, readSource, readStored, rejectUnsupportedRevision, RevisionConflict } from './lib/revision.js';
 import { compareVersion, readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
 import { addFeedback, deleteFeedback, FEEDBACK_NOTICE, parseFeedback, readFeedback } from './lib/feedback.js';
-import { activePins, cleanPins, commitPins, createPin, endPins, pinExpiry, pinKey, retirePins } from './lib/pins.js';
+import { activePins, cleanPins, commitPins, createPin, pinExpiry, pinKey, retirePins } from './lib/pins.js';
 import { purgeTrash, trashDeadline } from './lib/trash.js';
 import { qrPng, qrSvg } from './lib/qr.js';
 import {
@@ -1496,7 +1496,8 @@ const PUBLIC_META_FIELDS = [
   'slug', 'type', 'title', 'files', 'target', 'description', 'ogImage', 'createdAt', 'updatedAt',
   'expiresAt', 'frame', 'tags', 'project', 'visibility', 'disabled', 'pdf', 'app',
 ];
-function publicMeta(meta) {
+// `feedback` only for a caller who may also read the responses.
+function publicMeta(meta, { feedback = false } = {}) {
   const out = {};
   for (const f of PUBLIC_META_FIELDS) if (meta[f] !== undefined) out[f] = meta[f];
   if (meta.password) out.hasPassword = true;
@@ -1506,6 +1507,7 @@ function publicMeta(meta) {
   }
   const preview = cleanPreview(meta.preview);
   if (preview) out.preview = preview;
+  if (feedback && meta.feedbackCount) out.feedbackCount = meta.feedbackCount;
   return out;
 }
 
@@ -1528,8 +1530,8 @@ async function listArtifactMetas({ trash = false } = {}) {
     .filter(Boolean);
 }
 
-async function listArtifacts({ tag, project, descendants = false, query, limit }) {
-  let items = (await listArtifactMetas()).map((m) => ({ ...publicMeta(m), tags: m.tags || [] }));
+async function listArtifacts({ tag, project, descendants = false, feedback = false, query, limit }) {
+  let items = (await listArtifactMetas()).map((m) => ({ ...publicMeta(m, { feedback }), tags: m.tags || [] }));
   if (tag !== undefined) {
     const wanted = String(tag).trim().toLowerCase();
     items = items.filter((a) => a.tags.includes(wanted));
@@ -1710,7 +1712,6 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
 
   let activeSlug = slug;
   if (renaming) {
-    await endPins(storage, meta);
     await storage.move(slug, newSlug);
     meta.slug = newSlug;
     activeSlug = newSlug;
@@ -1744,10 +1745,18 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
 
   const previousUpdatedAt = meta.updatedAt;
   meta.updatedAt = nextUpdatedAt(meta);
-  await storage.put(`${activeSlug}/meta.json`, JSON.stringify(meta, null, 2), {
-    contentType: 'application/json',
-  });
+  try {
+    await storage.put(`${activeSlug}/meta.json`, JSON.stringify(meta, null, 2), {
+      contentType: 'application/json',
+    });
+  } catch (err) {
+    // The stored record still names the old slug. Go back to it, with the content and the pins.
+    if (renaming) await storage.move(newSlug, slug).catch((e) => console.error('Could not undo a rename', slug, newSlug, e));
+    throw err;
+  }
   await storage.flush?.();
+  // The rename is saved. The hourly scan retries a failed delete.
+  if (renaming) await cleanPins(storage, meta).catch((err) => console.error('Could not remove pins', newSlug, err));
   dropMdRender(activeSlug); // both names: a rename moves the artifact off activeSlug
   dropMdRender(meta.slug);
   if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
@@ -1774,11 +1783,52 @@ async function removeArtifact(slug, expected, createdAt) {
     throw new ApiError(404, `slug "${slug}" not found`);
   }
   checkUpdatedAt(meta, expected, createdAt);
-  // A damaged pin record must not keep a file from being deleted.
-  if (meta.slug === slug) await endPins(storage, meta).catch((err) => console.error('Could not remove pins', slug, err));
-  await storage.deleteSlug(slug);
+  if (await endForGood(slug, meta)) {
+    // Gone for everyone from here on. History and pins go before the record, so a scan can still
+    // find them if this stops halfway.
+    try {
+      await storage.deleteSlug(`${slug}/versions`);
+      await storage.deleteSlug(slug);
+    } catch (err) {
+      console.error('Could not finish a delete. The hourly scan retries it', slug, err);
+    }
+  } else await storage.deleteSlug(slug);
   await storage.flush?.();
   dropMdRender(slug);
+}
+
+// Saves a file with pins as Trash that is past its last day: no list shows it, nothing restores
+// it, and the scan removes it. Until this is stored nothing has been removed. A full disk or a
+// damaged pin record must not keep a file from being deleted, so those fall back to a plain delete.
+async function endForGood(slug, meta) {
+  if (meta.slug !== slug || !meta.pins?.length) return false;
+  try {
+    const ended = { ...meta, pins: meta.pins.map((pin) => ({ ...pin })), trashedAt: new Date(0).toISOString() };
+    retirePins(ended);
+    await storage.put(`${slug}/meta.json`, JSON.stringify(ended, null, 2), { contentType: 'application/json' });
+    return true;
+  } catch (err) {
+    console.error('Could not end pins before a delete', slug, err);
+    return false;
+  }
+}
+
+// A rename that stopped after the files moved leaves a record naming the old slug, which nothing
+// serves. Finish it, unless the old slug has a record: then this folder is a copy.
+async function finishRenames() {
+  for (const { slug, buffer } of await storage.listMetas()) {
+    let was;
+    try { was = JSON.parse(buffer.toString('utf8')).slug; } catch { continue; }
+    if (was === slug || !SLUG_RE.test(slug) || !SLUG_RE.test(was)) continue;
+    await withMetaChains([was, slug], async () => {
+      const meta = await readStoredMeta(slug);
+      if (meta?.slug !== was || await storage.getBuffer(`${was}/meta.json`)) return;
+      meta.slug = slug;
+      retirePins(meta);
+      meta.updatedAt = nextUpdatedAt(meta);
+      await commitPins(storage, meta);
+    }).catch((err) => console.error('Could not finish a rename', was, slug, err));
+  }
 }
 
 const listTrash = () => listArtifactMetas({ trash: true });
@@ -2134,7 +2184,7 @@ const FRAME_CSP = [
 
 function pinGrant(token, typ, slug, id) {
   const grant = verifySession(token, auth.sessionSecret);
-  return grant?.typ === typ && grant.slug === slug && grant.id === id;
+  return grant?.typ === typ && grant.slug === slug && grant.id === id ? grant : null;
 }
 
 // _pins cannot be a slug. Keep the viewer on the artifact origin, outside all live gates.
@@ -2153,7 +2203,7 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
     // Kept across a browser restart and renewed while the page is open. Every request still checks
     // the pin itself, so a longer cookie never outlasts a revoke or an expiry.
     if (exchange || (opened && !part)) {
-      res.cookie('pin', signSession({ typ: 'pin-cookie', slug, id }, auth.sessionSecret), {
+      res.cookie('pin', signSession({ typ: 'pin-cookie', slug, id, browser: opened?.browser || crypto.randomUUID() }, auth.sessionSecret), {
         httpOnly: true, sameSite: 'lax', secure: BASE_URL.startsWith('https:'), path,
         maxAge: Math.min(UNLOCK_TTL_MS, Date.parse(pin.expiresAt) - Date.now()),
       });
@@ -2161,7 +2211,8 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
     if (exchange) return res.redirect(302, path);
     const view = { ...pin, slug, visibility: 'private' };
     if (!part) {
-      res.set('Content-Security-Policy', FRAME_CSP);
+      // Another uploaded page must not keep a handle on this one and read the feedback form.
+      res.set({ 'Content-Security-Policy': FRAME_CSP, 'Cross-Origin-Opener-Policy': 'same-origin' });
       if (req.method === 'HEAD') return res.status(200).end();
       return res.type('html').send(buildFrameHtml(view, path + '/view', null, pin, opened && pin.feedback === true));
     }
@@ -2196,7 +2247,8 @@ app.post('/a/_pins/:slug/:id/feedback', async (req, res, next) => {
   try {
     const { slug, id } = req.params;
     res.set({ ...ARTIFACT_HEADERS, 'Cache-Control': 'private, no-store' });
-    if (!SLUG_RE.test(slug) || !pinGrant(readCookie(req, 'pin'), 'pin-cookie', slug, id)) return notFound(res);
+    const grant = SLUG_RE.test(slug) && pinGrant(readCookie(req, 'pin'), 'pin-cookie', slug, id);
+    if (!grant) return notFound(res);
     // The cookie is SameSite=Lax and the body must be JSON, so another site cannot send this.
     // A sibling subdomain counts as the same site, so refuse that here too.
     if ((req.get('sec-fetch-site') || 'same-origin') !== 'same-origin') throw new ApiError(403, 'Send feedback from the shared page.');
@@ -2217,7 +2269,7 @@ app.post('/a/_pins/:slug/:id/feedback', async (req, res, next) => {
     feedbackLimiter.count(id);
     const saved = await withMetaChain(slug, async () => {
       const pin = await openPin(); // It can be revoked while this waits its turn.
-      if (pin) await addFeedback(storage, slug, pin, response);
+      if (pin) await saveFeedbackCount(slug, await addFeedback(storage, slug, pin, response, grant.browser));
       return !!pin;
     });
     if (!saved) return notFound(res);
@@ -2679,6 +2731,18 @@ app.get('/api/artifacts/:slug/pins', requireAuth('full'), pinAction('list'));
 app.patch('/api/artifacts/:slug/pins/:id', requireAuth('full'), pinAction('edit'));
 app.delete('/api/artifacts/:slug/pins/:id', requireAuth('full'), pinAction('revoke'));
 
+// The library shows how many responses a file has without reading each list. Written after the list,
+// so a crash can only leave a wrong number, which opening the file corrects. updatedAt stays.
+async function saveFeedbackCount(slug, count) {
+  const meta = await readMeta(slug);
+  if (meta?.slug === slug && (meta.feedbackCount || 0) !== count) {
+    if (count) meta.feedbackCount = count;
+    else delete meta.feedbackCount;
+    await storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
+  }
+  await storage.flush?.();
+}
+
 // Feedback outlives its pin, so this reads it from a disabled or expired file too. It never
 // touches updatedAt.
 async function manageFeedback(slug, remove) {
@@ -2686,8 +2750,14 @@ async function manageFeedback(slug, remove) {
   return withMetaChain(slug, async () => {
     const meta = await readMeta(slug);
     if (!meta || meta.slug !== slug) throw new ApiError(404, 'artifact not found');
-    if (remove) return { deleted: await deleteFeedback(storage, slug, remove.ids) };
-    return { notice: FEEDBACK_NOTICE, responses: await readFeedback(storage, slug) };
+    if (remove) {
+      const { deleted, left } = await deleteFeedback(storage, slug, remove.ids);
+      await saveFeedbackCount(slug, left);
+      return { deleted };
+    }
+    const responses = await readFeedback(storage, slug);
+    if ((meta.feedbackCount || 0) !== responses.length) await saveFeedbackCount(slug, responses.length);
+    return { notice: FEEDBACK_NOTICE, responses };
   });
 }
 
@@ -3202,7 +3272,7 @@ app.post('/api/artifacts/:slug/duplicate', requireAuth('publish'), async (req, r
 app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
   try {
     const { tag, project, descendants, q, limit } = req.query;
-    const opts = {};
+    const opts = { feedback: hasScope(req.principal.scopes, 'publish') };
     if (typeof tag === 'string' && tag !== '') opts.tag = tag;
     if (typeof project === 'string' && project !== '') opts.project = project;
     if (descendants === '1' || descendants === 'true') opts.descendants = true;
@@ -4143,7 +4213,7 @@ async function cleanTrashAndPins() {
 }
 
 app.listen(PORT, () => {
-  void cleanTrashAndPins();
+  void finishRenames().catch((err) => console.error('Could not finish renames', err)).then(cleanTrashAndPins);
   console.log(`artifacts-host listening on :${PORT} (base url ${BASE_URL})`);
   if (TRUST_PROXY === 'none') {
     console.warn(

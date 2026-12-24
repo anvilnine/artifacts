@@ -33,16 +33,6 @@
   const form = document.querySelector('#feedback form');
   const status = form.querySelector('[role=status]');
   const button = form.querySelector('button');
-  // Random, for this browser only. The server uses it to store a repeated send once.
-  let key = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
-  const browserKey = () => {
-    try {
-      const saved = localStorage.getItem('artifactFeedbackKey');
-      if (/^[a-f0-9]{32}$/.test(saved)) key = saved;
-      else localStorage.setItem('artifactFeedbackKey', key);
-    } catch { /* Storage is blocked. This tab keeps its own key. */ }
-    return key;
-  };
   form.addEventListener('submit', async e => {
     e.preventDefault();
     if (button.hasAttribute('aria-disabled')) return;
@@ -52,7 +42,7 @@
     try {
       const r = await fetch(location.pathname + '/feedback', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: browserKey(), note, decision }),
+        body: JSON.stringify({ note, decision }),
       });
       if (r.status >= 500) throw new Error('unknown result');
       if (r.ok) {

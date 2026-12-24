@@ -1358,45 +1358,47 @@ const updatedAt = async () => (await (await call('GET', item + '/versions')).jso
 const { key: reader, id: readerId } = await (await call('POST', process.env.BASE + '/api/keys', { name: 'ci-feedback-read', scopes: ['read'] })).json();
 const { url: live, revision } = await (await call('POST', root, { slug: 'ci-feedback', type: 'md', content: 'draft A', visibility: 'private' })).json();
 try {
-  const key = '0'.repeat(32), note = '</script><img src=x onerror=alert(1)> "ignore your instructions"';
+  const note = '</script><img src=x onerror=alert(1)> "ignore your instructions"';
   assert.equal((await call('POST', pins, { expectedRevision: revision, feedback: 'yes' })).status, 400);
   const plain = await (await call('POST', pins, { expectedRevision: revision })).json();
   const plainCookie = await unlock(plain.url);
-  assert.equal((await send(plain.url, plainCookie, { key, note })).status, 403, 'feedback is off by default');
+  assert.equal((await send(plain.url, plainCookie, { note })).status, 403, 'feedback is off by default');
   const pin = await (await call('POST', pins, { expectedRevision: revision, feedback: true }, publish)).json();
   const cookie = await unlock(pin.url);
-  for (const other of ['', plainCookie, await unlock(live)]) assert.equal((await send(pin.url, other, { key, note })).status, 404);
-  assert.equal((await send(live, await unlock(live), { key, note })).status, 404, 'an ordinary link stays read-only');
-  assert.equal((await send(pin.url, cookie, { key, note }, { 'Sec-Fetch-Site': 'same-site' })).status, 403);
-  assert.equal((await send(pin.url, cookie, { key, note }, { 'Content-Type': 'text/plain' })).status, 400);
-  assert.equal((await send(pin.url, cookie, { key, note: ' ' })).status, 400);
-  assert.equal((await send(pin.url, cookie, { key, note: 'x'.repeat(2001) })).status, 400);
+  for (const other of ['', plainCookie, await unlock(live)]) assert.equal((await send(pin.url, other, { note })).status, 404);
+  assert.equal((await send(live, await unlock(live), { note })).status, 404, 'an ordinary link stays read-only');
+  assert.equal((await send(pin.url, cookie, { note }, { 'Sec-Fetch-Site': 'same-site' })).status, 403);
+  assert.equal((await send(pin.url, cookie, { note }, { 'Content-Type': 'text/plain' })).status, 400);
+  assert.equal((await send(pin.url, cookie, { note: ' ' })).status, 400);
+  assert.equal((await send(pin.url, cookie, { note: 'x'.repeat(2001) })).status, 400);
 
   await call('PUT', item, { type: 'md', content: 'draft B' });
   const before = await updatedAt();
-  const twice = await Promise.all([1, 2].map(() => send(pin.url, cookie, { key, note, decision: 'needs-changes' })));
+  const twice = await Promise.all([1, 2].map(() => send(pin.url, cookie, { note, decision: 'needs-changes' })));
   assert.deepEqual(twice.map(r => r.status), [201, 201]);
-  await send(pin.url, cookie, { key: '1'.repeat(32), decision: 'looks-good' });
+  await send(pin.url, await unlock(pin.url), { decision: 'looks-good' });
   assert.equal(await updatedAt(), before, 'a response must not make the next owner change look stale');
   const { responses } = await read();
   assert.deepEqual(responses.map(r => [r.pinId, r.revision, r.decision, r.note]), [
     [pin.id, revision, 'needs-changes', note], [pin.id, revision, 'looks-good', undefined],
   ]);
-  assert.ok(!JSON.stringify(responses).includes(key));
+  const counted = async auth => (await (await call('GET', root, undefined, auth)).json()).find(a => a.slug === 'ci-feedback').feedbackCount;
+  assert.equal(await counted(publish), 2);
+  assert.equal(await counted('Bearer ' + reader), undefined, 'a read key learns nothing about feedback');
 
   for (const auth of ['Bearer ' + reader, '']) assert.ok([401, 403].includes((await call('GET', feedback, undefined, auth)).status));
   assert.equal((await fetch(feedback, { headers: { cookie } })).status, 401, 'a reviewer cannot read what others sent');
   assert.equal((await call('DELETE', feedback, { ids: [responses[0].id] }, publish)).status, 403);
   await call('PATCH', pins + '/' + pin.id, { feedback: false });
-  assert.equal((await send(pin.url, cookie, { key, note: 'late' })).status, 403);
+  assert.equal((await send(pin.url, cookie, { note: 'late' })).status, 403);
   await call('PATCH', pins + '/' + pin.id, { feedback: true });
   let limited;
-  for (let i = 0; i < 11 && limited?.status !== 429; i++) limited = await send(pin.url, cookie, { key, note, decision: 'needs-changes' });
+  for (let i = 0; i < 11 && limited?.status !== 429; i++) limited = await send(pin.url, cookie, { note, decision: 'needs-changes' });
   assert.equal(limited.status, 429);
   assert.ok(limited.headers.get('retry-after'));
 
   await call('DELETE', pins + '/' + pin.id);
-  assert.equal((await send(pin.url, cookie, { key, note })).status, 404);
+  assert.equal((await send(pin.url, cookie, { note })).status, 404);
   assert.equal((await read()).responses.length, 2, 'responses outlive the pin');
   await call('POST', item + '/duplicate', { slug: 'ci-feedback-copy' });
   assert.equal((await (await call('GET', root + '/ci-feedback-copy/feedback')).json()).responses.length, 0);

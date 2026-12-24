@@ -1,12 +1,13 @@
 <script>
 (() => {
-  let checking = false;
+  let checking = false, ended = false;
   async function check() {
-    if (checking) return;
+    if (checking || ended) return;
     checking = true;
     try {
       const r = await fetch(location.pathname, { method: 'HEAD', cache: 'no-store' });
       if (r.status === 404) {
+        ended = true; // Checking again would replace the note below.
         document.title = 'Link unavailable';
         const message = document.createElement('main');
         message.textContent = 'This fixed copy is no longer available.';
