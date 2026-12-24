@@ -1,0 +1,110 @@
+# Runs the Playwright tests of a pull request and publishes the HTML report to one link on your
+# Dropkiln server. Every push updates that link. Before the first run, set ARTIFACTS_URL below and
+# store a publish key as the secret ARTIFACTS_KEY.
+# https://github.com/anvilnine/artifacts/blob/main/docs/ci-preview.md#pattern-c-playwright-report-per-pull-request
+name: Playwright report
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  report:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: playwright-report-${{ github.event.number }}
+      cancel-in-progress: false
+    env:
+      ARTIFACTS_URL: https://artifacts.example.com
+      # Read when a report is first published. Later uploads keep the access it has.
+      VISIBILITY: private
+      # The report closes this many days after the last push.
+      DAYS: 14
+      # Two repositories on one server need different names here.
+      SLUG: tests-pr-${{ github.event.number }}
+    steps:
+      # Act on the pull request as it is now, whichever event started this run.
+      - name: Read the pull request
+        id: head
+        uses: actions/github-script@v7
+        with:
+          result-encoding: string
+          script: |
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo, pull_number: context.issue.number
+            })
+            return pr.state === 'open' ? pr.head.sha : 'closed'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/checkout@v4
+        if: steps.head.outputs.result != 'closed'
+        with:
+          ref: ${{ steps.head.outputs.result }}
+          persist-credentials: false
+      - name: Install
+        if: steps.head.outputs.result != 'closed'
+        run: |
+          npm ci
+          npx playwright install --with-deps
+      # Traces hold page content, headers and cookies, so they stay out of the report. In GitHub
+      # Actions the report also takes the author's name, email address and the diff. It cannot see
+      # that it runs there without GITHUB_ACTIONS.
+      - name: Run the tests
+        if: steps.head.outputs.result != 'closed'
+        id: tests
+        run: env -u GITHUB_ACTIONS npx playwright test --trace off --reporter line,html
+      # Runs after failed tests too. The job still ends red.
+      - name: Publish the report
+        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
+        id: deploy
+        env:
+          ARTIFACTS_API_KEY: ${{ secrets.ARTIFACTS_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq --version > /dev/null
+          ends=$(node -p 'new Date(Date.now() + process.env.DAYS * 864e5).toISOString()')
+          result=$(npx --yes github:anvilnine/artifacts deploy playwright-report --slug "$SLUG" \
+            --title "Playwright report $SLUG" --upsert --visibility "$VISIBILITY" --expires "$ends" --json) || {
+            jq -r '"Report upload failed (HTTP \(.status // "none")): \(.error)"' <<< "$result" >&2
+            exit 1
+          }
+          npx --yes github:anvilnine/artifacts expire "$SLUG" "$ends" > /dev/null
+          jq -er '"access=\(if .disabled then "hidden" else .visibility end)"' \
+            <<< "$result" >> "$GITHUB_OUTPUT"
+      - name: Update the report comment
+        if: ${{ !cancelled() && steps.deploy.outcome == 'success' }}
+        uses: actions/github-script@v7
+        env:
+          ACCESS: ${{ steps.deploy.outputs.access }}
+          HEAD: ${{ steps.head.outputs.result }}
+        with:
+          script: |
+            const marker = '<!-- artifacts-playwright-report -->'
+            const { ACCESS, VISIBILITY, ARTIFACTS_URL, SLUG, HEAD } = process.env
+            const commit = HEAD.slice(0, 7)
+            const message = ACCESS === 'hidden'
+              ? 'The Playwright report is disabled. Its link does not open.'
+              : ACCESS === 'public' && VISIBILITY === 'public'
+                ? `Playwright report for ${commit}: ${ARTIFACTS_URL.replace(/\/+$/, '')}/a/${SLUG}/`
+                : `Playwright report updated for ${commit}. Ask the author for access in a private channel.`
+            const body = `${marker}\n${message}`
+            const issue_number = context.issue.number
+            const { issues } = github.rest
+            const comments = await github.paginate(issues.listComments, {
+              ...context.repo, issue_number, per_page: 100
+            })
+            const previous = comments.find(c =>
+              c.user?.login === 'github-actions[bot]' && c.body?.startsWith(marker))
+            if (previous) {
+              await issues.updateComment({ ...context.repo, comment_id: previous.id, body })
+            } else {
+              await issues.createComment({ ...context.repo, issue_number, body })
+            }

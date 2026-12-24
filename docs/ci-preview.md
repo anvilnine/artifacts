@@ -29,6 +29,7 @@ Which scope depends on how you redeploy:
 |---|---|---|
 | **Stable slug, static site** (one preview URL, overwrite each push) | `deploy --replace` after the first upload | `publish` |
 | **One slug per pull request** | `deploy --upsert`, then `delete` when it closes | `publish`, and `full` for the delete |
+| **One Playwright report per pull request** | `deploy --upsert`, then `expire` | `publish` |
 | **New slug per change** (a fresh URL per commit) | `deploy` only, unique slug | `publish` |
 | **Single file** (one HTML/JSX/TSX/MD page, not a zip site) | `update` replaces it in place | `publish` |
 
@@ -264,6 +265,59 @@ slug before creation, the job fails with 409. Check ownership before retrying.
 
 Upgrade the server and CLI together. An older server can replace a site,
 but its unmarked 404 cannot authorize a create or count as successful cleanup.
+
+## Pattern C. Playwright report per pull request
+
+[`playwright-report.yml`](../examples/playwright-report/.github/workflows/playwright-report.yml)
+runs your Playwright tests and publishes the HTML report, also when tests fail. The job still ends
+red. Each push updates the report at the same link. To see it work first, use the
+[sample project](../examples/playwright-report/README.md).
+
+In a repository with Playwright tests and a `package-lock.json`:
+
+1. Store a `publish` key as the secret `ARTIFACTS_KEY`.
+2. Download the workflow:
+
+   ```bash
+   curl --create-dirs -fsSLo .github/workflows/playwright-report.yml \
+     https://raw.githubusercontent.com/anvilnine/artifacts/main/examples/playwright-report/.github/workflows/playwright-report.yml
+   ```
+
+3. Set `ARTIFACTS_URL` in it. If another repository publishes reports to the same server, change
+   `tests-pr-` in `SLUG` too. Otherwise the two overwrite each other.
+4. Turn on `screenshot: 'only-on-failure'` under `use` in your Playwright config. It is off by default.
+
+The access rules, the comment and the queue are those of Pattern B. A private link never appears in
+the pull request. Copy it from the dashboard, where the report is listed as `tests-pr-<number>`.
+Forks and Dependabot skip the job, so keep your normal test job for them.
+
+**End date.** The report closes 14 days after the last push. Set `DAYS` for another period. Each push
+sets the date again and replaces one you chose in the dashboard. Closing the pull request does not
+delete the report, and the files stay on the server after the end date. To delete the report on close, add
+`types: [opened, synchronize, reopened, closed]` to the trigger, the last step of Pattern B to the job,
+and its `ARTIFACTS_CLEANUP_KEY`.
+
+**What the report holds.** Screenshots, error messages, parts of your test code and everything the
+tests print. Use test accounts and made-up data.
+
+- The workflow runs the tests with `--trace off`, whatever your config says. A trace stores page
+  content and network requests with their headers and cookies.
+- In GitHub Actions, Playwright adds the commit author's name and email address and the diff to the
+  report. The workflow runs the tests without the `GITHUB_ACTIONS` variable to stop that. In another
+  CI service, set `captureGitInfo: { commit: false, diff: false }` in the Playwright config.
+- A test that attaches a ZIP file, such as a trace it recorded itself, stops the upload. The server
+  refuses files a static site cannot have.
+
+**When the upload fails**, the last report and the comment stay. The log of **Publish the report** says why:
+
+| Message | Cause |
+|---|---|
+| `API key required` | The secret is missing or has another name |
+| `HTTP 401` | The key is wrong, expired or revoked |
+| `HTTP 404` | The server is older than the CLI. Update it |
+| `fetch failed` | The runner cannot reach `ARTIFACTS_URL` |
+| `ENOENT ... 'playwright-report'` | Playwright stopped before it wrote a report. Read the test step |
+| `unsupported files for static hosting` | A test attached a file type that is [not allowed](api.md#zip-sites-multi-file-static-projects) |
 
 ## Runners: hosted or self-hosted
 

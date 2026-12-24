@@ -192,6 +192,7 @@ To change the key later, [remove the server first](docs/deploy.md#replace-the-ke
 | Keep artifacts in a Forgejo or Gitea repo | [docs/storage-forgejo.md](docs/storage-forgejo.md) |
 | Run on Coolify with MinIO as durable storage | [docs/coolify-minio.md](docs/coolify-minio.md) |
 | Publish preview deploys from GitHub Actions | [docs/ci-preview.md](docs/ci-preview.md) |
+| Publish Playwright reports from pull requests | [docs/ci-preview.md](docs/ci-preview.md#pattern-c-playwright-report-per-pull-request) |
 | Use the REST API (incl. zip sites and tags) | [docs/api.md](docs/api.md) |
 | Publish from the terminal | [docs/cli.md](docs/cli.md) |
 | Hook up Claude Code / Codex / any agent | [docs/mcp.md](docs/mcp.md) |
@@ -243,7 +244,7 @@ A <code>public</code> one, yes, as an <code>&lt;iframe&gt;</code> pointing at <c
 <details>
 <summary><b>Can CI publish a preview of every pull request?</b></summary>
 <br>
-Yes. Give CI its own scoped key, build the site for its subpath, and run <code>artifacts deploy</code>. Both patterns (one stable preview, or one per pull request) are in <a href="docs/ci-preview.md">docs/ci-preview.md</a>.
+Yes. Give CI its own scoped key, build the site for its subpath, and run <code>artifacts deploy</code>. The patterns (one stable preview, one per pull request, or a Playwright report per pull request) are in <a href="docs/ci-preview.md">docs/ci-preview.md</a>.
 </details>
 
 <details>
