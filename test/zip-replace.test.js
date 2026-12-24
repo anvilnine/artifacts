@@ -137,6 +137,8 @@ test('a site folder a crash left behind is removed once it is old, and a live on
   const sites = createZipSites({
     listKeys: async () => Object.keys(ages), head: async (key) => ({ size: 1, mtime: 10 * hour - ages[key] }), deleteSlug: async (root) => { gone.push(root); },
   });
+  await sites.sweep([{ slug: 'album', type: 'zip', siteId: id(9) }], { now: 10 * hour });
+  assert.deepEqual(gone, [], 'a record that names a missing folder deletes nothing');
   await sites.sweep([{ slug: 'album', type: 'zip', siteId: id(1) }], { now: 10 * hour });
   assert.deepEqual(gone, [`album/site-${id(2)}`]);
 });
