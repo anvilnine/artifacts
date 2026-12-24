@@ -103,7 +103,8 @@ No MCP tool for zip sites, because the payload is a binary archive. Use the [CLI
 
 ## Start from the registry entry
 
-An MCP client that follows `server.json` can start Dropkiln with Docker and connect to it. The entry
+An MCP client that follows `server.json` can start Dropkiln with Docker and connect to it. Use the file
+from a release tag. If that image cannot be pulled, [build from source](deploy.md). The entry
 names the image of one release, which must pass the
 [signed-out image check](../CONTRIBUTING.md#check-the-docker-image). The server listens on
 `http://localhost:3000`, on your computer only. Files stay in the `artifacts-data` volume.
@@ -114,7 +115,8 @@ names the image of one release, which must pass the
 | `BASE_URL` | Keep `http://localhost:3000` unless a proxy gives the server another address. |
 
 VS Code 1.113 runs Docker entries over stdio, which Dropkiln does not support. Start the server
-[yourself](deploy.md) and add its `/mcp` URL there.
+[yourself](deploy.md). Then add an HTTP server in VS Code with its `/mcp` URL and an `Authorization` header
+of `Bearer <key>`, stored as a secret.
 
 ## T3 Code
 

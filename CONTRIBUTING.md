@@ -50,7 +50,8 @@ The `version` lifecycle script runs `scripts/sync-version.js`, which copies the 
 `server.json`, as its version and its Docker image tag, and stages it. package.json,
 package-lock.json and server.json land in one commit.
 `server.js` reads its version out of package.json at boot, so nothing else needs an edit. The
-identity checks at the end of `smoke.sh` fail if the files ever disagree.
+identity checks at the end of `smoke.sh` compare package.json, the version and image tag in
+`server.json`, and what the server reports. They do not read package-lock.json.
 
 ### Check the Docker image
 
@@ -67,9 +68,9 @@ scripts/check-image.sh ghcr.io/anvilnine/artifacts latest 1.7.1
 ```
 
 CI checks `latest` after a push to main and both tags after a release tag push.
-The script pulls each tag with an empty Docker config, waits for `/healthz`, publishes a file
-and reads it back after a restart. It removes its containers and volumes and leaves images
-in the local cache. If a pull returns `unauthorized`, check package visibility before recommending the image.
+The script pulls each tag with an empty Docker config, waits for `/healthz`, publishes a file, lists
+and publishes over MCP, and reads the file back after a restart. It removes its containers and
+volumes and leaves images in the local cache. If a pull returns `unauthorized`, check package visibility before recommending the image.
 
 ### Publish to the MCP registry
 
@@ -79,9 +80,16 @@ and the [authentication guide](https://modelcontextprotocol.io/registry/authenti
 Replace `1.9.0` with the release version.
 
 1. Set the GHCR package to **Public**, as above.
-2. Push the release commit and its `v1.9.0` tag. Wait for the `docker` job to pass. It pushes the
-   `1.9.0` image that `server.json` names.
-3. Check the image signed out, then read its ownership label.
+2. Make the release from a clean, up to date `main`, then wait for the `docker` job of the tag. It
+   pushes the `1.9.0` image that `server.json` names. Until then `main` names an image that does not
+   exist yet, so do not publish from it.
+
+   ```bash
+   npm version minor
+   git push origin main v1.9.0
+   ```
+
+3. Check the image signed out, over REST and MCP, then read its ownership label.
 
    ```bash
    scripts/check-image.sh ghcr.io/anvilnine/artifacts 1.9.0
@@ -90,26 +98,30 @@ Replace `1.9.0` with the release version.
    ```
 
    The label must be `io.github.anvilnine/artifacts`.
-4. Publish `server.json` from the tag. Sign in with a GitHub account whose membership of `anvilnine`
-   is public.
+4. Install `mcp-publisher` (the registry's guide, linked above, says how), then publish
+   `server.json` from the tag. Sign in with a GitHub account whose membership of `anvilnine` is public.
 
    ```bash
    git switch --detach v1.9.0
    mcp-publisher validate
    mcp-publisher login github
    mcp-publisher publish
+   git switch -
    ```
+
+   Keep the answer of `mcp-publisher publish`. It says whether the entry was accepted.
 
 5. Look it up by exact name, then by brand.
 
    ```bash
-   curl -sG https://registry.modelcontextprotocol.io/v0.1/servers \
+   curl -fsSG https://registry.modelcontextprotocol.io/v0.1/servers \
      --data-urlencode 'search=io.github.anvilnine/artifacts' -d version=latest
-   curl -sG https://registry.modelcontextprotocol.io/v0.1/servers \
+   curl -fsSG https://registry.modelcontextprotocol.io/v0.1/servers \
      -d search=dropkiln -d version=latest
    ```
 
-   One entry under `servers` must match the `server.json` you published:
+   A lookup counts only if the command succeeds and prints a `servers` list. An error or an empty answer
+   says nothing about the entry. One entry under `servers` must match the `server.json` you published:
 
    | Field | Value |
    |---|---|
@@ -128,8 +140,9 @@ Replace `1.9.0` with the release version.
 The badge is a fixed picture and never asks the registry. If it and the lookup disagree, trust the
 lookup and remove the badge until these are fixed:
 
-- **No entry.** Run step 4 again and read its error. An ownership error means the image is private,
-  its tag is missing or its label differs. A permission error means the account cannot publish for `anvilnine`.
+- **The lookup works and lists no entry.** Read what `mcp-publisher publish` answered. If it reported a
+  success, wait and look again. If it reported an error, fix that and publish again. An ownership
+  error means the image is private, its tag is missing or its label differs. A permission error means the account cannot publish for `anvilnine`.
 - **An older version.** The new release was not published. Repeat steps 2 to 5 for it.
 - **Right version, wrong details.** Release a new patch version and publish that. Do not reuse a version number.
 - **The exact name works but `dropkiln` finds nothing.** The search may only read server names. Keep

@@ -77,6 +77,17 @@ for tag in "$@"; do
     -H "Authorization: Bearer $ARTIFACTS_API_KEY" -H 'Content-Type: application/json' \
     -d '{"type":"html","slug":"image-check","content":"<h1>persisted</h1>","visibility":"public"}' >/dev/null
 
+  # The registry sends people here for MCP, so the image has to answer it, not only REST.
+  step=mcp
+  mcp() {
+    curl -fsS --max-time 15 "$base/mcp" -H "Authorization: Bearer $ARTIFACTS_API_KEY" \
+      -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+      -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}"
+  }
+  [[ "$(mcp tools/list '{}')" == *'"publish_artifact"'* ]]
+  mcp tools/call '{"name":"publish_artifact","arguments":{"type":"md","slug":"image-check-mcp","content":"# hi","project":"Image check"}}' | grep -q '/a/image-check-mcp'
+  mcp tools/call '{"name":"list_artifacts","arguments":{"project":"Image check"}}' | grep -q 'image-check-mcp'
+
   step=restart
   docker restart -t 2 "$id" >/dev/null
   wait_for_health
@@ -86,5 +97,5 @@ for tag in "$@"; do
 
   step=cleanup
   remove_container
-  echo "$ref passed /healthz, publish, restart and readback"
+  echo "$ref passed /healthz, publish, MCP, restart and readback"
 done
