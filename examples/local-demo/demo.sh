@@ -8,6 +8,9 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 project=dropkiln-demo
 # compose.yml puts this label on everything it makes.
 mine=label=dropkiln.demo=$project
+# The older builder ignores Dockerfile.dockerignore, and this Compose switch changes the names.
+export DOCKER_BUILDKIT=1
+unset COMPOSE_COMPATIBILITY
 export DEMO_PORT=${DEMO_PORT:-3210}
 
 # --env-file keeps the .env of a real install in this folder out of the demo.
@@ -21,16 +24,17 @@ fail() {
   exit 1
 }
 
-# Everything with the demo's names or Compose project. A filter as argument narrows it.
+# Everything with the demo's names or Compose project. A filter as argument narrows it. Fails when
+# Docker cannot answer, because an empty answer would read as "nothing of anybody else's".
 existing() {
   local label=label=com.docker.compose.project=$project
-  docker ps -aq --filter "$label" "$@"
-  docker ps -aq --filter "name=^/?$project-artifacts-1\$" "$@"
-  docker volume ls -q --filter "$label" "$@"
-  docker volume ls -q --filter "name=^${project}_artifacts-data\$" "$@"
-  docker network ls -q --filter "$label" "$@"
-  docker network ls -q --filter "name=^${project}_default\$" "$@"
-  docker image ls -q "$@" "$project-artifacts"
+  docker ps -aq --filter "$label" "$@" &&
+    docker ps -aq --filter "name=^/?$project-artifacts-1\$" "$@" &&
+    docker volume ls -q --filter "$label" "$@" &&
+    docker volume ls -q --filter "name=^${project}_artifacts-data\$" "$@" &&
+    docker network ls -q --filter "$label" "$@" &&
+    docker network ls -q --filter "name=^${project}_default\$" "$@" &&
+    docker image ls -q "$@" "$project-artifacts"
 }
 
 action=${1:-up}
@@ -45,16 +49,25 @@ docker compose version >/dev/null 2>&1 || fail "This Docker has no Compose plugi
 docker info >/dev/null 2>&1 || fail "Docker is not running. Start it, then run this again."
 
 # Compose would use and remove whatever has these names, whoever made it.
-if [[ "$(existing)" != "$(existing --filter "$mine")" ]]; then
+all=$(existing) || fail "Docker did not answer. Nothing was changed."
+ours=$(existing --filter "$mine") || fail "Docker did not answer. Nothing was changed."
+if [[ "$all" != "$ours" ]]; then
   fail "Docker has something named $project that is not from this demo. Nothing was changed."
 fi
 
 if [[ "$action" == down ]]; then
-  ARTIFACTS_API_KEY=unused compose down --volumes --rmi local
-  # Every update of the app left the image before it.
-  for image in $(docker image ls -aq --filter "$mine" | sort -u); do
-    docker image rm "$image" >/dev/null
+  ARTIFACTS_API_KEY=unused compose down --volumes
+  # Not --rmi, which also removes an image that somebody built from this one.
+  if [[ -n "$(docker image ls -q "$project-artifacts")" ]]; then
+    docker image rm "$project-artifacts" >/dev/null
+  fi
+  # Every update of the app left the image before it, without a name.
+  images=$(docker image ls -q --filter dangling=true --filter "$mine")
+  for image in $images; do
+    docker image rm "$image" >/dev/null || echo "Image $image stays, because another image uses it."
   done
+  left=$(existing) || fail "Docker did not answer. Run this again to see if anything is left."
+  [[ -z "$left" ]] || fail "Part of the demo is still there. Something may be using it. Run this again."
   echo "The demo is gone: container, network, files and images."
   exit 0
 fi

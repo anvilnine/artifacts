@@ -58,7 +58,7 @@ added. Docker's build cache and this folder stay.
 ## What it leaves alone
 
 The demo has its own Compose file and project, `dropkiln-demo`, and its own volume. Its image holds the
-app's code and the samples only. Your `docker-compose.yml`, `.env` and data stay out of it, so you can
+app's own folders and the samples. Your `docker-compose.yml`, `.env` and data stay out of it, so you can
 run it from the folder of a real install. It listens on `127.0.0.1` only, so
 other devices cannot open it. If Docker already has something else under the
 demo's name, the script stops.
