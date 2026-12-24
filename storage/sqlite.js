@@ -46,6 +46,7 @@ export async function create() {
   const moveStmt = db.prepare(
     'UPDATE artifacts SET key = ? || substr(key, ?) WHERE key >= ? AND key < ?',
   );
+  const keysStmt = db.prepare('SELECT key FROM artifacts WHERE key >= ? AND key < ?');
   const deleteStmt = db.prepare('DELETE FROM artifacts WHERE key >= ? AND key < ?');
   const deleteKeyStmt = db.prepare('DELETE FROM artifacts WHERE key = ?');
   const copyStmt = db.prepare(
@@ -79,6 +80,10 @@ export async function create() {
         if (slug) out.push({ slug, buffer: Buffer.from(row.data) });
       }
       return out;
+    },
+
+    listKeys(folder) {
+      return keysStmt.all(`${folder}/`, `${folder}0`).map((row) => row.key);
     },
 
     move(oldSlug, newSlug) {

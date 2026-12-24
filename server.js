@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import { Readable } from 'node:stream';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,7 +25,7 @@ import {
   hashKey,
   signSession,
   verifySession,
-  readCookie,
+  readCookies,
   hasScope,
   publicKey,
   validatePassword,
@@ -53,6 +54,7 @@ import { buildUniversalApk } from './lib/universal-apk.js';
 import { prepareBpmn } from './lib/bpmn.js';
 import { createZipSites, siteRoot } from './lib/zip-site.js';
 import { readZipEntry } from './lib/zip-entry.js';
+import { zipOut } from './lib/zip-out.js';
 import { createConfigStore } from './lib/config.js';
 import { ApiError, clientFacingError } from './lib/errors.js';
 import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
@@ -64,6 +66,9 @@ import { addFeedback, deleteFeedback, FEEDBACK_NOTICE, parseFeedback, readFeedba
 import { activePins, cleanPins, commitPins, createPin, pinExpiry, pinKey, retirePins } from './lib/pins.js';
 import { purgeTrash, trashDeadline } from './lib/trash.js';
 import { createUsage, parseReportUrl } from './lib/usage-report.js';
+import { createLimits } from './lib/limits.js';
+import { readTicketKey, verifyLoginTicket } from './lib/login-ticket.js';
+import { createOrigins, servedOnContentHost } from './lib/origins.js';
 import { qrPng, qrSvg } from './lib/qr.js';
 import {
   AUTO_PREVIEW_TYPES, PREVIEW_MAX_BYTES, PREVIEW_TYPES, RENDER_TIMEOUT_MS,
@@ -89,6 +94,7 @@ import {
   wantsHtmlPage,
   NOT_FOUND_COPY,
   EXPIRED_COPY,
+  TICKET_COPY,
   NOT_FOUND_TEXT,
   EXPIRED_TEXT,
 } from './lib/status-page.js';
@@ -111,6 +117,15 @@ const VERSION = JSON.parse(await fs.readFile(path.join(__dirname, 'package.json'
 const PORT = Number(process.env.PORT || 3000);
 const BASE_URL = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
 const API_KEY = process.env.ARTIFACTS_API_KEY;
+let origins;
+try {
+  origins = createOrigins({ baseUrl: BASE_URL, contentUrl: process.env.CONTENT_URL });
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
+const ARTIFACT_URL = origins.artifactBase;
+const OWNER_OPEN_TTL_MS = 5 * 60 * 1000;
 const TRUST_PROXY = (process.env.TRUST_PROXY || 'none').toLowerCase(); // none | cloudflare | xff
 
 if (!API_KEY) {
@@ -136,6 +151,14 @@ try {
   console.error(err.message);
   process.exit(1);
 }
+// Optional limits and paused modes. Nothing set means none. See lib/limits.js.
+let limits;
+try {
+  limits = createLimits({ env: process.env, storage, listMetas: listForLimits, retired: zipSites.retired });
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
 const usage = createUsage({
   storage,
   listMetas: () => listArtifactMetas(),
@@ -143,6 +166,18 @@ const usage = createUsage({
   backend: process.env.STORAGE_BACKEND || 'local',
   reportUrl,
 });
+
+// One-time sign-in from another service. Set, it replaces the admin account and its password.
+let ticketKey;
+try {
+  ticketKey = readTicketKey(process.env.LOGIN_TICKET_PUBLIC_KEY);
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
+const LOGIN_TICKET_URL = /^https?:\/\//.test(process.env.LOGIN_TICKET_URL || '') ? process.env.LOGIN_TICKET_URL : null;
+const ticketsSince = Date.now();
+const usedTickets = new Map();
 
 // The single admin account, the managed API keys, and the two HMAC secrets. See
 // lib/auth.js. Every name below is used by the auth routes, the key routes, and the
@@ -163,7 +198,7 @@ const {
   capLifetime,
   signCapToken,
   verifyCapToken,
-} = await createAuthStore(storage, { apiKey: API_KEY, baseUrl: BASE_URL }).catch((err) => {
+} = await createAuthStore(storage, { apiKey: API_KEY, baseUrl: BASE_URL, tickets: Boolean(ticketKey) }).catch((err) => {
   // An unreadable auth.json or a rejected admin seed is an operator problem with a recovery
   // path, so print the line and stop. Everything else (a storage backend that is down, a bug)
   // keeps its stack.
@@ -262,7 +297,7 @@ function grantEpoch(meta) {
 // relative assets resolve. Both the share link and the QR code start here, so the slash rule
 // lives in one place.
 function canonicalUrl(meta) {
-  return `${BASE_URL}/a/${meta.slug}${meta.type === 'zip' ? '/' : ''}`;
+  return `${ARTIFACT_URL}/a/${meta.slug}${meta.type === 'zip' ? '/' : ''}`;
 }
 
 function tokenedUrl(meta, ttlMs) {
@@ -303,7 +338,7 @@ async function issueUnlock(res, meta, capExp) {
   );
   const options = {
     httpOnly: true,
-    secure: BASE_URL.startsWith('https'),
+    secure: ARTIFACT_URL.startsWith('https'),
     sameSite: 'lax',
     maxAge: ttl,
   };
@@ -316,12 +351,21 @@ async function issueUnlock(res, meta, capExp) {
 }
 
 function unlockValid(req, meta) {
-  const p = verifySession(readCookie(req, unlockCookieName(meta.slug)), auth.sessionSecret);
-  if (!p || p.typ !== 'unlock' || p.slug !== meta.slug || p.epoch !== grantEpoch(meta)) return false;
+  return unlockPayload(req, meta) !== undefined;
+}
+
+function unlockPayload(req, meta) {
   // Same rule as verifyCapToken: issueUnlock always writes a real number here, so a cookie
   // without one is refused rather than read as "no expiry set". Number.isFinite because
   // Infinity is a number and is never in the past.
-  return Number.isFinite(p.exp) && p.exp > Date.now();
+  return readCookies(req, unlockCookieName(meta.slug)).map((value) => verifySession(value, auth.sessionSecret)).find((p) =>
+    p?.typ === 'unlock' && p.slug === meta.slug && p.epoch === grantEpoch(meta) && Number.isFinite(p.exp) && p.exp > Date.now());
+}
+
+// Signed and unexpired. artifactUnlocked still has to match the grant.
+function projectPayloads(req, meta) {
+  return readCookies(req, projectCookieName(meta.project)).map((value) => verifySession(value, auth.sessionSecret))
+    .filter((p) => p?.typ === 'project' && p.grant && Number.isFinite(p.exp) && p.exp > Date.now());
 }
 
 // Install tokens. The fetches that install an app build do not come from the browser tab that
@@ -372,9 +416,10 @@ async function artifactUnlocked(req, meta) {
   if (meta.visibility !== 'private' && meta.visibility !== 'password') return true;
   if (sessionPrincipal(req) || unlockValid(req, meta)) return true;
   if (!meta.project) return false;
-  const p = verifySession(readCookie(req, projectCookieName(meta.project)), auth.sessionSecret);
-  if (p?.typ !== 'project' || !p.grant || !Number.isFinite(p.exp) || p.exp <= Date.now()) return false;
-  return p.grant === (await projectGrant(meta).catch(() => null));
+  const shared = projectPayloads(req, meta);
+  if (!shared.length) return false;
+  const grant = await projectGrant(meta).catch(() => null);
+  return shared.some((p) => p.grant === grant);
 }
 
 // Read off the same table lib/artifact-files.js cleans up from, so a sixth type cannot become
@@ -441,7 +486,7 @@ function buildMdHtml(source, revision, meta, mdCfg = config.current.md, branding
     DRAFT_NOTICE: draftNotice(revision),
     ...mdBrandSlots(branding),
     TITLE: escapeHtml(meta.title || meta.slug),
-    SOCIAL: socialTags(meta, canonicalUrl(meta), socialBranding(branding, BASE_URL)),
+    SOCIAL: socialTags(meta, canonicalUrl(meta), socialBranding(branding, ARTIFACT_URL)),
     FONT: MD_FONT_STACKS[mdCfg.font],
     MAXWIDTH: MD_WIDTH_PX[mdCfg.width],
     FONTSIZE: MD_SIZE_PX[mdCfg.size],
@@ -571,8 +616,7 @@ function withInstallToken(urlPath, token) {
 // default; a visitor passes on no more time than their own unlock cookie has left.
 function shareTtl(req, meta) {
   if (sessionPrincipal(req)) return undefined;
-  const name = unlockValid(req, meta) ? unlockCookieName(meta.slug) : projectCookieName(meta.project);
-  return (verifySession(readCookie(req, name), auth.sessionSecret)?.exp ?? 0) - Date.now();
+  return ((unlockPayload(req, meta) ?? projectPayloads(req, meta)[0])?.exp ?? 0) - Date.now();
 }
 
 // The install page, built per request from meta.json. Each view of a gated build mints a fresh
@@ -580,7 +624,7 @@ function shareTtl(req, meta) {
 function buildAppHtml(meta, req) {
   const token = needsInstallToken(meta) ? signInstallToken(meta) : '';
   const { universalApk } = appBuildFiles(meta);
-  const manifestUrl = `${BASE_URL}${withBuild(withInstallToken(`/a/${meta.slug}/manifest.plist`, token), meta)}`;
+  const manifestUrl = `${ARTIFACT_URL}${withBuild(withInstallToken(`/a/${meta.slug}/manifest.plist`, token), meta)}`;
   // What the QR code opens on the phone and the Share button sends. A private build gets its capability link, which the
   // reader of this page already holds. A password build gets the bare link and asks the phone
   // for the password, so the code on the screen is not a way around it.
@@ -593,7 +637,7 @@ function buildAppHtml(meta, req) {
     },
     shareUrl,
     qrSvg: qrSvg(shareUrl, { scale: 4, margin: 0 }),
-    https: BASE_URL.startsWith('https://'),
+    https: ARTIFACT_URL.startsWith('https://'),
     platform: guessPlatform(req.get('user-agent') || ''),
     mark: buildMark(meta),
   });
@@ -625,7 +669,7 @@ async function serveAppFile(req, res, meta) {
     if (needsInstallToken(meta)) token = installTokenValid(req, meta) ? req.query.t : signInstallToken(meta);
     res.set('Cache-Control', 'no-store');
     return res.type('application/xml; charset=utf-8').send(buildInstallManifest({
-      ipaUrl: `${BASE_URL}${withBuild(withInstallToken(appFilePath(meta), token), meta)}`,
+      ipaUrl: `${ARTIFACT_URL}${withBuild(withInstallToken(appFilePath(meta), token), meta)}`,
       info: appInfo(meta),
       title: meta.title,
     }));
@@ -708,7 +752,7 @@ function buildFrameHtml(meta, rawUrl, revision, pin, feedback) {
     FIXED: pin ? `<div class="fixed">Fixed copy · Draft from ${pinDate(pin.savedAt)} · Pinned ${pinDate(pin.createdAt)}</div>${feedback ? PIN_FEEDBACK : ''}` : '',
     ...frameBrandSlots(config.current.branding),
     TITLE: escapeHtml(meta.title || meta.slug),
-    SOCIAL: socialTags(meta, canonicalUrl(meta), socialBranding(config.current.branding, BASE_URL)),
+    SOCIAL: socialTags(meta, canonicalUrl(meta), socialBranding(config.current.branding, ARTIFACT_URL)),
     RAW_URL: escapeHtml(rawUrl),
     COPY_BTN: meta.visibility === 'private' ? '' : '<button id="copy" type="button" title="Copy link to this artifact">Copy link</button><button id="share" type="button" title="Share this artifact" aria-label="Share this artifact" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7l6.6-3.4M8.7 13.3l6.6 3.4"/></svg></button>',
     THEME_BTN: meta.type === 'md' || meta.type === 'bpmn'
@@ -826,8 +870,7 @@ const ZIP_ALLOWED_EXT = new Set([
 // Files permitted by exact basename — covers extensionless/dotfile build
 // artifacts (Flutter's `NOTICES` license bundle and `.last_build_id` marker).
 const ZIP_ALLOWED_NAMES = new Set(['NOTICES', '.last_build_id']);
-const ZIP_MAX_FILES = 2000;
-const ZIP_MAX_UNCOMPRESSED = 100 * 1024 * 1024;
+const { files: ZIP_MAX_FILES, bytes: ZIP_MAX_UNCOMPRESSED } = limits.zipMax(2000, 100 * 1024 * 1024);
 
 // Validates the archive is a hostable static site and returns {relPath, entry}
 // pairs, with a single shared top-level folder stripped if present.
@@ -906,7 +949,7 @@ function extractSiteFiles(zip) {
   return files;
 }
 
-const ZIP_TOO_BIG = 'zip uncompressed size exceeds 100 MB';
+const ZIP_TOO_BIG = `zip uncompressed size exceeds ${ZIP_MAX_UNCOMPRESSED / (1024 * 1024)} MB`;
 
 // Chained on the target slug like every other write: the 409 below is a read followed by a
 // write, so a zip deploy and an inline publish naming one slug both used to answer 201 and the
@@ -943,6 +986,7 @@ async function noArtifact(slug) {
 }
 
 async function storeZipArtifact(buffer, finalSlug, input, replace) {
+  limits.accept('zip');
   const ttlMs = capLifetime(input.ttl);
   const stored = replace ? await readStoredMeta(finalSlug, { strict: true }) : await claimSlug(finalSlug);
   // Only a free address can authorize a create. claimSlug finishes an expired delete on POST.
@@ -1001,7 +1045,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
   if (!existing) seedTokenEpoch(meta);
   if (meta.visibility === 'private' || meta.visibility === 'password') await ensureSessionSecret();
   const stalePreview = settleAutoPreview(meta);
-  await zipSites.publish(existing, meta, files);
+  await limits.write({ bytes: meta.bytes, files: files.length, isNew: !existing }, () => zipSites.publish(existing, meta, files));
   if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   queueAutoPreview(finalSlug, meta);
   return { slug: finalSlug, url: tokenedUrl(meta, ttlMs), files: files.length, visibility: meta.visibility || 'public', ...hiddenState(meta) };
@@ -1033,7 +1077,7 @@ async function saveAppArtifact(buffer, input, { replace = false, mustInstall = f
 // What the server already knows would stop this build from installing off its page, or null. Only an
 // ipa and an aab have anything to check. An apk's signature and Android version are the phone's to judge.
 function installBlocker(type, app, universal) {
-  if (type === 'ipa') return ipaInstallBlocker(appInfo({ type, app }), { https: BASE_URL.startsWith('https://') });
+  if (type === 'ipa') return ipaInstallBlocker(appInfo({ type, app }), { https: ARTIFACT_URL.startsWith('https://') });
   if (type === 'aab' && !universal) {
     return 'A phone cannot install an App Bundle, and this server is not set up to make an APK from one. Upload an APK, or turn on universal APK conversion on the server.';
   }
@@ -1051,6 +1095,7 @@ function conversionFailed(err, replacing) {
 }
 
 async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, restoring = false, mustInstall = false }) {
+  limits.accept(type);
   const ttlMs = capLifetime(input.ttl);
   const { title, description, ogImage, expiresAt, tags, project, visibility, password, releaseNotes } = input;
   const expiry = expiresAt !== undefined ? parseExpiresAt(expiresAt) : undefined;
@@ -1138,10 +1183,11 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   const files = appBuildFiles(meta);
   const stalePreview = settleAutoPreview(meta);
   if (existing && (isExpired(existing) || isExpired(meta))) retirePins(meta);
-  await writeContent(storage, existing, meta, async () => {
+  const bytes = buffer.length + (universal?.bytes.length ?? 0);
+  await limits.write({ bytes, isNew: !existing }, () => writeContent(storage, existing, meta, async () => {
     if (universal) await storage.put(files.universalApk, universal.bytes, { contentType: APP_MIME.apk });
     await storage.put(files.source, buffer, { contentType: APP_MIME[type] });
-  }, input.expectedRevision);
+  }, input.expectedRevision));
   if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   await dropStaleObjects(storage, finalSlug, existing?.type, type, { oldApp: existing?.app, newApp: app });
   await storage.flush?.();
@@ -1255,6 +1301,9 @@ async function saveArtifact(input, opts = {}) {
   return withMetaChain(finalSlug, () => storeArtifact(finalSlug, input, opts));
 }
 
+// Both addresses, because a link on the dashboard's address is sent on to the artifact address.
+const loops = (target, slug) => [ARTIFACT_URL, BASE_URL].some((base) => pointsAtOwnSlug(target, slug, base));
+
 async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false } = {}) {
   const ttlMs = capLifetime(input.ttl);
   const { content, type = 'html', title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf } = input;
@@ -1283,6 +1332,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   if (!TYPES.includes(type)) {
     throw new ApiError(400, `type must be one of: ${TYPES.join(', ')}`);
   }
+  limits.accept(type);
   // App builds run 20 to 200 MB, past what a JSON body carries, so they have an endpoint of
   // their own that takes the raw file.
   if (isAppType(type)) {
@@ -1340,7 +1390,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // A redirect that points at its own slug answers its own 301, so a visitor's browser hops
   // until it gives up. Refused here rather than at serve time: the link is dead either way,
   // and the publisher is the one who can fix it.
-  if (type === 'redirect' && pointsAtOwnSlug(body, finalSlug, BASE_URL)) {
+  if (type === 'redirect' && loops(body, finalSlug)) {
     throw new ApiError(
       400,
       `a redirect cannot point at its own slug: "${body}" is /a/${finalSlug} on this server`,
@@ -1409,14 +1459,15 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // An automatic preview shows the old content now; see "Preview images" for what happens to it.
   const stalePreview = settleAutoPreview(meta);
   if (existing && (isExpired(existing) || isExpired(meta))) retirePins(meta);
-  await writeContent(storage, existing, meta, async () => {
+  const bytes = Buffer.byteLength(body) + (html === undefined ? 0 : Buffer.byteLength(html));
+  await limits.write({ bytes, isNew: !existing }, () => writeContent(storage, existing, meta, async () => {
     if (html !== undefined) {
       await storage.put(`${finalSlug}/index.html`, html, { contentType: 'text/html; charset=utf-8' });
     }
     await storage.put(`${finalSlug}/source.${SOURCE_EXT[type]}`, body, {
       contentType: type === 'pdf' ? 'application/pdf' : 'text/plain; charset=utf-8',
     });
-  }, input.expectedRevision);
+  }, input.expectedRevision));
   // The old type's objects are unreachable now that meta names the new one, so drop them. After
   // the meta write and before flush; the ordering and the swallowed failure are explained in
   // lib/artifact-files.js.
@@ -1456,13 +1507,17 @@ async function duplicateArtifact(sourceSlug, body = {}, { keyId = null } = {}) {
   // Both names: the target because the 409 below is a read-then-write, and the source because
   // copySlug walks its directory while a PATCH there may be renaming a scratch file into place.
   await settleHere(sourceSlug);
-  return withMetaChains([sourceSlug, targetSlug], () => copyArtifact(sourceSlug, targetSlug, body, keyId));
+  return withMetaChains([sourceSlug, targetSlug], async () => {
+    const source = await readMeta(sourceSlug);
+    if (!source && !(await readStoredMeta(sourceSlug))) await refuseDamaged(sourceSlug);
+    if (!source) throw new ApiError(404, `slug "${sourceSlug}" not found`);
+    limits.accept(source.type);
+    return limits.write({ ...(await limits.sizeOf(source)), isNew: true }, () =>
+      copyArtifact(source, sourceSlug, targetSlug, body, keyId));
+  });
 }
 
-async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
-  const source = await readMeta(sourceSlug);
-  if (!source && !(await readStoredMeta(sourceSlug))) await refuseDamaged(sourceSlug);
-  if (!source) throw new ApiError(404, `slug "${sourceSlug}" not found`);
+async function copyArtifact(source, sourceSlug, targetSlug, body, keyId) {
   if (await claimSlug(targetSlug)) {
     throw new ApiError(409, `slug "${targetSlug}" already exists`);
   }
@@ -1544,7 +1599,7 @@ async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
     // The copy lands on a different slug, so a target that was somebody else's problem on the
     // original is a loop here: duplicating a hop onto the very slug it points at built the
     // self-reference a direct publish refuses.
-    if (pointsAtOwnSlug(copiedTarget, targetSlug, BASE_URL)) {
+    if (loops(copiedTarget, targetSlug)) {
       throw new ApiError(
         400,
         `a redirect cannot point at its own slug: "${copiedTarget}" is /a/${targetSlug} on this server`,
@@ -1673,6 +1728,23 @@ async function listArtifactMetas({ trash = false } = {}, metas) {
       }
     })
     .filter(Boolean);
+}
+
+// What takes up room, for lib/limits.js. A folder whose record is damaged or names another file is
+// measured by what is in it. It counts as a file unless it is in Trash or a rename left it beside
+// the original.
+async function listForLimits() {
+  const stored = await storage.listMetas();
+  const own = await listArtifactMetas({ trash: null }, stored);
+  const named = new Set(own.map((meta) => meta.slug));
+  const others = stored.filter(({ slug }) => SLUG_RE.test(slug) && !named.has(slug)).map(({ slug, buffer }) => {
+    const record = buffer.toString('utf8');
+    let meta;
+    try { meta = JSON.parse(record); } catch {}
+    const spare = meta?.trashedAt !== undefined || (stoppedRename(meta, slug) && named.has(meta.slug));
+    return { slug, record, damaged: typeof meta?.slug !== 'string', ...(spare && { trashedAt: null }) };
+  });
+  return [...own, ...others];
 }
 
 async function listArtifacts({ tag, project, descendants = false, feedback = false, query, limit }) {
@@ -1838,12 +1910,10 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
   // meta.target existed keeps its target in source.url alone: new URL(undefined) then threw
   // inside the check, which answered false, and the rename went through.
   if (renaming && meta.type === 'redirect') {
-    const looping = await storedTargetPointsAtSlug({
-      meta,
-      readSource: () => storage.getBuffer(`${slug}/source.url`),
-      slug: newSlug,
-      baseUrl: BASE_URL,
+    const pointsAtNew = (baseUrl) => storedTargetPointsAtSlug({
+      meta, readSource: () => storage.getBuffer(`${slug}/source.url`), slug: newSlug, baseUrl,
     });
+    const looping = (await pointsAtNew(ARTIFACT_URL)) || (await pointsAtNew(BASE_URL));
     if (looping) {
       throw new ApiError(
         400,
@@ -2114,7 +2184,9 @@ async function changeTrash(slug, action, expected, createdAt) {
     }
     retirePins(meta);
     meta.updatedAt = nextUpdatedAt(meta);
-    await storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
+    const save = () => storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
+    // A restored file is live again, so it needs a free place. Its bytes were counted all along.
+    await (action === 'restore' ? limits.write({ isNew: true }, save) : save());
     await storage.flush?.();
     dropMdRender(slug);
     return action === 'trash' ? trashItem(meta) : { restored: slug };
@@ -2179,6 +2251,39 @@ function declaredBodySize(req) {
   return Number.isFinite(len) ? len : 0;
 }
 
+// A closed server answers every link the way it answers one that never existed. Sign-in and the
+// signed-in API keep working, so the owner can still take their files out.
+app.use('/a', (req, res, next) => (limits.mode === 'closed' ? notFound(res) : next()));
+
+// With CONTENT_URL set, the two addresses never do each other's work. This runs before any body is
+// read. Automatic previews are drawn from this server's own loopback address, which may show both.
+app.use((req, res, next) => {
+  if (!origins.split) return next();
+  if (origins.isContentHost(req)) return servedOnContentHost(req) ? next() : notFound(res);
+  if ((req.get('origin') || '').toLowerCase() === ARTIFACT_URL) {
+    return res.status(403).json({ error: 'requests from the artifact address are not accepted here' });
+  }
+  if (!/^\/a\//i.test(req.path) || (req.get('host') === `127.0.0.1:${PORT}` && fromLoopback(req))) return next();
+  if (!['GET', 'HEAD'].includes(req.method)) return notFound(res);
+  sendToContentHost(req, res).catch(next);
+});
+
+// Sends a dashboard-address link to the artifact address. The owner's session does not go along, so
+// a signed-in owner gets a key that lasts just long enough to open the page.
+async function sendToContentHost(req, res) {
+  const url = new URL(req.originalUrl, ARTIFACT_URL);
+  const slug = req.path.split('/')[2];
+  // The key is only for a click in the dashboard or a typed address. When a page on another address
+  // opens this link, that page could read the address it ends on. Browsers too old to say send nothing.
+  const own = [undefined, 'none', 'same-origin'].includes(req.get('sec-fetch-site'));
+  if (own && !url.searchParams.has('k') && sessionPrincipal(req) && SLUG_RE.test(slug)) {
+    const meta = await readMeta(slug);
+    if (['private', 'password'].includes(meta?.visibility)) url.searchParams.set('k', signCapToken(slug, grantEpoch(meta), OWNER_OPEN_TTL_MS));
+  }
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin' });
+  res.redirect(302, `${ARTIFACT_URL}${url.pathname}${url.search}`);
+}
+
 // Does this request carry a body at all? This is the same question body-parser asks, and asking
 // a different one is what left the flood open on `GET`: the method says nothing about whether
 // there are bytes to buffer.
@@ -2223,7 +2328,7 @@ app.use((req, res, next) => {
 // The credential test lowercases the path rather than reading it as sent. Case sensitive
 // routing means `/API/auth/login` matches no route and 404s, but this comparison runs before
 // routing, and a 404 that buffered 10 MB first is still the flood.
-const jsonPublish = express.json({ limit: '10mb' });
+const jsonPublish = express.json({ limit: limits.uploadMax(10 * 1024 * 1024) });
 const jsonCredential = express.json({ limit: '16kb' });
 const jsonSmall = express.json({ limit: BIG_BODY_BYTES });
 app.use((req, res, next) => {
@@ -2443,6 +2548,7 @@ function pinGrant(token, typ, slug, id) {
   const grant = verifySession(token, auth.sessionSecret);
   return grant?.typ === typ && grant.slug === slug && grant.id === id ? grant : null;
 }
+const pinCookie = (req, slug, id) => readCookies(req, 'pin').map((value) => pinGrant(value, 'pin-cookie', slug, id)).find(Boolean);
 
 // _pins cannot be a slug. Keep the viewer on the artifact origin, outside all live gates.
 app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
@@ -2452,7 +2558,7 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
     if (!SLUG_RE.test(slug) || !/^[a-f0-9-]{36}$/.test(id)) return notFound(res);
     const path = pinPath(slug, id);
     const exchange = typeof req.query.k === 'string' && pinGrant(req.query.k, 'pin', slug, id);
-    const opened = pinGrant(readCookie(req, 'pin'), 'pin-cookie', slug, id);
+    const opened = pinCookie(req, slug, id);
     if (!exchange && !opened && !sessionPrincipal(req)) return notFound(res);
     const meta = await readMeta(slug);
     const pin = meta?.slug === slug && activePins(meta).find(p => p.id === id);
@@ -2461,7 +2567,7 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
     // the pin itself, so a longer cookie never outlasts a revoke or an expiry.
     if (exchange || (opened && !part)) {
       res.cookie('pin', signSession({ typ: 'pin-cookie', slug, id, browser: opened?.browser || crypto.randomUUID() }, auth.sessionSecret), {
-        httpOnly: true, sameSite: 'lax', secure: BASE_URL.startsWith('https:'), path,
+        httpOnly: true, sameSite: 'lax', secure: ARTIFACT_URL.startsWith('https:'), path,
         maxAge: Math.min(UNLOCK_TTL_MS, Date.parse(pin.expiresAt) - Date.now()),
       });
     }
@@ -2471,7 +2577,7 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
       // Another uploaded page must not keep a handle on this one and read the feedback form.
       res.set({ 'Content-Security-Policy': FRAME_CSP, 'Cross-Origin-Opener-Policy': 'same-origin' });
       if (req.method === 'HEAD') return res.status(200).end();
-      return res.type('html').send(buildFrameHtml(view, path + '/view', null, pin, opened && pin.feedback === true));
+      return res.type('html').send(buildFrameHtml(view, path + '/view', null, pin, opened && pin.feedback === true && limits.mode === 'active'));
     }
     res.set('Content-Security-Policy', ARTIFACT_CSP + "; frame-ancestors 'self'");
     if (part === 'file.pdf' && pin.type === 'pdf') {
@@ -2504,7 +2610,7 @@ app.post('/a/_pins/:slug/:id/feedback', async (req, res, next) => {
   try {
     const { slug, id } = req.params;
     res.set({ ...ARTIFACT_HEADERS, 'Cache-Control': 'private, no-store' });
-    const grant = SLUG_RE.test(slug) && pinGrant(readCookie(req, 'pin'), 'pin-cookie', slug, id);
+    const grant = SLUG_RE.test(slug) && pinCookie(req, slug, id);
     if (!grant) return notFound(res);
     // The cookie is SameSite=Lax and the body must be JSON, so another site cannot send this.
     // A sibling subdomain counts as the same site, so refuse that here too.
@@ -2516,6 +2622,7 @@ app.post('/a/_pins/:slug/:id/feedback', async (req, res, next) => {
       return pin;
     };
     if (!(await openPin())) return notFound(res);
+    if (limits.mode !== 'active') throw new ApiError(403, 'This server does not take feedback right now.');
     const response = parseFeedback(req.body);
     // Per pin, whoever is asking. Anyone can forward the link, and an address proves nothing.
     const gate = feedbackLimiter.check(id);
@@ -2527,7 +2634,10 @@ app.post('/a/_pins/:slug/:id/feedback', async (req, res, next) => {
     const saved = await withMetaChain(slug, async () => {
       const pin = await openPin(); // It can be revoked while this waits its turn.
       // Counted before it is stored. A failure between the two must not hide a response.
-      if (pin) await saveFeedbackCount(slug, await addFeedback(storage, slug, pin, response, grant.browser, n => saveFeedbackCount(slug, n, false)));
+      if (pin) await saveFeedbackCount(slug, await addFeedback(storage, slug, pin, response, grant.browser, {
+        count: n => saveFeedbackCount(slug, n, false),
+        write: (bytes, work) => limits.write({ bytes, files: 0 }, work),
+      }));
       return !!pin;
     });
     if (!saved) return notFound(res);
@@ -2704,7 +2814,7 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
 });
 
 app.get('/a/:slug/source', (req, res, next) => serveSource(req, res, next, false).catch(next));
-app.get('/api/artifacts/:slug/source', requireAuth('read'), (req, res, next) =>
+app.get('/api/artifacts/:slug/source', requireAuth('read'), zipSites.track, (req, res, next) =>
   serveSource(req, res, next, true).catch(next));
 
 async function serveSource(req, res, next, authenticated) {
@@ -2716,7 +2826,7 @@ async function serveSource(req, res, next, authenticated) {
   if (!authenticated && !(await artifactUnlocked(req, meta))) return notFound(res);
   keepOutOfSharedCaches(res, meta);
   if (isExpired(meta)) return expiredFor(req, res);
-  if (meta.type === 'zip') return authenticated ? notFound(res) : next(); // zip sites serve /source as a site path
+  if (meta.type === 'zip') return authenticated ? sendSiteZip(req, res, meta) : next(); // zip sites serve /source as a site path
   res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
   // Keep large builds streaming under the same filename as the install page download.
   if (isAppType(meta.type)) {
@@ -2755,6 +2865,23 @@ function sendBytes(req, res, bytes) {
     bytes = bytes.subarray(range.start, range.end + 1);
   }
   res.set('Content-Length', String(bytes.length)).end(bytes);
+}
+
+// The files of a zip site, zipped again. The upload itself is not kept.
+async function sendSiteZip(req, res, meta) {
+  const root = siteRoot(meta);
+  const keys = (await storage.listKeys(root)).sort();
+  if (!keys.length) return notFound(res);
+  async function* files() {
+    for (const key of keys) {
+      const data = await storage.getBuffer(key);
+      // Ends the download with an error. A zip with a file missing would look complete.
+      if (!data) throw new Error(`${key} went away while it was being packed`);
+      yield { name: key.slice(root.length + 1), data };
+    }
+  }
+  res.set({ ...ARTIFACT_HEADERS, 'Content-Disposition': `attachment; filename="${meta.slug}.zip"` }).type('application/zip');
+  pipeStream(req, res, Readable.from(zipOut(files(), { date: Date.parse(meta.updatedAt) || 0 })));
 }
 
 app.get('/a/:slug/*', zipSites.track, async (req, res) => {
@@ -2861,11 +2988,18 @@ app.post('/api/artifacts', requireAuth('publish'), async (req, res, next) => {
 
 const zipBody = express.raw({
   type: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'],
-  limit: '50mb',
+  limit: limits.uploadMax(50 * 1024 * 1024),
 });
 
-app.post('/api/artifacts/zip', requireAuth('publish'), zipBody, uploadZip);
-app.put('/api/artifacts/:slug/zip', requireAuth('publish'), zipBody, uploadZip);
+// Runs before the body is read, so a format this server refuses is named as the reason even when
+// the file is also over the size limit.
+const accepts = (type) => (req, res, next) => {
+  limits.accept(type);
+  next();
+};
+
+app.post('/api/artifacts/zip', requireAuth('publish'), accepts('zip'), zipBody, uploadZip);
+app.put('/api/artifacts/:slug/zip', requireAuth('publish'), accepts('zip'), zipBody, uploadZip);
 
 async function uploadZip(req, res, next) {
   try {
@@ -2884,7 +3018,7 @@ async function uploadZip(req, res, next) {
 // App builds arrive as the raw file, any Content-Type: the bytes are checked for what they are,
 // so a client that labels an IPA application/octet-stream and one that sends the APK MIME type
 // both work. requireAuth runs first, so nobody below publish scope gets a body buffered.
-const appBody = express.raw({ type: () => true, limit: appMaxBytes() });
+const appBody = express.raw({ type: () => true, limit: limits.uploadMax(appMaxBytes()) });
 
 function appQuery(query) {
   rejectUnsupportedRevision(query.expectedRevision);
@@ -2918,10 +3052,10 @@ const nextBuild = (mustInstall) => async (req, res, next) => {
 };
 
 // An older server answers 404 to the /installable routes and stores nothing.
-app.post('/api/artifacts/app', requireAuth('publish'), appBody, newBuild(false));
-app.post('/api/artifacts/app/installable', requireAuth('publish'), appBody, newBuild(true));
-app.put('/api/artifacts/:slug/app', requireAuth('publish'), appBody, nextBuild(false));
-app.put('/api/artifacts/:slug/app/installable', requireAuth('publish'), appBody, nextBuild(true));
+app.post('/api/artifacts/app', requireAuth('publish'), accepts('app'), appBody, newBuild(false));
+app.post('/api/artifacts/app/installable', requireAuth('publish'), accepts('app'), appBody, newBuild(true));
+app.put('/api/artifacts/:slug/app', requireAuth('publish'), accepts('app'), appBody, nextBuild(false));
+app.put('/api/artifacts/:slug/app/installable', requireAuth('publish'), accepts('app'), appBody, nextBuild(true));
 
 app.put('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next) => {
   try {
@@ -2949,7 +3083,7 @@ async function managePins(action, slug, id, body = {}) {
     const maxMs = capLifetime('never');
     const link = pin => {
       const token = signSession({ typ: 'pin', slug, id: pin.id }, auth.sessionSecret);
-      return { ...pin, feedback: pin.feedback === true, url: `${BASE_URL}${pinPath(slug, pin.id)}?k=${token}` };
+      return { ...pin, feedback: pin.feedback === true, url: `${ARTIFACT_URL}${pinPath(slug, pin.id)}?k=${token}` };
     };
     if (action === 'list') {
       return { pins: activePins(meta).map(link), defaultExpiry: pinExpiry(undefined, maxMs) };
@@ -2958,9 +3092,13 @@ async function managePins(action, slug, id, body = {}) {
     if (body.feedback !== undefined && typeof body.feedback !== 'boolean') throw new ApiError(400, 'feedback must be a boolean');
     let pin;
     if (action === 'create') {
+      limits.accept();
       await cleanPins(storage, meta);
       await ensureSessionSecret();
-      pin = await createPin(storage, meta, body, pinExpiry(body.expiresAt, maxMs));
+      pin = await createPin(storage, meta, body, pinExpiry(body.expiresAt, maxMs), (type, bytes, work) => {
+        limits.accept(type);
+        return limits.write({ bytes }, work);
+      });
     } else {
       pin = activePins(meta).find(p => p.id === id);
       if (!pin) throw new ApiError(404, 'pin not found');
@@ -3419,7 +3557,7 @@ app.get('/_preview/:ticket', async (req, res, next) => {
 
 // Raw bytes, any Content-Type: the route reads the header and the magic numbers itself, so a
 // wrong label is a 400 with a reason rather than an empty body.
-const previewBody = express.raw({ type: () => true, limit: PREVIEW_MAX_BYTES });
+const previewBody = express.raw({ type: () => true, limit: limits.uploadMax(PREVIEW_MAX_BYTES) });
 
 async function previewTarget(slug) {
   const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
@@ -3427,7 +3565,7 @@ async function previewTarget(slug) {
   return meta;
 }
 
-app.put('/api/artifacts/:slug/preview', requireAuth('publish'), previewBody, async (req, res, next) => {
+app.put('/api/artifacts/:slug/preview', requireAuth('publish'), accepts(), previewBody, async (req, res, next) => {
   try {
     const { slug } = req.params;
     if (!SLUG_RE.test(slug)) throw new ApiError(404, `slug "${slug}" not found`);
@@ -3441,7 +3579,8 @@ app.put('/api/artifacts/:slug/preview', requireAuth('publish'), previewBody, asy
     if (sniffed !== declared) {
       throw new ApiError(400, `the body is ${sniffed} but was sent as ${declared}`);
     }
-    const preview = await withMetaChain(slug, () => writePreview(slug, req.body, sniffed, 'upload'));
+    const preview = await withMetaChain(slug, () =>
+      limits.write({ bytes: req.body.length }, () => writePreview(slug, req.body, sniffed, 'upload')));
     res.json({ slug, preview });
   } catch (err) {
     next(err);
@@ -3639,7 +3778,7 @@ app.delete('/api/projects', requireAuth('publish'), async (req, res, next) => {
 // hostname). Reading it here keeps the QR dialog from calling /link, which would mint a
 // capability token just to print a URL. It is not config: PUT ignores it.
 app.get('/api/config', requireAuth('read'), (req, res) => {
-  res.json({ ...config.current, baseUrl: BASE_URL, previews: { auto: Boolean(PREVIEW_CHROMIUM) } });
+  res.json({ ...config.current, baseUrl: BASE_URL, artifactUrl: ARTIFACT_URL, previews: { auto: Boolean(PREVIEW_CHROMIUM) }, limits: limits.settings });
 });
 
 app.put('/api/config', requireAuth('full'), async (req, res, next) => {
@@ -3654,9 +3793,16 @@ app.put('/api/config', requireAuth('full'), async (req, res, next) => {
   }
 });
 
+// `limits` is null on a server without them, which then does not measure old versions and Trash.
+async function usageStatus({ partly = false } = {}) {
+  const status = await usage.status({ partly });
+  const room = limits.limited ? limits.usage().catch((err) => { if (partly) return null; throw err; }) : null;
+  return { ...status, limits: await room };
+}
+
 app.get('/api/usage', requireAuth('full'), async (req, res, next) => {
   try {
-    res.json(await usage.status());
+    res.json(await usageStatus());
   } catch (err) {
     next(err);
   }
@@ -3667,7 +3813,7 @@ app.put('/api/usage', requireAdmin, async (req, res, next) => {
   try {
     await usage.setEnabled(req.body?.enabled);
     // The setting is saved. A store that cannot list its files must not make this look like a failure.
-    res.json(await usage.status({ partly: true }));
+    res.json(await usageStatus({ partly: true }));
   } catch (err) {
     next(err);
   }
@@ -3686,7 +3832,34 @@ const feedbackLimiter = createRateLimiter({ windowMs: 60_000, max: 10 });
 
 // Drives the dashboard's first-run vs login screen. Unauthenticated by design.
 app.get('/api/auth/session', (req, res) => {
+  if (ticketKey) return res.json({ authenticated: !!sessionPrincipal(req), needsSetup: false, signInElsewhere: { url: LOGIN_TICKET_URL } });
   res.json({ authenticated: !!sessionPrincipal(req), needsSetup: !auth.admin });
+});
+
+// Every route below that takes a password. With tickets on, a server with no admin account would
+// otherwise belong to the first stranger who opens the setup screen.
+app.use(['/api/auth/setup', '/api/auth/login', '/api/auth/password'], (req, res, next) => {
+  if (ticketKey) return res.status(403).json({ error: 'password sign-in is off on this server' });
+  next();
+});
+
+// The other service sends the owner's browser here with a form, so the ticket never sits in a URL.
+app.post('/api/auth/ticket', express.urlencoded({ extended: false, limit: '4kb' }), async (req, res, next) => {
+  if (!ticketKey) return res.status(404).json({ error: 'not found' });
+  // Without this, any site could sign a visitor in to a dashboard that is not theirs.
+  const from = req.get('origin');
+  if (from && LOGIN_TICKET_URL && from !== new URL(LOGIN_TICKET_URL).origin) return res.status(403).json({ error: 'sign-in from this address is not accepted' });
+  try {
+    const { sub } = verifyLoginTicket(req.body?.ticket, { publicKey: ticketKey, audience: BASE_URL, now: Date.now(), startedAt: ticketsSince, seen: usedTickets });
+    await issueSession(res, sub);
+    logAuth('ticket', { ip: clientIp(req), outcome: 'ok' });
+    res.set('Cache-Control', 'no-store').redirect(303, '/');
+  } catch (err) {
+    if (!(err instanceof ApiError)) return next(err);
+    logAuth('ticket', { ip: clientIp(req), outcome: 'fail' });
+    if (!wantsHtmlPage(req.headers.accept)) return next(err);
+    sendStatusCard(res, err.status, TICKET_COPY);
+  }
 });
 
 // One-time admin creation: allowed only while no admin and no managed keys exist. The route is
@@ -3757,6 +3930,8 @@ app.post('/api/auth/login', async (req, res, next) => {
 });
 
 app.post('/api/auth/logout', async (req, res, next) => {
+  // A form on another site carries no session, but the answer would still clear this browser's cookie.
+  if (['cross-site', 'same-site'].includes(req.get('sec-fetch-site'))) return res.status(403).json({ error: 'sign out from the dashboard' });
   try {
     // Clearing the cookie only tells one browser to forget it. The token is a signed payload
     // with a 30 day expiry and no server-side record, so every copy taken off a shared machine,
@@ -4537,6 +4712,13 @@ async function cleanTrashAndPins() {
     }
   } catch (err) {
     console.error('Could not scan Trash and pins', err);
+  }
+  try {
+    // Only on local disk, where a listing is cheap and every file has an age. A record that names
+    // another folder or an unfinished rename does not say which site is live, so those wait.
+    if (storage.kind === 'local') await zipSites.sweep((await listArtifactMetas({ trash: null })).filter((meta) => !meta.renamingTo));
+  } catch (err) {
+    console.error('Could not look for left-over site folders', err);
   } finally {
     setTimeout(cleanTrashAndPins, 60 * 60 * 1000).unref();
   }

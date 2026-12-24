@@ -27,6 +27,7 @@ function toBuffer(data) {
 //   size(key)        -> Promise<number|null>
 //   put(key, buf, contentType) -> Promise<void>   (upsert)
 //   listMetas()      -> Promise<[{slug, buffer}]>
+//   listKeys(folder) -> Promise<[key]>
 //   move(oldSlug, newSlug) -> Promise<void>
 //   copySlug(srcSlug, dstSlug) -> Promise<void>
 //   delete(key)      -> Promise<void>
@@ -65,6 +66,11 @@ export function makeSqlStore(driver) {
 
     async listMetas() {
       return driver.listMetas();
+    },
+
+    async listKeys(folder) {
+      assertSafeKey(folder);
+      return driver.listKeys(folder);
     },
 
     async move(oldSlug, newSlug) {

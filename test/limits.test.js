@@ -1,0 +1,258 @@
+// Optional limits: how much one install holds, what it accepts, and the two paused modes.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import AdmZip from 'adm-zip';
+
+import { createLimits } from '../lib/limits.js';
+import { startServer } from './helpers/server.js';
+import { fixture } from './helpers/app-builds.js';
+
+const KB = 1024;
+const MB = 1024 * KB;
+
+// A store that holds only sizes, which is all the limits read.
+function shelf() {
+  const metas = new Map();
+  const sizes = new Map();
+  return {
+    sizes,
+    storage: {
+      head: async (key) => (sizes.has(key) ? { size: sizes.get(key) } : null),
+      listKeys: async (folder) => [...sizes.keys()].filter((key) => key.startsWith(`${folder}/`)),
+    },
+    listMetas: async () => [...metas.values()],
+    add(slug, size, extra = {}) {
+      metas.set(slug, { slug, type: 'md', updatedAt: `${slug}-1`, ...extra });
+      sizes.set(`${slug}/source.md`, size);
+    },
+  };
+}
+
+const refused = (status) => (err) => err.status === status;
+
+test('two uploads that only fit one at a time: exactly one lands', async () => {
+  const held = shelf();
+  const limits = createLimits({ env: { STORAGE_LIMIT_MB: '1' }, ...held });
+  const put = (slug) => limits.write({ bytes: 600 * KB, isNew: true }, async () => held.add(slug, 600 * KB));
+  const done = await Promise.allSettled([put('one'), put('two')]);
+  assert.deepEqual(done.map((r) => r.status), ['fulfilled', 'rejected']);
+  assert.equal(done[1].reason.status, 413);
+  assert.equal((await limits.usage()).files, 1);
+});
+
+test('an upload that fails gives its place back', async () => {
+  const held = shelf();
+  const limits = createLimits({ env: { MAX_LIVE_FILES: '1' }, ...held });
+  await assert.rejects(limits.write({ bytes: 1, isNew: true }, async () => { throw new Error('disk'); }), /disk/);
+  await limits.write({ bytes: 1, isNew: true }, async () => held.add('one', 1));
+  await assert.rejects(limits.write({ bytes: 1, isNew: true }, async () => {}), refused(409));
+});
+
+test('old versions, previews and Trash count toward storage, and Trash does not count as a live file', async () => {
+  const held = shelf();
+  held.add('live', 200 * KB, {
+    versions: [{ id: '0'.repeat(36), type: 'md', updatedAt: 'x', size: 300 * KB }],
+    preview: { type: 'image/png', size: 100 * KB, updatedAt: 'x', source: 'upload' },
+  });
+  held.add('gone', 300 * KB, { trashedAt: '2026-01-01T00:00:00.000Z' });
+  const limits = createLimits({ env: { STORAGE_LIMIT_MB: '1', MAX_LIVE_FILES: '2' }, ...held });
+  const { bytes, files } = await limits.usage();
+  assert.equal(files, 1);
+  // Six stored objects, each with the 4 KB it can take on disk, and the two records themselves.
+  assert.ok(bytes > 900 * KB + 6 * 4096 && bytes < 900 * KB + 6 * 4096 + KB, String(bytes));
+  await assert.rejects(limits.write({ bytes: 200 * KB, isNew: true }, async () => {}), refused(413));
+});
+
+test('small files cannot fill the disk while the total stays low', async () => {
+  const held = shelf();
+  const limits = createLimits({ env: { STORAGE_LIMIT_MB: '1' }, ...held });
+  let landed = 0;
+  for (let i = 0; i < 50; i++) {
+    const site = { type: 'zip', bytes: 100, files: 99, trashedAt: 'x' };
+    await limits.write({ bytes: 100, files: 99, isNew: true }, async () => { held.add(`tiny-${i}`, 0, site); landed++; }).catch(() => {});
+  }
+  assert.ok(landed * 100 * 4096 <= MB, `${landed} sites of 100 objects in 1 MB`);
+});
+
+test('a replaced site still on disk counts until it is gone', async () => {
+  const held = shelf();
+  let waiting = [{ bytes: 900 * KB, files: 1 }];
+  const limits = createLimits({ env: { STORAGE_LIMIT_MB: '1' }, ...held, retired: () => waiting });
+  const put = () => limits.write({ bytes: 200 * KB, isNew: true }, async () => {});
+  await assert.rejects(put(), refused(413));
+  waiting = [];
+  await put();
+});
+
+test('pins, feedback and a file with a damaged record take up room', async () => {
+  const held = shelf();
+  const limits = createLimits({ env: { STORAGE_LIMIT_MB: '1' }, ...held });
+  const room = async () => (await limits.usage()).bytes;
+  held.add('draft', 10);
+  const bare = await room();
+  held.add('draft', 10, { pins: [{ size: 300 * KB }], feedbackCount: 1 });
+  held.sizes.set('draft/versions/pins/feedback.json', 100 * KB);
+  assert.ok(await room() >= bare + 400 * KB);
+  held.sizes.set('broken/source.md', 200 * KB).set('broken/versions/a', 200 * KB);
+  const all = await held.listMetas();
+  const damaged = createLimits({ env: { STORAGE_LIMIT_MB: '1' }, ...held, listMetas: async () => [...all, { slug: 'broken', record: '{', damaged: true }] });
+  assert.ok((await damaged.usage()).bytes >= bare + 800 * KB);
+  await assert.rejects(damaged.write({ bytes: 250 * KB }, async () => {}), refused(413));
+});
+
+test('a setting nobody can act on stops the server at start', () => {
+  for (const env of [{ STORAGE_LIMIT_MB: '1.5 GB' }, { MAX_LIVE_FILES: '0' }, { ALLOWED_TYPES: 'html,word' }, { SERVICE_MODE: 'paused' }]) {
+    assert.throws(() => createLimits({ env, ...shelf() }), new RegExp(Object.keys(env)[0]), JSON.stringify(env));
+  }
+});
+
+function site(files) {
+  const zip = new AdmZip();
+  for (const [name, text] of Object.entries(files)) zip.addFile(name, Buffer.from(text));
+  return zip.toBuffer();
+}
+
+test('formats, file count, body size and zip size are held over HTTP and MCP', async (t) => {
+  const server = await startServer({
+    ALLOWED_TYPES: 'html,md,zip', MAX_LIVE_FILES: '2', UPLOAD_MAX_MB: '1', ZIP_MAX_FILES: '2', ZIP_MAX_UNPACKED_MB: '1',
+  });
+  t.after(() => server.stop());
+  const publish = (body) => server.api('POST', '/api/artifacts', { type: 'md', content: '# hi', ...body });
+  const mcp = async (name, args) => {
+    const res = await server.api('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, { Accept: 'application/json, text/event-stream' });
+    return res.text();
+  };
+
+  assert.equal((await server.api('POST', '/api/artifacts/app', fixture('sample.apk'))).status, 403);
+  assert.equal((await publish({ type: 'redirect', content: 'https://example.com' })).status, 403);
+  assert.match(await mcp('publish_artifact', { type: 'redirect', content: 'https://example.com' }), /"isError":true/);
+
+  assert.equal((await publish({ slug: 'first' })).status, 201);
+  assert.equal((await server.api('PUT', '/api/artifacts/first', { type: 'redirect', content: 'https://example.com' })).status, 403, 'a replace cannot change to a refused format');
+  assert.equal((await server.api('POST', '/api/artifacts/zip?slug=site', site({ 'index.html': 'a', 'a.css': 'b', 'b.css': 'c' }), { 'Content-Type': 'application/zip' })).status, 400);
+  assert.equal((await server.api('POST', '/api/artifacts/zip?slug=site', site({ 'index.html': 'a'.repeat(1.1 * MB) }), { 'Content-Type': 'application/zip' })).status, 400);
+  assert.equal((await publish({ content: 'x'.repeat(1.1 * MB) })).status, 413);
+  assert.equal((await server.api('POST', '/api/artifacts/zip?slug=site', site({ 'index.html': 'a' }), { 'Content-Type': 'application/zip' })).status, 201);
+
+  await t.test('at the file limit a new file is refused by every door and a replace still works', async () => {
+    assert.equal((await publish({ slug: 'third' })).status, 409);
+    assert.equal((await server.api('POST', '/api/artifacts/first/duplicate', {})).status, 409);
+    assert.match(await mcp('publish_artifact', { type: 'md', content: '# hi' }), /"isError":true/);
+    assert.equal((await server.api('PUT', '/api/artifacts/first', { type: 'md', content: '# two' })).status, 200);
+  });
+
+  await t.test('Trash frees a place, and a restore needs one', async () => {
+    assert.equal((await server.api('POST', '/api/artifacts/first/trash')).status, 200);
+    assert.equal((await publish({ slug: 'third' })).status, 201);
+    assert.equal((await server.api('POST', '/api/trash/first/restore')).status, 409);
+  });
+});
+
+// Opens a pin link and returns what a reviewer's browser keeps.
+async function openPin(url) {
+  const res = await fetch(url, { redirect: 'manual' });
+  return { page: url.split('?')[0], cookie: (res.headers.get('set-cookie') || '').split(';')[0] };
+}
+const respond = ({ page, cookie }, note) => fetch(`${page}/feedback`, {
+  method: 'POST', headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ note }),
+});
+
+test('at the storage limit every way in is refused and leaves the file, its history and its pins alone', async (t) => {
+  const server = await startServer({ STORAGE_LIMIT_MB: '1', DEFAULT_VISIBILITY: 'public' });
+  t.after(() => server.stop());
+  const json = async (...args) => (await server.api(...args)).json();
+  const item = '/api/artifacts/draft';
+  await server.api('POST', '/api/artifacts', { slug: 'draft', type: 'md', content: 'A'.repeat(200 * KB) });
+  const { revision: expectedRevision } = await json('PUT', item, { type: 'md', content: 'B'.repeat(200 * KB) });
+  const pin = await json('POST', `${item}/pins`, { expectedRevision, feedback: true });
+  const reviewer = await openPin(pin.url);
+  const before = await json('GET', '/api/usage');
+  assert.ok(before.limits.bytes > 600 * KB, 'the pinned copy counts');
+  assert.equal((await server.api('POST', '/api/artifacts', { slug: 'filler', type: 'md', content: 'C'.repeat(1012 * KB - before.limits.bytes) })).status, 201);
+
+  const state = async () => JSON.stringify([
+    await json('GET', `${item}/versions`), await json('GET', `${item}/pins`), await (await server.api('GET', `${item}/source`)).text(),
+    (await json('GET', '/api/usage')).limits,
+  ].map((part) => (part.pins ? part.pins : part)));
+  const held = await state();
+  const { versions: [version] } = await json('GET', `${item}/versions`);
+  assert.equal((await server.api('PUT', item, { type: 'md', content: 'D'.repeat(200 * KB), expectedRevision })).status, 413);
+  assert.equal((await server.api('POST', `${item}/versions/${version.id}/restore`, { expectedRevision })).status, 413);
+  assert.equal((await server.api('POST', `${item}/pins`, { expectedRevision })).status, 413);
+  const answer = await respond(reviewer, 'x'.repeat(2000));
+  assert.equal(answer.status, 409);
+  assert.doesNotMatch(await answer.text(), /MB/, 'a reviewer does not learn how full the server is');
+  assert.equal(await state(), held);
+  assert.equal((await fetch(reviewer.page, { headers: { cookie: reviewer.cookie } })).status, 200);
+
+  await t.test('writes of every kind at once all come back', async () => {
+    await server.api('DELETE', '/api/artifacts/filler');
+    const done = await Promise.all([
+      server.api('PUT', item, { type: 'md', content: 'small' }), server.api('POST', `${item}/pins`, { expectedRevision }),
+      respond(reviewer, 'one'), respond(reviewer, 'two'), server.api('POST', `${item}/duplicate`, { slug: 'copy' }),
+      server.api('POST', `${item}/versions/${version.id}/restore`, {}), server.api('PATCH', item, { title: 'Draft' }),
+    ]);
+    assert.deepEqual(done.filter((res) => res.status >= 500).map((res) => res.status), []);
+    assert.equal((await json('GET', `${item}/feedback`)).responses.length, 2);
+  });
+});
+
+test('a file with a damaged record still takes a place', async (t) => {
+  const first = await startServer();
+  t.after(() => first.stop());
+  for (const slug of ['broken', 'whole']) await first.api('POST', '/api/artifacts', { slug, type: 'md', content: '# hi' });
+  await writeFile(path.join(first.dataDir, 'artifacts', 'broken', 'meta.json'), '{"slug":"bro');
+  const server = await startServer({ MAX_LIVE_FILES: '2', DATA_DIR: first.dataDir });
+  t.after(() => server.stop());
+  assert.equal((await server.api('POST', '/api/artifacts', { type: 'md', content: '# hi' })).status, 409);
+  const { limits } = await (await server.api('GET', '/api/usage')).json();
+  assert.deepEqual([limits.files, limits.damaged], [2, 1]);
+  await server.api('POST', '/api/artifacts/whole/trash');
+  assert.equal((await server.api('POST', '/api/artifacts', { slug: 'next', type: 'md', content: '# hi' })).status, 201);
+  assert.equal((await server.api('POST', '/api/trash/whole/restore')).status, 409);
+});
+
+test('paused uploads keep links up, and a closed server keeps only sign-in and downloads', async (t) => {
+  const env = { DEFAULT_VISIBILITY: 'public' };
+  const open = await startServer(env);
+  t.after(() => open.stop());
+  await open.api('POST', '/api/artifacts', { slug: 'page', type: 'html', content: '<p>mine</p>' });
+  await open.api('POST', '/api/artifacts/zip?slug=site', site({ 'index.html': '<p>old</p>' }), { 'Content-Type': 'application/zip' });
+  await open.api('POST', '/api/artifacts/app?slug=build', fixture('sample.apk'));
+  const { revision: expectedRevision } = await (await open.api('PUT', '/api/artifacts/page', { type: 'html', content: '<p>mine</p>' })).json();
+  const pin = await (await open.api('POST', '/api/artifacts/page/pins', { expectedRevision, feedback: true })).json();
+  const { cookie } = await openPin(pin.url);
+  const { versions: [version] } = await (await open.api('GET', '/api/artifacts/page/versions')).json();
+  await open.api('PUT', '/api/artifacts/site/zip', site({ 'index.html': '<p>site</p>', 'css/a.css': 'p{}' }), { 'Content-Type': 'application/zip' });
+
+  for (const mode of ['no_uploads', 'closed']) {
+    await t.test(mode, async (t2) => {
+      const server = await startServer({ ...env, SERVICE_MODE: mode, DATA_DIR: open.dataDir });
+      t2.after(() => server.stop());
+      assert.equal((await server.api('POST', '/api/artifacts', { type: 'html', content: '<p>new</p>' })).status, 403);
+      assert.equal((await server.api('PUT', '/api/artifacts/page', { type: 'html', content: '<p>new</p>' })).status, 403);
+      assert.equal((await server.api('POST', '/api/artifacts/page/duplicate', {})).status, 403);
+      const links = mode === 'closed' ? 404 : 200;
+      for (const route of ['/a/page', '/a/page?raw=1', '/a/page/source', '/a/build', '/a/build/app.apk']) assert.equal((await fetch(server.base + route)).status, links, route);
+      const reviewer = { page: server.base + new URL(pin.url).pathname, cookie };
+      for (const part of ['', '/view']) assert.equal((await fetch(reviewer.page + part, { headers: { cookie } })).status, links, 'pin' + part);
+      assert.equal((await respond(reviewer, 'late')).status, mode === 'closed' ? 404 : 403);
+      assert.equal((await server.api('POST', '/api/artifacts/page/pins', { expectedRevision })).status, 403);
+      assert.equal((await server.api('POST', `/api/artifacts/page/versions/${version.id}/restore`, {})).status, 403);
+      assert.equal((await (await server.api('GET', '/api/artifacts/page/feedback')).json()).responses.length, 0);
+      const source = await server.api('GET', '/api/artifacts/page/source');
+      assert.equal(await source.text(), '<p>mine</p>');
+      const res = await server.api('GET', '/api/artifacts/site/source');
+      assert.equal(res.status, 200, 'a zipped site can be taken out too');
+      const files = new AdmZip(Buffer.from(await res.arrayBuffer())).getEntries().map((e) => [e.entryName, e.getData().toString()]);
+      assert.deepEqual(files, [['css/a.css', 'p{}'], ['index.html', '<p>site</p>']]);
+    });
+  }
+  const setup = await open.api('POST', '/api/auth/setup', { username: 'operator', password: 'correct-horse' });
+  assert.equal(setup.status < 300, true);
+  const closed = await startServer({ SERVICE_MODE: 'closed', DATA_DIR: open.dataDir });
+  t.after(() => closed.stop());
+  assert.equal((await closed.api('POST', '/api/auth/login', { username: 'operator', password: 'correct-horse' }, { Authorization: '' })).status, 200);
+});

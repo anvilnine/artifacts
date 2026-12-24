@@ -354,7 +354,8 @@ refuses files a static site cannot have.
 curl -sS -o /dev/null -w '%{http_code}\n' https://artifacts.example.com/a/my-site/
 ```
 
-Expect HTTP 200.
+Expect HTTP 200. With [`CONTENT_URL`](deploy.md#a-separate-address-for-artifacts) set, that address answers
+302. Use the link the deploy printed, or add `-L`.
 
 For a `private` preview, hit the full `?k=…` URL the deploy printed. The bare path returns `404`
 by design (a private artifact is indistinguishable from one that does not exist).

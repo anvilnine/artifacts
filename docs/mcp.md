@@ -163,7 +163,7 @@ Try the [sample print queue](../examples/private-handoff/print-queue.html) with 
 MCP clients on one server. Give each client its own Publish key. Use a fresh slug
 if `print-queue` is taken.
 
-This needs a server newer than 1.8.0. Check before the first save that `update_artifact` lists
+This needs a server newer than 1.9.0. Check before the first save that `update_artifact` lists
 `expectedRevision` and that `publish_artifact` returns a `revision`. Without them the second save
 overwrites the first. Update the server, then reconnect both clients.
 

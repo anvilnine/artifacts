@@ -7,12 +7,12 @@
     "url": "https://github.com/anvilnine/artifacts",
     "source": "github"
   },
-  "version": "1.8.0",
+  "version": "1.9.0",
   "websiteUrl": "https://dropkiln.com",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/anvilnine/artifacts:1.8.0",
+      "identifier": "ghcr.io/anvilnine/artifacts:1.9.0",
       "runtimeHint": "docker",
       "runtimeArguments": [
         {

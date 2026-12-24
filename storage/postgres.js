@@ -54,6 +54,14 @@ export async function create() {
       return out;
     },
 
+    async listKeys(folder) {
+      const { rows } = await q(
+        'SELECT key FROM artifacts WHERE key COLLATE "C" >= $1 AND key COLLATE "C" < $2',
+        [`${folder}/`, `${folder}0`],
+      );
+      return rows.map((row) => row.key);
+    },
+
     async move(oldSlug, newSlug) {
       // Range predicates: all keys under `slug/` satisfy `slug/` <= key < `slug0`.
       // COLLATE "C" forces byte ordering — the `/` (0x2F) < `0` (0x30) boundary this

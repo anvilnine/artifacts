@@ -74,7 +74,7 @@ with `revision` set to that value.
 A stale update exits with an error and shows HTTP 409 and `currentRevision`. Keep your edits,
 read the latest source into a separate file and reapply your changes before retrying.
 A successful update prints the next revision. Omit the flag to overwrite unconditionally.
-A server from 1.8.0 or before cannot check revisions. The CLI then stops before it writes.
+A server from 1.9.0 or before cannot check revisions. The CLI then stops before it writes.
 ZIP sites and app builds do not support [revision checks](api.md#editing-a-single-file).
 
 For private or password-protected artifacts, `source` uses your configured read key. Public source still works without a key.

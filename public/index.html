@@ -853,6 +853,7 @@
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
   <symbol id="i-upload" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 9l5-5 5 5M12 4v12"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 11l5 5 5-5M12 4v12"/></symbol>
   <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h8M16 6h4M4 12h4M12 12h8M4 18h10M18 18h2"/><circle cx="14" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
@@ -893,8 +894,9 @@
         <button class="btn btn-blue wide" id="lockSubmit" type="submit">Sign in</button>
         <p class="err" id="lockError" role="alert" style="margin-top:12px"></p>
       </form>
+      <a class="btn btn-blue wide" id="lockLink" hidden>Go to your account</a>
     </div></div>
-    <p class="lock-foot"><span data-product>{{PRODUCT}}</span> · self-hosted artifact publishing</p>
+    <p class="lock-foot" id="lockFoot"><span data-product>{{PRODUCT}}</span> · self-hosted artifact publishing</p>
   </div>
 </div>
 
@@ -1126,6 +1128,7 @@
             </form>
             <div class="panel" id="sec-usage"><h2>Usage</h2>
               <p class="hint" id="useState" role="status" style="margin:-6px 0 14px">Counting…</p>
+              <dl class="kv" id="useRoom" hidden></dl>
               <div class="cols" id="useTables" hidden>
                 <table class="keys"><caption class="sr">Files by format</caption><thead><tr><th>Format</th><th>Files</th></tr></thead><tbody id="useTypes"></tbody></table>
                 <table class="keys"><caption class="sr">Files by size</caption><thead><tr><th>Size</th><th>Files</th></tr></thead><tbody id="useSizes"></tbody></table>
@@ -1135,6 +1138,7 @@
               <details id="usePayloadBox" hidden><summary class="hint" style="cursor:pointer">See the exact report</summary><pre class="slab" style="padding-top:14px" id="usePayload" tabindex="0"></pre></details>
             </div>
             <form class="panel" id="sec-account" novalidate><h2>Account</h2>
+              <div id="pwFields">
               <p class="hint" style="margin:-6px 0 14px">Changing the password signs out every other device. This browser stays signed in.</p>
               <input type="text" autocomplete="username" id="pwUser" hidden>
               <div class="row2">
@@ -1142,6 +1146,7 @@
                 <label class="field"><span>New password</span><input type="password" id="pwNew" autocomplete="new-password" aria-describedby="pwHint"></label>
               </div>
               <p class="hint" id="pwHint" style="margin:-6px 0 12px">At least 8 characters.</p>
+              </div>
               <p class="err" id="pwErr" role="alert"></p>
               <div class="form-foot" style="margin-top:6px"><button class="btn btn-blue" type="submit" id="pwSave">Change password</button><span class="hint" id="pwState" role="status"></span><button class="btn btn-danger" type="button" id="logout"><svg class="i" aria-hidden="true"><use href="#i-logout"/></svg>Sign out everywhere</button></div>
             </form>
@@ -1181,7 +1186,7 @@
       <div class="drop" id="newDrop"><svg class="i" style="width:26px;height:26px;color:var(--acc-t)" aria-hidden="true"><use href="#i-upload"/></svg>
         <p class="picked" id="picked" hidden></p><p class="hint" id="pickHint">Drag files here, or</p>
         <label class="btn"><input type="file" id="fileIn" class="sr" multiple accept=".html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa,.dmg,.pkg,.msix,.deb">Choose files</label>
-        <p class="hint">HTML, Markdown, JSX, TSX, BPMN, PDF (7 MB), a zipped site (50 MB), or an app build (APK, AAB, IPA, DMG, PKG, MSIX, DEB).</p></div>
+        <p class="hint" id="typeHint">HTML, Markdown, JSX, TSX, BPMN, PDF (7 MB), a zipped site (50 MB), or an app build (APK, AAB, IPA, DMG, PKG, MSIX, DEB).</p></div>
     </div>
     <div id="srcPaste" hidden>
       <label class="field"><span>Content <span class="detected" id="detected"></span></span><textarea id="content" rows="7" placeholder="&lt;h1&gt;Hello&lt;/h1&gt;, # Markdown, or a React component with a default export" spellcheck="false"></textarea></label>
@@ -1498,6 +1503,7 @@
     baseUrl: location.origin,
     frame: { enabled: true, default: true },
     previewsAuto: false,
+    limits: {},              // what the server refuses: { mode, types, uploadBytes }
     cfg: null,
     user: store.get('dk-user', 'admin'),
     q: '', chips: [], sort: store.get('dk-sort', 'updated'), view: store.get('dk-view', 'grid'),
@@ -1511,9 +1517,10 @@
   if (!['grid', 'list'].includes(S.view)) S.view = 'grid';
   const bySlug = (slug) => S.items.find((a) => a.slug === slug);
 
-  // Links are built from the server's BASE_URL, not this page's origin: a reverse proxy or an IP
-  // address in the bar does not change the address a visitor gets.
-  const canonicalLink = (a) => S.baseUrl + '/a/' + a.slug + (a.type === 'zip' ? '/' : '');
+  // Links are built from the address the server says artifacts answer on, not this page's origin: a
+  // reverse proxy or an IP address in the bar does not change the address a visitor gets.
+  const linkBase = () => S.artifactUrl || S.baseUrl;
+  const canonicalLink = (a) => linkBase() + '/a/' + a.slug + (a.type === 'zip' ? '/' : '');
   const hostOf = () => { try { return new URL(S.baseUrl).host; } catch { return location.host; } };
 
   function localAddress(hostname) {
@@ -1532,17 +1539,27 @@
     }
     return '';
   }
-  const reachText = (host) => 'It points to ' + host + ', so other devices cannot open it. Set BASE_URL to a reachable address and restart the server.';
+  // With CONTENT_URL set, links to files use that address. The CLI and MCP still use BASE_URL.
+  const splitBase = () => linkBase() !== S.baseUrl;
+  const onLinkBase = (text) => splitBase() && String(text).includes(linkBase() + '/');
+  const reachText = (host) => 'It points to ' + host + ', so other devices cannot open it. Set ' + (splitBase() && linkBase().endsWith('//' + host) ? 'CONTENT_URL' : 'BASE_URL') + ' to a reachable address and restart the server.';
+  function linkNotice() {
+    if (!splitBase()) return baseNotice();
+    if (!onlyHere(linkBase() + '/')) return '';
+    return `<p class="base-notice" role="note">Shared links and QR codes use <code>${esc(linkBase())}</code> and won’t work on other devices.
+      Set <code>CONTENT_URL</code> to a reachable address, then restart the server.
+      <a href="https://github.com/anvilnine/artifacts/blob/main/docs/deploy.md#links-point-to-localhost" target="_blank" rel="noopener noreferrer">Deployment guide</a></p>`;
+  }
   function baseNotice() {
     let base;
     try { base = new URL(S.baseUrl); } catch {}
     if (!base || !/^https?:$/.test(base.protocol)) {
-      return `<p class="base-notice" role="note">Shared links start with <code>${esc(S.baseUrl)}</code>, which is not a complete address.
+      return `<p class="base-notice" role="note">${splitBase() ? 'The addresses for the CLI and MCP' : 'Shared links'} start with <code>${esc(S.baseUrl)}</code>, which is not a complete address.
         Set one such as <code>BASE_URL=${esc(location.origin)}</code>, then restart the server.
         <a href="https://github.com/anvilnine/artifacts/blob/main/docs/deploy.md#links-point-to-localhost" target="_blank" rel="noopener noreferrer">Deployment guide</a></p>`;
     }
     if (!localAddress(base.hostname) || localAddress(location.hostname)) return '';
-    return `<p class="base-notice" role="note">Shared links, QR codes and the addresses for the CLI and MCP use <code>${esc(base.origin)}</code> and won’t work on other devices.
+    return `<p class="base-notice" role="note">${splitBase() ? 'The' : 'Shared links, QR codes and the'} addresses for the CLI and MCP use <code>${esc(base.origin)}</code> and won’t work on other devices.
       Set a reachable address such as <code>BASE_URL=${esc(location.origin)}</code>, then restart the server.
       <a href="https://github.com/anvilnine/artifacts/blob/main/docs/deploy.md#links-point-to-localhost" target="_blank" rel="noopener noreferrer">Deployment guide</a></p>`;
   }
@@ -1852,7 +1869,7 @@
     const box = document.createElement('div');
     box.dataset.manualCopy = '';
     const many = url.includes('\n');
-    box.innerHTML = `${onlyHere(url) ? baseNotice() || `<p class="base-notice" role="note">${esc(reachText(onlyHere(url)))}</p>` : ''}<label class="field"><span>${esc(what || 'Link')}</span>${many ? '<textarea rows="6" readonly></textarea>' : '<input type="text" readonly>'}</label>`;
+    box.innerHTML = `${onlyHere(url) ? (onLinkBase(url) ? linkNotice() : baseNotice()) || `<p class="base-notice" role="note">${esc(reachText(onlyHere(url)))}</p>` : ''}<label class="field"><span>${esc(what || 'Link')}</span>${many ? '<textarea rows="6" readonly></textarea>' : '<input type="text" readonly>'}</label>`;
     const input = qs('input, textarea', box);
     input.value = url;
     ask({ title: 'Copy it by hand', body: 'This browser would not let the page write to the clipboard. The text is selected: press Ctrl+C or Cmd+C.', node: box, okText: 'Done', noCancel: true, focus: input }).then(() => box.remove());
@@ -1875,7 +1892,7 @@
     const r = await api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/link');
     if (!r.ok || !r.data.url) throw new Error(errText(r, 'Could not mint a link'));
     // The server came back with another address. Public links and notices on this page follow it.
-    if (!r.data.url.startsWith(S.baseUrl + '/')) refreshBase();
+    if (!r.data.url.startsWith(linkBase() + '/')) refreshBase();
     return r.data.url;
   }
   // The share link for a card. Password files share the bare address: a ?k= link would walk
@@ -3006,6 +3023,22 @@
       toast('Renamed title');
     };
   }
+  // Fetched rather than linked: the route wants the CSRF header, which a plain link cannot send.
+  async function downloadFile(a, button) {
+    if (button) button.disabled = true;
+    try {
+      const res = await fetch('/api/artifacts/' + encodeURIComponent(a.slug) + '/source', { headers: csrfHeader() });
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'the server answered ' + res.status);
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await res.blob());
+      link.download = a.type === 'zip' ? a.slug + '.zip' : a.type === 'redirect' ? a.slug + '.txt' : fileName(a);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    } catch (e) {
+      toast('Could not download ' + titleOf(a) + ': ' + e.message, { error: true });
+    }
+    if (button) button.disabled = false;
+  }
   function fileMenu(anchor, a) {
     openMenu(anchor, [
       { head: titleOf(a) },
@@ -3014,6 +3047,7 @@
       { label: 'Copy link (C)', icon: 'copy', act: () => copyLink(a) },
       ...(navigator.share ? [{ label: 'Share', icon: 'share', act: () => shareFile(a) }] : []),
       { label: 'Open in new tab', icon: 'open', act: () => openFile(a) },
+      ...(a.disabled || expired(a) ? [] : [{ label: 'Download', icon: 'download', act: () => downloadFile(a) }]),
       { label: stars.has(a.slug) ? 'Unstar' : 'Star', icon: 'star', act: () => toggleStar(a) },
       { label: 'Move to Trash', icon: 'trash', act: () => trashFiles([a]) },
       { label: 'Rename title (F2)', icon: 'edit', act: () => renameTitle(a) },
@@ -4226,6 +4260,19 @@
   qsa('input[name=src]').forEach((r) => r.addEventListener('change', () => setSrc(r.value)));
   qsa('input[name=vis]').forEach((r) => r.addEventListener('change', () => { NEW.touched.add('vis'); syncVis(); }));
   const extOf = (name) => (String(name).split('.').pop() || '').toLowerCase();
+  // A server can accept fewer formats and smaller files. The form offers only what will be taken.
+  const offers = (type) => !S.limits.types || S.limits.types.includes(type);
+  const acceptList = () => ['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'zip', ...APP_TYPES].filter(offers)
+    .flatMap((t) => (t === 'html' ? ['.html', '.htm'] : t === 'md' ? ['.md', '.markdown'] : ['.' + t])).join(',');
+  function offerTypes() {
+    const { types, uploadBytes } = S.limits;
+    $('fileIn').accept = acceptList();
+    if (!types) return;
+    for (const o of qsa('#type option')) if (!offers(o.value)) o.remove();
+    if (!offers('redirect')) qs('input[name=src][value=link]').closest('label').remove();
+    const mb = (uploadBytes || 0) / 1048576;
+    $('typeHint').textContent = types.map((t) => TYPES[t] || t).join(', ') + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (offers('pdf') && mb > 7 ? ', 7 MB for a PDF.' : '.') : '');
+  }
   function setPicked(files) {
     NEW.files = [...files];
     const p = $('picked');
@@ -4243,8 +4290,8 @@
   function detectType(text) {
     const s = text.trim();
     if (!s) return null;
-    if (/^https?:\/\/\S+$/i.test(s)) return 'redirect';
-    if (/<(\w+:)?definitions\b[\s\S]*bpmn/i.test(s)) return 'bpmn';
+    if (offers('redirect') && /^https?:\/\/\S+$/i.test(s)) return 'redirect';
+    if (offers('bpmn') && /<(\w+:)?definitions\b[\s\S]*bpmn/i.test(s)) return 'bpmn';
     if (/^\s*(import\s[^;]+from\s|export\s+default\b)/m.test(s)) {
       return /\binterface\s+\w+\s*\{|\btype\s+\w+\s*=|:\s*(React\.)?(FC|ReactNode|JSX\.Element)\b|\(\s*\w+\s*:\s*\w+|\}\s*:\s*\{[^}]*:|\}\s*:\s*[A-Z]\w*\s*\)|useState<\w/.test(s) ? 'tsx' : 'jsx';
     }
@@ -4282,7 +4329,7 @@
     NEW.typeTouched = false;
     NEW.touched.clear();
     NEW.tags.set([]);
-    $('fileIn').accept = '.html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa,.dmg,.pkg,.msix,.deb';
+    $('fileIn').accept = acceptList();
     $('newErr').textContent = '';
     $('detected').textContent = '';
     $('moreOpts').open = false;
@@ -4602,7 +4649,7 @@
   }
   function fillTicket(t, a, mintedUrl, replaced) {
     const url = shareUrlFor(a, mintedUrl);
-    if (!$('tickets').querySelector('.linkchip')) $('tickets').insertAdjacentHTML('afterbegin', baseNotice());
+    if (!$('tickets').querySelector('.linkchip')) $('tickets').insertAdjacentHTML('afterbegin', linkNotice());
     t.classList.remove('err');
     t.innerHTML = `<p class="fname">${esc(fileName(a))}</p><div class="tt">${esc(titleOf(a))}${replaced ? ' <span class="badge ok">new version</span>' : ''}</div>
       <div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button" data-tcopy>${ic('copy')}Copy</button>${navigator.share ? `<button class="btn sm" type="button" data-tshare>${ic('share')}Share</button>` : ''}<a class="btn btn-ghost sm ib" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="Open in a new tab">${ic('open')}</a></div>
@@ -5071,7 +5118,7 @@
           <span class="hint">${esc(pvSrc)}</span>
         </div>
         <div class="share"><div style="min-width:0">
-          ${baseNotice()}
+          ${linkNotice()}
           <p class="kick" style="margin:0">${esc(linkLabel)}</p>
           <div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}${a.visibility === 'private' ? '<span class="k">?k=…</span>' : ''}</code><button class="btn sm" type="button" data-act="copy" title="${copyLabel}" aria-label="${copyLabel}"${unavailable ? ' disabled' : ''}>${ic('copy')}Copy</button>${navigator.share && !unavailable ? `<button class="btn sm ib" type="button" data-act="share" aria-label="Share">${ic('share')}</button>` : ''}<button class="btn btn-ghost sm ib" type="button" data-act="open" aria-label="Open in a new tab"${unavailable ? ' disabled' : ''}>${ic('open')}</button></div>
           <p class="hint">${esc(unavailable ? (a.disabled ? 'Disabled: the link answers “nothing here” until you enable it.' : 'Expired: the link answers 410 until you clear or extend the expiry.') : linkHint)}${!unavailable && a.expiresAt ? ' Expires in ' + timeLeft(a.expiresAt) + ', on ' + esc(fmtFull(a.expiresAt)) + '.' : ''}</p>
@@ -5115,6 +5162,7 @@
             ${a.type === 'redirect' ? `<button class="btn" type="button" data-act="retarget">${ic('link')}Repoint</button>`
               : APP_TYPES.has(a.type) ? `<button class="btn" type="button" data-act="rebuild">${ic('upload')}Upload new build</button>`
               : a.type === 'zip' ? '' : `<button class="btn" type="button" data-act="replace">${ic('upload')}Replace content</button>`}
+            <button class="btn" type="button" data-act="download"${unavailable ? ' disabled' : ''}>${ic('download')}Download</button>
             <button class="btn" type="button" data-act="dup">${ic('dup')}Duplicate</button>
           </div>
           ${a.type === 'zip' ? `<p class="hint" style="margin-top:10px">Keep existing links with <code>artifacts deploy ./dist --slug ${esc(a.slug)} --replace</code>.</p>` : `<p class="hint" style="margin-top:10px">Replacing keeps the link, the access and every setting above${a.app?.autoTitle && a.app.autoTitle === a.title ? ' except the release notes and automatic title' : APP_TYPES.has(a.type) ? ' except the release notes' : ''}.</p>`}
@@ -5254,6 +5302,7 @@
         if (sel) { projectOptions(sel, made); sel.value = made; sel.dispatchEvent(new Event('change', { bubbles: true })); sel.focus(); }
       }
       else if (act === 'dup') openDuplicate(a);
+      else if (act === 'download') downloadFile(a, b);
       else if (act === 'replace') replaceContent(a);
       else if (act === 'rebuild') replaceBuild(a);
       else if (act === 'retarget') retarget(a);
@@ -5269,7 +5318,7 @@
         // password, so the owner gets the bare address, which still asks for it.
         const url = a.visibility === 'password' ? canonicalLink(a) : r.data.url;
         const box = document.createElement('div');
-        box.innerHTML = `${baseNotice()}<div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button">${ic('copy')}Copy</button></div><p class="cstate" role="status"></p>`;
+        box.innerHTML = `${linkNotice()}<div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button">${ic('copy')}Copy</button></div><p class="cstate" role="status"></p>`;
         qs('button', box).addEventListener('click', () => copyText(url).then((ok) => { const st = qs('.cstate', box); st.className = 'cstate ' + (ok ? 'ok' : 'bad'); st.textContent = ok ? copyMessage(a, url) : 'Could not copy; select the link by hand.'; if (!ok) copyByHand(url); }));
         ask({ title: 'Link rotated', body: a.visibility === 'password' ? 'Old key links and unlocked browsers need the password again. The address stays the same and still asks for it.' : 'Every old link is dead. Here is a fresh one to share; nothing was copied yet.', node: box, noOk: true, cancelText: 'Done' });
       }
@@ -5302,7 +5351,7 @@
   function openQr(a) {
     const box = document.createElement('div');
     box.style.cssText = 'display:grid;justify-items:center;gap:12px';
-    box.innerHTML = `${baseNotice()}<img src="/api/artifacts/${encodeURIComponent(a.slug)}/qr?scale=8" alt="QR code for ${esc(titleOf(a))}" style="width:232px;height:232px;background:#fff;border-radius:10px;padding:8px;box-shadow:inset 0 0 0 1.5px var(--hair)">
+    box.innerHTML = `${linkNotice()}<img src="/api/artifacts/${encodeURIComponent(a.slug)}/qr?scale=8" alt="QR code for ${esc(titleOf(a))}" style="width:232px;height:232px;background:#fff;border-radius:10px;padding:8px;box-shadow:inset 0 0 0 1.5px var(--hair)">
       <code class="mono" style="font-size:12px;color:var(--muted);overflow-wrap:anywhere;text-align:center" role="status">Checking the address…</code>
       <div class="acts-row"><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr?format=png&scale=12" download="${esc(a.slug)}.png">${ic('upload')}PNG</a><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr" download="${esc(a.slug)}.svg">${ic('upload')}SVG</a></div>`;
     // The server draws the code with the address it has now. This page may have an older one.
@@ -5312,7 +5361,7 @@
       code.textContent = known ? canonicalLink(a) : 'Could not read the server’s address. Scan the code to see where it leads before you share it.';
       const notice = qs('.base-notice', box);
       if (notice) notice.remove();
-      box.insertAdjacentHTML('afterbegin', baseNotice());
+      box.insertAdjacentHTML('afterbegin', linkNotice());
     });
     qs('img', box).addEventListener('error', () => { box.innerHTML = '<p class="hint">The QR code could not be loaded. The file may have been deleted; reload the page.</p>'; });
     // The code points at the permanent link, so the three kinds of access read differently.
@@ -5327,7 +5376,7 @@
     const label = String(titleOf(a)).replace(/["'<>&]/g, ' ').replace(/\s+/g, ' ').trim() || a.slug;
     const snippet = '<iframe src="' + src + '" title="' + label + '" width="100%" height="600" style="border:0" loading="lazy"></iframe>';
     const box = document.createElement('div');
-    box.innerHTML = `${baseNotice()}<label class="field"><span>Embed code</span><textarea rows="4" readonly spellcheck="false"></textarea></label><div class="acts-row"><button class="btn sm" type="button" data-c>${ic('copy')}Copy snippet</button><a class="btn btn-ghost sm" target="_blank" rel="noopener" data-o>${ic('open')}Open what it loads</a></div><p class="cstate" role="status"></p>`;
+    box.innerHTML = `${linkNotice()}<label class="field"><span>Embed code</span><textarea rows="4" readonly spellcheck="false"></textarea></label><div class="acts-row"><button class="btn sm" type="button" data-c>${ic('copy')}Copy snippet</button><a class="btn btn-ghost sm" target="_blank" rel="noopener" data-o>${ic('open')}Open what it loads</a></div><p class="cstate" role="status"></p>`;
     const ta = qs('textarea', box);
     ta.value = snippet;
     ta.addEventListener('focus', () => ta.select());
@@ -5512,7 +5561,7 @@
     toast('Repointed to ' + a.target + '.');
   }
   async function renameSlug(a) {
-    const v = await ask({ title: 'Change the address of ' + nameOf(a), body: 'Every link already shared, printed or turned into a QR code stops working.', input: { label: 'New slug', value: a.slug, mono: true, hint: S.baseUrl.replace(/^https?:\/\//, '') + '/a/<slug>' }, okText: 'Change address', danger: true,
+    const v = await ask({ title: 'Change the address of ' + nameOf(a), body: 'Every link already shared, printed or turned into a QR code stops working.', input: { label: 'New slug', value: a.slug, mono: true, hint: linkBase().replace(/^https?:\/\//, '') + '/a/<slug>' }, okText: 'Change address', danger: true,
       validate: async (x) => {
         const s = x.trim();
         if (s === a.slug) return 'That is the current slug.';
@@ -5789,13 +5838,15 @@
   // The address alone. A form in Settings keeps what is typed into it.
   async function refreshBase() {
     const r = await api('GET', '/api/config');
-    if (r.ok) useBase(r.data.baseUrl);
+    if (r.ok) useBase(r.data.baseUrl, r.data.artifactUrl);
     return r.ok && S.baseKnown;
   }
-  function useBase(baseUrl) {
+  function useBase(baseUrl, artifactUrl) {
     S.baseKnown = !!baseUrl; // a server from before this field leaves the address open
     if (baseUrl) S.baseUrl = baseUrl;
-    $('connectNotice').innerHTML = $('libraryNotice').innerHTML = baseNotice();
+    S.artifactUrl = artifactUrl;
+    $('connectNotice').innerHTML = baseNotice();
+    $('libraryNotice').innerHTML = linkNotice() || baseNotice();
     if (S.route && S.route.name === 'connect') renderConnect(); // the commands name the same address
     $('whoHost').textContent = hostOf();
   }
@@ -5804,9 +5855,11 @@
     if (!r.ok) return;
     const cfg = r.data;
     S.cfg = cfg;
-    useBase(cfg.baseUrl);
+    useBase(cfg.baseUrl, cfg.artifactUrl);
     if (cfg.frame) S.frame = { enabled: !!cfg.frame.enabled, default: !!cfg.frame.default };
     S.previewsAuto = !!(cfg.previews && cfg.previews.auto);
+    S.limits = cfg.limits || {};
+    offerTypes();
     writeSettings(cfg);
     savedSettings = JSON.stringify(readSettings());
     setDirty();
@@ -5843,12 +5896,23 @@
       return tr;
     }));
   }
-  function showUsage({ report: u, reporting: r }) {
+  function showUsage({ report: u, reporting: r, limits: room }) {
     const size = (n) => (n < 1e6 ? Math.ceil(n / 1e3).toLocaleString() + ' KB' : n < 1e9 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e9).toFixed(1) + ' GB');
     const files = (n) => n.toLocaleString() + (n === 1 ? ' file' : ' files');
     if (u) $('useState').textContent = files(u.artifacts) + ', ' + size(u.bytes) + ' of content. ' + files(u.publishedLast24h) + ' added in the last 24 hours.'
       + (u.unmeasured ? ' The size leaves out ' + files(u.unmeasured) + ' this server could not measure.' : '')
       + ' Pins, earlier versions and Trash are not counted.';
+    $('useRoom').hidden = !room;
+    if (room) {
+      // Limits are set in units of 1,048,576 bytes, so they are shown in the same ones.
+      const mb = (n) => (n < 1048576 ? Math.ceil(n / 1024) + ' KB' : n < 1024 * 1048576 ? +(n / 1048576).toFixed(1) + ' MB' : +(n / 1073741824).toFixed(2) + ' GB');
+      const rows = [
+        ['Files', room.files.toLocaleString() + (room.limitFiles ? ' of ' + room.limitFiles.toLocaleString() : '')
+          + (room.damaged ? '. ' + room.damaged.toLocaleString() + (room.damaged === 1 ? ' has a damaged record and is' : ' have a damaged record and are') + ' not in the library.' : '')],
+        ['Storage', mb(room.bytes) + (room.limitBytes ? ' of ' + mb(room.limitBytes) : '') + '. Old versions, pins, feedback and Trash count too.'],
+      ];
+      $('useRoom').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+    }
     if (u) useRows('useTypes', Object.entries(u.types).sort((a, b) => b[1] - a[1]).map(([k, n]) => [USE_TYPES[k] || k.toUpperCase(), n]));
     if (u) useRows('useSizes', Object.keys(USE_SIZES).filter((k) => u.sizes[k]).map((k) => [USE_SIZES[k], u.sizes[k]]));
     if (u) $('useTables').hidden = !u.artifacts;
@@ -6009,7 +6073,7 @@
     openMenu(anchor, [
       { head: S.user + ' · ' + hostOf() },
       { label: isDark() ? 'Light theme' : 'Dark theme', icon: isDark() ? 'sun' : 'moon', act: toggleTheme },
-      { label: 'Change password', icon: 'key', act: () => { location.hash = '#settings/account'; } },
+      ...(ELSEWHERE ? [] : [{ label: 'Change password', icon: 'key', act: () => { location.hash = '#settings/account'; } }]),
       { label: 'Connect the CLI or an agent', icon: 'plug', act: () => { location.hash = '#connect'; } },
       { sep: true },
       { label: 'Sign out everywhere', icon: 'logout', danger: true, act: signOut },
@@ -6022,6 +6086,7 @@
   // Sign in, first run, boot
   // ---------------------------------------------------------------------------------------------
   let SETUP = false;
+  let ELSEWHERE = null; // { url } when another service signs people in
   function showLock(msg) {
     dropKeys();
     qsa('dialog[open]').forEach((d) => d.close());
@@ -6038,6 +6103,14 @@
     $('lockPass').setAttribute('autocomplete', SETUP ? 'new-password' : 'current-password');
     $('lockPass').value = '';
     $('lockError').textContent = msg || '';
+    // Another service signs people in here, so there is no password to ask for.
+    if (ELSEWHERE) {
+      $('lockForm').hidden = $('lockFoot').hidden = true;
+      $('lockLink').hidden = !ELSEWHERE.url;
+      if (ELSEWHERE.url) $('lockLink').href = ELSEWHERE.url;
+      $('lockSub').textContent = (msg ? 'Your session ended. ' : '') + 'Open this dashboard from your account page.';
+      return;
+    }
     setTimeout(() => ($('lockUser').value ? $('lockPass') : $('lockUser')).focus(), 30);
   }
   function sessionLost() {
@@ -6090,6 +6163,11 @@
   (async () => {
     try {
       const s = await fetch('/api/auth/session', { cache: 'no-store' }).then((r) => r.json());
+      ELSEWHERE = s.signInElsewhere || null;
+      if (ELSEWHERE) {
+        S.user = 'Owner';
+        $('pwFields').hidden = $('pwSave').hidden = true;
+      }
       // Signed in but holding no token (the page came from a cache or a frame) counts as signed
       // out: signing in hands one back.
       if (s.authenticated && CSRF) return showApp();

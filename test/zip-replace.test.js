@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createZipSites, siteRoot } from '../lib/zip-site.js';
-import { readFile } from 'node:fs/promises';
+import fs, { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { startServer } from './helpers/server.js';
 
@@ -111,4 +112,68 @@ test('an in-flight request can finish reading a legacy ZIP across a replacement'
   response.emit('close');
   assert.equal(await deleted.promise, 'legacy/site');
   assert.equal(data.size, 2);
+});
+
+test('a reader that never finishes cannot keep a replaced site on disk', async () => {
+  const gone = [];
+  let left;
+  const deleted = new Promise((resolve) => { left = resolve; });
+  const storage = { put: async () => {}, deleteSlug: async (root) => { gone.push(root); left(); } };
+  const sites = createZipSites(storage, { readerGraceMs: 1 });
+  sites.track({ params: { slug: 'album' } }, new EventEmitter(), () => {});
+  const old = { slug: 'album', type: 'zip', siteId: '0'.repeat(36), bytes: 5, files: 2 };
+  await sites.publish(old, { ...old }, []);
+  assert.deepEqual(sites.retired(), [{ bytes: 5, files: 2 }], 'counted while it is still there');
+  await deleted;
+  await new Promise(setImmediate);
+  assert.deepEqual(gone, [siteRoot(old)]);
+  assert.deepEqual(sites.retired(), []);
+});
+
+test('a site folder a crash left behind is removed once it is old, and a live one never is', async () => {
+  const hour = 3_600_000;
+  const id = (n) => String(n).repeat(8) + '-0000-0000-0000-000000000000';
+  const ages = { [`album/site-${id(1)}/index.html`]: 9 * hour, [`album/site-${id(2)}/index.html`]: 9 * hour, [`album/site-${id(3)}/index.html`]: 0, 'album/meta.json': 9 * hour, 'album/versions/x': 9 * hour };
+  const gone = [];
+  const sites = createZipSites({
+    listKeys: async () => Object.keys(ages), head: async (key) => ({ size: 1, mtime: 10 * hour - ages[key] }), deleteSlug: async (root) => { gone.push(root); },
+  });
+  await sites.sweep([{ slug: 'album', type: 'zip', siteId: id(9) }], { now: 10 * hour });
+  assert.deepEqual(gone, [], 'a record that names a missing folder deletes nothing');
+  await sites.sweep([{ slug: 'album', type: 'zip', siteId: id(1) }], { now: 10 * hour });
+  assert.deepEqual(gone, [`album/site-${id(2)}`]);
+});
+
+test('at start the sweep takes only folders nothing needs', async (t) => {
+  const first = await startServer();
+  t.after(() => first.stop());
+  const root = path.join(first.dataDir, 'artifacts');
+  const at = (...parts) => path.join(root, ...parts);
+  const read = async (slug) => JSON.parse(await fs.readFile(at(slug, 'meta.json'), 'utf8'));
+  for (const slug of ['album', 'broken', 'done']) {
+    await first.api('POST', `/api/artifacts/zip?slug=${slug}`, zip({ 'index.html': 'live' }), { 'Content-Type': 'application/zip' });
+    await fs.cp(at(slug, `site-${(await read(slug)).siteId}`), at(slug, 'site'), { recursive: true });
+  }
+  const { revision: expectedRevision } = await (await first.api('POST', '/api/artifacts', { slug: 'page', type: 'md', content: 'A' })).json();
+  const pin = await (await first.api('POST', '/api/artifacts/page/pins', { expectedRevision })).json();
+  await first.api('PUT', '/api/artifacts/page', { type: 'md', content: 'B' });
+  const live = `site-${(await read('album')).siteId}`;
+  // A folder copied by hand names the album and an older site of it. That says nothing about the album.
+  await fs.mkdir(at('a-copy'));
+  await fs.writeFile(at('a-copy', 'meta.json'), JSON.stringify({ ...(await read('album')), siteId: undefined }));
+  await fs.writeFile(at('broken', 'meta.json'), '{"slug":"bro');
+  const old = new Date(Date.now() - 5 * 3_600_000);
+  for (const file of await fs.readdir(root, { recursive: true })) await fs.utimes(at(file), old, old);
+  const kept = async () => (await fs.readdir(root, { recursive: true })).filter((file) => !/^(album|done)\/site(\/|$)/.test(file)).sort();
+  const before = await kept();
+
+  const server = await startServer({ DATA_DIR: first.dataDir });
+  t.after(() => server.stop());
+  // Records are swept in the order the folders are listed, so ask until both left-over sites are gone.
+  const gone = async (slug) => fs.stat(at(slug, 'site')).then(() => false, () => true);
+  for (let n = 0; n < 100 && !((await gone('album')) && (await gone('done'))); n++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual([await gone('album'), await gone('done')], [true, true]);
+  assert.deepEqual(await kept(), before);
+  assert.equal(await fs.readFile(at('album', live, 'index.html'), 'utf8'), 'live');
+  assert.equal((await fetch(pin.url.replace(first.base, server.base), { redirect: 'manual' })).status, 302);
 });

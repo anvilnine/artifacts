@@ -42,7 +42,7 @@ PUT    /api/usage            {enabled: boolean} turns the daily report on or off
 GET    /a/:slug              rendered artifact, framed when active (public unless private/password)
 GET    /a/:slug?k=<token>    capability-link exchange: sets the unlock cookie, 302s to a clean URL (private/password)
 GET    /a/:slug?raw=1        bare artifact without the frame
-GET    /api/artifacts/:slug/source  original source with read scope (non-zip artifacts)
+GET    /api/artifacts/:slug/source  original source with read scope; a zip site comes back as a new zip of its files
 GET    /a/:slug/source       original uploaded source, text/plain (for a redirect, the stored target; for a pdf, the file as an attachment)
 GET    /a/:slug/file.pdf     a pdf artifact's file, application/pdf (?download=1 for an attachment; a falsy value renders inline)
 GET    /a/:slug/<Name>-<version>.<ext>  an app build's file as an attachment; also at /a/:slug/app.<ext> (?t=<install token> on private/password builds)
@@ -159,6 +159,7 @@ A browser that opened a pin keeps access for seven days after its last visit, or
 - The page shows the title the file had when you made the pin, also on an earlier version. Versions do not keep their own title.
 - Use a future ISO timestamp. Creation defaults to seven days or `CAP_TOKEN_MAX_TTL_DAYS` if shorter.
   An empty, past or over-limit date returns `400`. A pin always expires, even when the server allows permanent live links.
+- A server at its [storage limit](deploy.md#limits) answers `413`, and one with uploads paused answers `403`.
 - Each file can hold 10 active pins and 32 MiB of pinned source in total, counting each copy.
   Going over either limit returns `409`. Revoked and expired pins free their quota.
 - Saves, visibility changes and history limits leave pins alone. A duplicate starts with none.
@@ -195,7 +196,8 @@ and invisible tag characters, so you see everything an agent reads.
 
 - Limits: 2,000 characters a note, 50 responses and 128 KiB a pin, and 1 MiB a file. At any of the last three
   limits the sender gets `409` until you delete some. Each pin takes 10 attempts a minute from
-  everyone together, then answers `429`. The sender's text stays in the form.
+  everyone together, then answers `429`. A server with no storage left also answers `409`, and one with
+  uploads paused answers `403`. The sender's text stays in the form.
 - The same text and decision from one browser is stored once for each pin, so a double click, a retry or a
   second tab adds nothing. The pin cookie carries a random value for this. It is not stored or shown.
 - Turning feedback off, revoking the pin or letting it expire stops new responses. Existing ones
@@ -407,7 +409,7 @@ bytes served, so there is nothing stale to republish.
 There is no per-artifact branding. A single artifact that needs its own mark uses a watermark
 instead.
 
-`GET /api/config` also returns `baseUrl`, the `BASE_URL` the server builds artifact links from. It is not config and `PUT` ignores it: the dashboard needs it because the origin an operator opens the dashboard on is not always the origin artifact links use.
+`GET /api/config` also returns `baseUrl`, which is `BASE_URL`, and `artifactUrl`, the address links to files use. They differ only with [`CONTENT_URL`](deploy.md#a-separate-address-for-artifacts) set. Neither is config and `PUT` ignores both: the dashboard needs them because the origin an operator opens the dashboard on is not always the origin artifact links use.
 
 When the frame is globally disabled or off for an item, `/a/:slug` serves the artifact exactly as `?raw=1` does.
 

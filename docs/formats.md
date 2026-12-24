@@ -499,7 +499,7 @@ An IPA that cannot install from a link shows the reason in place of the button:
 | No provisioning profile | Export with one of those profiles |
 | Profile damaged | Export the build again |
 | Profile expired | Rebuild with a current profile |
-| `BASE_URL` is `http://` | Serve the host over HTTPS: iOS refuses a manifest or IPA over plain HTTP |
+| `BASE_URL`, or `CONTENT_URL` if you set it, is `http://` | Serve the host over HTTPS: iOS refuses a manifest or IPA over plain HTTP |
 
 A profile that expires within 14 days gets a warning under the button.
 
@@ -592,7 +592,7 @@ store any build.
 
 | Build | Refused when |
 |---|---|
-| IPA | The profile is missing, damaged, expired or for the App Store, or `BASE_URL` is `http://`. The install page [says the same](#the-install-page). A server on plain HTTP refuses every IPA. |
+| IPA | The profile is missing, damaged, expired or for the App Store, or `BASE_URL` is `http://`. With `CONTENT_URL` set, that address counts instead. The install page [says the same](#the-install-page). A server on plain HTTP refuses every IPA. |
 | AAB | No APK came out of it: [conversion](deploy.md#universal-apk-conversion) is off, failed or timed out. |
 | APK, DMG, PKG, MSIX, DEB | Never. There is nothing to check beyond the file format, which every upload goes through. The response says `not_checked` and the CLI prints a warning. |
 

@@ -250,6 +250,27 @@ export async function createAt(root) {
       return metas.filter(Boolean);
     },
 
+    async listKeys(folder) {
+      const keys = [];
+      async function walk(key) {
+        let entries;
+        try {
+          entries = await fs.readdir(resolveKey(key), { withFileTypes: true });
+        } catch (err) {
+          if (isMissing(err)) return;
+          throw err;
+        }
+        for (const entry of entries) {
+          const child = `${key}/${entry.name}`;
+          // isDirectory and isFile are false for a symlink, so nothing outside the store is named.
+          if (entry.isDirectory()) await walk(child);
+          else if (entry.isFile() && !isScratchFile(entry.name)) keys.push(child);
+        }
+      }
+      await walk(folder);
+      return keys;
+    },
+
     async move(oldSlug, newSlug) {
       await fs.rename(resolveKey(oldSlug), resolveKey(newSlug));
     },

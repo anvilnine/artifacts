@@ -66,3 +66,13 @@ test('a duplicate leaves history behind but keeps a site folder named versions',
   await store.move('source', 'renamed');
   assert.equal((await store.getBuffer('renamed/versions/old')).toString(), 'old body');
 });
+
+test('listKeys names every object under one folder and none beside it', async () => {
+  const store = await tmpStore();
+  for (const key of ['conv/site-1/index.html', 'conv/site-1/css/a.css', 'conv/site-10/index.html', 'conv/meta.json']) {
+    await store.put(key, 'x');
+  }
+  assert.deepEqual((await store.listKeys('conv/site-1')).sort(), ['conv/site-1/css/a.css', 'conv/site-1/index.html']);
+  assert.deepEqual(await store.listKeys('conv/gone'), []);
+  await assert.rejects(store.listKeys('../conv'));
+});

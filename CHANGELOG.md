@@ -7,32 +7,27 @@
 - Update the server before the CLI and your scripts. The new CLI stops when an older server cannot do what an option asks.
 - Some requests that used to succeed now return `409`: a change with an old `updatedAt`, `createdAt` or revision, and a write to a file in Trash or with a damaged record. The answer has a `reason` such as `artifact_in_trash`, `record_damaged` or `rename_unfinished`. A ZIP replacement in Trash used to return `404`. [All reasons](docs/api.md).
 - `artifacts publish` and `artifacts update` print the revision of a single file on stderr. The link stays alone on stdout.
-- Take a complete copy of your storage first. If you go back to 1.8.0, [only read there](docs/deploy.md#go-back-to-an-older-version).
+- Take a complete copy of your storage first. If you go back to 1.9.0, [only read there](docs/deploy.md#go-back-to-an-older-version).
 
 ### Added
 
 - Try the server on your own computer with one command. The [local demo](examples/local-demo/README.md) has three sample files, a private link and a pinned draft. It leaves an existing install alone, and a second command removes everything it made.
 - Try a [private handoff between two MCP clients](docs/mcp.md#hand-a-private-draft-to-another-agent) with a sample print queue. Keep both edits, check the original link and rotate it after review.
-- When you open the dashboard over the network and shared links point to localhost, Connect and the sharing controls show [how to set `BASE_URL`](docs/deploy.md#links-point-to-localhost). The message after a copy says so too, and Share asks first. Local use stays quiet.
+- When you open the dashboard over the network and shared links point to localhost, Connect and the sharing controls show [how to set `BASE_URL` or `CONTENT_URL`](docs/deploy.md#links-point-to-localhost). The message after a copy says so too, and Share asks first. Local use stays quiet.
 - Keep a working tester link when a new build cannot install. Tick **Refuse a build that cannot install** when you replace a build with an IPA or AAB, pass `--require-installable` in the CLI, or send the build to the `/app/installable` routes. An expired, missing or App Store profile, a server on plain HTTP, or a bundle that gives no APK is refused, and the current build stays. APK and desktop files have no such check. [What the server checks](docs/formats.md#refuse-a-build-that-cannot-install).
 - `artifacts deploy --upsert` creates a preview only when the server confirms the slug is free. Use `--json` with deploy, publish, update or delete in scripts. Exit code 3 means the server confirmed that the file does not exist, also without `--json`. The [PR workflow](docs/ci-preview.md) updates one comment and keeps private links out of logs and comments.
 - Publish the Playwright HTML report of a pull request with a [ready-made GitHub Actions workflow](docs/ci-preview.md#pattern-c-playwright-report-per-pull-request). Each push updates the report at the same link, also when tests fail, and it closes 14 days after the last run. The workflow keeps traces, the author's email address and the diff out of it, unless your Playwright config turns Git capture on. A [sample project](examples/playwright-report/README.md) with one failing test lets you try it first.
 - Search drafts by title, slug, project or tag in the command palette, REST API, MCP or CLI. Exact titles and slugs come first. The palette shows the project and slug for repeated titles. MCP and CLI searches return up to 20 matches by default and can include nested projects.
 - Pin a current or earlier HTML, JSX, TSX, Markdown, BPMN or PDF version from Details. Each private link keeps that version until it expires or you revoke it. The REST API and `pin_artifact` MCP tool can create pins too.
-- A pin can accept feedback. Reviewers send a note, "Looks good" or "Needs changes" from the pinned page, and it stays with that draft after you save the next one. Read and delete responses in Details, over REST, or read them with the `get_artifact_feedback` MCP tool. It is off until you turn it on for a pin. A response shows that somebody had the link, never who. The library shows how many responses a file has. Pins, responses and versions saved from this release on name their draft, such as Draft 3f9c2a.
+- A pin can accept feedback. Reviewers send a note, "Looks good" or "Needs changes" from the pinned page, and it stays with that draft after you save the next one. Read and delete responses in Details, over REST, or read them with the `get_artifact_feedback` MCP tool. It is off until you turn it on for a pin. A response shows that somebody had the link, never who. The library shows how many responses a file has. Pins and feedback count toward a [storage limit](docs/deploy.md#limits). Pins, responses and versions saved from this release on name their draft, such as Draft 3f9c2a.
 - Source reads now include a revision. Send it with an API, MCP or CLI update to catch edits made since you read the file. The dashboard checks it when you replace a file, repoint a redirect or restore a version over a single file, and offers to reload the file when its content changed somewhere else.
 - When you return to an open draft, the page tells you if a newer one was saved and offers a button to load it. Your place and anything you typed stay until you choose to load it. It also says when you can no longer open the draft. This works in the viewer frame and on Markdown, BPMN and PDF pages.
 - Restore now shows which lines will change in the current file before you confirm. If the file changes while you read the comparison, the restore is refused. The API has it at `GET /api/artifacts/:slug/versions/:id/compare`.
 - Testers can copy a problem report from the install page. It adds the app name, version, build number, package or bundle ID, file type and the start of the SHA-256 to their own note. It leaves out the address and access keys, and nothing is sent. [What a report has](docs/formats.md#problem-reports).
-- See how many files this server holds, by format and size, under **Settings → Usage** or with `GET /api/usage`. The counts stay on the server.
-- Create an API key from anywhere in the dashboard. Press Cmd+K or Ctrl+K, type `token` and select **New API key**.
 
 ### Changed
 
 - Installing the CLI from GitHub now leaves docs, screenshots, tests, examples, scripts and CI files out of the installed package. Git still downloads the repository.
-- The dashboard and error pages now show the folded file and kiln. Browser tabs use
-  the transparent file icon by default. Custom logos and favicons still take precedence.
-- The wider command palette groups actions, pages, projects and files. Use the arrow keys to select a result while you type.
 - The Docker quick start builds from source with Compose. After each image push, CI tests a signed-out pull and fails if the image is private.
 - The quick start runs on localhost from start to finish. It uses a Publish key and shows the complete private link. The prebuilt image example also starts on localhost.
 - `server.json`, the entry for the MCP registry, now carries the Dropkiln name and the image of its own release. It lists the port, storage volume and key header a client needs to start the server and connect. The server name stays `io.github.anvilnine/artifacts`. The README drops its registry badge until a lookup shows the entry. [What the entry starts](docs/mcp.md#start-from-the-registry-entry).
@@ -49,12 +44,30 @@
 - With Git storage, a write whose push failed now reaches the remote on the next try, also after a restart. The next try used to report success without pushing. A working copy that is behind the remote catches up when the server starts. If the two went separate ways, every write is refused until you [reconcile them](docs/storage-github.md#when-the-copies-disagree).
 - A failed rename leaves the file at its old address. The exception is Git storage when only the push fails: the file is at the new address, and the next write sends the rename. Check both addresses before you retry. If the server stopped halfway, the next start finishes the rename or undoes it. If a restored backup brought the old address back meanwhile, a copy with newer text or feedback waits in Trash. With Git storage, a stop just before the commit can leave the file at both addresses.
 - Replacing an app build from an old dashboard tab is refused when a different file has taken the address since.
-- A file whose stored record is damaged can no longer be overwritten or deleted by a request to its address. The answer names the record to repair.
+- A file whose stored record is damaged can no longer be overwritten or deleted by a request to its address. The answer names the record to repair. Storage and file limits now count it, and **Settings → Usage** says so.
 - After you publish a private file, the dashboard shows the date its key ends. The date was missing.
 - Details asks for a date when you enter only an expiry time.
 - Trash shows which file you are about to restore or delete when two have the same title. The buttons carry the title and slug for screen readers, and the question and the message after it show both. Questions in Details and the library do the same. Pins, versions and feedback show their ID, draft or date, projects show their full path, and API keys that share a name show their prefix.
 - Keyboard focus moves to a neighbouring file after you restore or delete one in Trash, or move one to Trash from the library. It returns to the button you used after you replace content, repoint a redirect or upload a build. The page used to lose it.
 - Holding Enter presses a button once. Trash buttons are off while a request for that file runs.
+
+## 1.9.0
+
+### Added
+
+- Serve artifacts from a separate address with `CONTENT_URL`, so an uploaded page never runs on the dashboard's address. Links you already shared redirect to it. It is off by default. See [A separate address for artifacts](docs/deploy.md#a-separate-address-for-artifacts).
+- Let another service sign the owner in with a one-time ticket instead of a password, with `LOGIN_TICKET_PUBLIC_KEY`. It is off by default. See [Sign-in from another service](docs/auth.md#sign-in-from-another-service).
+- Limit total storage, live files, upload and zip sizes, and formats, or pause uploads and links, with new optional settings. The upload form offers only what the server accepts, and **Settings → Usage** shows what is left. See [Limits](docs/deploy.md#limits).
+- Download any file from its details page or the file menu. A zipped site comes back as a zip, from the dashboard, `artifacts source` or `GET /api/artifacts/:slug/source`.
+- See how many files this server holds, by format and size, under **Settings → Usage** or with `GET /api/usage`. Nothing leaves the server.
+- Send Anvil Nine a daily usage report, if you choose to. It is off by default, needs `USAGE_REPORT_URL`, and Settings shows the exact report first. See [Usage reports](docs/deploy.md#usage-reports).
+- Create an API key from anywhere in the dashboard. Press Cmd+K or Ctrl+K, type `token` and select **New API key**.
+
+### Changed
+
+- The dashboard and error pages now show the folded file and kiln. Browser tabs use
+  the transparent file icon by default. Custom logos and favicons still take precedence.
+- The wider command palette groups actions, pages, projects and files. Use the arrow keys to select a result while you type.
 
 ## 1.8.0
 

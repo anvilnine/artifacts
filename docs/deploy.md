@@ -95,6 +95,9 @@ CLI and MCP addresses from **Connect**. Claude Code keeps an entry it already ha
 [remove the old one](#replace-the-key-in-claude-code) first. The CLI and MCP also return links
 built from `BASE_URL`.
 
+If you set [`CONTENT_URL`](#a-separate-address-for-artifacts), links to files use that address. Set it
+to one other devices can reach too.
+
 ### Port 3000 is taken
 
 Docker says `port is already allocated`, or http://localhost:3000 opens another app. To use port 3001
@@ -229,10 +232,13 @@ What to know before turning it on:
 | `ARTIFACTS_API_KEY` | yes | — | Bootstrap admin bearer — all-scope break-glass key; also mints [managed keys](auth.md) |
 | `ARTIFACTS_ADMIN_USERNAME` | no | — | Seed the admin account on first boot (else use the dashboard setup screen) |
 | `ARTIFACTS_ADMIN_PASSWORD` | no | — | Password for the seeded admin account |
+| `LOGIN_TICKET_PUBLIC_KEY`, `LOGIN_TICKET_URL` | no | unset | Let another service sign the owner in with a one-time ticket, in place of the password. See [Sign-in from another service](auth.md#sign-in-from-another-service) |
 | `BASE_URL` | recommended | `http://localhost:3000` | Public origin in returned URLs; an `https://` value marks the session cookie `Secure` |
+| `CONTENT_URL` | no | unset | Serve artifacts from an address of their own, such as `https://files.example.net`. See [A separate address for artifacts](#a-separate-address-for-artifacts) |
 | `STORAGE_BACKEND` | no | `local` | Storage backend: `local`, `s3`, `git`, `postgres`, or `sqlite` |
 | `DATA_DIR` | no | `/data` | `local` backend only — directory of plain files |
 | `PORT` | no | `3000` | Listen port |
+| `STORAGE_LIMIT_MB`, `MAX_LIVE_FILES`, `UPLOAD_MAX_MB`, `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB`, `ALLOWED_TYPES`, `SERVICE_MODE` | no | unset | Limits for a server with a fixed amount of room. See [Limits](#limits) |
 | `TRUST_PROXY` | no | `none` | Client-IP source for rate limiting: `none` (socket address), `cloudflare` (`CF-Connecting-IP`), or `xff` (last hop of `X-Forwarded-For`). See the security note below. |
 | `DEFAULT_VISIBILITY` | no | `private` | Visibility for a new artifact when the caller gives none: `private` or `public`. Ships `private` (opt in to public). |
 | `APP_MAX_MB` | no | `200` | Largest app build (`.apk`, `.aab`, `.ipa`) the upload routes accept, in MB. The file is held in memory while it is checked. A value that is not a number from 1 to 4096 uses 200. See [app builds](formats.md#app-builds-apk-aab-ipa). |
@@ -346,6 +352,44 @@ On a fleet the one-request window applies again. Two replicas writing to one slu
 lose a field, and a rename and a publish aiming at one destination can both pass their collision
 check, which leaves one of them serving bytes under the other's record. Neither case can leave a
 `meta.json` that does not parse: a `put` replaces the whole object in one step on every backend.
+
+### A separate address for artifacts
+
+An artifact can contain script. When it shares the dashboard's address, that script runs on the same
+origin as the page you are signed in to. Set `CONTENT_URL` to give artifacts another address.
+
+1. Point a second hostname at this server. Use a different domain from the dashboard, for example
+   `artifacts.example.com` and `artifacts.example.net`. Two names under one domain still share cookies
+   set for that domain.
+2. Set `CONTENT_URL` to it and restart. Your proxy must pass the original `Host` header.
+
+Artifacts share the new address with each other. A page you publish can still read another private
+artifact that the same visitor has already unlocked, so do not publish pages you do not trust next to
+private ones.
+
+New links use that address. Links you already shared on the dashboard's address redirect to it and keep
+their key. Pins, their feedback form and app installs use it too. The dashboard, the API and MCP stop answering on the artifact address. Leave `CONTENT_URL`
+unset to keep one address for everything.
+
+### Limits
+
+Every setting here is optional. Leave them all unset to keep the built-in limits.
+
+| Env | What it does |
+|---|---|
+| `STORAGE_LIMIT_MB` | Refuses an upload that would take the total over this. Live files, old versions, [pins](api.md#private-pins), feedback, preview images and Trash all count. Each stored file counts 4 KB on top of its own size, because that is what a tiny one can take on disk. |
+| `MAX_LIVE_FILES` | Refuses a new file at this count. Disabled and expired files count, and so does a file whose stored record is damaged. Files in Trash do not, and restoring one needs a free place. |
+| `UPLOAD_MAX_MB` | Largest request body. It can only lower the built-in limits: 10 MB for JSON, 50 MB for a zip, `APP_MAX_MB` for an app build. |
+| `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB` | Lower the zip limits of 2,000 files and 100 MB unpacked. |
+| `ALLOWED_TYPES` | Formats this server accepts, separated by commas: `html`, `jsx`, `tsx`, `md`, `pdf`, `bpmn`, `redirect`, `zip`, `apk`, `aab`, `ipa`, `dmg`, `pkg`, `msix`, `deb`. |
+| `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). A new pin, restoring an earlier version and reviewer feedback count as uploads. Pins you already shared follow the links. Signing in, downloading, editing details, renaming, deleting, revoking a pin and restoring from Trash work in all three. |
+
+A refused upload answers 403 for a format or a paused server, 409 at the file limit and 413 when it is
+too big or does not fit. A value the server cannot read stops it at start. **Settings → Usage** shows
+what is used and what is left. With `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` set, uploads are written one
+at a time. These limits cover one process, so replicas sharing a store can go over them together.
+
+Automatic preview images count toward storage but are never refused.
 
 ## Storage backends
 
@@ -492,6 +536,8 @@ Files, links, keys, Trash and earlier versions still work there. Use it only to 
 - A ZIP site that an older version replaces counts as a file with no known size until you replace it again.
 - An older version ignores pins, feedback and revision checks. A change that ends pins does not end them there.
   [Revoke them again](api.md#private-pins) after the upgrade.
+- 1.9.0 does not count pins and feedback toward `STORAGE_LIMIT_MB`. Versions before it ignore the limits, the
+  paused modes, `CONTENT_URL` and one-time sign-in.
 - A replacement, a restore or a new history limit rewrites the list of earlier versions without their draft
   names and build file names. Restoring such a build then uses the title of the file.
 - Do not run two versions on one storage at the same time.

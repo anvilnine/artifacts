@@ -275,6 +275,8 @@ export async function create() {
     // delete the source (meta.json FIRST). A crash between copy and delete leaves BOTH slugs
     // briefly serving — a transient duplicate, never data loss. Server-side CopyObject keeps
     // bytes off this process.
+    listKeys,
+
     async move(oldSlug, newSlug) {
       const keys = await listKeys(oldSlug);
       const metaLastForCopy = [...keys].sort(
