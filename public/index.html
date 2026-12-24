@@ -1407,6 +1407,9 @@
   const expiring = (a) => !expired(a) && typeof a.expiresAt === 'string' && Date.parse(a.expiresAt) - Date.now() < 30 * DAY;
   const gated = (a) => a.visibility === 'private' || a.visibility === 'password';
   const titleOf = (a) => (a.title && a.title.trim()) || a.slug;
+  // Two files can share a title. A question or message that has to name one adds its slug.
+  const nameOf = (a) => '“' + titleOf(a) + '”' + (titleOf(a) === a.slug ? '' : ' (' + a.slug + ')');
+  const namesOf = (list) => list.length === 1 ? nameOf(list[0]) : plural(list.length, 'file');
   const monthDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
   const yearMonthDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -1882,6 +1885,8 @@
     vv.addEventListener('resize', syncVV);
     vv.addEventListener('scroll', syncVV);
   }
+  // Focus is on the body, or on something hidden, after the page redraws without the focused button.
+  const focusLost = () => !document.activeElement?.offsetParent;
   document.addEventListener('click', (e) => {
     const c = e.target.closest('[data-close]');
     if (c) { const d = c.closest('dialog'); if (d) d.close(); }
@@ -2178,6 +2183,11 @@
     return `<div class="empty-desk"><h2>Could not load your files</h2><p>${esc(S.loadError)}</p><button class="btn" type="button" data-reload>Try again</button></div>`;
   }
   async function refresh() { if (await loadData() || !S.loaded) renderAll(); }
+  // The new page has a new button. Return to the one that asked, unless focus went elsewhere.
+  async function refreshFrom(a, act) {
+    await refresh();
+    if (S.route.slug === a.slug && focusLost()) qs(`[data-act=${act}]`, $('vFile'))?.focus({ preventScroll: true });
+  }
   // After a conflict. A new type can drop a field, so typed text has to be settled first.
   let reloading = null;
   const reloadFile = () => reloading ||= reloadForm().finally(() => { reloading = null; });
@@ -2241,9 +2251,16 @@
   }
 
   async function trashFiles(list) {
-    if (!list.length || !await confirmDlg('Move ' + (list.length === 1 ? '“' + titleOf(list[0]) + '”' : plural(list.length, 'file')) + ' to Trash?', 'Links stop working now. Trash reserves each address for 30 days, then deletes the files permanently. Private pins end permanently.', 'Move to Trash', true)) return;
-    const ok = await changeMany(list, { trash: true, message: 'Moved to Trash.' });
-    if (ok && S.route.name === 'file' && list.some(a => a.slug === S.route.slug)) { S.detailDirty = false; go('#trash'); }
+    if (!list.length || !await confirmDlg('Move ' + namesOf(list) + ' to Trash?', 'Links stop working now. Trash reserves each address for 30 days, then deletes the files permanently. Private pins end permanently.', 'Move to Trash', true)) return;
+    const at = Math.min(...list.map(a => S.shown?.indexOf(a.slug) ?? -1));
+    const ok = await changeMany(list, { trash: true, message: 'Moved ' + namesOf(list) + ' to Trash.' });
+    if (ok && S.route.name === 'file' && list.some(a => a.slug === S.route.slug)) { S.detailDirty = false; return go('#trash'); }
+    // Safari drops a card's content on the next click when it was focused before its first paint.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (!isDesk(S.route) || !focusLost()) return;
+      const next = fileElements.get(S.shown?.[Math.max(0, Math.min(at, S.shown.length - 1))]);
+      (next ? qs('[data-file-menu]', next) : $('vLibrary').hidden ? $('main') : $('search')).focus();
+    }));
   }
   let trashRequest = 0;
   async function loadTrash() {
@@ -2259,21 +2276,29 @@
       const row = document.createElement('div');
       row.className = 'trash-row';
       row.innerHTML = `<div><b>${esc(titleOf(a))}</b><div class="hint">${esc(a.slug)} · Deletes ${esc(fmtDate(a.purgeAt, true))}</div></div>
-        <button class="btn" type="button" data-restore>Restore</button><button class="btn btn-danger" type="button" data-purge>Delete permanently</button>`;
+        <button class="btn" type="button" data-restore aria-label="Restore ${esc(nameOf(a))}">Restore</button><button class="btn btn-danger" type="button" data-purge aria-label="Delete permanently ${esc(nameOf(a))}">Delete permanently</button>`;
       row.onclick = async e => {
         const button = e.target.closest('button');
-        if (!button) return;
+        if (!button || qs('.busy', row)) return;
         const purge = button.hasAttribute('data-purge');
         const action = purge ? 'Delete permanently' : 'Restore';
         const message = purge ? 'This deletes the file permanently. You cannot undo it.' : 'The same address will use its previous access settings. Old key links stay revoked.';
-        if (!await confirmDlg(action + ' “' + titleOf(a) + '”?', message, action, purge)) return;
+        if (!await confirmDlg(action + ' ' + nameOf(a) + '?', message, action, purge)) return;
+        button.classList.add('busy');
         const url = '/api/trash/' + encodeURIComponent(a.slug) + (purge ? '' : '/restore') + '?trashedAt=' + encodeURIComponent(a.trashedAt);
         const result = await api(purge ? 'DELETE' : 'POST', url);
-        if (!result.ok) return toast(errText(result), { error: true });
+        if (!result.ok) { button.classList.remove('busy'); return toast(errText(result), { error: true }); }
         if (purge) forget(a.slug);
+        if (row.isConnected) {
+          const next = row.nextElementSibling || row.previousElementSibling;
+          row.remove();
+          if (!next) box.textContent = 'Trash is empty.';
+          const to = next ? qs(purge ? '[data-purge]' : '[data-restore]', next) : qs('#vTrash h1');
+          if (!next) to.tabIndex = -1;
+          if (focusLost()) to.focus();
+        } else if (S.route.name === 'trash') loadTrash(); // The list was read again before this finished.
         await refresh();
-        if (S.route.name === 'trash') await loadTrash();
-        toast(purge ? 'Deleted permanently.' : 'Restored the file.');
+        toast(purge ? 'Deleted ' + nameOf(a) + ' permanently.' : 'Restored ' + nameOf(a) + '.');
       };
       box.append(row);
     }
@@ -3432,7 +3457,7 @@
   });
   $('bDelete').addEventListener('click', async () => {
     const list = selected();
-    if (!(await confirmDlg('Delete ' + plural(list.length, 'file') + '?', 'Their links stop working for everyone and the files are removed from this server. You can undo for a few seconds.', 'Delete ' + plural(list.length, 'file'), true))) return;
+    if (!(await confirmDlg('Delete ' + namesOf(list) + '?', 'Their links stop working for everyone and the files are removed from this server. You can undo for a few seconds.', 'Delete ' + plural(list.length, 'file'), true))) return;
     S.sel.clear();
     // The bar goes away under the keyboard: focus moves to Undo, which holds the timer while it
     // has focus, so a keyboard user can take it back.
@@ -3632,13 +3657,13 @@
       list = delBatch.list.concat(list);
     }
     const batch = { list };
-    const msg = (list.length === 1 ? '“' + titleOf(list[0]) + '”' : plural(list.length, 'file')) + ' will be deleted.';
+    const msg = namesOf(list) + ' will be deleted.';
     batch.row = undoToast(msg, () => {
       if (delBatch === batch) delBatch = null;
       for (const a of batch.list) { S.pendingDeletes.delete(a.slug); if (!bySlug(a.slug)) S.items.push(a); }
       deriveProjects();
       renderAll();
-      toast('Restored ' + (batch.list.length === 1 ? '“' + titleOf(batch.list[0]) + '”' : plural(batch.list.length, 'file')) + '.');
+      toast('Restored ' + namesOf(batch.list) + '.');
     }, { onLapse: () => { if (delBatch === batch) delBatch = null; sendDeletes(batch.list); } });
     delBatch = batch;
     return batch.row;
@@ -3806,7 +3831,7 @@
       { label: 'Open', icon: 'folder', act: () => { location.hash = projHash(p); } },
       ...(depthOf(p) < 4 ? [{ label: 'New sub-project', icon: 'folder-plus', act: () => newProject(p) }] : []),
       { label: 'Rename', icon: 'edit', act: async () => {
-        const name = await ask({ title: 'Rename ' + leafOf(p), body: 'Everything inside keeps its place. Links to the files do not change.', input: { label: 'Name', value: leafOf(p), maxlength: 64 }, okText: 'Rename',
+        const name = await ask({ title: 'Rename ' + pathLabel(p), body: 'Everything inside keeps its place. Links to the files do not change.', input: { label: 'Name', value: leafOf(p), maxlength: 64 }, okText: 'Rename',
           validate: (v) => { const to = normPath((parentOf(p) ? parentOf(p) + '/' : '') + v.replace(/\//g, ' ')); return pathError(to) || (!S.projectsApi && to !== p && S.projects.has(to) ? pathLabel(to) + ' already exists.' : ''); } });
         if (name === null) return;
         const to = normPath((parentOf(p) ? parentOf(p) + '/' : '') + name.replace(/\//g, ' '));
@@ -3823,7 +3848,7 @@
         // and send those deletes first, or the server would count them and refuse.
         const pend = [...S.pendingDeletes.values()].filter((a) => under(a.project, p)).length;
         const body = (childrenOf(p).length ? 'Its empty sub-projects go with it.' : 'It is empty, so no file is touched.') + (pend ? ' The ' + plural(pend, 'file') + ' you just deleted from it go for good now, with no Undo.' : '');
-        if (!(await confirmDlg('Delete ' + leafOf(p) + '?', body, 'Delete project', true))) return;
+        if (!(await confirmDlg('Delete ' + pathLabel(p) + '?', body, 'Delete project', true))) return;
         if (await flushDeletes((a) => under(a.project, p)) === false) return;
         if (S.projectsApi) {
           const r = await api('DELETE', '/api/projects?path=' + encodeURIComponent(p));
@@ -4672,7 +4697,7 @@
         <button type="button" class="btn sm" data-pin-copy>Copy link</button>
         <button type="button" class="btn sm" data-pin-edit>Change expiry</button>
         <button type="button" class="btn sm" data-pin-feedback>${pin.feedback ? 'Stop feedback' : 'Accept feedback'}</button>
-        <button type="button" class="btn sm btn-danger" data-pin-revoke>Revoke</button>`;
+        <button type="button" class="btn sm btn-danger" data-pin-revoke aria-label="Revoke pin ${esc(pin.id.slice(0, 8))}">Revoke</button>`;
       qs('[data-pin-copy]', row).onclick = async () => {
         if (await copyText(pin.url)) toast('Private link copied.');
         else copyByHand(pin.url, 'Private link');
@@ -4686,7 +4711,7 @@
         toast(pin.feedback ? 'This pin no longer accepts feedback.' : 'This pin accepts feedback.');
       };
       qs('[data-pin-revoke]', row).onclick = async () => {
-        if (!await confirmDlg('Revoke this pin?', 'This link will stop working, including in open tabs.', 'Revoke', true)) return;
+        if (!await confirmDlg('Revoke pin ' + pin.id.slice(0, 8) + '?', 'This link will stop working, including in open tabs.', 'Revoke', true)) return;
         const r = await api('DELETE', base + '/' + pin.id);
         if (!r.ok) return toast(errText(r), { error: true });
         await refresh();
@@ -4701,8 +4726,8 @@
     if (feedback.ok && !responses.length) return;
     const section = document.createElement('div');
     section.innerHTML = `<h3>Feedback</h3><p class="hint">${feedback.ok ? 'Anyone with a pin link could have sent this. It does not show who they are, and it is not an approval.' : esc(errText(feedback))}</p>`;
-    const remove = (ids, title) => async () => {
-      if (!await confirmDlg(title, 'You cannot undo this.', 'Delete', true)) return;
+    const remove = (ids, title, note) => async () => {
+      if (!await confirmDlg(title, (note ? '“' + ([...note].length > 120 ? [...note].slice(0, 120).join('') + '…' : note) + '” ' : '') + 'You cannot undo this.', 'Delete', true)) return;
       const r = await api('DELETE', feedbackUrl, { ids });
       if (!r.ok) return toast(errText(r), { error: true });
       await loadPins(a, box);
@@ -4713,10 +4738,11 @@
       const row = document.createElement('div');
       row.className = 'version-row';
       const title = { 'looks-good': 'Looks good', 'needs-changes': 'Needs changes' }[r.decision] || 'Note';
+      const which = '“' + title + '” on ' + (draftId(r.revision) || 'this file') + ', sent ' + fmtFull(r.createdAt);
       row.innerHTML = `<div><b>${title}</b>${r.note ? `<p class="feedback-note" dir="auto">${esc(r.note)}</p>` : ''}
         <div class="hint">${draftId(r.revision)}${r.revision === a.revision ? ' · Current draft' : ' from ' + esc(fmtFull(r.savedAt))}<br>Sent ${esc(fmtFull(r.createdAt))}</div></div>
-        <button type="button" class="btn sm btn-danger">Delete</button>`;
-      qs('button', row).onclick = remove([r.id], 'Delete this feedback?');
+        <button type="button" class="btn sm btn-danger" aria-label="Delete ${esc(which)}">Delete</button>`;
+      qs('button', row).onclick = remove([r.id], 'Delete ' + which + '?', r.note);
       section.append(row);
     }
     if (responses.length > 1) {
@@ -4725,7 +4751,7 @@
       all.className = 'btn sm btn-danger';
       all.textContent = 'Delete all feedback';
       all.style.marginTop = '12px';
-      all.onclick = remove(responses.map(r => r.id), 'Delete all ' + responses.length + ' responses?');
+      all.onclick = remove(responses.map(r => r.id), 'Delete all ' + responses.length + ' responses to ' + nameOf(a) + '?');
       section.append(all);
     }
     list.append(section);
@@ -4761,7 +4787,7 @@
     select.onchange = () => { save.disabled = Number(select.value) === limit; };
     save.onclick = async () => {
       const next = Number(select.value);
-      if (next < limit && !await confirmDlg('Keep ' + plural(next, 'version') + '?', 'This permanently deletes older copies now. The current version stays.', 'Reduce limit', true)) {
+      if (next < limit && !await confirmDlg('Keep ' + plural(next, 'version') + ' of ' + nameOf(a) + '?', 'This permanently deletes older copies now. The current version stays.', 'Reduce limit', true)) {
         select.value = String(limit);
         save.disabled = true;
         return;
@@ -4776,12 +4802,13 @@
       const row = document.createElement('div');
       const summary = version.type + ' · ' + Number(version.size).toLocaleString() + ' bytes';
       const when = fmtFull(version.updatedAt);
+      const which = (version.revision ? draftId(version.revision) + ' from ' : '') + when;
       const url = base + '/' + encodeURIComponent(version.id);
       row.className = 'version-row';
       row.innerHTML = `<div><b>${esc(when)}</b><div class="hint">${esc(summary)}${version.revision ? ' · ' + draftId(version.revision) : ''}</div></div>
         <button type="button" class="btn sm" data-version-preview${expired(a) || a.disabled ? ' disabled' : ''}>Preview</button>
         ${canPin(a.type) && canPin(version.type) ? `<button type="button" class="btn sm" data-pin="${esc(version.id)}" disabled>Pin version</button>` : ''}
-        <button type="button" class="btn sm" data-version-restore>Restore</button>`;
+        <button type="button" class="btn sm" data-version-restore aria-label="Restore ${esc(which)}">Restore</button>`;
       qs('[data-version-preview]', row).onclick = async () => {
         const r = await api('GET', url);
         if (!row.isConnected || S.route.slug !== a.slug) return;
@@ -4816,7 +4843,7 @@
         const visibility = a.visibility || 'public';
         const reach = visibility === 'public' ? 'Anyone with the link can read public content.' : visibility === 'password' ? 'The current password still applies.' : 'The file stays private.';
         const message = 'This replaces the content at /a/' + a.slug + ' with the ' + version.type + ' version. ' + reach + ' Expiry and disabled settings stay the same. Revoked keys stay revoked.';
-        if (!await ask({ title: 'Restore ' + when + '?', body: message, node, okText: 'Confirm restore', danger: true })) return;
+        if (!await ask({ title: 'Restore ' + which + '?', body: message, node, okText: 'Confirm restore', danger: true })) return;
         if (!row.isConnected || S.route.slug !== a.slug) return;
         // A build has no revision, so its restore is tied to the record that was compared.
         const r = await api('POST', url + '/restore', { visibility, expectedRevision, updatedAt: APP_TYPES.has(a.type) ? updatedAt : undefined });
@@ -5061,7 +5088,7 @@
       else if (act === 'retarget') retarget(a);
       else if (act === 'rename') renameSlug(a);
       else if (act === 'rotate') {
-        if (!(await confirmDlg('Rotate the link for “' + titleOf(a) + '”?', 'Every key link, browser unlock and private pin stops working. The file stays where it is.', 'Rotate link', true))) return;
+        if (!(await confirmDlg('Rotate the link for ' + nameOf(a) + '?', 'Every key link, browser unlock and private pin stops working. The file stays where it is.', 'Rotate link', true))) return;
         const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), { rotateToken: true });
         if (!r.ok) return toast(errText(r, 'Could not rotate the link'), { error: true });
         a.updatedAt = r.data.updatedAt;
@@ -5090,7 +5117,7 @@
       }
       else if (act === 'trash') await trashFiles([a]);
       else if (act === 'delete') {
-        if (!(await confirmDlg('Delete “' + titleOf(a) + '”?', 'The link stops working for everyone and the file is removed from this server. You can undo for a few seconds.', 'Delete file', true))) return;
+        if (!(await confirmDlg('Delete ' + nameOf(a) + '?', 'The link stops working for everyone and the file is removed from this server. You can undo for a few seconds.', 'Delete file', true))) return;
         const back = a.project ? projHash(a.project) : '#library';
         S.detailDirty = false;
         const row = deleteLater([a]);
@@ -5206,7 +5233,7 @@
       <div data-src="paste" hidden><label class="field"><span>New ${esc(TYPES[a.type])} source</span><textarea rows="7" spellcheck="false"></textarea></label></div>
       <p class="hint">${isPdf ? 'Up to 7 MB.' : 'A file of another text type converts this one: its old source is removed.'} The link, access, project and tags stay.</p>`;
     qsa(`input[name=${name}]`, box).forEach((r) => r.addEventListener('change', () => qsa('[data-src]', box).forEach((d) => { d.hidden = d.dataset.src !== r.value; })));
-    const ok = await ask({ title: 'Replace “' + titleOf(a) + '”', body: expectedRevision === null ? 'The stored source is missing. New content repairs the file at the same address.' : undefined, node: box, okText: 'Replace',
+    const ok = await ask({ title: 'Replace ' + nameOf(a), body: expectedRevision === null ? 'The stored source is missing. New content repairs the file at the same address.' : undefined, node: box, okText: 'Replace',
       validate: async () => {
         const src = (qs(`input[name=${name}]:checked`, box) || { value: 'file' }).value;
         let content, type = a.type;
@@ -5225,7 +5252,7 @@
         return r.ok ? '' : errText(r, 'Could not replace it');
       } });
     if (ok === null) return conflict ? reloadFile() : undefined;
-    await refresh();
+    await refreshFrom(a, 'replace');
     toast('Replaced. Same link, new content.');
   }
   function replaceBuild(a) {
@@ -5240,7 +5267,7 @@
       const box = document.createElement('div');
       box.innerHTML = '<label class="field"><span>Release notes (optional)</span><textarea rows="5" maxlength="4000" placeholder="What changed in this build"></textarea></label>';
       const notes = qs('textarea', box);
-      const releaseNotes = await ask({ title: 'Upload ' + file.name + '?', body: 'The link stays the same. The notes replace the ones on the current build.', node: box, read: () => notes.value.trim(), okText: 'Upload', focus: notes });
+      const releaseNotes = await ask({ title: 'Upload ' + file.name + ' to ' + nameOf(a) + '?', body: 'The link stays the same. The notes replace the ones on the current build.', node: box, read: () => notes.value.trim(), okText: 'Upload', focus: notes });
       if (releaseNotes === null) return;
       toast('Uploading ' + file.name + '…');
       let last = 0;
@@ -5250,7 +5277,7 @@
       });
       if (!r.ok) return toast(errText(r, 'Upload failed'), { error: true });
       await sendNotes(r, a.slug, releaseNotes);
-      await refresh();
+      await refreshFrom(a, 'rebuild');
       if (r.warn) return toast('The new build is live. ' + r.warn, { error: true });
       toast('New build' + (r.data.app && r.data.app.version ? ' ' + r.data.app.version : '') + ' is live at the same link.');
     });
@@ -5260,7 +5287,7 @@
     const expectedRevision = a.revision;
     let conflict = false;
     if (expectedRevision === undefined) return toast('Wait for the file to load or refresh the page.', { error: true });
-    const url = await ask({ title: 'Repoint “' + titleOf(a) + '”', body: 'Where this slug sends visitors. The slug stays, so shared, printed and QR links keep working.', input: { label: 'Goes to', value: a.target || '', url: true, type: 'url', placeholder: 'https://example.com/where-it-goes' }, okText: 'Repoint',
+    const url = await ask({ title: 'Repoint ' + nameOf(a), body: 'Where this slug sends visitors. The slug stays, so shared, printed and QR links keep working.', input: { label: 'Goes to', value: a.target || '', url: true, type: 'url', placeholder: 'https://example.com/where-it-goes' }, okText: 'Repoint',
       validate: async (v) => {
         const u = v.trim();
         const why = badTarget(u);
@@ -5274,11 +5301,11 @@
         return '';
       } });
     if (url === null) return conflict ? reloadFile() : undefined;
-    await refresh();
+    await refreshFrom(a, 'retarget');
     toast('Repointed to ' + a.target + '.');
   }
   async function renameSlug(a) {
-    const v = await ask({ title: 'Change the address of “' + titleOf(a) + '”', body: 'Every link already shared, printed or turned into a QR code stops working.', input: { label: 'New slug', value: a.slug, mono: true, hint: S.baseUrl.replace(/^https?:\/\//, '') + '/a/<slug>' }, okText: 'Change address', danger: true,
+    const v = await ask({ title: 'Change the address of ' + nameOf(a), body: 'Every link already shared, printed or turned into a QR code stops working.', input: { label: 'New slug', value: a.slug, mono: true, hint: S.baseUrl.replace(/^https?:\/\//, '') + '/a/<slug>' }, okText: 'Change address', danger: true,
       validate: async (x) => {
         const s = x.trim();
         if (s === a.slug) return 'That is the current slug.';
@@ -5388,13 +5415,15 @@
   function renderKeys(keys) {
     $('keyCount').textContent = keys.length ? plural(keys.length, 'key') : '';
     if (!keys.length) { $('keyList').innerHTML = `<tr><td colspan="4" class="hint" style="padding:16px 6px">No keys yet. Create one below for the CLI or an agent.</td></tr>`; return; }
+    const repeated = (k) => keys.some((o) => o !== k && o.name === k.name);
     $('keyList').innerHTML = keys.map((k) => {
+      const which = repeated(k) ? ' (' + (k.prefix || k.id) + ')' : '';
       const exp = k.expiresAt && Date.parse(k.expiresAt) < Date.now();
       const bits = [k.prefix ? k.prefix + '…' : '', k.lastUsedAt ? 'used ' + ago(k.lastUsedAt) : 'never used', k.redirects ? plural(k.redirects, 'redirect') : ''].filter(Boolean).join(' · ');
       const scope = k.broken ? '<span class="badge bad">Broken</span>' : esc((k.scopes || []).map((s) => s[0].toUpperCase() + s.slice(1)).join(', '));
       const state = k.broken ? '' : k.disabled ? ' <span class="badge">Disabled</span>' : exp ? ' <span class="badge bad">Expired</span>' : '';
       return `<tr class="${k.disabled || k.broken || exp ? 'off' : ''}"><td class="kname"><b>${esc(k.name)}${state}</b><small>${esc(k.broken ? 'Always answers 401. Revoke it and make a new one.' : bits)}</small></td><td data-l="Scope">${scope}</td><td class="mono" style="font-size:12px" data-l="Expires">${k.expiresAt ? `<span title="${esc(fmtFull(k.expiresAt))}">${esc(fmtDate(k.expiresAt, true))}</span>` : 'Never'}</td>
-        <td class="kacts">${k.broken ? '' : `<button class="btn btn-ghost sm" type="button" data-ktoggle="${esc(k.id)}" data-off="${k.disabled ? '1' : ''}" aria-label="${k.disabled ? 'Enable' : 'Disable'} key ${esc(k.name)}">${k.disabled ? 'Enable' : 'Disable'}</button>`}<button class="btn btn-danger sm" type="button" data-krevoke="${esc(k.id)}" data-name="${esc(k.name)}" data-broken="${k.broken ? '1' : ''}" aria-label="Revoke key ${esc(k.name)}">Revoke</button></td></tr>`;
+        <td class="kacts">${k.broken ? '' : `<button class="btn btn-ghost sm" type="button" data-ktoggle="${esc(k.id)}" data-off="${k.disabled ? '1' : ''}" aria-label="${k.disabled ? 'Enable' : 'Disable'} key ${esc(k.name + which)}">${k.disabled ? 'Enable' : 'Disable'}</button>`}<button class="btn btn-danger sm" type="button" data-krevoke="${esc(k.id)}" data-name="${esc('“' + k.name + '”' + which)}" data-broken="${k.broken ? '1' : ''}" aria-label="Revoke key ${esc(k.name + which)}">Revoke</button></td></tr>`;
     }).join('');
   }
   $('keyList').addEventListener('click', async (e) => {
@@ -5409,7 +5438,7 @@
     }
     const d = e.target.closest('[data-krevoke]');
     if (d) {
-      const ok = await confirmDlg('Revoke “' + d.dataset.name + '”?', d.dataset.broken ? 'It already answers 401 for everything. Revoking removes the record.' : 'Any CLI, agent or script using this key stops working at once.', 'Revoke key', true);
+      const ok = await confirmDlg('Revoke ' + d.dataset.name + '?', d.dataset.broken ? 'It already answers 401 for everything. Revoking removes the record.' : 'Any CLI, agent or script using this key stops working at once.', 'Revoke key', true);
       if (!ok) return;
       const r = await api('DELETE', '/api/keys/' + encodeURIComponent(d.dataset.krevoke));
       if (!r.ok) return toast(errText(r, 'Could not revoke the key'), { error: true });

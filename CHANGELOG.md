@@ -28,6 +28,9 @@
 - With Git storage, a write whose push failed now reaches the remote on the next try, also after a restart. The next try used to report success without pushing. A working copy that is behind the remote catches up when the server starts. If the two went separate ways, every write is refused until you reconcile them.
 - A failed rename leaves the file at its old address. If the server stopped halfway, the next start leaves one file, at the old or the new address.
 - Details asks for a date when you enter only an expiry time.
+- Trash shows which file you are about to restore or delete when two have the same title. The buttons carry the title and slug for screen readers, and the question and the message after it show both. Questions in Details and the library do the same. Pins, versions and feedback show their ID, draft or date, projects show their full path, and API keys that share a name show their prefix.
+- Keyboard focus moves to a neighbouring file after you restore, delete or trash one. It returns to the button you used after you replace content, repoint a redirect or upload a build. The page used to lose it.
+- Pressing a Trash button again while its request is still running does nothing.
 
 ## 1.8.0
 
