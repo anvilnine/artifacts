@@ -91,7 +91,9 @@ With Compose, edit `.env` and run `docker compose up -d` again. For a
 For Node, restart the server with the updated environment.
 
 Reload the dashboard, copy fresh links and replace any QR codes you shared. Update the
-CLI and MCP addresses from **Connect**. The CLI and MCP also return links built from `BASE_URL`.
+CLI and MCP addresses from **Connect**. Claude Code keeps an entry it already has, so
+[remove the old one](#replace-the-key-in-claude-code) first. The CLI and MCP also return links
+built from `BASE_URL`.
 
 ### Port 3000 is taken
 

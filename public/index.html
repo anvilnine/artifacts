@@ -1405,7 +1405,7 @@
   const SEGMENT_RE = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]{0,63}$/u;
   const DAY = 864e5;
 
-  const ts = (v) => Date.parse(v || '') || 0;
+  const ts = (v) => (typeof v === 'number' ? v : Date.parse(v || '')) || 0;
   // Same rule as artifactExpired in lib/expiry.js: a value the server cannot read is lapsed, so a
   // card never shows a live file the server answers 410 for.
   const expired = (a) => a.expiresAt != null && a.expiresAt !== ''
@@ -1535,7 +1535,7 @@
         <a href="https://github.com/anvilnine/artifacts/blob/main/docs/deploy.md#links-point-to-localhost" target="_blank" rel="noopener noreferrer">Deployment guide</a></p>`;
     }
     if (!localAddress(base.hostname) || localAddress(location.hostname)) return '';
-    return `<p class="base-notice" role="note">Shared links, QR codes and the MCP address use <code>${esc(base.origin)}</code> and won’t work on other devices.
+    return `<p class="base-notice" role="note">Shared links, QR codes and the addresses for the CLI and MCP use <code>${esc(base.origin)}</code> and won’t work on other devices.
       Set a reachable address such as <code>BASE_URL=${esc(location.origin)}</code>, then restart the server.
       <a href="https://github.com/anvilnine/artifacts/blob/main/docs/deploy.md#links-point-to-localhost" target="_blank" rel="noopener noreferrer">Deployment guide</a></p>`;
   }
@@ -5754,6 +5754,7 @@
     S.cfg = cfg;
     if (cfg.baseUrl) S.baseUrl = cfg.baseUrl;
     $('connectNotice').innerHTML = $('libraryNotice').innerHTML = baseNotice();
+    if (S.route && S.route.name === 'connect') renderConnect(); // the commands name the same address
     if (cfg.frame) S.frame = { enabled: !!cfg.frame.enabled, default: !!cfg.frame.default };
     S.previewsAuto = !!(cfg.previews && cfg.previews.auto);
     $('whoHost').textContent = hostOf();
