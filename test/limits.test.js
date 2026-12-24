@@ -6,7 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
 
-import { createLimits } from '../lib/limits.js';
+import { createLimits, recordSize } from '../lib/limits.js';
+import { createPin } from '../lib/pins.js';
+import { contentRevision } from '../lib/revision.js';
 import { startServer } from './helpers/server.js';
 import { fixture } from './helpers/app-builds.js';
 
@@ -149,6 +151,22 @@ test('formats, file count, body size and zip size are held over HTTP and MCP', a
     assert.equal((await publish({ slug: 'third' })).status, 201);
     assert.equal((await server.api('POST', '/api/trash/first/restore')).status, 409);
   });
+});
+
+test('a pin is complete before its room is given back', async () => {
+  const stored = new Map([['draft/source.md', Buffer.from('A')]]);
+  const storage = { getBuffer: async (key) => stored.get(key) ?? null, put: async (key, data) => { stored.set(key, Buffer.from(data)); } };
+  const meta = { slug: 'draft', type: 'md', title: 'Draft', updatedAt: new Date().toISOString() };
+  let reserved, inside;
+  const before = recordSize(meta);
+  await createPin(storage, meta, { expectedRevision: contentRevision('md', Buffer.from('A')), feedback: true }, new Date(Date.now() + 60_000).toISOString(), async (type, added, work) => {
+    reserved = added.record;
+    await work();
+    inside = stored.get('draft/meta.json').toString();
+  });
+  assert.equal(stored.get('draft/meta.json').toString(), inside, 'nothing is written after the room is given back');
+  assert.equal(Buffer.byteLength(inside) - before, reserved);
+  assert.equal(JSON.parse(inside).pins[0].feedback, true);
 });
 
 // Opens a pin link and returns what a reviewer's browser keeps.

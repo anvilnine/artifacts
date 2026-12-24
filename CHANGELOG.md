@@ -53,8 +53,8 @@
 - A cookie planted by a page on a sibling host name no longer locks you out of the dashboard.
 - With `CONTENT_URL` set and `BASE_URL` on `127.0.0.1`, the dashboard address no longer serves artifacts.
 - The hourly clean-up on local storage could delete the live files of a zip site, if a hand-made copy of its folder named an older upload that was still there. It now looks only at records that name their own folder.
-- A storage limit now counts everything a write adds, such as empty files, the stored record and both files of an HTML page. Uploads could go over it.
-- `artifacts source` with a read key downloads a zip site as a ZIP, also if the site has a page at `/source`. It used to save that page as the download. Without a key it now says that one is needed.
+- A storage limit now counts everything an upload, copy or restore adds, such as empty files, the stored record and both files of an HTML page. Uploads could go over it.
+- `artifacts source` with a read key downloads a zip site as a ZIP, also if the site has a page at `/source`. It used to save that page as the download. Without a key it saves nothing.
 - A `closed` server no longer replaces a preview image with a picture of its "unavailable" page.
 - The pull request comments in the [preview](docs/ci-preview.md) and Playwright workflows link to the artifact address when you use `CONTENT_URL`. Copy the workflow again to get this.
 - Keyboard focus moves to a neighbouring file after you restore or delete one in Trash, or move one to Trash from the library. It returns to the button you used after you replace content, repoint a redirect or upload a build. The page used to lose it.

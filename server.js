@@ -3108,6 +3108,7 @@ async function managePins(action, slug, id, body = {}) {
         limits.accept(type);
         return limits.write(added, work);
       });
+      return link(pin);
     } else {
       pin = activePins(meta).find(p => p.id === id);
       if (!pin) throw new ApiError(404, 'pin not found');

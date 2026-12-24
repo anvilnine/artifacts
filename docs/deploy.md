@@ -395,6 +395,10 @@ too big or does not fit. A value the server cannot read stops it at start. **Set
 what is used and what is left. With `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` set, uploads are written one
 at a time. These limits cover one process, so replicas sharing a store can go over them together.
 
+An upload may ask for a few KB more than it ends up using, and a replacement needs room for the new file
+before the old one goes. Changes to details, such as a longer title or a move to Trash, count but are never
+refused.
+
 Automatic preview images count toward storage but are never refused. A `closed` server draws none.
 
 #### What you can take out
@@ -405,7 +409,7 @@ Automatic preview images count toward storage but are never refused. A `closed` 
 | Disabled or expired files | after you enable them or clear the date | same | same |
 | Files in Trash | after you restore them | same | same |
 | Reviewer feedback | yes | yes | yes |
-| Earlier versions | restore one, then download it | first 4,096 bytes of a text file, nothing of a PDF or build | same as `no_uploads` |
+| Earlier versions | restore one, then download it | first 4,096 bytes of a text file and the lines that changed, nothing of a PDF or build | same as `no_uploads` |
 | Pinned copies | open the pin link | open the pin link | no |
 
 To get the rest, set `SERVICE_MODE=active` and restart, or copy the storage.
