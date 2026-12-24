@@ -1151,6 +1151,8 @@ async function saveArtifact(input, opts = {}) {
 // Both addresses, because a link on the dashboard's address is sent on to the artifact address.
 const loops = (target, slug) => [ARTIFACT_URL, BASE_URL].some((base) => pointsAtOwnSlug(target, slug, base));
 
+const JSON_MAX_BYTES = 10 * 1024 * 1024;
+
 async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false } = {}) {
   const ttlMs = capLifetime(input.ttl);
   const { content, type = 'html', title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf } = input;
@@ -1180,6 +1182,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     throw new ApiError(400, `type must be one of: ${TYPES.join(', ')}`);
   }
   limits.accept(type);
+  if (type !== 'pdf') limits.acceptSize(Buffer.byteLength(content), JSON_MAX_BYTES); // a pdf has a limit of its own
   // App builds run 20 to 200 MB, past what a JSON body carries, so they have an endpoint of
   // their own that takes the raw file.
   if (isAppType(type)) {
@@ -1974,7 +1977,7 @@ app.use((req, res, next) => {
 // The credential test lowercases the path rather than reading it as sent. Case sensitive
 // routing means `/API/auth/login` matches no route and 404s, but this comparison runs before
 // routing, and a 404 that buffered 10 MB first is still the flood.
-const jsonPublish = express.json({ limit: limits.uploadMax(10 * 1024 * 1024) });
+const jsonPublish = express.json({ limit: limits.jsonMax(JSON_MAX_BYTES) });
 const jsonCredential = express.json({ limit: '16kb' });
 const jsonSmall = express.json({ limit: BIG_BODY_BYTES });
 app.use((req, res, next) => {

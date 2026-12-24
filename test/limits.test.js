@@ -112,6 +112,10 @@ test('formats, file count, body size and zip size are held over HTTP and MCP', a
   assert.equal((await server.api('POST', '/api/artifacts/zip?slug=site', site({ 'index.html': 'a', 'a.css': 'b', 'b.css': 'c' }), { 'Content-Type': 'application/zip' })).status, 400);
   assert.equal((await server.api('POST', '/api/artifacts/zip?slug=site', site({ 'index.html': 'a'.repeat(1.1 * MB) }), { 'Content-Type': 'application/zip' })).status, 400);
   assert.equal((await publish({ content: 'x'.repeat(1.1 * MB) })).status, 413);
+  // Quotes double in JSON. The file is what counts, and not the request around it.
+  const quoted = await publish({ slug: 'quoted', content: '"'.repeat(0.9 * MB) });
+  assert.equal(quoted.status, 201);
+  await server.api('DELETE', '/api/artifacts/quoted');
   assert.equal((await server.api('POST', '/api/artifacts/zip?slug=site', site({ 'index.html': 'a' }), { 'Content-Type': 'application/zip' })).status, 201);
 
   await t.test('at the file limit a new file is refused by every door and a replace still works', async () => {

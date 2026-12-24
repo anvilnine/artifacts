@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.1
+
+### Fixed
+
+- With `UPLOAD_MAX_MB` set, a file is measured by its own size. An HTML file with many quotes was refused below the limit, because the request around it was counted.
+
 ## 1.9.0
 
 ### Added

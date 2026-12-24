@@ -265,7 +265,7 @@ Every setting here is optional. Leave them all unset to keep the built-in limits
 |---|---|
 | `STORAGE_LIMIT_MB` | Refuses an upload that would take the total over this. Live files, old versions, preview images and Trash all count. Each stored file counts 4 KB on top of its own size, because that is what a tiny one can take on disk. |
 | `MAX_LIVE_FILES` | Refuses a new file at this count. Disabled and expired files count. Files in Trash do not, and restoring one needs a free place. |
-| `UPLOAD_MAX_MB` | Largest request body. It can only lower the built-in limits: 10 MB for JSON, 50 MB for a zip, `APP_MAX_MB` for an app build. |
+| `UPLOAD_MAX_MB` | Largest file. It can only lower the built-in limits: 10 MB for JSON, 50 MB for a zip, `APP_MAX_MB` for an app build. |
 | `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB` | Lower the zip limits of 2,000 files and 100 MB unpacked. |
 | `ALLOWED_TYPES` | Formats this server accepts, separated by commas: `html`, `jsx`, `tsx`, `md`, `pdf`, `bpmn`, `redirect`, `zip`, `apk`, `aab`, `ipa`, `dmg`, `pkg`, `msix`, `deb`. |
 | `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). Signing in, downloading, editing details, renaming, deleting and restoring from Trash work in all three. |
