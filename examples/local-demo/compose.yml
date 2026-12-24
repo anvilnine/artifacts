@@ -1,0 +1,19 @@
+# Added to the main docker-compose.yml by demo.sh.
+services:
+  artifacts:
+    # Only this computer can open the demo.
+    ports: !override
+      - "127.0.0.1:${DEMO_PORT}:3000"
+    environment:
+      # Browsers share cookies between ports, so the demo stays off the name localhost.
+      BASE_URL: http://127.0.0.1:${DEMO_PORT}
+    labels:
+      dropkiln.demo: "true"
+    restart: "no"
+    # Without it, every stop takes ten seconds.
+    init: true
+
+volumes:
+  artifacts-data:
+    labels:
+      dropkiln.demo: "true"

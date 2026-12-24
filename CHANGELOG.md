@@ -4,6 +4,7 @@
 
 ### Added
 
+- Try the server on your own computer with one command. The [local demo](examples/local-demo/README.md) has three sample files, a private link and a pinned draft. It leaves an existing install alone, and a second command removes everything it made.
 - Try a [private handoff between two MCP clients](docs/mcp.md#hand-a-private-draft-to-another-agent) with a sample print queue. Keep both edits, check the original link and rotate it after review.
 - When you open the dashboard over the network and shared links point to localhost, Connect and the sharing controls show [how to set `BASE_URL`](docs/deploy.md#links-point-to-localhost). The message after a copy says so too, and Share asks first. Local use stays quiet.
 - Keep a working tester link when a new build cannot install. Tick **Refuse a build that cannot install** when you replace a build with an IPA or AAB, pass `--require-installable` in the CLI, or send the build to the `/app/installable` routes. An expired, missing or App Store profile, a server on plain HTTP, or a bundle that gives no APK is refused, and the current build stays. APK and desktop files have no such check. [What the server checks](docs/formats.md#refuse-a-build-that-cannot-install).

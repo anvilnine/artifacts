@@ -112,6 +112,9 @@ It runs as one container with a single admin account and, by default, no databas
 
 ## Quick start
 
+To look around first, try the [local demo](examples/local-demo/README.md). One command starts a throwaway
+server with sample files on your computer, and another removes it.
+
 ### 1. Run it
 
 Build from source with Docker Compose. You need Git and OpenSSL.
