@@ -56,6 +56,8 @@ A key carries one or more scopes; its effective level is the highest. Minting, l
 
 Name the key, pick one scope and an expiry (30 days, 90 days, a year, never or a date), then select **Create key**. Copy the full token or the two `export` lines before you close the form. The dashboard shows the token only once. You can disable or revoke keys in **Connect**.
 
+[Watch the 16-second recording of API key creation](command-palette.webp)
+
 **CLI** (needs the bootstrap admin key):
 
 ```bash
