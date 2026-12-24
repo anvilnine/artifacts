@@ -122,6 +122,7 @@ What to know before turning it on:
 | `ARTIFACTS_API_KEY` | yes | — | Bootstrap admin bearer — all-scope break-glass key; also mints [managed keys](auth.md) |
 | `ARTIFACTS_ADMIN_USERNAME` | no | — | Seed the admin account on first boot (else use the dashboard setup screen) |
 | `ARTIFACTS_ADMIN_PASSWORD` | no | — | Password for the seeded admin account |
+| `LOGIN_TICKET_PUBLIC_KEY`, `LOGIN_TICKET_URL` | no | unset | Let another service sign the owner in with a one-time ticket, in place of the password. See [Sign-in from another service](auth.md#sign-in-from-another-service) |
 | `BASE_URL` | recommended | `http://localhost:3000` | Public origin in returned URLs; an `https://` value marks the session cookie `Secure` |
 | `CONTENT_URL` | no | unset | Serve artifacts from an address of their own, such as `https://files.example.net`. See [A separate address for artifacts](#a-separate-address-for-artifacts) |
 | `STORAGE_BACKEND` | no | `local` | Storage backend: `local`, `s3`, `git`, `postgres`, or `sqlite` |

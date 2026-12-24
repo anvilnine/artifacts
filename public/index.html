@@ -876,8 +876,9 @@
         <button class="btn btn-blue wide" id="lockSubmit" type="submit">Sign in</button>
         <p class="err" id="lockError" role="alert" style="margin-top:12px"></p>
       </form>
+      <a class="btn btn-blue wide" id="lockLink" hidden>Go to your account</a>
     </div></div>
-    <p class="lock-foot"><span data-product>{{PRODUCT}}</span> · self-hosted artifact publishing</p>
+    <p class="lock-foot" id="lockFoot"><span data-product>{{PRODUCT}}</span> · self-hosted artifact publishing</p>
   </div>
 </div>
 
@@ -1116,6 +1117,7 @@
               <details id="usePayloadBox" hidden><summary class="hint" style="cursor:pointer">See the exact report</summary><pre class="slab" style="padding-top:14px" id="usePayload" tabindex="0"></pre></details>
             </div>
             <form class="panel" id="sec-account" novalidate><h2>Account</h2>
+              <div id="pwFields">
               <p class="hint" style="margin:-6px 0 14px">Changing the password signs out every other device. This browser stays signed in.</p>
               <input type="text" autocomplete="username" id="pwUser" hidden>
               <div class="row2">
@@ -1123,6 +1125,7 @@
                 <label class="field"><span>New password</span><input type="password" id="pwNew" autocomplete="new-password" aria-describedby="pwHint"></label>
               </div>
               <p class="hint" id="pwHint" style="margin:-6px 0 12px">At least 8 characters.</p>
+              </div>
               <p class="err" id="pwErr" role="alert"></p>
               <div class="form-foot" style="margin-top:6px"><button class="btn btn-blue" type="submit" id="pwSave">Change password</button><span class="hint" id="pwState" role="status"></span><button class="btn btn-danger" type="button" id="logout"><svg class="i" aria-hidden="true"><use href="#i-logout"/></svg>Sign out everywhere</button></div>
             </form>
@@ -5269,7 +5272,7 @@
     openMenu(anchor, [
       { head: S.user + ' · ' + hostOf() },
       { label: isDark() ? 'Light theme' : 'Dark theme', icon: isDark() ? 'sun' : 'moon', act: toggleTheme },
-      { label: 'Change password', icon: 'key', act: () => { location.hash = '#settings/account'; } },
+      ...(ELSEWHERE ? [] : [{ label: 'Change password', icon: 'key', act: () => { location.hash = '#settings/account'; } }]),
       { label: 'Connect the CLI or an agent', icon: 'plug', act: () => { location.hash = '#connect'; } },
       { sep: true },
       { label: 'Sign out everywhere', icon: 'logout', danger: true, act: signOut },
@@ -5282,6 +5285,7 @@
   // Sign in, first run, boot
   // ---------------------------------------------------------------------------------------------
   let SETUP = false;
+  let ELSEWHERE = null; // { url } when another service signs people in
   function showLock(msg) {
     qsa('dialog[open]').forEach((d) => d.close());
     closeMenu(true);
@@ -5297,6 +5301,14 @@
     $('lockPass').setAttribute('autocomplete', SETUP ? 'new-password' : 'current-password');
     $('lockPass').value = '';
     $('lockError').textContent = msg || '';
+    // Another service signs people in here, so there is no password to ask for.
+    if (ELSEWHERE) {
+      $('lockForm').hidden = $('lockFoot').hidden = true;
+      $('lockLink').hidden = !ELSEWHERE.url;
+      if (ELSEWHERE.url) $('lockLink').href = ELSEWHERE.url;
+      $('lockSub').textContent = (msg ? 'Your session ended. ' : '') + 'Open this dashboard from your account page.';
+      return;
+    }
     setTimeout(() => ($('lockUser').value ? $('lockPass') : $('lockUser')).focus(), 30);
   }
   function sessionLost() {
@@ -5349,6 +5361,11 @@
   (async () => {
     try {
       const s = await fetch('/api/auth/session', { cache: 'no-store' }).then((r) => r.json());
+      ELSEWHERE = s.signInElsewhere || null;
+      if (ELSEWHERE) {
+        S.user = 'Owner';
+        $('pwFields').hidden = $('pwSave').hidden = true;
+      }
       // Signed in but holding no token (the page came from a cache or a frame) counts as signed
       // out: signing in hands one back.
       if (s.authenticated && CSRF) return showApp();

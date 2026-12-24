@@ -56,6 +56,7 @@ import { readVersion, setVersionLimit, versionList, writeContent } from './lib/v
 import { purgeTrash, trashDeadline } from './lib/trash.js';
 import { createUsage, parseReportUrl } from './lib/usage-report.js';
 import { createLimits } from './lib/limits.js';
+import { readTicketKey, verifyLoginTicket } from './lib/login-ticket.js';
 import { createOrigins, servedOnContentHost } from './lib/origins.js';
 import { qrPng, qrSvg } from './lib/qr.js';
 import {
@@ -82,6 +83,7 @@ import {
   wantsHtmlPage,
   NOT_FOUND_COPY,
   EXPIRED_COPY,
+  TICKET_COPY,
   NOT_FOUND_TEXT,
   EXPIRED_TEXT,
 } from './lib/status-page.js';
@@ -154,6 +156,18 @@ const usage = createUsage({
   reportUrl,
 });
 
+// One-time sign-in from another service. Set, it replaces the admin account and its password.
+let ticketKey;
+try {
+  ticketKey = readTicketKey(process.env.LOGIN_TICKET_PUBLIC_KEY);
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
+const LOGIN_TICKET_URL = /^https?:\/\//.test(process.env.LOGIN_TICKET_URL || '') ? process.env.LOGIN_TICKET_URL : null;
+const ticketsSince = Date.now();
+const usedTickets = new Map();
+
 // The single admin account, the managed API keys, and the two HMAC secrets. See
 // lib/auth.js. Every name below is used by the auth routes, the key routes, and the
 // serve-path visibility gate further down this file.
@@ -173,7 +187,7 @@ const {
   capLifetime,
   signCapToken,
   verifyCapToken,
-} = await createAuthStore(storage, { apiKey: API_KEY, baseUrl: BASE_URL }).catch((err) => {
+} = await createAuthStore(storage, { apiKey: API_KEY, baseUrl: BASE_URL, tickets: Boolean(ticketKey) }).catch((err) => {
   // An unreadable auth.json or a rejected admin seed is an operator problem with a recovery
   // path, so print the line and stop. Everything else (a storage backend that is down, a bug)
   // keeps its stack.
@@ -3135,7 +3149,31 @@ const unlockLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 10 });
 
 // Drives the dashboard's first-run vs login screen. Unauthenticated by design.
 app.get('/api/auth/session', (req, res) => {
+  if (ticketKey) return res.json({ authenticated: !!sessionPrincipal(req), needsSetup: false, signInElsewhere: { url: LOGIN_TICKET_URL } });
   res.json({ authenticated: !!sessionPrincipal(req), needsSetup: !auth.admin });
+});
+
+// Every route below that takes a password. With tickets on, a server with no admin account would
+// otherwise belong to the first stranger who opens the setup screen.
+app.use(['/api/auth/setup', '/api/auth/login', '/api/auth/password'], (req, res, next) => {
+  if (ticketKey) return res.status(403).json({ error: 'password sign-in is off on this server' });
+  next();
+});
+
+// The other service sends the owner's browser here with a form, so the ticket never sits in a URL.
+app.post('/api/auth/ticket', express.urlencoded({ extended: false, limit: '4kb' }), async (req, res, next) => {
+  if (!ticketKey) return res.status(404).json({ error: 'not found' });
+  try {
+    const { sub } = verifyLoginTicket(req.body?.ticket, { publicKey: ticketKey, audience: BASE_URL, now: Date.now(), startedAt: ticketsSince, seen: usedTickets });
+    await issueSession(res, sub);
+    logAuth('ticket', { ip: clientIp(req), outcome: 'ok' });
+    res.set('Cache-Control', 'no-store').redirect(303, '/');
+  } catch (err) {
+    if (!(err instanceof ApiError)) return next(err);
+    logAuth('ticket', { ip: clientIp(req), outcome: 'fail' });
+    if (!wantsHtmlPage(req.headers.accept)) return next(err);
+    sendStatusCard(res, err.status, TICKET_COPY);
+  }
 });
 
 // One-time admin creation: allowed only while no admin and no managed keys exist. The route is

@@ -40,6 +40,37 @@ Nothing is written on that path, so fix the two variables and boot again. The se
 when there is no admin yet, so a stale value in the environment cannot lock you out of an
 instance that already has one.
 
+## Sign-in from another service
+
+If another service already knows who owns this dashboard, it can sign them in here without a second
+password. Set two variables and restart:
+
+| Env | What it is |
+|---|---|
+| `LOGIN_TICKET_PUBLIC_KEY` | The service's Ed25519 public key, in PEM form. In an env file, write line breaks as `\n`. |
+| `LOGIN_TICKET_URL` | Optional. Where the sign-in screen sends people, such as the service's account page. |
+
+The service sends the owner's browser to `POST /api/auth/ticket` with one form field, `ticket`:
+
+```
+base64url(JSON) + "." + base64url(signature)
+JSON: { "aud": "<this server's BASE_URL>", "sub": "<owner id>", "iat": 1800000000, "exp": 1800000060, "jti": "<random>" }
+```
+
+The signature covers the encoded JSON as it is sent. `iat` and `exp` are whole seconds, at most 60
+apart. A good ticket sets the session cookie and redirects to `/`. A ticket that is expired, already used, for
+another address, badly signed or issued before this server started answers 401.
+
+With the key set:
+
+- Password sign-in, setup and password change answer 403, so nobody can claim a new server first.
+- Anyone who holds the private key can sign in as the owner. Keep it on the service only.
+- API keys and `ARTIFACTS_API_KEY` work as before.
+- The service must share a parent domain with this server, such as `account.example.com` and
+  `files.example.com`. The session cookie is `SameSite=Strict`, so a browser that comes from another
+  site does not send it on the redirect.
+- Used tickets are remembered in memory, so run one process.
+
 ## Scopes
 
 | Scope | Grants |

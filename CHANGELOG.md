@@ -5,6 +5,7 @@
 ### Added
 
 - Serve artifacts from a separate address with `CONTENT_URL`, so an uploaded page never runs on the dashboard's address. Links you already shared redirect to it. It is off by default. See [A separate address for artifacts](docs/deploy.md#a-separate-address-for-artifacts).
+- Let another service sign the owner in with a one-time ticket instead of a password, with `LOGIN_TICKET_PUBLIC_KEY`. It is off by default. See [Sign-in from another service](docs/auth.md#sign-in-from-another-service).
 - Limit total storage, live files, upload and zip sizes, and formats, or pause uploads and links, with new optional settings. The upload form offers only what the server accepts, and **Settings → Usage** shows what is left. See [Limits](docs/deploy.md#limits).
 - Download any file from its details page or the file menu. A zipped site comes back as a zip, from the dashboard, `artifacts source` or `GET /api/artifacts/:slug/source`.
 - See how many files this server holds, by format and size, under **Settings → Usage** or with `GET /api/usage`. Nothing leaves the server.
