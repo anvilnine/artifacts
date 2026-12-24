@@ -25,8 +25,8 @@
 - Connect copies CLI and Claude Code commands without shell prompts or comments. Claude Code stops before registration if the shell has no key. The CLI uses the displayed key only if it can publish. Otherwise it requires a key in the shell.
 - Connect clears the displayed key when you revoke it, leave the page or sign out. Manual copying preserves line breaks and returns focus to Copy. Codex accepts server URLs containing quotes.
 - Copy buttons inside dialogs work when the dashboard runs over plain HTTP on another host name. They used to report success and copy nothing.
-- With Git storage, a write whose push failed now reaches the remote on the next try, also after a restart. The next try used to report success without pushing. A working copy that is behind the remote catches up when the server starts.
-- A failed rename leaves the file at its old address. If the server stopped halfway, it finishes the rename when it starts again.
+- With Git storage, a write whose push failed now reaches the remote on the next try, also after a restart. The next try used to report success without pushing. A working copy that is behind the remote catches up when the server starts. If the two went separate ways, every write is refused until you reconcile them.
+- A failed rename leaves the file at its old address. If the server stopped halfway, the next start leaves one file, at the old or the new address.
 - Details asks for a date when you enter only an expiry time.
 
 ## 1.8.0

@@ -889,7 +889,7 @@ echo "$cut" | grepq -i '^X-More-Matches: true' || fail "missing search cutoff"
 [ "$(echo "$cut" | grep -o '"slug":' | wc -l)" -eq 1 ] || fail "search ignored limit"
 found=$(curl -sf -i "$search&q=ci-nest-b&limit=1" -H "$AUTH")
 echo "$found" | grepq '"ci-nest-b"' || fail "search missed nested match"
-if echo "$found" | grepq -i '^X-More-Matches:'; then fail "search ignored q or reported a false cutoff"; fi
+echo "$found" | grepq -i '^X-More-Matches: false' || fail "search ignored q or reported a false cutoff"
 echo "ok: bounded search in nested projects"
 
 for bad in 'CiNest//Q4' 'A/B/C/D/E'; do

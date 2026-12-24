@@ -16,7 +16,8 @@ else saved first: read the source again, reapply your changes to it and use its 
 and revision. Change the type only when asked. Omit access settings unless asked to change them.
 Never create a second artifact to work around a failed update.
 
-If you need the slug, call `list_artifacts` with `query` and the known `project`.
+If you need the slug, call `list_artifacts` with `query`. If you know the project,
+add `project` and `descendants: true`, which includes nested projects.
 Use words from the title, slug, project path or tags. A search returns up to 20 rows by default.
 If more match, narrow the query or raise `limit`. Compare slugs, projects and dates.
 If several fit, ask which draft to use before editing or sharing.

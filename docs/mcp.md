@@ -60,7 +60,7 @@ affect the [revision](api.md#editing-a-single-file). The check covers one server
 App builds (`apk`, `aab`, `ipa`) have no publish tool: a build is tens of megabytes of binary.
 Publish one with the [CLI](cli.md) (`artifacts publish Kiln.ipa`) or `POST /api/artifacts/app`.
 Once it exists, it lists, renames, expires, tags and deletes through these tools like any other
-artifact, and `list_artifacts` carries what was read from it under `app`.
+artifact, and `list_artifacts` without a query carries what was read from it under `app`.
 
 To find a draft, call `list_artifacts` with
 `{"query":"launch plan","project":"Acme","descendants":true,"limit":5}`.
@@ -71,7 +71,7 @@ plus visibility, disabled status and expiry when set. If several drafts fit, ask
 A positive integer `limit` also works without a query. If more match, a second text block says so.
 The first block stays a JSON array.
 
-Without a query, `list_artifacts` returns what `GET /api/artifacts` returns: `slug`, `type`, `title`, `createdAt`,
+Without a query, `list_artifacts` returns what `GET /api/artifacts` returns, except `feedbackCount`: `slug`, `type`, `title`, `createdAt`,
 `updatedAt` and `tags` on every entry, plus whichever of `project`, `expiresAt`, `frame`,
 `visibility`, `disabled`, `files`, `target`, `description`, `ogImage`, `pdf`, `app` and `hasPassword` the
 artifact has set. `pdf` is a PDF artifact's viewer settings (`{mode, download}`), present only on

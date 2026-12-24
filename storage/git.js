@@ -121,14 +121,20 @@ export async function create() {
         // Remote is the source of truth: fetch it and hard-checkout the branch.
         await git.fetch({ ...common, ref: branch, singleBranch: true, tags: false });
         const remote = await git.resolveRef({ fs, dir: workDir, ref: `refs/remotes/origin/${branch}` });
-        const local = await git.resolveRef({ fs, dir: workDir, ref: `refs/heads/${branch}` });
+        // No local branch: this copy was set up on an empty remote and never saved anything.
+        const local = await git.resolveRef({ fs, dir: workDir, ref: `refs/heads/${branch}` }).catch(() => remote);
         const contains = (oid, ancestor) => git.isDescendent({ fs, dir: workDir, oid, ancestor, depth: -1 }).catch(() => false);
         if (local !== remote) {
-          unpushed = await contains(local, remote);
           // Checkout keeps an existing local branch where it is, so a copy that is behind moves first.
-          if (!unpushed && await contains(remote, local)) await git.writeRef({ fs, dir: workDir, ref: `refs/heads/${branch}`, value: remote, force: true });
+          // Any other copy has commits the remote lacks. If the remote moved on as well, the push is
+          // refused, and every write says so until the two are reconciled by hand.
+          if (await contains(remote, local)) await git.writeRef({ fs, dir: workDir, ref: `refs/heads/${branch}`, value: remote, force: true });
+          else unpushed = true;
         }
         await git.checkout({ fs, dir: workDir, ref: branch, force: true });
+      } else {
+        // The first push failed.
+        unpushed = await git.resolveRef({ fs, dir: workDir, ref: `refs/heads/${branch}` }).then(() => true, () => false);
       }
       return;
     }

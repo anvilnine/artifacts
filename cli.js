@@ -370,8 +370,10 @@ switch (command) {
     const qs = params.size ? `?${params}` : '';
     let more;
     const artifacts = JSON.parse(await api('GET', `/api/artifacts${qs}`, {
-      onHeaders: headers => { more = headers.get('x-more-matches') === 'true'; },
+      onHeaders: headers => { more = headers.get('x-more-matches'); },
     }));
+    // An older server ignores both options and returns every file.
+    if (params.has('limit') && more === null) fail('this server does not support --query or --limit. Update it, or list without them.');
     for (const a of artifacts) {
       const frameFlag = a.frame === true ? 'frame:on' : a.frame === false ? 'frame:off' : null;
       const visFlag = a.visibility === 'private' ? 'private' : a.visibility === 'password' ? 'password' : null;
@@ -391,7 +393,7 @@ switch (command) {
         `${a.slug}\t${a.type}\t${a.title || ''}${meta ? `\t${meta}` : ''}${flags.length ? `\t[${flags.join(', ')}]` : ''}`,
       );
     }
-    if (more) console.log('More match. Narrow the search or raise --limit.');
+    if (more === 'true') console.log('More match. Narrow the search or raise --limit.');
     break;
   }
 
