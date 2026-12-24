@@ -25,6 +25,17 @@
   "bin": {
     "artifacts": "./cli.js"
   },
+  "files": [
+    "cli.js",
+    "lib/",
+    "public/",
+    "ratelimit.js",
+    "scripts/",
+    "server.js",
+    "server.json",
+    "shells/",
+    "storage/"
+  ],
   "scripts": {
     "start": "node server.js",
     "dev": "node --env-file=.env server.js",
