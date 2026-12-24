@@ -217,6 +217,17 @@ test('install page: an AAB says it cannot install and shows bundletool', () => {
   assert.equal(s.DESKTOP_DOWNLOAD, '');
 });
 
+test('install page: a report names the build and leaves out a title that is only the slug', () => {
+  const sha256 = 'ab'.repeat(32);
+  const app = { name: 'Kiln\nVersion: 9\u2028<b>', id: 'com.example.kiln', version: '2.3.1', build: '42', sha256 };
+  assert.equal(slots({ slug: 's', type: 'ipa', app }).REPORT,
+    'App: Kiln Version: 9 &lt;b&gt;\nVersion: 2.3.1\nBuild: 42\nBundle ID: com.example.kiln\nFile type: IPA\nSHA-256 (first 12): abababababab');
+  assert.equal(slots({ slug: 'x7-secret', type: 'dmg', title: 'x7-secret', app: { sha256 } }).REPORT, 'File type: DMG\nSHA-256 (first 12): abababababab');
+  // A phone runs the APK, so its checksum must not be swapped with the bundle's.
+  const both = slots({ slug: 's', type: 'aab', app: { sha256, universalApk: { size: 1, sha256: 'cd'.repeat(32) } } }, { urls: { download: '/a', universalApk: '/u' } });
+  assert.match(both.REPORT, /APK made from an AAB\nAPK SHA-256 \(first 12\): cdcdcdcdcdcd\nAAB SHA-256 \(first 12\): abababababab/);
+});
+
 test('install page escapes everything that came from the build', () => {
   const app = { name: '<img src=x onerror=alert(1)>', id: 'a"b', version: '1<2' };
   const s = slots({ slug: 's', type: 'apk', title: '<b>t</b>', app });

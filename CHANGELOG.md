@@ -12,6 +12,7 @@
 - Source reads now include a revision. Send it with an API, MCP or CLI update to catch edits made since you read the file. The dashboard checks it when you replace a file, repoint a redirect or restore a version over a single file, and offers to reload the file when its content changed somewhere else.
 - When you return to an open draft, the page tells you if a newer one was saved and offers a button to load it. Your place and anything you typed stay until you choose to load it. It also says when you can no longer open the draft. This works in the viewer frame and on Markdown, BPMN and PDF pages.
 - Restore now shows which lines will change in the current file before you confirm. If the file changes while you read the comparison, the restore is refused. The API has it at `GET /api/artifacts/:slug/versions/:id/compare`.
+- Testers can copy a problem report from the install page. It adds the app name, version, build number, package or bundle ID, file type and the start of the SHA-256 to their own note. It leaves out the address and access keys, and nothing is sent. [What a report has](docs/formats.md#problem-reports).
 - Create an API key from anywhere in the dashboard. Press Cmd+K or Ctrl+K, type `token` and select **New API key**.
 
 ### Changed
@@ -27,6 +28,7 @@
 - The dashboard shows which files stayed public or missed another bulk change. Retry and Undo leave later edits alone. Undo covers confirmed moves and disables even if other files fail. A failed project rename names the files left behind. Trash now tries every selected file.
 - Connect copies CLI and Claude Code commands without shell prompts or comments. Claude Code stops before registration if the shell has no key. The CLI uses the displayed key only if it can publish. Otherwise it requires a key in the shell.
 - Connect clears the displayed key when you revoke it, leave the page or sign out. Manual copying preserves line breaks and returns focus to Copy. Codex accepts server URLs containing quotes.
+- An install page that was open while you uploaded another build no longer downloads that build under the old details. It says the link has a different build, and its buttons wait for a reload.
 - Copy buttons inside dialogs work when the dashboard runs over plain HTTP on another host name. They used to report success and copy nothing.
 - With Git storage, a write whose push failed now reaches the remote on the next try, also after a restart. The next try used to report success without pushing. A working copy that is behind the remote catches up when the server starts. If the two went separate ways, every write is refused until you [reconcile them](docs/storage-github.md#when-the-copies-disagree).
 - A failed rename leaves the file at its old address. If the server stopped halfway, the next start finishes the rename or undoes it. With Git storage, a stop just before the commit can leave the file at both addresses.

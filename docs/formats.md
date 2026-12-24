@@ -465,6 +465,7 @@ The page also shows:
 - **Share**, in browsers with a share sheet. On a private build the link carries a key. For a
   visitor, that key lasts as long as their own access, up to 7 days.
 - **Copy** next to each SHA-256.
+- **Report a problem**, for a tester's own note. See [Problem reports](#problem-reports).
 
 Mobile builds have three views. The server guesses which from the User-Agent so the first paint is
 right, and a few lines of script on the page fix the one case it gets wrong: an iPad in its default
@@ -496,6 +497,36 @@ An IPA that cannot install from a link shows the reason in place of the button:
 | `BASE_URL` is `http://` | Serve the host over HTTPS: iOS refuses a manifest or IPA over plain HTTP |
 
 A profile that expires within 14 days gets a warning under the button.
+
+#### Problem reports
+
+A tester opens **Report a problem** at the end of the page, types a note and selects **Copy report**.
+The note is optional. The copied text is the note, then the build:
+
+```text
+It crashes when I open Settings.
+
+App: Kiln
+Version: 2.3.1
+Build: 42
+Bundle ID: com.example.kiln
+File type: IPA
+SHA-256 (first 12): 5cd89515ca96
+```
+
+The page sends nothing, and the tester pastes the report where they like. The build lines leave out
+the address, access keys and anything about the tester or their device. A detail the build does not
+have is skipped. So is a title that only repeats the slug, because the slug can be all it takes to
+open a public page. If the browser refuses the copy, the page shows the report selected in a field.
+
+An AAB with a universal APK reports `APK made from an AAB`, because that is the file a phone runs.
+It lists both checksums: the APK's first, then the one of the AAB you uploaded.
+
+A report always describes the build on the page. When another build goes up while the page is open,
+the page says so when the tester returns to the tab or taps a button. It keeps the old details until
+a reload, and its buttons stop. Browsers start iOS installs and downloads over 200 MB on their own,
+so one tapped in the same moment may be the new build. The page says that too. It learns about the
+other build from the `X-Artifact-Build` header on the page and its files.
 
 There is no app icon on the page. iOS stores icons in a crushed PNG variant browsers cannot draw,
 and an APK's icon sits behind its resource table, so the page draws a tile from the app's first

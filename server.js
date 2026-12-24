@@ -36,6 +36,7 @@ import {
   APP_MIME,
   DESKTOP_PLATFORMS,
   appDownloadName,
+  appBuildId,
   appInfo,
   appMaxBytes,
   buildInstallManifest,
@@ -579,6 +580,8 @@ function buildAppHtml(meta, req) {
 async function serveAppFile(req, res, meta) {
   const rel = req.params[0];
   res.set(ARTIFACT_HEADERS);
+  // On a miss too: a new build often changes the file name an open page still links to.
+  res.set('X-Artifact-Build', appBuildId(meta));
   if (meta.type === 'ipa' && rel === 'manifest.plist') {
     // The IPA URL inside carries a token when the build is gated: the one this request came
     // with if it had one, else a fresh one for a reader who opened the manifest with a cookie.
@@ -2529,6 +2532,7 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
   if (isAppType(meta.type)) {
     if (!(await storage.head(appBuildFiles(meta).source).catch(() => null))) return notFound(res);
     res.set(ARTIFACT_HEADERS);
+    res.set('X-Artifact-Build', appBuildId(meta));
     return res.type('html').send(buildAppHtml(meta, req));
   }
 

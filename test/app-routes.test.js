@@ -122,6 +122,15 @@ test('app builds: upload, page, private install flow, replace and refusals', asy
   assert.equal(lossy.status, 400);
   assert.match((await lossy.json()).error, /PUT \/api\/artifacts\/kiln-ipa\/app/);
 
+  // An open page finds out that its build was replaced from this header, also on a link that is gone.
+  const seen = ipaPage.match(/data-files="([0-9a-f]{64})"/)[1];
+  const stale = await fetch(local(srv, epochLink), { redirect: 'manual' });
+  const reopened = { headers: { Cookie: stale.headers.get('set-cookie').split(';')[0] } };
+  for (const at of ['', '/Kiln-Demo-2.3.1.ipa']) {
+    assert.match((await fetch(`${srv.base}/a/kiln-ipa${at}`, reopened)).headers.get('x-artifact-build'), new RegExp(`^(?!${seen})[0-9a-f]{64}$`));
+  }
+  assert.equal((await fetch(`${srv.base}/a/kiln-ipa/app.apk`)).headers.get('x-artifact-build'), null);
+
   // Recovering an IPA after an APK must return the original bytes without reviving its install token.
   const history = '/api/artifacts/kiln-ipa/versions';
   const { versions } = await (await srv.api('GET', history)).json();
