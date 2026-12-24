@@ -21,7 +21,7 @@
 
 ### Changed
 
-- Installing the CLI from GitHub now leaves screenshots, tests, examples and CI files out of the installed package. Git still downloads the repository.
+- Installing the CLI from GitHub now leaves docs, screenshots, tests, examples, scripts and CI files out of the installed package. Git still downloads the repository.
 - The wider command palette groups actions, pages, projects and files. Use the arrow keys to select a result while you type.
 - The Docker quick start builds from source with Compose. After each image push, CI tests a signed-out pull and fails if the image is private.
 - The quick start runs on localhost from start to finish. It uses a Publish key and shows the complete private link. The prebuilt image example also starts on localhost.

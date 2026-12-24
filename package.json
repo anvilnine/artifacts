@@ -30,11 +30,12 @@
     "lib/",
     "public/",
     "ratelimit.js",
-    "scripts/",
     "server.js",
     "server.json",
     "shells/",
-    "storage/"
+    "storage/",
+    "!**/.env*",
+    "!**/data/**"
   ],
   "scripts": {
     "start": "node server.js",
