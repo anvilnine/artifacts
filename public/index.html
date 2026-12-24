@@ -924,7 +924,7 @@
           </div>
           <!-- Fixed to the bottom of the screen, but here in the reading order: right after the filters, before the files. -->
           <div class="bulk" id="bulk" role="region" aria-label="Bulk actions" hidden>
-            <strong id="selCount" tabindex="-1"></strong>
+            <strong id="selCount" tabindex="-1" role="status"></strong>
             <button class="btn" type="button" id="bCopy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>Copy links</button>
             <button class="btn" type="button" id="bMove"><svg class="i" aria-hidden="true"><use href="#i-move"/></svg>Move</button>
             <button class="btn" type="button" id="bTag"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>Tag</button>
@@ -934,6 +934,7 @@
             <button class="btn btn-danger" type="button" id="bDelete"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Delete</button>
             <button class="btn ib" type="button" id="bClear" aria-label="Clear selection"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
           </div>
+          <p id="deleteUnknown" role="status" hidden>Could not verify deletion. Showing the last known files. <button class="btn sm" data-reload>Check again</button></p>
           <div id="items"></div>
         </div>
       </section>
@@ -2076,6 +2077,7 @@
       else if (!quiet) toast('Could not refresh the list: ' + errText(list), { error: true });
       return false;
     }
+    $('deleteUnknown').hidden = true;
     S.items = list.data.filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug));
     if (projs) {
       if (projs.ok && Array.isArray(projs.data)) { S.projectsApi = true; S.registry = new Set(projs.data.map((p) => p.path).filter(Boolean)); }
@@ -2091,7 +2093,7 @@
       }
     }
     S.loaded = true;
-    return true;
+    return list.data;
   }
   function loadErrorHtml() {
     return `<div class="empty-desk"><h2>Could not load your files</h2><p>${esc(S.loadError)}</p><button class="btn" type="button" data-reload>Try again</button></div>`;
@@ -2751,7 +2753,7 @@
       const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), { title });
       if (!r.ok) { input.disabled = false; input.focus(); return toast(errText(r), { error: true }); }
       a.title = title;
-      a.updatedAt = new Date().toISOString();
+      a.updatedAt = r.data.updatedAt;
       if (isDesk(S.route)) {
         renderLibrary();
         fileElements.get(a.slug)?.querySelector('.ttl, .t a')?.focus();
@@ -3144,7 +3146,7 @@
   }
   // B jumps to the bulk bar; Escape clears the selection and goes back to the last checkbox.
   addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || !isDesk(S.route) || !S.sel.size) return;
+    if (batchWork || e.ctrlKey || e.metaKey || e.altKey || !isDesk(S.route) || !S.sel.size) return;
     if (document.querySelector('dialog[open]') || !$('menu').hidden) return;
     const typing = e.target.closest('input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable]');
     if (e.key === 'Escape' && !typing) {
@@ -3165,12 +3167,22 @@
     if (h) document.body.style.setProperty('--bulk-h', h + 'px');
   }) : null;
   if (bulkRO) bulkRO.observe($('bulk'));
+  // A delete countdown can expire during another batch. Keep its writes behind that report.
+  let batchWork;
+  async function runBatch(action) {
+    const work = batchWork = Promise.resolve(batchWork).then(action);
+    syncBulk();
+    try { return await work; }
+    finally { if (work === batchWork) { batchWork = null; syncBulk(); } }
+  }
+
   function syncBulk() {
     const n = S.sel.size;
     const on = !!n && isDesk(S.route) && !$('vLibrary').hidden;
     $('bulk').hidden = !on;
     document.body.classList.toggle('has-bulk', on);
-    $('selCount').textContent = plural(n, 'file') + ' selected';
+    $('selCount').textContent = batchWork ? 'Applying changes…' : plural(n, 'file') + ' selected';
+    for (const b of qsa('button', $('bulk'))) b.disabled = !!batchWork;
     const pa = qs('[data-pickall]');
     if (pa) {
       const shown = S.shown || [];
@@ -3230,7 +3242,7 @@
       body.password = pw;
     }
     if (v === 'public' && list.some(gated) && !(await confirmDlg('Make ' + plural(list.length, 'file') + ' public?', 'Anyone with a bare address can open them. Links you already sent keep working.', 'Make public'))) return;
-    await changeMany(list, { patch: () => body, message: plural(list.length, 'file') + ' set to ' + VIS[v] + '.' });
+    await changeMany(list, { visibility: v, patch: () => body, message: plural(list.length, 'file') + ' set to ' + VIS[v] + '.' });
   });
   $('bDisable').addEventListener('click', async () => {
     const list = selected(), count = list.filter(a => !a.disabled).length;
@@ -3256,7 +3268,7 @@
     const visibility = a.visibility === 'password' ? 'password protected' : a.visibility || 'public';
     const access = a.disabled || expired(a) ? accessText(a).toLowerCase() + ', ' + visibility : visibility;
     if (op.remove || op.trash) return 'still in the library (' + access + ')';
-    if (op.tag) return 'still missing the tag “' + op.tag + '”';
+    if (op.tag) return a.tags?.includes(op.tag) ? 'tagged “' + op.tag + '”' : 'still missing the tag “' + op.tag + '”';
     const patch = op.patch(a);
     if ('project' in patch) return a.project ? 'still in ' + pathLabel(a.project) : 'still unfiled';
     if ('disabled' in patch) return a.disabled ? 'still disabled' : 'still enabled (' + access + ')';
@@ -3264,139 +3276,152 @@
     return 'still ' + visibility + (a.disabled || expired(a) ? ' (' + accessText(a).toLowerCase() + ')' : '');
   }
 
-  function matchesChange(a, op, before) {
+  function matchesChange(a, op) {
     if (op.remove || op.trash) return false;
     if (op.tag) return (a.tags || []).includes(op.tag);
     const patch = op.patch(a);
     if ('project' in patch) return (a.project || '') === patch.project;
     if ('disabled' in patch) return !!a.disabled === patch.disabled;
-    // Never skip an access request based on a cached visibility.
-    if (!before) return false;
-    // The list confirms a switch to password access, but cannot verify a rotation.
-    return (!patch.password || before.visibility !== 'password') && (a.visibility || 'public') === patch.visibility;
+    return (a.visibility || 'public') === patch.visibility;
   }
 
-  // A lost response can hide a successful write. Read back before offering another write.
-  async function checkChanges(failed, op) {
-    const loaded = await loadData(true);
-    const files = new Map(S.items.map(a => [a.slug, a]));
-    const missing = loaded && failed.some(({ a }) => !files.has(a.slug));
+  // Compare the whole batch with the unfiltered response. Only a write response proves
+  // who changed a file. A matching value alone never grants Undo.
+  async function checkChanges(items, op) {
+    const rows = await loadData(true);
+    const files = new Map((rows || []).map(a => [a.slug, a]));
+    const missing = rows && items.some(item => !files.has(item.a.slug));
     const trash = missing && await api('GET', '/api/trash');
-    for (const item of failed) {
-      const { a } = item;
-      const current = loaded && files.get(a.slug);
-      item.unknown = !loaded || (!current && (!trash.ok || !Array.isArray(trash.data)));
+    for (const item of items) {
+      const { a, result } = item;
+      const current = item.current = files.get(a.slug);
+      item.retry = false;
+      item.unknown = !rows || (!current && (!trash.ok || !Array.isArray(trash.data)));
       if (item.unknown) {
+        item.done = item.done && !!item.saved;
         item.state = 'status unknown';
+        if (!item.done && op.remove) {
+          if (!bySlug(a.slug)) S.items.push(a);
+          $('deleteUnknown').hidden = false;
+        }
       } else if (!current) {
         const trashed = trash.data.some(t => t.slug === a.slug);
-        item.done = trashed ? op.trash : op.remove && item.status !== 404;
-        if (!trashed && op.remove && !item.done) forget(a.slug);
-        item.missing = true;
-        item.state = trashed ? 'in Trash' : 'no longer on this server';
-      } else if (current.createdAt !== a.createdAt) {
-        item.missing = true;
-        item.state = 'replaced by a different file';
+        item.done = (result?.ok || result?.status === 0) && (trashed ? op.trash : op.remove);
+        item.state = trashed ? 'in Trash' : 'no longer at this address';
+        if (!trashed && op.remove) forget(a.slug);
       } else {
-        item.a = current;
-        item.done = matchesChange(current, op, a);
-        item.state = batchState(current, op);
+        item.done = false;
+        const matches = matchesChange(current, op);
+        const changed = current.createdAt !== a.createdAt || current.updatedAt !== a.updatedAt;
+        const conflict = result?.status === 409 || changed || result?.ok;
+        const verified = item.saved?.updatedAt === current.updatedAt || (!result && !changed);
+        const observed = result?.status === 0 && current.createdAt === a.createdAt &&
+          current.updatedAt > a.updatedAt && op.visibility !== 'password';
+        if (S.pendingDeletes.has(a.slug)) {
+          item.state = 'waiting for deletion (' + accessText(current).toLowerCase() + ')';
+        } else if (matches && (op.rename || verified || observed)) {
+          item.done = true;
+        } else {
+          item.state = batchState(current, op);
+          item.retry = !conflict && !matches;
+          if (op.visibility && matches && op.visibility !== 'password') {
+            item.state = 'unconfirmed (last listed as ' + op.visibility + ')';
+          }
+          if (conflict) item.error = 'Changed somewhere else.';
+          if (op.tag && current.tags?.length) item.error += ' Current tags include ' + current.tags.join(', ') + '.';
+        }
       }
     }
   }
 
   async function reportMany(failed, undoCount, remove) {
     const d = $('dBatch'), retry = $('batchRetry'), undo = $('batchUndo');
-    // A delayed delete can finish while another report is open.
-    const closed = () => new Promise(resolve => d.addEventListener('closed', () => resolve(d.returnValue), { once: true }));
-    while (d.open) await closed();
     const unknown = failed.some(item => item.unknown);
-    const first = failed.find(item => item.state.startsWith('still public')) || failed[0];
+    const isPublic = item => item.current && accessText(item.current) === 'Public' ? 1 : 0;
+    failed.sort((a, b) => isPublic(b) - isPublic(a));
+    const first = failed[0];
     const n = failed.filter(item => item.state === first.state).length;
     $('batchTitle').textContent = first.unknown ? 'Could not check ' + plural(n, 'file') :
       plural(n, 'file') + (n === 1 ? ' is ' : ' are ') + first.state;
-    $('batchList').innerHTML = failed.map(({ a, state, error }) =>
-      `<li class="trash-row"><div><b>${esc(titleOf(a))}</b> · <code>${esc(a.slug)}</code><div>${esc(state)}</div><div class="hint">${esc(error)}</div></div></li>`).join('');
+    $('batchList').innerHTML = failed.map(({ current, a, state, error }) =>
+      `<li class="trash-row"><div><b>${esc(titleOf(current || a))}</b> · <code>${esc(a.slug)}</code><div>${esc(state)}</div><div class="hint">${esc(error || "")}</div></div></li>`).join('');
     $('batchList').scrollTop = 0;
     undo.hidden = !undoCount;
     undo.textContent = 'Undo ' + plural(undoCount, 'change');
-    retry.hidden = !failed.some(item => !item.missing);
+    retry.hidden = !unknown && !failed.some(item => item.retry);
     retry.textContent = unknown ? 'Check again' : remove ? 'Retry delete' : 'Retry';
     retry.className = 'btn ' + (remove && !unknown ? 'btn-danger solid' : 'btn-blue');
     undo.onclick = () => d.close('undo');
     retry.onclick = () => d.close('retry');
     d.returnValue = '';
     openDlg(d, $('batchList'));
-    return closed();
+    return new Promise(resolve => d.addEventListener('closed', () => resolve(d.returnValue), { once: true }));
   }
+
+  const changeUrl = (a, trash) => '/api/artifacts/' + encodeURIComponent(a.slug) +
+    (trash ? '/trash' : '') + '?updatedAt=' + encodeURIComponent(a.updatedAt);
 
   async function sendChanges(pending, op) {
     let i = 0;
     const worker = async () => {
       while (i < pending.length) {
         const item = pending[i++], a = item.a;
-        if (item.missing) continue;
-        const url = '/api/artifacts/' + encodeURIComponent(a.slug);
-        const body = op.patch?.(a);
-        const r = op.remove ? await api('DELETE', url)
-          : op.trash ? await api('POST', url + '/trash', {}) : await api('PATCH', url, body);
-        if (op.remove) S.pendingDeletes.delete(a.slug);
-        item.status = r.status;
-        item.done = r.ok;
-        if (!r.ok) item.error = errText(r);
-        else if (body) {
+        const url = changeUrl(a, op.trash), body = op.patch?.(a);
+        if (op.remove && !item.result && !S.pendingDeletes.delete(a.slug)) continue;
+        const r = item.result = op.remove ? await api('DELETE', url, undefined, { keepalive: true })
+          : op.trash ? await api('POST', url, {}) : await api('PATCH', url, body);
+        if (!r.ok) { item.error = errText(r); continue; }
+        item.error = '';
+        if (body) {
           const local = body.visibility ? { visibility: body.visibility } : body;
-          Object.assign(a, local, { updatedAt: new Date().toISOString() });
+          item.saved = { ...a, ...local, updatedAt: r.data.updatedAt };
+          Object.assign(bySlug(a.slug) || a, local, { updatedAt: r.data.updatedAt });
+        } else {
+          item.saved = a;
+          if (op.remove) forget(a.slug);
         }
+        item.done = true;
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
   }
 
-  async function changeMany(list, op) {
-    const done = [];
-    // Reading back a failure replaces the library objects, including successful ones.
-    const undo = () => {
-      const changed = new Map(done.map(a => [a.slug, a.createdAt]));
-      return op.undo(S.items.filter(a => changed.has(a.slug) && changed.get(a.slug) === a.createdAt));
-    };
-    let pending = list.filter(a => !matchesChange(a, op)).map(a => ({ a }));
-    let checking = false, partial = false;
-    while (pending.length) {
-      if (!checking) await sendChanges(pending, op);
-      const failed = pending.filter(item => !item.done && !item.missing);
-      if (failed.length) await checkChanges(failed, op);
-      if (document.body.dataset.state !== 'app') return false;
-      for (const item of pending) {
-        if (!item.done) continue;
-        done.push(item.a);
-        if (op.remove) forget(item.a.slug);
+  function changeMany(list, op) {
+    const items = list.map(a => ({ a: { ...a }, retry: !!op.visibility || !matchesChange(a, op) }));
+    return runBatch(async () => {
+      let checking = false, partial = false;
+      for (;;) {
+        if (!checking) await sendChanges(items.filter(item => item.retry), op);
+        partial ||= items.some(item => item.result && !item.result.ok);
+        if (partial) await checkChanges(items, op);
+        if (op.trash || op.remove) {
+          const gone = new Set(items.filter(item => item.done).map(item => item.a.slug));
+          S.items = S.items.filter(a => !gone.has(a.slug));
+        }
+        if (document.body.dataset.state !== 'app') return false;
+        const pending = partial ? items.filter(item => !item.done) : [];
+        if (partial || op.trash || op.remove) {
+          for (const a of list) S.sel.delete(a.slug);
+          for (const item of pending) if (item.retry || item.unknown) S.sel.add(item.a.slug);
+        }
+        deriveProjects();
+        renderAll();
+        const saved = items.filter(item => item.done && item.saved?.updatedAt).map(item => item.saved);
+        const undo = op.undo && saved.length ? () => op.undo(saved) : null;
+        if (!pending.length) {
+          const message = op.message || (op.remove && partial && 'No files remain at the selected addresses.');
+          if (message) toast(message, undo ? { action: undo } : undefined);
+          return true;
+        }
+        const choice = await reportMany(pending, undo && saved.length, op.remove);
+        if (choice !== 'retry') {
+          if (choice === 'undo') undo();
+          else if (undo) toast(plural(saved.length, 'file') + ' changed.', { action: undo });
+          return false;
+        }
+        checking = pending.some(item => item.unknown);
       }
-      pending = pending.filter(item => !item.done);
-      partial ||= pending.length > 0;
-      if (partial || op.trash || op.remove) {
-        for (const a of list) S.sel.delete(a.slug);
-        for (const item of pending) if (!item.missing && bySlug(item.a.slug)) S.sel.add(item.a.slug);
-      }
-      if (op.remove && !partial) return true;
-      if (op.trash || op.remove) {
-        const gone = new Set(done.map(a => a.slug));
-        S.items = S.items.filter(a => !gone.has(a.slug));
-      }
-      deriveProjects();
-      renderAll();
-      if (!pending.length) break;
-      const choice = await reportMany(pending, op.undo && done.length, op.remove);
-      if (choice === 'undo') { await undo(); return false; }
-      if (choice !== 'retry') {
-        if (op.undo && done.length) toast(plural(done.length, 'file') + ' changed.', { action: undo });
-        return false;
-      }
-      checking = pending.some(item => item.unknown);
-    }
-    if (op.message) toast(op.message, op.undo && done.length ? { action: undo } : undefined);
-    else if (op.remove && partial) toast('Deleted ' + plural(done.length, 'file') + '.');
-    return true;
+    });
   }
 
   // Delete with a grace period: the cards go now, the DELETE goes when Undo has had its chance.
@@ -3442,7 +3467,7 @@
     return sendDeletes(now);
   }
   addEventListener('pagehide', () => {
-    for (const slug of S.pendingDeletes.keys()) api('DELETE', '/api/artifacts/' + encodeURIComponent(slug), undefined, { keepalive: true });
+    for (const a of S.pendingDeletes.values()) api('DELETE', changeUrl(a), undefined, { keepalive: true });
     S.pendingDeletes.clear();
   });
 
@@ -3527,12 +3552,15 @@
     if (!opts.stay) location.hash = projHash(made);
     return made;
   }
-  async function renameProject(from, to, opts) {
+  function renameProject(from, to) {
+    return S.projectsApi ? runBatch(() => renameFolder(from, to, true)) : renameFolder(from, to, false);
+  }
+  async function renameFolder(from, to, serverRename) {
     if (from === to) return true;
     const list = S.items.filter(a => under(a.project, from));
     const destinations = new Map(list.map(a => [a.slug, to + a.project.slice(from.length)]));
-    const move = { patch: a => ({ project: destinations.get(a.slug) }) };
-    if (S.projectsApi) {
+    const move = { rename: serverRename, patch: a => ({ project: destinations.get(a.slug) }) };
+    if (serverRename) {
       // The target exists (or, as the server may say, a rename stopped part way): offer to move
       // everything into it, which the server does with merge.
       const offer = () => confirmDlg('Move everything into ' + pathLabel(to) + '?', pathLabel(to) + ' already exists. Its files stay, and everything in ' + pathLabel(from) + ' joins them. Links to the files do not change.', 'Merge into it');
@@ -4592,7 +4620,7 @@
       if (!Object.keys(body).length) { S.detailDirty = false; state.textContent = 'No changes'; state.style.color = ''; return; }
       const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), body);
       if (!r.ok) { ferr.textContent = errText(r, 'Could not save'); return; }
-      Object.assign(a, local, { updatedAt: new Date().toISOString() });
+      Object.assign(a, local, { updatedAt: r.data.updatedAt });
       if ('project' in body) { deriveProjects(); }
       S.detailDirty = false;
       renderAll();
@@ -4630,6 +4658,7 @@
         if (!(await confirmDlg('Rotate the link for “' + titleOf(a) + '”?', 'Every key link you already sent, and every unlocked browser, stops working. The file stays where it is.', 'Rotate link', true))) return;
         const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), { rotateToken: true });
         if (!r.ok) return toast(errText(r, 'Could not rotate the link'), { error: true });
+        a.updatedAt = r.data.updatedAt;
         // The server answers with a key link. For a password file that link walks past the
         // password, so the owner gets the bare address, which still asks for it.
         const url = a.visibility === 'password' ? canonicalLink(a) : r.data.url;
@@ -4641,13 +4670,14 @@
       else if (act === 'toggle') {
         const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), { disabled: !a.disabled });
         if (!r.ok) return toast(errText(r), { error: true });
+        a.updatedAt = r.data.updatedAt;
         a.disabled = !a.disabled || undefined;
         renderAll();
         const again = qs('[data-act=toggle]', $('vFile'));
         if (again) again.focus();
         toast(a.disabled ? 'Disabled. The link answers “nothing here” until you enable it.' : 'Enabled. The link works again.', { action: async () => {
           const back = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), { disabled: !a.disabled });
-          if (back.ok) { a.disabled = !a.disabled || undefined; renderAll(); }
+          if (back.ok) { a.updatedAt = back.data.updatedAt; a.disabled = !a.disabled || undefined; renderAll(); }
         } });
       }
       else if (act === 'trash') await trashFiles([a]);

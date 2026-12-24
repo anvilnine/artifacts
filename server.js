@@ -874,7 +874,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
   }
   const files = extractSiteFiles(zip);
 
-  const now = new Date().toISOString();
+  const now = nextUpdatedAt(existing);
   const meta = existing ? structuredClone(existing) : {
     slug: finalSlug,
     type: 'zip',
@@ -954,7 +954,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   const universal = type === 'aab' ? await buildUniversalApk(buffer) : undefined;
   if (universal) app.universalApk = { size: universal.size, sha256: universal.sha256 };
   if (notes) app.releaseNotes = notes;
-  const now = new Date().toISOString();
+  const now = nextUpdatedAt(existing);
   const meta = {
     ...existing,
     slug: finalSlug,
@@ -1055,6 +1055,19 @@ const isExpired = artifactExpired;
 // back before the caller is told to retry. That is the whole-handler ceiling, not the per-call
 // storage deadline the s3 backend uses; why they are two numbers is in lib/write-queue.js.
 const { withMetaChain, withMetaChains } = createWriteQueue({ ceilingMs: WRITE_CEILING_MS });
+
+// Never reuse a timestamp for two writes in this process, even after delete and republish.
+let lastUpdate = 0;
+function nextUpdatedAt(meta) {
+  lastUpdate = Math.max(Date.now(), lastUpdate + 1, (Date.parse(meta?.updatedAt) || 0) + 1);
+  return new Date(lastUpdate).toISOString();
+}
+
+function checkUpdatedAt(meta, expected) {
+  if (expected !== undefined && expected !== meta.updatedAt) {
+    throw new ApiError(409, 'This file changed somewhere else. Reload before changing it.');
+  }
+}
 
 // A slug arriving in a JSON body can be a number, and SLUG_RE coerces it on the way through.
 // `123` and `"123"` name one directory and are two different chain keys, so two writers to that
@@ -1183,7 +1196,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     type,
     title: finalTitle,
     createdAt: existing?.createdAt || new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    updatedAt: nextUpdatedAt(existing),
   };
   // The target lives in source.url, which the list API never reads, so a redirect also
   // carries it in meta for the dashboard row. Cleared on any other type, or an artifact
@@ -1388,7 +1401,7 @@ async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
     type: source.type,
     title,
     createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    updatedAt: nextUpdatedAt(),
   };
   if (source.type === 'zip') {
     if (typeof source.files === 'number') meta.files = source.files;
@@ -1505,7 +1518,7 @@ async function listArtifacts({ tag, project, descendants = false } = {}) {
 // Chained per slug so the record this reads is the one the last write left, not the one the
 // request found when it arrived. Two one-field PATCHes to one artifact, which the dashboard
 // sends a lot of, used to end with only the second field set.
-async function patchArtifact(slug, patch) {
+async function patchArtifact(slug, patch, expected) {
   // Checked here rather than after the chain starts, so a caller-supplied path segment that is
   // not a slug never becomes a chain key.
   if (!SLUG_RE.test(slug)) throw new ApiError(404, `slug "${slug}" not found`);
@@ -1517,7 +1530,7 @@ async function patchArtifact(slug, patch) {
   if (renaming && !SLUG_RE.test(newSlug)) {
     throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
   }
-  return withMetaChains(renaming ? [slug, newSlug] : [slug], () => applyPatch(slug, patch, newSlug));
+  return withMetaChains(renaming ? [slug, newSlug] : [slug], () => applyPatch(slug, patch, newSlug, expected));
 }
 
 // Reads a patch and returns the values to write, or throws on the first one the server refuses.
@@ -1619,13 +1632,14 @@ async function parsePatch(patch, meta) {
   return changes;
 }
 
-async function applyPatch(slug, patch, newSlug) {
+async function applyPatch(slug, patch, newSlug, expected) {
   const ttlMs = capLifetime(patch?.ttl);
   const meta = await readMeta(slug);
   if (!meta) {
     throw new ApiError(404, `slug "${slug}" not found`);
   }
 
+  checkUpdatedAt(meta, expected);
   // Every field is parsed before the rename below, because the rename moves storage: a patch
   // carrying both a new slug and a value the server refuses used to move the artifact and then
   // throw, leaving a list row whose link is dead and a live URL that appears in no row.
@@ -1694,7 +1708,7 @@ async function applyPatch(slug, patch, newSlug) {
 
   seedTokenEpoch(meta, previousVisibility);
 
-  meta.updatedAt = new Date().toISOString();
+  meta.updatedAt = nextUpdatedAt(meta);
   await storage.put(`${activeSlug}/meta.json`, JSON.stringify(meta, null, 2), {
     contentType: 'application/json',
   });
@@ -1706,7 +1720,7 @@ async function applyPatch(slug, patch, newSlug) {
   // expired, never produced a picture of what is live now. Take one when the card has none.
   const nowVisible = !meta.disabled && !isExpired(meta);
   if ((renaming || (wasHidden && nowVisible)) && wantsAutoPreview(meta)) queueAutoPreview(meta.slug, meta);
-  return { slug: meta.slug, url: tokenedUrl(meta, ttlMs), visibility: meta.visibility || 'public' };
+  return { slug: meta.slug, updatedAt: meta.updatedAt, url: tokenedUrl(meta, ttlMs), visibility: meta.visibility || 'public' };
 }
 
 // Chained too. A delete running beside a patch emptied the namespace between the patch's read
@@ -1714,15 +1728,17 @@ async function applyPatch(slug, patch, newSlug) {
 // requests answered 200 and the list kept a row whose /a/<slug> serves a 404, with no content
 // left to put back. Serialized, the delete either wins (the patch gets a clean 404) or it loses
 // (the delete removes what the patch just wrote).
-async function deleteArtifact(slug) {
+async function deleteArtifact(slug, expected) {
   if (!SLUG_RE.test(slug)) throw new ApiError(404, `slug "${slug}" not found`);
-  return withMetaChain(slug, () => removeArtifact(slug));
+  return withMetaChain(slug, () => removeArtifact(slug, expected));
 }
 
-async function removeArtifact(slug) {
-  if (!(await readStoredMeta(slug))) {
+async function removeArtifact(slug, expected) {
+  const meta = await readStoredMeta(slug);
+  if (!meta) {
     throw new ApiError(404, `slug "${slug}" not found`);
   }
+  checkUpdatedAt(meta, expected);
   await storage.deleteSlug(slug);
   await storage.flush?.();
   dropMdRender(slug);
@@ -1743,6 +1759,7 @@ async function changeTrash(slug, action, expected) {
       throw new ApiError(404, 'artifact not found');
     }
     if (action === 'trash') {
+      checkUpdatedAt(meta, expected);
       meta.trashedAt = new Date().toISOString();
       // Restoring the same address must not revive an old owner link or browser unlock.
       if (meta.tokenEpoch !== undefined) meta.tokenEpoch = (meta.tokenEpoch ?? 0) + 1;
@@ -1758,6 +1775,7 @@ async function changeTrash(slug, action, expected) {
       if (!(trashDeadline(meta.trashedAt) > Date.now())) throw new ApiError(404, 'artifact not found');
       delete meta.trashedAt;
     }
+    meta.updatedAt = nextUpdatedAt(meta);
     await storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
     await storage.flush?.();
     dropMdRender(slug);
@@ -2419,7 +2437,7 @@ app.put('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next) =
 
 app.patch('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next) => {
   try {
-    res.json(await patchArtifact(req.params.slug, req.body));
+    res.json(await patchArtifact(req.params.slug, req.body, req.query.updatedAt));
   } catch (err) {
     next(err);
   }
@@ -2479,7 +2497,7 @@ app.get('/api/trash', requireAuth('full'), async (req, res, next) => {
 function trashAction(action) {
   return async (req, res, next) => {
     try {
-      res.json(await changeTrash(req.params.slug, action, req.query.trashedAt));
+      res.json(await changeTrash(req.params.slug, action, action === 'trash' ? req.query.updatedAt : req.query.trashedAt));
     } catch (err) {
       next(err);
     }
@@ -2492,7 +2510,7 @@ app.delete('/api/trash/:slug', requireAuth('full'), trashAction('delete'));
 
 app.delete('/api/artifacts/:slug', requireAuth('full'), async (req, res, next) => {
   try {
-    await deleteArtifact(req.params.slug);
+    await deleteArtifact(req.params.slug, req.query.updatedAt);
     res.json({ deleted: req.params.slug });
   } catch (err) {
     next(err);

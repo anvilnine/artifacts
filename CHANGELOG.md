@@ -10,7 +10,7 @@
 
 ### Fixed
 
-- The dashboard shows which files stayed public or missed another bulk change. Retry skips successful changes. When you move or disable files, Undo stays available even if some changes fail. Trash now tries every selected file.
+- The dashboard shows which files stayed public or missed another bulk change. Retry and Undo leave later edits alone. Undo covers confirmed moves and disables even if other files fail. Trash now tries every selected file.
 - Connect copies CLI and Claude Code commands without shell prompts or comments. Claude Code stops before registration if the shell has no key. The CLI uses the displayed key only if it can publish. Otherwise it requires a key in the shell.
 - Connect clears the displayed key when you revoke it, leave the page or sign out. Manual copying preserves line breaks and returns focus to Copy. Codex accepts server URLs containing quotes.
 

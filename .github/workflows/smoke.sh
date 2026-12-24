@@ -160,6 +160,31 @@ curl -sf -X PATCH "$BASE/api/artifacts/ci-queue" -H "$AUTH" -H "$JSON" \
 curl -sf -X DELETE "$BASE/api/artifacts/ci-queue" -H "$AUTH" > /dev/null
 echo "ok: five writes to one slug, and the one after them, all land"
 
+# A stale bulk change, retry or undo must leave the current file alone.
+item="$BASE/api/artifacts/ci-stamp"
+stamp_body='{"slug":"ci-stamp","content":"test","type":"html"}'
+curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$stamp_body" >/dev/null
+curl -sf -X PATCH "$item" -H "$AUTH" -H "$JSON" -d '{"title":"First"}' >/dev/null
+curl -sf -X POST "$item/trash" -H "$AUTH" >/dev/null
+curl -sf -X POST "$BASE/api/trash/ci-stamp/restore" -H "$AUTH" >/dev/null
+old=$(list_field ci-stamp updatedAt)
+stamp=$(curl -sf -X PATCH "$item?updatedAt=$old" -H "$AUTH" -H "$JSON" -d '{"title":"Keep"}' |
+  node -pe 'JSON.parse(require("fs").readFileSync(0)).updatedAt')
+[ "$stamp" != "$old" ] && [ "$stamp" = "$(list_field ci-stamp updatedAt)" ] || fail "PATCH returned the wrong timestamp"
+for method in PATCH POST DELETE; do
+  path="$item"
+  if [ "$method" = POST ]; then path="$item/trash"; fi
+  code=$(curl -s -o /dev/null -w '%{http_code}' -X "$method" "$path?updatedAt=$old" -H "$AUTH" -H "$JSON" -d '{"title":"Stale"}')
+  expect_code 409 "$code" "stale $method"
+done
+[ "$(list_field ci-stamp title)" = Keep ] || fail "a stale write changed or removed the file"
+curl -sf -X POST "$item/trash?updatedAt=$stamp" -H "$AUTH" >/dev/null
+curl -sf -X POST "$BASE/api/trash/ci-stamp/restore" -H "$AUTH" >/dev/null
+curl -sf -X DELETE "$item?updatedAt=$(list_field ci-stamp updatedAt)" -H "$AUTH" >/dev/null
+curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$stamp_body" >/dev/null
+curl -sf -X DELETE "$item" -H "$AUTH" >/dev/null
+echo "ok: PATCH, Trash and DELETE accept matching or omitted timestamps"
+
 # disable -> public read 404
 curl -sf -X PATCH "$BASE/api/artifacts/ci-smoke" -H "$AUTH" -H "$JSON" -d '{"disabled":true}' > /dev/null
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-smoke")
