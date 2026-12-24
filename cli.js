@@ -449,6 +449,14 @@ switch (command) {
     if (opts.notes) fail('--notes only applies to app builds');
     if (opts['require-installable']) fail('--require-installable only applies to app builds');
     const content = await readContent(args[1], updateType);
+    if (expectedRevision !== undefined) {
+      // An older server ignores the field and overwrites, so ask before the write.
+      if (!key) fail('API key required: pass --key or set ARTIFACTS_API_KEY');
+      const now = await fetch(`${url}/api/artifacts/${encodeURIComponent(args[0])}/source`, {
+        method: 'HEAD', headers: { Authorization: `Bearer ${key}` }, redirect: 'manual',
+      });
+      if (now.ok && !now.headers.get('X-Artifact-Revision')) fail('this server is too old to check --expected-revision. Nothing was changed. Update the server, or omit the option to overwrite.');
+    }
     const out = confirmUpload(await apiJson('PUT', `/api/artifacts/${args[0]}`, {
       content,
       type: updateType,
@@ -464,7 +472,6 @@ switch (command) {
     result = out;
     if (!opts.json) console.log(out.url);
     if (!opts.json && out.revision) console.error('revision:', out.revision);
-    if (!out.revision && expectedRevision !== undefined) console.error('warning: this server is too old to check --expected-revision, so the file was replaced without the check');
     if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
     break;
   }

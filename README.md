@@ -162,7 +162,7 @@ curl -sS -X POST http://localhost:3000/api/artifacts \
 ```
 
 ```json
-{"slug":"hello","url":"http://localhost:3000/a/hello?k=…","visibility":"private"}
+{"slug":"hello","url":"http://localhost:3000/a/hello?k=…","visibility":"private","revision":"…","updatedAt":"…"}
 ```
 
 Open the complete `url` from your response. The browser then drops `?k=…` from the address bar. The
@@ -180,7 +180,7 @@ Add the MCP server to Claude Code from the same shell. Codex and other clients a
 
 ```bash
 claude mcp add --transport http artifacts http://localhost:3000/mcp \
-  --header "Authorization: Bearer $PUBLISH_KEY" --scope user
+  --header "Authorization: Bearer ${PUBLISH_KEY:?Set PUBLISH_KEY first}" --scope user
 ```
 
 Claude Code saves the key in `~/.claude.json`. A Publish key creates and updates files. It cannot delete them.

@@ -529,9 +529,8 @@ It lists both checksums: the APK's first, then the one of the AAB you uploaded.
 
 A report always describes the build on the page. When another build goes up while the page is open,
 the page says so when the tester returns to the tab or taps a button. It keeps the old details until
-a reload, and its buttons stop. An install on iOS names its build: iOS gets that one or reports a
-failed install. A download on an iPhone or iPad starts on its own, so one
-tapped in the same moment may be the new build. The page says that too. It learns about the
+a reload, and its buttons stop. An install or download that was tapped in the same moment brings the
+build on the page or fails. The page says that too. It learns about the
 other build from the `X-Artifact-Build` header on the page and its files.
 
 There is no app icon on the page. iOS stores icons in a crushed PNG variant browsers cannot draw,

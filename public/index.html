@@ -1805,8 +1805,8 @@
   let copies = 0;
   async function copyText(textOrPromise, links = (text) => text) {
     const turn = ++copies;
-    const ok = await writeCopy(textOrPromise);
-    // After a newer copy the screen belongs to that one, also to its error, so this one says nothing.
+    const ok = await writeCopy(textOrPromise, () => turn === copies);
+    // After a newer copy the screen and the clipboard belong to that one, so this one says nothing.
     if (turn !== copies) return new Promise(() => {});
     const host = ok ? onlyHere(links(await textOrPromise)) : '';
     if (host && !qs('dialog[open] .base-notice')) {
@@ -1819,18 +1819,26 @@
     }
     return ok;
   }
-  async function writeCopy(textOrPromise) {
+  async function writeCopy(textOrPromise, newest) {
     const turn = ++copyTurn;
     if (typeof textOrPromise === 'string') {
       try { await navigator.clipboard.writeText(textOrPromise); return true; } catch { return turn === copyTurn && fallbackCopy(textOrPromise); }
     }
     if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
       try {
-        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': textOrPromise.then((t) => new Blob([t], { type: 'text/plain' })) })]);
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': textOrPromise.then((t) => {
+          if (!newest()) throw new Error('a newer copy came first');
+          return new Blob([t], { type: 'text/plain' });
+        }) })]);
         return true;
       } catch {}
     }
-    try { const t = await textOrPromise; await navigator.clipboard.writeText(t); return true; } catch { return false; }
+    try {
+      const t = await textOrPromise;
+      if (!newest()) return false;
+      await navigator.clipboard.writeText(t);
+      return true;
+    } catch { return false; }
   }
   // When the clipboard refuses, the link is still the user's: show it, selected, to copy by hand.
   function copyByHand(url, what) {
@@ -3572,6 +3580,7 @@
   $('bDisable').addEventListener('click', async () => {
     const list = selected(), count = list.filter(a => !a.disabled).length;
     if (!count) return toast('Every selected file is already disabled.');
+    if (!(await confirmDlg('Disable ' + plural(count, 'file') + '?', 'Their links stop working until you enable them. Private pins end permanently, and Undo does not bring them back.', 'Disable'))) return;
     await changeMany(list, { patch: () => ({ disabled: true }),
       message: plural(count, 'file') + ' disabled. Their links answer “nothing here” until you enable them.',
       undo: done => changeMany(done, { patch: () => ({ disabled: false }), message: plural(done.length, 'file') + ' enabled again.' }) });

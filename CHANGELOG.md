@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Before you upgrade
+
+- Update the server before the CLI and your scripts. The new CLI stops when an older server cannot do what an option asks.
+- Some requests that used to succeed now return `409`: a change with an old `updatedAt`, `createdAt` or revision, and a write to a file in Trash or with a damaged record. The answer has a `reason` such as `artifact_in_trash`, `record_damaged` or `rename_unfinished`. A ZIP replacement in Trash used to return `404`. [All reasons](docs/api.md).
+- `artifacts publish` and `artifacts update` print the revision of a single file on stderr. The link stays alone on stdout.
+- Take a complete copy of your storage first. If you go back to 1.8.0, [only read there](docs/deploy.md#go-back-to-an-older-version).
+
 ### Added
 
 - Try the server on your own computer with one command. The [local demo](examples/local-demo/README.md) has three sample files, a private link and a pinned draft. It leaves an existing install alone, and a second command removes everything it made.
@@ -12,7 +19,7 @@
 - Publish the Playwright HTML report of a pull request with a [ready-made GitHub Actions workflow](docs/ci-preview.md#pattern-c-playwright-report-per-pull-request). Each push updates the report at the same link, also when tests fail, and it closes 14 days after the last run. The workflow keeps traces, the author's email address and the diff out of it, unless your Playwright config turns Git capture on. A [sample project](examples/playwright-report/README.md) with one failing test lets you try it first.
 - Search drafts by title, slug, project or tag in the command palette, REST API, MCP or CLI. Exact titles and slugs come first. The palette shows the project and slug for repeated titles. MCP and CLI searches return up to 20 matches by default and can include nested projects.
 - Pin a current or earlier HTML, JSX, TSX, Markdown, BPMN or PDF version from Details. Each private link keeps that version until it expires or you revoke it. The REST API and `pin_artifact` MCP tool can create pins too.
-- A pin can accept feedback. Reviewers send a note, "Looks good" or "Needs changes" from the pinned page, and it stays with that draft after you save the next one. Read and delete responses in Details, over REST, or read them with the `get_artifact_feedback` MCP tool. It is off until you turn it on for a pin. A response shows that somebody had the link, never who. The library shows how many responses a file has. Each version, pin and response names its draft, such as Draft 3f9c2a.
+- A pin can accept feedback. Reviewers send a note, "Looks good" or "Needs changes" from the pinned page, and it stays with that draft after you save the next one. Read and delete responses in Details, over REST, or read them with the `get_artifact_feedback` MCP tool. It is off until you turn it on for a pin. A response shows that somebody had the link, never who. The library shows how many responses a file has. Pins, responses and versions saved from this release on name their draft, such as Draft 3f9c2a.
 - Source reads now include a revision. Send it with an API, MCP or CLI update to catch edits made since you read the file. The dashboard checks it when you replace a file, repoint a redirect or restore a version over a single file, and offers to reload the file when its content changed somewhere else.
 - When you return to an open draft, the page tells you if a newer one was saved and offers a button to load it. Your place and anything you typed stay until you choose to load it. It also says when you can no longer open the draft. This works in the viewer frame and on Markdown, BPMN and PDF pages.
 - Restore now shows which lines will change in the current file before you confirm. If the file changes while you read the comparison, the restore is refused. The API has it at `GET /api/artifacts/:slug/versions/:id/compare`.
@@ -37,7 +44,7 @@
 - An install page that was open while you uploaded another build no longer downloads that build under the old details. It says the link has a different build, and its buttons wait for a reload. A download or install brings the build shown on the page or fails.
 - Copy buttons inside dialogs work when the dashboard runs over plain HTTP on another host name. They used to report success and copy nothing.
 - With Git storage, a write whose push failed now reaches the remote on the next try, also after a restart. The next try used to report success without pushing. A working copy that is behind the remote catches up when the server starts. If the two went separate ways, every write is refused until you [reconcile them](docs/storage-github.md#when-the-copies-disagree).
-- A failed rename leaves the file at its old address. If the server stopped halfway, the next start finishes the rename or undoes it. If a restored backup brought the old address back meanwhile, a copy with newer text or feedback waits in Trash. With Git storage, a stop just before the commit can leave the file at both addresses.
+- A failed rename leaves the file at its old address. The exception is Git storage when only the push fails: the file is at the new address, and the next write sends the rename. Check both addresses before you retry. If the server stopped halfway, the next start finishes the rename or undoes it. If a restored backup brought the old address back meanwhile, a copy with newer text or feedback waits in Trash. With Git storage, a stop just before the commit can leave the file at both addresses.
 - Replacing an app build from an old dashboard tab is refused when a different file has taken the address since.
 - A file whose stored record is damaged can no longer be overwritten or deleted by a request to its address. The answer names the record to repair.
 - After you publish a private file, the dashboard shows the date its key ends. The date was missing.

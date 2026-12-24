@@ -444,6 +444,17 @@ SQLite file is only as durable as the disk it sits on: it does **not** by itself
 that wipes local storage on restart (use s3 / git / postgres for that, or replicate the file
 with e.g. [Litestream](https://litestream.io)).
 
+### Go back to an older version
+
+Stop the server, keep a copy of the whole storage with `auth.json`, and start the older version on it.
+Files, links, keys, Trash and earlier versions still work there. Use it only to read until you upgrade again:
+
+- An older version ignores pins, feedback and revision checks. A change that ends pins does not end them there.
+  [Revoke them again](api.md#private-pins) after the upgrade.
+- A replacement, a restore or a new history limit rewrites the list of earlier versions without their draft
+  names and build file names. Restoring such a build then uses the title of the file.
+- Do not run two versions on one storage at the same time.
+
 ### Migrating local → S3
 
 Because S3 object keys mirror the on-disk layout, no special tooling is needed — copy the
