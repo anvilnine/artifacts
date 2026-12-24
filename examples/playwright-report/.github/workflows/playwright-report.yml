@@ -81,6 +81,9 @@ jobs:
           # The new report is up from here on, so the comment must follow even if the date does not.
           jq -er '"access=\(if .disabled then "hidden" else .visibility end)"' \
             <<< "$result" >> "$GITHUB_OUTPUT"
+          # The comment gets the address of a public file only. A private address holds a key.
+          jq -r 'select(env.VISIBILITY == "public" and .visibility == "public" and (.url | contains("?") | not)) | "url=\(.url)"' \
+            <<< "$result" >> "$GITHUB_OUTPUT"
           npx --yes github:anvilnine/artifacts expire "$SLUG" "$ends" > /dev/null || {
             echo "The new report is up, but its end date did not change. Run this job again." >&2
             if jq -e .expired <<< "$result" > /dev/null; then echo "access=hidden" >> "$GITHUB_OUTPUT"; fi
@@ -91,16 +94,17 @@ jobs:
         uses: actions/github-script@v7
         env:
           ACCESS: ${{ steps.deploy.outputs.access }}
+          URL: ${{ steps.deploy.outputs.url }}
           HEAD: ${{ steps.head.outputs.result }}
         with:
           script: |
-            const { ACCESS, VISIBILITY, ARTIFACTS_URL, SLUG, HEAD } = process.env
+            const { ACCESS, URL, SLUG, HEAD } = process.env
             const marker = `<!-- artifacts-playwright-report ${SLUG} -->`
             const commit = HEAD.slice(0, 7)
             const message = ACCESS === 'hidden'
               ? 'The Playwright report is disabled or has expired. Its link does not open.'
-              : ACCESS === 'public' && VISIBILITY === 'public'
-                ? `Playwright report for ${commit}: ${ARTIFACTS_URL.replace(/\/+$/, '')}/a/${SLUG}/`
+              : ACCESS === 'public' && URL
+                ? `Playwright report for ${commit}: ${URL}`
                 : `Playwright report updated for ${commit}. Ask the author for access in a private channel.`
             const body = `${marker}\n${message}`
             const issue_number = context.issue.number

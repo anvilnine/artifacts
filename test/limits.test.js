@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
 
 import { createLimits } from '../lib/limits.js';
@@ -199,6 +200,46 @@ test('at the storage limit every way in is refused and leaves the file, its hist
   });
 });
 
+test('no write goes over the storage limit by what it adds around its content', async (t) => {
+  const server = await startServer({ STORAGE_LIMIT_MB: '1', DEFAULT_VISIBILITY: 'public' });
+  t.after(() => server.stop());
+  const json = async (...args) => (await server.api(...args)).json();
+  const free = async () => { const { limits } = await json('GET', '/api/usage'); return limits.limitBytes - limits.bytes; };
+  const zip = (names) => server.api('POST', '/api/artifacts/zip?slug=site', site(Object.fromEntries(names.map((name) => [name, '']))), { 'Content-Type': 'application/zip' });
+  assert.equal((await zip(['index.html', ...Array.from({ length: 255 }, (_, n) => `${n}.css`)])).status, 413, 'empty files');
+
+  const { revision: old } = await json('POST', '/api/artifacts', { slug: 'draft', type: 'md', content: 'A', title: 't'.repeat(16 * KB) });
+  const { revision: expectedRevision } = await json('PUT', '/api/artifacts/draft', { type: 'md', content: 'B' });
+  const pin = await json('POST', '/api/artifacts/draft/pins', { expectedRevision, feedback: true });
+  const reviewer = await openPin(pin.url);
+  await server.api('POST', '/api/artifacts', { slug: 'small', type: 'md', content: 'x' });
+  // The first filler shows what a file takes beyond its text. The second leaves exactly 8,200 bytes.
+  const filler = (content) => server.api('POST', '/api/artifacts', { slug: 'filler', type: 'md', content });
+  const before = await free();
+  await filler('x');
+  const around = before - await free() - 1;
+  await server.api('DELETE', '/api/artifacts/filler');
+  await filler('x'.repeat(before - around - 8200));
+  assert.equal(await free(), 8200);
+
+  assert.equal((await zip(['index.html'])).status, 413, 'the record of a new site');
+  assert.equal((await server.api('POST', '/api/artifacts', { type: 'html', content: 'x' })).status, 413, 'a page is stored twice');
+  assert.equal((await server.api('POST', '/api/artifacts/small/duplicate', {})).status, 413, 'a copy has a record too');
+  assert.equal((await server.api('POST', '/api/artifacts/draft/pins', { expectedRevision })).status, 413, 'a pin keeps the title');
+  for (const [method, route, body] of [['PUT', '', { type: 'md', content: 'C'.repeat(9000) }], ['PUT', '', { type: 'md', content: 'C' }]]) {
+    const res = await server.api(method, `/api/artifacts/draft${route}`, { ...body, expectedRevision: old });
+    assert.deepEqual([res.status, (await res.json()).currentRevision], [409, expectedRevision], 'a stale revision is named on a full server too');
+  }
+  assert.equal(await free(), 8200, 'nothing refused was stored');
+
+  await server.api('PATCH', '/api/artifacts/filler/versions', { limit: 1 });
+  await server.api('PUT', '/api/artifacts/filler', { type: 'md', content: 'x' });
+  const room = await free();
+  await server.api('POST', '/api/artifacts', { slug: 'second', type: 'md', content: 'x'.repeat(room - around - 5120) });
+  assert.equal((await respond(reviewer, 'n'.repeat(1000))).status, 409, 'the first response needs a file of its own');
+  assert.ok(await free() >= 0);
+});
+
 test('a file with a damaged record still takes a place', async (t) => {
   const first = await startServer();
   t.after(() => first.stop());
@@ -215,7 +256,7 @@ test('a file with a damaged record still takes a place', async (t) => {
 });
 
 test('paused uploads keep links up, and a closed server keeps only sign-in and downloads', async (t) => {
-  const env = { DEFAULT_VISIBILITY: 'public' };
+  const env = { DEFAULT_VISIBILITY: 'public', PREVIEW_CHROMIUM: fileURLToPath(new URL('./helpers/fake-chromium.js', import.meta.url)) };
   const open = await startServer(env);
   t.after(() => open.stop());
   await open.api('POST', '/api/artifacts', { slug: 'page', type: 'html', content: '<p>mine</p>' });
@@ -242,6 +283,10 @@ test('paused uploads keep links up, and a closed server keeps only sign-in and d
       assert.equal((await server.api('POST', '/api/artifacts/page/pins', { expectedRevision })).status, 403);
       assert.equal((await server.api('POST', `/api/artifacts/page/versions/${version.id}/restore`, {})).status, 403);
       assert.equal((await (await server.api('GET', '/api/artifacts/page/feedback')).json()).responses.length, 0);
+      const picture = async () => Buffer.from(await (await server.api('GET', '/api/artifacts/page/preview')).arrayBuffer());
+      const shown = await picture();
+      assert.equal((await server.api('POST', '/api/artifacts/page/preview/refresh')).status, mode === 'closed' ? 403 : 200);
+      if (mode === 'closed') assert.deepEqual(await picture(), shown, 'the picture is not replaced by the closed door');
       const source = await server.api('GET', '/api/artifacts/page/source');
       assert.equal(await source.text(), '<p>mine</p>');
       const res = await server.api('GET', '/api/artifacts/site/source');

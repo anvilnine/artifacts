@@ -24,7 +24,8 @@ function freePort() {
 
 export const TEST_KEY = 'test-bootstrap-key-0123456789';
 
-export async function startServer(env = {}) {
+// Another process can take the free port before the server does, so ask for another one then.
+export async function startServer(env = {}, tries = 3) {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'artifacts-test-'));
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
@@ -47,7 +48,11 @@ export async function startServer(env = {}) {
 
   const deadline = Date.now() + 15_000;
   for (;;) {
-    if (child.exitCode !== null) throw new Error(`server exited early:\n${output}`);
+    if (child.exitCode !== null) {
+      await rm(dataDir, { recursive: true, force: true });
+      if (tries > 1 && output.includes('EADDRINUSE')) return startServer(env, tries - 1);
+      throw new Error(`server exited early:\n${output}`);
+    }
     try {
       const res = await fetch(`${base}/healthz`);
       if (res.ok) break;

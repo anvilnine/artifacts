@@ -11,7 +11,7 @@ The examples use GitHub Actions.
 
 1. CI builds your static output (`dist/`, `build/`, `out/`, `public/`…).
 2. The `artifacts` CLI zips that directory and sends it to the host.
-3. The host serves it as a zip site at `BASE_URL/a/<slug>/`.
+3. The host serves it as a zip site at `BASE_URL/a/<slug>/`, or under `CONTENT_URL` if you set it.
 
 Create a site once with `deploy`. A second create returns `409`. Use
 `deploy dist --slug my-site --replace` to swap the files and keep the links.
@@ -129,7 +129,7 @@ run a fork's build with secrets. A self-hosted runner needs `jq`.
 Set `VISIBILITY` to `private` or `public` before the first push. Later uploads
 keep the site's current access. To make an existing public preview private,
 change its visibility in the dashboard **before** pushing sensitive files.
-The job discards the returned URL. For private previews, copy a link from
+The comment uses the returned URL only when the preview is public. For private previews, copy a link from
 the dashboard and send it to reviewers in a private channel. Keep it out of
 comments, job summaries, outputs and logs.
 
@@ -199,19 +199,23 @@ jobs:
           }
           jq -er '"access=\(if .disabled or .expired then "hidden" else .visibility end)"' \
             <<< "$result" >> "$GITHUB_OUTPUT"
+          # The comment gets the address of a public file only. A private address holds a key.
+          jq -r 'select(env.VISIBILITY == "public" and .visibility == "public" and (.url | contains("?") | not)) | "url=\(.url)"' \
+            <<< "$result" >> "$GITHUB_OUTPUT"
       - name: Update the preview comment
         if: steps.deploy.outcome == 'success'
         uses: actions/github-script@v7
         env:
           ACCESS: ${{ steps.deploy.outputs.access }}
+          URL: ${{ steps.deploy.outputs.url }}
         with:
           script: |
             const marker = '<!-- artifacts-pr-preview -->'
-            const { ACCESS, VISIBILITY, ARTIFACTS_URL, SLUG } = process.env
+            const { ACCESS, URL } = process.env
             const message = ACCESS === 'hidden'
               ? 'The preview is disabled or has expired. Its link does not open.'
-              : ACCESS === 'public' && VISIBILITY === 'public'
-                ? `Preview: ${ARTIFACTS_URL.replace(/\/+$/, '')}/a/${SLUG}/`
+              : ACCESS === 'public' && URL
+                ? `Preview: ${URL}`
                 : 'Preview updated. Ask the author for access in a private channel.'
             const body = `${marker}\n${message}`
             const issue_number = context.issue.number

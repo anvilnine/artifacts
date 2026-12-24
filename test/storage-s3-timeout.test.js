@@ -40,10 +40,11 @@ test('a body that outlasts the deadline still streams to the end', { skip }, asy
   const upstream = await serve((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
     res.write('first ');
-    setTimeout(() => res.end('second'), 200);
+    setTimeout(() => res.end('second'), 700);
   });
   try {
-    const res = await s3.headersWithin(50, (signal) => fetch(upstream.url, { signal }));
+    // Long enough for the headers on a busy machine, shorter than the body.
+    const res = await s3.headersWithin(500, (signal) => fetch(upstream.url, { signal }));
     assert.equal(res.status, 200);
     assert.equal(await res.text(), 'first second');
   } finally {

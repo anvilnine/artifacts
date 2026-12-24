@@ -44,10 +44,19 @@
 - With Git storage, a write whose push failed now reaches the remote on the next try, also after a restart. The next try used to report success without pushing. A working copy that is behind the remote catches up when the server starts. If the two went separate ways, every write is refused until you [reconcile them](docs/storage-github.md#when-the-copies-disagree).
 - A failed rename leaves the file at its old address. The exception is Git storage when only the push fails: the file is at the new address, and the next write sends the rename. Check both addresses before you retry. If the server stopped halfway, the next start finishes the rename or undoes it. If a restored backup brought the old address back meanwhile, a copy with newer text or feedback waits in Trash. With Git storage, a stop just before the commit can leave the file at both addresses.
 - Replacing an app build from an old dashboard tab is refused when a different file has taken the address since.
-- A file whose stored record is damaged can no longer be overwritten or deleted by a request to its address. The answer names the record to repair. Storage and file limits now count it, and **Settings → Usage** says so.
+- A file whose stored record is damaged can no longer be overwritten or deleted by a request to its address. The answer names the record to repair. Publishing to that address used to overwrite the file. Storage and file limits now count it, and **Settings → Usage** says so.
 - After you publish a private file, the dashboard shows the date its key ends. The date was missing.
 - Details asks for a date when you enter only an expiry time.
 - Trash shows which file you are about to restore or delete when two have the same title. The buttons carry the title and slug for screen readers, and the question and the message after it show both. Questions in Details and the library do the same. Pins, versions and feedback show their ID, draft or date, projects show their full path, and API keys that share a name show their prefix.
+- With `CONTENT_URL` set, the artifact address no longer accepts your dashboard sign-in. If both addresses used one host name with two ports, an uploaded page could read your private files.
+- With `CONTENT_URL` set and plain HTTP, an uploaded page could make your browser unlock a private file for it. The dashboard now asks for a key itself. [What changes for a typed address](docs/deploy.md#a-separate-address-for-artifacts).
+- A cookie planted by a page on a sibling host name no longer locks you out of the dashboard.
+- With `CONTENT_URL` set and `BASE_URL` on `127.0.0.1`, the dashboard address no longer serves artifacts.
+- The hourly clean-up on local storage could delete the live files of a zip site, if a hand-made copy of its folder named an older upload that was still there. It now looks only at records that name their own folder.
+- A storage limit now counts everything a write adds, such as empty files, the stored record and both files of an HTML page. Uploads could go over it.
+- `artifacts source` with a read key downloads a zip site as a ZIP, also if the site has a page at `/source`. It used to save that page as the download. Without a key it now says that one is needed.
+- A `closed` server no longer replaces a preview image with a picture of its "unavailable" page.
+- The pull request comments in the [preview](docs/ci-preview.md) and Playwright workflows link to the artifact address when you use `CONTENT_URL`. Copy the workflow again to get this.
 - Keyboard focus moves to a neighbouring file after you restore or delete one in Trash, or move one to Trash from the library. It returns to the button you used after you replace content, repoint a redirect or upload a build. The page used to lose it.
 - Holding Enter presses a button once. Trash buttons are off while a request for that file runs.
 

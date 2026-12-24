@@ -368,8 +368,14 @@ artifact that the same visitor has already unlocked, so do not publish pages you
 private ones.
 
 New links use that address. Links you already shared on the dashboard's address redirect to it and keep
-their key. Pins, their feedback form and app installs use it too. The dashboard, the API and MCP stop answering on the artifact address. Leave `CONTENT_URL`
-unset to keep one address for everything.
+their key. Pins, their feedback form and app installs use it too. The dashboard, the API and MCP stop
+answering on the artifact address, and your sign-in counts for nothing there. Leave `CONTENT_URL` unset
+to keep one address for everything.
+
+Open private and password files from the dashboard, which asks for a key first. If you type a file's
+dashboard address instead, you also get in over HTTPS. Over plain HTTP the browser does not say who
+opened the link, so the server gives no key: a private file answers 404 and a password file asks for its
+password.
 
 ### Limits
 
@@ -382,14 +388,27 @@ Every setting here is optional. Leave them all unset to keep the built-in limits
 | `UPLOAD_MAX_MB` | Largest request body. It can only lower the built-in limits: 10 MB for JSON, 50 MB for a zip, `APP_MAX_MB` for an app build. |
 | `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB` | Lower the zip limits of 2,000 files and 100 MB unpacked. |
 | `ALLOWED_TYPES` | Formats this server accepts, separated by commas: `html`, `jsx`, `tsx`, `md`, `pdf`, `bpmn`, `redirect`, `zip`, `apk`, `aab`, `ipa`, `dmg`, `pkg`, `msix`, `deb`. |
-| `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). A new pin, restoring an earlier version and reviewer feedback count as uploads. Pins you already shared follow the links. Signing in, downloading, editing details, renaming, deleting, revoking a pin and restoring from Trash work in all three. |
+| `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). A new pin, restoring an earlier version and reviewer feedback count as uploads. Pins you already shared follow the links. Signing in, downloading [live files](#what-you-can-take-out), editing details, renaming, deleting, revoking a pin and restoring from Trash work in all three. |
 
 A refused upload answers 403 for a format or a paused server, 409 at the file limit and 413 when it is
 too big or does not fit. A value the server cannot read stops it at start. **Settings → Usage** shows
 what is used and what is left. With `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` set, uploads are written one
 at a time. These limits cover one process, so replicas sharing a store can go over them together.
 
-Automatic preview images count toward storage but are never refused.
+Automatic preview images count toward storage but are never refused. A `closed` server draws none.
+
+#### What you can take out
+
+| | `active` | `no_uploads` | `closed` |
+|---|---|---|---|
+| Live files, zip sites and builds | yes | yes | yes |
+| Disabled or expired files | after you enable them or clear the date | same | same |
+| Files in Trash | after you restore them | same | same |
+| Reviewer feedback | yes | yes | yes |
+| Earlier versions | restore one, then download it | first 4,096 bytes of a text file, nothing of a PDF or build | same as `no_uploads` |
+| Pinned copies | open the pin link | open the pin link | no |
+
+To get the rest, set `SERVICE_MODE=active` and restart, or copy the storage.
 
 ## Storage backends
 

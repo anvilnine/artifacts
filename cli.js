@@ -753,15 +753,23 @@ switch (command) {
     // Read as bytes, the way qr does: a pdf artifact's source is the file itself, and
     // decoding it as text would write a corrupt copy to -o.
     const slug = encodeURIComponent(args[0]);
-    let res = await fetch(`${url}/a/${slug}/source`);
-    if (res.status === 404 && key) {
-      await res.body?.cancel();
-      res = await fetch(`${url}/api/artifacts/${slug}/source`, {
-        headers: { Authorization: `Bearer ${key}` }, redirect: 'error',
-      });
+    // With a key the API comes first: a zip site can hold a page of its own at /source.
+    const signedIn = key && await fetch(`${url}/api/artifacts/${slug}/source`, {
+      headers: { Authorization: `Bearer ${key}` }, redirect: 'manual',
+    });
+    let res = signedIn;
+    if (!signedIn?.ok) {
+      const open = await fetch(`${url}/a/${slug}/source`);
+      // A source comes as plain text or as a file to save. Anything else is a page of the site.
+      if (open.ok && !/^text\/plain/.test(open.headers.get('content-type') || '') && !/^attachment/.test(open.headers.get('content-disposition') || '')) {
+        fail(`${args[0]} is a site. ${key ? 'This server or key does not give out its files. A ZIP needs server 1.9.0 and a read key.' : 'Pass a read key to download its files as a ZIP.'}`);
+      }
+      // When both refuse, the API says more.
+      if (open.ok || !signedIn || signedIn.status < 400) res = open;
     }
     const body = Buffer.from(await res.arrayBuffer());
     if (!res.ok) fail(`${res.status} ${res.statusText}: ${body.toString('utf8').trim()}`);
+    if (/\.zip$/i.test(opts.output || '') && body.toString('latin1', 0, 2) !== 'PK') fail(`${args[0]} did not come back as a ZIP, so ${opts.output} was not written.`);
     const revision = res.headers.get('X-Artifact-Revision');
     if (revision) console.error('revision:', revision);
     if (opts.output) {

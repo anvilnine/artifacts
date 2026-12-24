@@ -77,7 +77,7 @@ A successful update prints the next revision. Omit the flag to overwrite uncondi
 A server from 1.9.0 or before cannot check revisions. The CLI then stops before it writes.
 ZIP sites and app builds do not support [revision checks](api.md#editing-a-single-file).
 
-For private or password-protected artifacts, `source` uses your configured read key. Public source still works without a key.
+With a key set, `source` reads through the API, so private files work and a zip site comes back as a ZIP. Public files other than sites work without a key.
 
 `--notes` adds [release notes](formats.md#release-notes) to the build. An `update` without it clears the old ones.
 

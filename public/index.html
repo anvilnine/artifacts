@@ -1888,8 +1888,8 @@
     if (a.visibility === 'password') return 'Link copied. It asks for the password, so send that separately.';
     return 'Public link copied.';
   }
-  async function mintLink(a) {
-    const r = await api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/link');
+  async function mintLink(a, open) {
+    const r = await api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/link' + (open ? '?open=1' : ''));
     if (!r.ok || !r.data.url) throw new Error(errText(r, 'Could not mint a link'));
     // The server came back with another address. Public links and notices on this page follow it.
     if (!r.data.url.startsWith(linkBase() + '/')) refreshBase();
@@ -1927,18 +1927,32 @@
   }
   // Open in a new tab. Gated files open through a fresh key link, so the owner lands on the page
   // rather than the door. The tab is reserved during the click, before anything is awaited.
-  async function openFile(a) {
+  async function openFile(a, raw) {
     if (a.disabled || expired(a)) return toast('You cannot open expired or disabled files.', { error: true });
     const tab = window.open('about:blank', '_blank');
     if (!tab) return toast('Your browser blocked the popup. Allow popups and retry.', { error: true });
     tab.opener = null;
     try {
-      const url = gated(a) ? await mintLink(a) : canonicalLink(a);
-      if (!tab.closed) { tab.location.replace(url); remember(a.slug); }
+      const url = new URL(gated(a) ? await mintLink(a, true) : canonicalLink(a));
+      if (raw) url.searchParams.set('raw', '1');
+      if (!tab.closed) { tab.location.replace(url.href); remember(a.slug); }
     } catch {
       tab.close();
       toast('Could not open this file. Reload and try again.', { error: true });
     }
+  }
+
+  // A plain link to a gated file leads the owner to the door. A click or a middle click on it asks
+  // for a key first.
+  function openWithKey(link, a, raw) {
+    if (!gated(a)) return;
+    const go = (e) => {
+      if (e.type === 'auxclick' && e.button !== 1) return;
+      e.preventDefault();
+      openFile(a, raw);
+    };
+    link.addEventListener('click', go);
+    link.addEventListener('auxclick', go);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -4664,6 +4678,7 @@
         if (!ok) copyByHand(url);
       });
     });
+    openWithKey(qs('a[target]', t), a);
     const sh = qs('[data-tshare]', t);
     if (sh) sh.addEventListener('click', () => shareLink(titleOf(a), url).catch(() => {}));
     qs('[data-tpv]', t).addEventListener('click', () => pickPreview(a, () => {
@@ -5381,6 +5396,7 @@
     ta.value = snippet;
     ta.addEventListener('focus', () => ta.select());
     qs('[data-o]', box).href = src;
+    openWithKey(qs('[data-o]', box), a, true);
     qs('[data-c]', box).addEventListener('click', () => copyText(snippet).then((ok) => {
       const st = qs('.cstate', box);
       st.className = 'cstate ' + (ok ? 'ok' : 'bad');

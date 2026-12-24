@@ -66,7 +66,7 @@ import { addFeedback, deleteFeedback, FEEDBACK_NOTICE, parseFeedback, readFeedba
 import { activePins, cleanPins, commitPins, createPin, pinExpiry, pinKey, retirePins } from './lib/pins.js';
 import { purgeTrash, trashDeadline } from './lib/trash.js';
 import { createUsage, parseReportUrl } from './lib/usage-report.js';
-import { createLimits } from './lib/limits.js';
+import { createLimits, recordSize } from './lib/limits.js';
 import { readTicketKey, verifyLoginTicket } from './lib/login-ticket.js';
 import { createOrigins, servedOnContentHost } from './lib/origins.js';
 import { qrPng, qrSvg } from './lib/qr.js';
@@ -198,7 +198,7 @@ const {
   capLifetime,
   signCapToken,
   verifyCapToken,
-} = await createAuthStore(storage, { apiKey: API_KEY, baseUrl: BASE_URL, tickets: Boolean(ticketKey) }).catch((err) => {
+} = await createAuthStore(storage, { apiKey: API_KEY, baseUrl: BASE_URL, tickets: Boolean(ticketKey), noSession: origins.isContentHost }).catch((err) => {
   // An unreadable auth.json or a rejected admin seed is an operator problem with a recovery
   // path, so print the line and stop. Everything else (a storage backend that is down, a bug)
   // keeps its stack.
@@ -1045,7 +1045,9 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
   if (!existing) seedTokenEpoch(meta);
   if (meta.visibility === 'private' || meta.visibility === 'password') await ensureSessionSecret();
   const stalePreview = settleAutoPreview(meta);
-  await limits.write({ bytes: meta.bytes, files: files.length, isNew: !existing }, () => zipSites.publish(existing, meta, files));
+  const id = crypto.randomUUID(); // publish() gives the site one of the same length
+  const record = recordSize({ ...meta, siteId: id, bytesOf: id }) - recordSize(existing);
+  await limits.write({ bytes: meta.bytes, files: files.length + (existing ? 0 : 1), record, isNew: !existing }, () => zipSites.publish(existing, meta, files));
   if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   queueAutoPreview(finalSlug, meta);
   return { slug: finalSlug, url: tokenedUrl(meta, ttlMs), files: files.length, visibility: meta.visibility || 'public', ...hiddenState(meta) };
@@ -1183,11 +1185,11 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   const files = appBuildFiles(meta);
   const stalePreview = settleAutoPreview(meta);
   if (existing && (isExpired(existing) || isExpired(meta))) retirePins(meta);
-  const bytes = buffer.length + (universal?.bytes.length ?? 0);
-  await limits.write({ bytes, isNew: !existing }, () => writeContent(storage, existing, meta, async () => {
+  const stored = { bytes: buffer.length + (universal?.bytes.length ?? 0), files: universal ? 2 : 1 };
+  await writeContent(storage, existing, meta, async () => {
     if (universal) await storage.put(files.universalApk, universal.bytes, { contentType: APP_MIME.apk });
     await storage.put(files.source, buffer, { contentType: APP_MIME[type] });
-  }, input.expectedRevision));
+  }, input.expectedRevision, roomFor(stored, !existing));
   if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   await dropStaleObjects(storage, finalSlug, existing?.type, type, { oldApp: existing?.app, newApp: app });
   await storage.flush?.();
@@ -1300,6 +1302,10 @@ async function saveArtifact(input, opts = {}) {
   if (opts?.replace) await settleHere(finalSlug);
   return withMetaChain(finalSlug, () => storeArtifact(finalSlug, input, opts));
 }
+
+// For writeContent: adds the new content to what it reports, and checks that all of it fits.
+const roomFor = (content, isNew) => ({ files, record }, work) =>
+  limits.write({ bytes: content.bytes, files: content.files + files, record, isNew }, work);
 
 // Both addresses, because a link on the dashboard's address is sent on to the artifact address.
 const loops = (target, slug) => [ARTIFACT_URL, BASE_URL].some((base) => pointsAtOwnSlug(target, slug, base));
@@ -1459,15 +1465,15 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // An automatic preview shows the old content now; see "Preview images" for what happens to it.
   const stalePreview = settleAutoPreview(meta);
   if (existing && (isExpired(existing) || isExpired(meta))) retirePins(meta);
-  const bytes = Buffer.byteLength(body) + (html === undefined ? 0 : Buffer.byteLength(html));
-  await limits.write({ bytes, isNew: !existing }, () => writeContent(storage, existing, meta, async () => {
+  const stored = { bytes: Buffer.byteLength(body) + (html === undefined ? 0 : Buffer.byteLength(html)), files: html === undefined ? 1 : 2 };
+  await writeContent(storage, existing, meta, async () => {
     if (html !== undefined) {
       await storage.put(`${finalSlug}/index.html`, html, { contentType: 'text/html; charset=utf-8' });
     }
     await storage.put(`${finalSlug}/source.${SOURCE_EXT[type]}`, body, {
       contentType: type === 'pdf' ? 'application/pdf' : 'text/plain; charset=utf-8',
     });
-  }, input.expectedRevision));
+  }, input.expectedRevision, roomFor(stored, !existing));
   // The old type's objects are unreachable now that meta names the new one, so drop them. After
   // the meta write and before flush; the ordering and the swallowed failure are explained in
   // lib/artifact-files.js.
@@ -1512,8 +1518,7 @@ async function duplicateArtifact(sourceSlug, body = {}, { keyId = null } = {}) {
     if (!source && !(await readStoredMeta(sourceSlug))) await refuseDamaged(sourceSlug);
     if (!source) throw new ApiError(404, `slug "${sourceSlug}" not found`);
     limits.accept(source.type);
-    return limits.write({ ...(await limits.sizeOf(source)), isNew: true }, () =>
-      copyArtifact(source, sourceSlug, targetSlug, body, keyId));
+    return copyArtifact(source, sourceSlug, targetSlug, body, keyId);
   });
 }
 
@@ -1607,15 +1612,6 @@ async function copyArtifact(source, sourceSlug, targetSlug, body, keyId) {
     }
   }
 
-  // Copy content first; meta.json is written LAST as the commit marker (copySlug skips it).
-  await storage.copySlug(sourceSlug, targetSlug);
-  // copySlug carries every content object under the namespace and prunes nothing, so a source
-  // that collected orphans before the type-change cleanup existed hands them to the copy. A
-  // brand-new slug should not start life holding dead bytes, and the git backend would commit
-  // them. Before the meta write, so the commit marker lands on a namespace that is already
-  // clean, and before flush, so git makes one commit.
-  await dropOrphanObjects(storage, targetSlug, source.type);
-
   const meta = {
     slug: targetSlug,
     type: source.type,
@@ -1660,8 +1656,18 @@ async function copyArtifact(source, sourceSlug, targetSlug, body, keyId) {
     meta.visibility = 'private';
   }
   seedTokenEpoch(meta);
-  await storage.put(`${targetSlug}/meta.json`, JSON.stringify(meta, null, 2), {
-    contentType: 'application/json',
+  await limits.write({ ...(await limits.sizeOf(source)), record: recordSize(meta), isNew: true }, async () => {
+    // Copy content first; meta.json is written LAST as the commit marker (copySlug skips it).
+    await storage.copySlug(sourceSlug, targetSlug);
+    // copySlug carries every content object under the namespace and prunes nothing, so a source
+    // that collected orphans before the type-change cleanup existed hands them to the copy. A
+    // brand-new slug should not start life holding dead bytes, and the git backend would commit
+    // them. Before the meta write, so the commit marker lands on a namespace that is already
+    // clean, and before flush, so git makes one commit.
+    await dropOrphanObjects(storage, targetSlug, source.type);
+    await storage.put(`${targetSlug}/meta.json`, JSON.stringify(meta, null, 2), {
+      contentType: 'application/json',
+    });
   });
   await storage.flush?.();
   dropMdRender(targetSlug);
@@ -2256,14 +2262,15 @@ function declaredBodySize(req) {
 app.use('/a', (req, res, next) => (limits.mode === 'closed' ? notFound(res) : next()));
 
 // With CONTENT_URL set, the two addresses never do each other's work. This runs before any body is
-// read. Automatic previews are drawn from this server's own loopback address, which may show both.
+// read. Automatic previews are drawn from this server's own loopback address, which shows artifacts
+// to the browser that draws them.
 app.use((req, res, next) => {
   if (!origins.split) return next();
   if (origins.isContentHost(req)) return servedOnContentHost(req) ? next() : notFound(res);
   if ((req.get('origin') || '').toLowerCase() === ARTIFACT_URL) {
     return res.status(403).json({ error: 'requests from the artifact address are not accepted here' });
   }
-  if (!/^\/a\//i.test(req.path) || (req.get('host') === `127.0.0.1:${PORT}` && fromLoopback(req))) return next();
+  if (!/^\/a\//i.test(req.path) || isRenderer(req)) return next();
   if (!['GET', 'HEAD'].includes(req.method)) return notFound(res);
   sendToContentHost(req, res).catch(next);
 });
@@ -2274,8 +2281,9 @@ async function sendToContentHost(req, res) {
   const url = new URL(req.originalUrl, ARTIFACT_URL);
   const slug = req.path.split('/')[2];
   // The key is only for a click in the dashboard or a typed address. When a page on another address
-  // opens this link, that page could read the address it ends on. Browsers too old to say send nothing.
-  const own = [undefined, 'none', 'same-origin'].includes(req.get('sec-fetch-site'));
+  // opens this link, that page could read the address it ends on or unlock the file for itself.
+  // Browsers do not say which it was over plain HTTP, so there is no key then.
+  const own = ['none', 'same-origin'].includes(req.get('sec-fetch-site'));
   if (own && !url.searchParams.has('k') && sessionPrincipal(req) && SLUG_RE.test(slug)) {
     const meta = await readMeta(slug);
     if (['private', 'password'].includes(meta?.visibility)) url.searchParams.set('k', signCapToken(slug, grantEpoch(meta), OWNER_OPEN_TTL_MS));
@@ -2636,7 +2644,7 @@ app.post('/a/_pins/:slug/:id/feedback', async (req, res, next) => {
       // Counted before it is stored. A failure between the two must not hide a response.
       if (pin) await saveFeedbackCount(slug, await addFeedback(storage, slug, pin, response, grant.browser, {
         count: n => saveFeedbackCount(slug, n, false),
-        write: (bytes, work) => limits.write({ bytes, files: 0 }, work),
+        write: limits.write,
       }));
       return !!pin;
     });
@@ -2660,7 +2668,8 @@ app.use('/a/:slug', async (req, res, next) => {
     if (meta.visibility !== 'private' && meta.visibility !== 'password') return next(); // public: k is meaningless
     if (!verifyCapToken(token, slug, grantEpoch(meta))) return next(); // bad token → gate handles it
     const p = verifySession(token, auth.sessionSecret);
-    await issueUnlock(res, meta, typeof p.exp === 'number' ? p.exp : undefined);
+    const end = p.until ?? p.exp;
+    await issueUnlock(res, meta, typeof end === 'number' ? end : undefined);
     // Rebuild the URL without `k`, preserving everything else and the (zip) path.
     const url = new URL(req.originalUrl, BASE_URL);
     url.searchParams.delete('k');
@@ -3095,9 +3104,9 @@ async function managePins(action, slug, id, body = {}) {
       limits.accept();
       await cleanPins(storage, meta);
       await ensureSessionSecret();
-      pin = await createPin(storage, meta, body, pinExpiry(body.expiresAt, maxMs), (type, bytes, work) => {
+      pin = await createPin(storage, meta, body, pinExpiry(body.expiresAt, maxMs), (type, added, work) => {
         limits.accept(type);
-        return limits.write({ bytes }, work);
+        return limits.write(added, work);
       });
     } else {
       pin = activePins(meta).find(p => p.id === id);
@@ -3286,6 +3295,12 @@ app.get('/api/artifacts/:slug/link', requireAuth('read'), async (req, res, next)
     // handed out here is a link the operator believes works and the recipient cannot open.
     if (isExpired(meta)) throw new ApiError(410, 'artifact expired');
     if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
+    // ?open=1 is the dashboard opening a file for its owner. The key in that address is good for
+    // minutes. The browser that used it stays in as long as with an ordinary link.
+    if (req.query.open === '1' && ['private', 'password'].includes(meta.visibility)) {
+      const token = signCapToken(meta.slug, grantEpoch(meta), OWNER_OPEN_TTL_MS, { until: Date.now() + Math.min(capLifetime(), UNLOCK_TTL_MS) });
+      return res.json({ url: `${canonicalUrl(meta)}?k=${encodeURIComponent(token)}`, visibility: meta.visibility });
+    }
     res.json({ url: tokenedUrl(meta, capLifetime(req.query.ttl)), visibility: meta.visibility || 'public' });
   } catch (err) {
     next(err);
@@ -3417,7 +3432,7 @@ function autoPreviewable(meta) {
 function settleAutoPreview(meta) {
   if (meta.preview?.source !== 'auto') return null;
   if (autoPreviewable(meta)) {
-    meta.preview.stale = true;
+    meta.preview = { ...meta.preview, stale: true }; // a new object: the old record is compared with this one
     return null;
   }
   const type = meta.preview.type;
@@ -3515,7 +3530,7 @@ async function runAutoPreview(slug) {
 // the time the browser starts, and a failure is one log line, not a retry. A failed or skipped
 // render drops a stale picture (see "Preview images").
 function queueAutoPreview(slug, meta) {
-  if (!autoPreviewable(meta)) return;
+  if (limits.mode === 'closed' || !autoPreviewable(meta)) return; // it would draw the closed door
   previewQueue.push(slug, () => runAutoPreview(slug)).then(
     (preview) => preview || dropStaleAutoPreview(slug),
     (err) => {
@@ -3523,6 +3538,17 @@ function queueAutoPreview(slug, meta) {
       return dropStaleAutoPreview(slug);
     },
   );
+}
+
+// The browser that draws previews carries a cookie nobody else can get. The address alone proves
+// nothing: a dashboard can answer on it too.
+const renderSecret = crypto.randomBytes(32).toString('hex');
+function isRenderer(req) {
+  return req.get('host') === `127.0.0.1:${PORT}` && fromLoopback(req)
+    && readCookies(req, 'render').some((value) => {
+      const p = verifySession(value, renderSecret);
+      return p?.typ === 'render' && p.exp > Date.now();
+    });
 }
 
 app.get('/_preview/:ticket', async (req, res, next) => {
@@ -3545,6 +3571,10 @@ app.get('/_preview/:ticket', async (req, res, next) => {
         maxAge: RENDER_COOKIE_TTL_MS,
         path: `/a/${meta.slug}`,
       });
+    }
+    if (origins.split) {
+      const token = signSession({ typ: 'render', exp: Date.now() + RENDER_COOKIE_TTL_MS }, renderSecret);
+      res.cookie('render', token, { httpOnly: true, sameSite: 'lax', maxAge: RENDER_COOKIE_TTL_MS, path: '/a/' });
     }
     entry.served = true;
     res.set({ 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' });
@@ -3580,7 +3610,7 @@ app.put('/api/artifacts/:slug/preview', requireAuth('publish'), accepts(), previ
       throw new ApiError(400, `the body is ${sniffed} but was sent as ${declared}`);
     }
     const preview = await withMetaChain(slug, () =>
-      limits.write({ bytes: req.body.length }, () => writePreview(slug, req.body, sniffed, 'upload')));
+      limits.write({ bytes: req.body.length, record: 200 }, () => writePreview(slug, req.body, sniffed, 'upload')));
     res.json({ slug, preview });
   } catch (err) {
     next(err);
@@ -3641,6 +3671,7 @@ app.get('/api/artifacts/:slug/preview', requireAuth('read'), async (req, res, ne
 // are off or a person's upload is in the way, since neither is something a retry fixes.
 app.post('/api/artifacts/:slug/preview/refresh', requireAuth('publish'), async (req, res, next) => {
   try {
+    if (limits.mode === 'closed') throw new ApiError(403, 'this server is closed, so previews are not drawn');
     if (!PREVIEW_CHROMIUM) {
       throw new ApiError(409, 'automatic previews are off: the server needs PREVIEW_CHROMIUM set to a Chromium binary');
     }
