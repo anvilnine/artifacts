@@ -249,6 +249,10 @@ origin as the page you are signed in to. Set `CONTENT_URL` to give artifacts ano
    set for that domain.
 2. Set `CONTENT_URL` to it and restart. Your proxy must pass the original `Host` header.
 
+Artifacts share the new address with each other. A page you publish can still read another private
+artifact that the same visitor has already unlocked, so do not publish pages you do not trust next to
+private ones.
+
 New links use that address. Links you already shared on the dashboard's address redirect to it and keep
 their key. The dashboard, the API and MCP stop answering on the artifact address. Leave `CONTENT_URL`
 unset to keep one address for everything.
@@ -259,12 +263,12 @@ Every setting here is optional. Leave them all unset to keep the built-in limits
 
 | Env | What it does |
 |---|---|
-| `STORAGE_LIMIT_MB` | Refuses an upload that would take the total over this. Live files, old versions, preview images and Trash all count. |
+| `STORAGE_LIMIT_MB` | Refuses an upload that would take the total over this. Live files, old versions, preview images and Trash all count. Each stored file counts 4 KB on top of its own size, because that is what a tiny one can take on disk. |
 | `MAX_LIVE_FILES` | Refuses a new file at this count. Disabled and expired files count. Files in Trash do not, and restoring one needs a free place. |
 | `UPLOAD_MAX_MB` | Largest request body. It can only lower the built-in limits: 10 MB for JSON, 50 MB for a zip, `APP_MAX_MB` for an app build. |
 | `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB` | Lower the zip limits of 2,000 files and 100 MB unpacked. |
 | `ALLOWED_TYPES` | Formats this server accepts, separated by commas: `html`, `jsx`, `tsx`, `md`, `pdf`, `bpmn`, `redirect`, `zip`, `apk`, `aab`, `ipa`, `dmg`, `pkg`, `msix`, `deb`. |
-| `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). Signing in, downloading, editing details and deleting work in all three. |
+| `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). Signing in, downloading, editing details, renaming, deleting and restoring from Trash work in all three. |
 
 A refused upload answers 403 for a format or a paused server, 409 at the file limit and 413 when it is
 too big or does not fit. A value the server cannot read stops it at start. **Settings → Usage** shows

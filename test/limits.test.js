@@ -52,8 +52,32 @@ test('old versions, previews and Trash count toward storage, and Trash does not 
   });
   held.add('gone', 300 * KB, { trashedAt: '2026-01-01T00:00:00.000Z' });
   const limits = createLimits({ env: { STORAGE_LIMIT_MB: '1', MAX_LIVE_FILES: '2' }, ...held });
-  assert.deepEqual(await limits.usage(), { bytes: 900 * KB, files: 1, limitBytes: MB, limitFiles: 2 });
+  const { bytes, files } = await limits.usage();
+  assert.equal(files, 1);
+  // Six stored objects, each with the 4 KB it can take on disk, and the two records themselves.
+  assert.ok(bytes > 900 * KB + 6 * 4096 && bytes < 900 * KB + 6 * 4096 + KB, String(bytes));
   await assert.rejects(limits.write({ bytes: 200 * KB, isNew: true }, async () => {}), refused(413));
+});
+
+test('small files cannot fill the disk while the total stays low', async () => {
+  const held = shelf();
+  const limits = createLimits({ env: { STORAGE_LIMIT_MB: '1' }, ...held });
+  let landed = 0;
+  for (let i = 0; i < 50; i++) {
+    const site = { type: 'zip', bytes: 100, files: 99, trashedAt: 'x' };
+    await limits.write({ bytes: 100, files: 99, isNew: true }, async () => { held.add(`tiny-${i}`, 0, site); landed++; }).catch(() => {});
+  }
+  assert.ok(landed * 100 * 4096 <= MB, `${landed} sites of 100 objects in 1 MB`);
+});
+
+test('a replaced site still on disk counts until it is gone', async () => {
+  const held = shelf();
+  let waiting = [{ bytes: 900 * KB, files: 1 }];
+  const limits = createLimits({ env: { STORAGE_LIMIT_MB: '1' }, ...held, retired: () => waiting });
+  const put = () => limits.write({ bytes: 200 * KB, isNew: true }, async () => {});
+  await assert.rejects(put(), refused(413));
+  waiting = [];
+  await put();
 });
 
 test('a setting nobody can act on stops the server at start', () => {

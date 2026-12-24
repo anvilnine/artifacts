@@ -48,7 +48,7 @@ password. Set two variables and restart:
 | Env | What it is |
 |---|---|
 | `LOGIN_TICKET_PUBLIC_KEY` | The service's Ed25519 public key, in PEM form. In an env file, write line breaks as `\n`. |
-| `LOGIN_TICKET_URL` | Optional. Where the sign-in screen sends people, such as the service's account page. |
+| `LOGIN_TICKET_URL` | Optional, and recommended. Where the sign-in screen sends people, such as the service's account page. Tickets posted from a page on any other address are refused. |
 
 The service sends the owner's browser to `POST /api/auth/ticket` with one form field, `ticket`:
 
@@ -69,7 +69,10 @@ With the key set:
 - The service must share a parent domain with this server, such as `account.example.com` and
   `files.example.com`. The session cookie is `SameSite=Strict`, so a browser that comes from another
   site does not send it on the redirect.
-- Used tickets are remembered in memory, so run one process.
+- The page that posts the ticket needs a `Referrer-Policy` that names its origin, such as
+  `strict-origin`. With `no-referrer` or `same-origin` the browser hides it, and the ticket is refused.
+- Used tickets are remembered in memory, so run one process. For about a second after a restart every
+  ticket is refused.
 
 ## Scopes
 

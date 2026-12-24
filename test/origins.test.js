@@ -97,6 +97,38 @@ test('without CONTENT_URL one address serves both, as before', async (t) => {
   assert.equal((await fetch(`${server.base}/`)).status, 200);
 });
 
+test('only the owner\'s own click gets a key for a private link', async (t) => {
+  const server = await startServer(split);
+  t.after(() => server.stop());
+  await server.api('POST', '/api/artifacts', { slug: 'secret-page', type: 'html', content: 'x' });
+  const { cookie } = await signIn(server);
+  const open = async (site) => (await ask(server, 'dash', '/a/secret-page', { headers: { cookie, ...(site && { 'sec-fetch-site': site }) } })).headers.location;
+  for (const site of [undefined, 'none', 'same-origin']) assert.match(await open(site), /[?&]k=/, String(site));
+  for (const site of ['same-site', 'cross-site']) assert.doesNotMatch(await open(site), /[?&]k=/, site);
+});
+
+test('a cookie another page planted does not hide the real unlock', async (t) => {
+  const server = await startServer(split);
+  t.after(() => server.stop());
+  const { url } = await (await server.api('POST', '/api/artifacts', { slug: 'secret-page', type: 'html', content: '<p>mine</p>' })).json();
+  const { pathname, search } = new URL(url);
+  const real = (await ask(server, 'files', pathname + search)).headers['set-cookie'][0].split(';')[0];
+  const planted = `${real.split('=')[0]}=junk`;
+  for (const cookie of [`${planted}; ${real}`, `${real}; ${planted}`]) {
+    assert.match((await ask(server, 'files', '/a/secret-page?raw=1', { headers: { cookie } })).text, /mine/);
+  }
+});
+
+test('a redirect cannot loop through either address', async (t) => {
+  const server = await startServer(split);
+  t.after(() => server.stop());
+  const { port } = new URL(server.base);
+  for (const host of ['dash', 'files']) {
+    const res = await server.api('POST', '/api/artifacts', { slug: 'loop', type: 'redirect', content: `http://${host}.localhost:${port}/a/loop` });
+    assert.equal(res.status, 400, host);
+  }
+});
+
 test('a CONTENT_URL that would not separate anything stops the start', async () => {
   for (const CONTENT_URL of ['not a url', 'ftp://files.example.com']) {
     await assert.rejects(startServer({ CONTENT_URL }), /CONTENT_URL/);

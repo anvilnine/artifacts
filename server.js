@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import { Readable } from 'node:stream';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,7 +25,7 @@ import {
   hashKey,
   signSession,
   verifySession,
-  readCookie,
+  readCookies,
   hasScope,
   publicKey,
   validatePassword,
@@ -48,6 +49,7 @@ import { buildUniversalApk } from './lib/universal-apk.js';
 import { prepareBpmn } from './lib/bpmn.js';
 import { createZipSites, siteRoot } from './lib/zip-site.js';
 import { readZipEntry } from './lib/zip-entry.js';
+import { zipOut } from './lib/zip-out.js';
 import { createConfigStore } from './lib/config.js';
 import { ApiError, clientFacingError } from './lib/errors.js';
 import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
@@ -143,7 +145,7 @@ try {
 // Optional limits and paused modes. Nothing set means none. See lib/limits.js.
 let limits;
 try {
-  limits = createLimits({ env: process.env, storage, listMetas: () => listArtifactMetas({ trash: 'all' }) });
+  limits = createLimits({ env: process.env, storage, listMetas: () => listArtifactMetas({ trash: 'all' }), retired: zipSites.retired });
 } catch (err) {
   console.error(err.message);
   process.exit(1);
@@ -336,12 +338,21 @@ async function issueUnlock(res, meta, capExp) {
 }
 
 function unlockValid(req, meta) {
-  const p = verifySession(readCookie(req, unlockCookieName(meta.slug)), auth.sessionSecret);
-  if (!p || p.typ !== 'unlock' || p.slug !== meta.slug || p.epoch !== grantEpoch(meta)) return false;
+  return unlockPayload(req, meta) !== undefined;
+}
+
+function unlockPayload(req, meta) {
   // Same rule as verifyCapToken: issueUnlock always writes a real number here, so a cookie
   // without one is refused rather than read as "no expiry set". Number.isFinite because
   // Infinity is a number and is never in the past.
-  return Number.isFinite(p.exp) && p.exp > Date.now();
+  return readCookies(req, unlockCookieName(meta.slug)).map((value) => verifySession(value, auth.sessionSecret)).find((p) =>
+    p?.typ === 'unlock' && p.slug === meta.slug && p.epoch === grantEpoch(meta) && Number.isFinite(p.exp) && p.exp > Date.now());
+}
+
+// Signed and unexpired. artifactUnlocked still has to match the grant.
+function projectPayloads(req, meta) {
+  return readCookies(req, projectCookieName(meta.project)).map((value) => verifySession(value, auth.sessionSecret))
+    .filter((p) => p?.typ === 'project' && p.grant && Number.isFinite(p.exp) && p.exp > Date.now());
 }
 
 // Install tokens. The fetches that install an app build do not come from the browser tab that
@@ -392,9 +403,10 @@ async function artifactUnlocked(req, meta) {
   if (meta.visibility !== 'private' && meta.visibility !== 'password') return true;
   if (sessionPrincipal(req) || unlockValid(req, meta)) return true;
   if (!meta.project) return false;
-  const p = verifySession(readCookie(req, projectCookieName(meta.project)), auth.sessionSecret);
-  if (p?.typ !== 'project' || !p.grant || !Number.isFinite(p.exp) || p.exp <= Date.now()) return false;
-  return p.grant === (await projectGrant(meta).catch(() => null));
+  const shared = projectPayloads(req, meta);
+  if (!shared.length) return false;
+  const grant = await projectGrant(meta).catch(() => null);
+  return shared.some((p) => p.grant === grant);
 }
 
 // Read off the same table lib/artifact-files.js cleans up from, so a sixth type cannot become
@@ -579,8 +591,7 @@ function withInstallToken(urlPath, token) {
 // default; a visitor passes on no more time than their own unlock cookie has left.
 function shareTtl(req, meta) {
   if (sessionPrincipal(req)) return undefined;
-  const name = unlockValid(req, meta) ? unlockCookieName(meta.slug) : projectCookieName(meta.project);
-  return (verifySession(readCookie(req, name), auth.sessionSecret)?.exp ?? 0) - Date.now();
+  return ((unlockPayload(req, meta) ?? projectPayloads(req, meta)[0])?.exp ?? 0) - Date.now();
 }
 
 // The install page, built per request from meta.json. Each view of a gated build mints a fresh
@@ -948,7 +959,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
   if (!existing) seedTokenEpoch(meta);
   if (meta.visibility === 'private' || meta.visibility === 'password') await ensureSessionSecret();
   const stalePreview = settleAutoPreview(meta);
-  await limits.write({ bytes: meta.bytes, isNew: !existing }, () => zipSites.publish(existing, meta, files));
+  await limits.write({ bytes: meta.bytes, files: files.length, isNew: !existing }, () => zipSites.publish(existing, meta, files));
   if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   queueAutoPreview(finalSlug, meta);
   return { slug: finalSlug, url: tokenedUrl(meta, ttlMs), files: files.length, visibility: meta.visibility || 'public' };
@@ -1137,6 +1148,9 @@ async function saveArtifact(input, opts = {}) {
   return withMetaChain(finalSlug, () => storeArtifact(finalSlug, input, opts));
 }
 
+// Both addresses, because a link on the dashboard's address is sent on to the artifact address.
+const loops = (target, slug) => [ARTIFACT_URL, BASE_URL].some((base) => pointsAtOwnSlug(target, slug, base));
+
 async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false } = {}) {
   const ttlMs = capLifetime(input.ttl);
   const { content, type = 'html', title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf } = input;
@@ -1224,7 +1238,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // A redirect that points at its own slug answers its own 301, so a visitor's browser hops
   // until it gives up. Refused here rather than at serve time: the link is dead either way,
   // and the publisher is the one who can fix it.
-  if (type === 'redirect' && pointsAtOwnSlug(body, finalSlug, ARTIFACT_URL)) {
+  if (type === 'redirect' && loops(body, finalSlug)) {
     throw new ApiError(
       400,
       `a redirect cannot point at its own slug: "${body}" is /a/${finalSlug} on this server`,
@@ -1340,7 +1354,7 @@ async function duplicateArtifact(sourceSlug, body = {}, { keyId = null } = {}) {
     const source = await readMeta(sourceSlug);
     if (!source) throw new ApiError(404, `slug "${sourceSlug}" not found`);
     limits.accept(source.type);
-    return limits.write({ bytes: await limits.sizeOf(source), isNew: true }, () =>
+    return limits.write({ ...(await limits.sizeOf(source)), isNew: true }, () =>
       copyArtifact(source, sourceSlug, targetSlug, body, keyId));
   });
 }
@@ -1425,7 +1439,7 @@ async function copyArtifact(source, sourceSlug, targetSlug, body, keyId) {
     // The copy lands on a different slug, so a target that was somebody else's problem on the
     // original is a loop here: duplicating a hop onto the very slug it points at built the
     // self-reference a direct publish refuses.
-    if (pointsAtOwnSlug(copiedTarget, targetSlug, ARTIFACT_URL)) {
+    if (loops(copiedTarget, targetSlug)) {
       throw new ApiError(
         400,
         `a redirect cannot point at its own slug: "${copiedTarget}" is /a/${targetSlug} on this server`,
@@ -1703,12 +1717,10 @@ async function applyPatch(slug, patch, newSlug) {
   // meta.target existed keeps its target in source.url alone: new URL(undefined) then threw
   // inside the check, which answered false, and the rename went through.
   if (renaming && meta.type === 'redirect') {
-    const looping = await storedTargetPointsAtSlug({
-      meta,
-      readSource: () => storage.getBuffer(`${slug}/source.url`),
-      slug: newSlug,
-      baseUrl: ARTIFACT_URL,
+    const pointsAtNew = (baseUrl) => storedTargetPointsAtSlug({
+      meta, readSource: () => storage.getBuffer(`${slug}/source.url`), slug: newSlug, baseUrl,
     });
+    const looping = (await pointsAtNew(ARTIFACT_URL)) || (await pointsAtNew(BASE_URL));
     if (looping) {
       throw new ApiError(
         400,
@@ -1907,11 +1919,14 @@ app.use((req, res, next) => {
 async function sendToContentHost(req, res) {
   const url = new URL(req.originalUrl, ARTIFACT_URL);
   const slug = req.path.split('/')[2];
-  if (!url.searchParams.has('k') && sessionPrincipal(req) && SLUG_RE.test(slug)) {
+  // The key is only for a click in the dashboard or a typed address. When a page on another address
+  // opens this link, that page could read the address it ends on. Browsers too old to say send nothing.
+  const own = [undefined, 'none', 'same-origin'].includes(req.get('sec-fetch-site'));
+  if (own && !url.searchParams.has('k') && sessionPrincipal(req) && SLUG_RE.test(slug)) {
     const meta = await readMeta(slug);
     if (['private', 'password'].includes(meta?.visibility)) url.searchParams.set('k', signCapToken(slug, grantEpoch(meta), OWNER_OPEN_TTL_MS));
   }
-  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin' });
   res.redirect(302, `${ARTIFACT_URL}${url.pathname}${url.search}`);
 }
 
@@ -2317,7 +2332,7 @@ async function serveSource(req, res, next, authenticated) {
   if (!authenticated && !(await artifactUnlocked(req, meta))) return notFound(res);
   keepOutOfSharedCaches(res, meta);
   if (isExpired(meta)) return expiredFor(req, res);
-  if (meta.type === 'zip') return authenticated ? sendSiteZip(res, meta) : next(); // zip sites serve /source as a site path
+  if (meta.type === 'zip') return authenticated ? sendSiteZip(req, res, meta) : next(); // zip sites serve /source as a site path
   res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
   // A redirect's "source" is its target, and the docs say so, so it answers with the same value
   // the 301 uses rather than the stored bytes. Streaming the body here let /source name one
@@ -2356,17 +2371,20 @@ async function serveSource(req, res, next, authenticated) {
 }
 
 // The files of a zip site, zipped again. The upload itself is not kept.
-async function sendSiteZip(res, meta) {
+async function sendSiteZip(req, res, meta) {
   const root = siteRoot(meta);
-  const zip = new AdmZip();
-  for (const key of (await storage.listKeys(root)).sort()) {
-    const bytes = await storage.getBuffer(key);
-    // A download with a file missing would look complete.
-    if (!bytes) throw new ApiError(409, 'the site changed while it was being packed; try again');
-    zip.addFile(key.slice(root.length + 1), bytes);
+  const keys = (await storage.listKeys(root)).sort();
+  if (!keys.length) return notFound(res);
+  async function* files() {
+    for (const key of keys) {
+      const data = await storage.getBuffer(key);
+      // Ends the download with an error. A zip with a file missing would look complete.
+      if (!data) throw new Error(`${key} went away while it was being packed`);
+      yield { name: key.slice(root.length + 1), data };
+    }
   }
-  res.set({ ...ARTIFACT_HEADERS, 'Content-Disposition': `attachment; filename="${meta.slug}.zip"` });
-  res.type('application/zip').send(zip.toBuffer());
+  res.set({ ...ARTIFACT_HEADERS, 'Content-Disposition': `attachment; filename="${meta.slug}.zip"` }).type('application/zip');
+  pipeStream(req, res, Readable.from(zipOut(files(), { date: Date.parse(meta.updatedAt) || 0 })));
 }
 
 app.get('/a/:slug/*', zipSites.track, async (req, res) => {
@@ -3163,6 +3181,9 @@ app.use(['/api/auth/setup', '/api/auth/login', '/api/auth/password'], (req, res,
 // The other service sends the owner's browser here with a form, so the ticket never sits in a URL.
 app.post('/api/auth/ticket', express.urlencoded({ extended: false, limit: '4kb' }), async (req, res, next) => {
   if (!ticketKey) return res.status(404).json({ error: 'not found' });
+  // Without this, any site could sign a visitor in to a dashboard that is not theirs.
+  const from = req.get('origin');
+  if (from && LOGIN_TICKET_URL && from !== new URL(LOGIN_TICKET_URL).origin) return res.status(403).json({ error: 'sign-in from this address is not accepted' });
   try {
     const { sub } = verifyLoginTicket(req.body?.ticket, { publicKey: ticketKey, audience: BASE_URL, now: Date.now(), startedAt: ticketsSince, seen: usedTickets });
     await issueSession(res, sub);
@@ -3244,6 +3265,8 @@ app.post('/api/auth/login', async (req, res, next) => {
 });
 
 app.post('/api/auth/logout', async (req, res, next) => {
+  // A form on another site carries no session, but the answer would still clear this browser's cookie.
+  if (['cross-site', 'same-site'].includes(req.get('sec-fetch-site'))) return res.status(403).json({ error: 'sign out from the dashboard' });
   try {
     // Clearing the cookie only tells one browser to forget it. The token is a signed payload
     // with a 30 day expiry and no server-side record, so every copy taken off a shared machine,
@@ -3953,6 +3976,12 @@ async function cleanTrash() {
     await purgeTrash({ listTrash, withMetaChain, readStoredMeta, removeArtifact });
   } catch (err) {
     console.error('Could not scan Trash', err);
+  }
+  try {
+    // Only on local disk, where a listing is cheap and every file has an age.
+    if (storage.kind === 'local') await zipSites.sweep(await listArtifactMetas({ trash: 'all' }));
+  } catch (err) {
+    console.error('Could not look for left-over site folders', err);
   } finally {
     setTimeout(cleanTrash, 60 * 60 * 1000).unref();
   }
