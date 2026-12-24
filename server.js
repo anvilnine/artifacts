@@ -2291,7 +2291,7 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
 });
 
 app.get('/a/:slug/source', (req, res, next) => serveSource(req, res, next, false).catch(next));
-app.get('/api/artifacts/:slug/source', requireAuth('read'), (req, res, next) =>
+app.get('/api/artifacts/:slug/source', requireAuth('read'), zipSites.track, (req, res, next) =>
   serveSource(req, res, next, true).catch(next));
 
 async function serveSource(req, res, next, authenticated) {
@@ -2303,7 +2303,7 @@ async function serveSource(req, res, next, authenticated) {
   if (!authenticated && !(await artifactUnlocked(req, meta))) return notFound(res);
   keepOutOfSharedCaches(res, meta);
   if (isExpired(meta)) return expiredFor(req, res);
-  if (meta.type === 'zip') return authenticated ? notFound(res) : next(); // zip sites serve /source as a site path
+  if (meta.type === 'zip') return authenticated ? sendSiteZip(res, meta) : next(); // zip sites serve /source as a site path
   res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
   // A redirect's "source" is its target, and the docs say so, so it answers with the same value
   // the 301 uses rather than the stored bytes. Streaming the body here let /source name one
@@ -2339,6 +2339,20 @@ async function serveSource(req, res, next, authenticated) {
   serveObject(req, res, `${slug}/source.${SOURCE_EXT[meta.type]}`, {
     forceType: 'text/plain; charset=utf-8',
   });
+}
+
+// The files of a zip site, zipped again. The upload itself is not kept.
+async function sendSiteZip(res, meta) {
+  const root = siteRoot(meta);
+  const zip = new AdmZip();
+  for (const key of (await storage.listKeys(root)).sort()) {
+    const bytes = await storage.getBuffer(key);
+    // A download with a file missing would look complete.
+    if (!bytes) throw new ApiError(409, 'the site changed while it was being packed; try again');
+    zip.addFile(key.slice(root.length + 1), bytes);
+  }
+  res.set({ ...ARTIFACT_HEADERS, 'Content-Disposition': `attachment; filename="${meta.slug}.zip"` });
+  res.type('application/zip').send(zip.toBuffer());
 }
 
 app.get('/a/:slug/*', zipSites.track, async (req, res) => {

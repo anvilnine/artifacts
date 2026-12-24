@@ -835,6 +835,7 @@
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
   <symbol id="i-upload" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 9l5-5 5 5M12 4v12"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 11l5 5 5-5M12 4v12"/></symbol>
   <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h8M16 6h4M4 12h4M12 12h8M4 18h10M18 18h2"/><circle cx="14" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
@@ -2819,6 +2820,22 @@
       toast('Renamed title');
     };
   }
+  // Fetched rather than linked: the route wants the CSRF header, which a plain link cannot send.
+  async function downloadFile(a, button) {
+    if (button) button.disabled = true;
+    try {
+      const res = await fetch('/api/artifacts/' + encodeURIComponent(a.slug) + '/source', { headers: csrfHeader() });
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'the server answered ' + res.status);
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await res.blob());
+      link.download = a.type === 'zip' ? a.slug + '.zip' : a.type === 'redirect' ? a.slug + '.txt' : fileName(a);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    } catch (e) {
+      toast('Could not download ' + titleOf(a) + ': ' + e.message, { error: true });
+    }
+    if (button) button.disabled = false;
+  }
   function fileMenu(anchor, a) {
     openMenu(anchor, [
       { head: titleOf(a) },
@@ -2827,6 +2844,7 @@
       { label: 'Copy link (C)', icon: 'copy', act: () => copyLink(a) },
       ...(navigator.share ? [{ label: 'Share', icon: 'share', act: () => shareFile(a) }] : []),
       { label: 'Open in new tab', icon: 'open', act: () => openFile(a) },
+      ...(a.disabled || expired(a) ? [] : [{ label: 'Download', icon: 'download', act: () => downloadFile(a) }]),
       { label: stars.has(a.slug) ? 'Unstar' : 'Star', icon: 'star', act: () => toggleStar(a) },
       { label: 'Move to Trash', icon: 'trash', act: () => trashFiles([a]) },
       { label: 'Rename title (F2)', icon: 'edit', act: () => renameTitle(a) },
@@ -4475,6 +4493,7 @@
             ${a.type === 'redirect' ? `<button class="btn" type="button" data-act="retarget">${ic('link')}Repoint</button>`
               : APP_TYPES.has(a.type) ? `<button class="btn" type="button" data-act="rebuild">${ic('upload')}Upload new build</button>`
               : a.type === 'zip' ? '' : `<button class="btn" type="button" data-act="replace">${ic('upload')}Replace content</button>`}
+            <button class="btn" type="button" data-act="download"${unavailable ? ' disabled' : ''}>${ic('download')}Download</button>
             <button class="btn" type="button" data-act="dup">${ic('dup')}Duplicate</button>
           </div>
           ${a.type === 'zip' ? `<p class="hint" style="margin-top:10px">Keep existing links with <code>artifacts deploy ./dist --slug ${esc(a.slug)} --replace</code>.</p>` : `<p class="hint" style="margin-top:10px">Replacing keeps the link, the access and every setting above${APP_TYPES.has(a.type) ? ' except the release notes' : ''}.</p>`}
@@ -4604,6 +4623,7 @@
         if (sel) { projectOptions(sel, made); sel.value = made; sel.dispatchEvent(new Event('change', { bubbles: true })); sel.focus(); }
       }
       else if (act === 'dup') openDuplicate(a);
+      else if (act === 'download') downloadFile(a, b);
       else if (act === 'replace') replaceContent(a);
       else if (act === 'rebuild') replaceBuild(a);
       else if (act === 'retarget') retarget(a);

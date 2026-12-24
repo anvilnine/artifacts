@@ -109,6 +109,8 @@ test('paused uploads keep links up, and a closed server keeps only sign-in and d
   const open = await startServer(env);
   t.after(() => open.stop());
   await open.api('POST', '/api/artifacts', { slug: 'page', type: 'html', content: '<p>mine</p>' });
+  await open.api('POST', '/api/artifacts/zip?slug=site', site({ 'index.html': '<p>old</p>' }), { 'Content-Type': 'application/zip' });
+  await open.api('PUT', '/api/artifacts/site/zip', site({ 'index.html': '<p>site</p>', 'css/a.css': 'p{}' }), { 'Content-Type': 'application/zip' });
 
   for (const mode of ['no_uploads', 'closed']) {
     await t.test(mode, async (t2) => {
@@ -121,6 +123,10 @@ test('paused uploads keep links up, and a closed server keeps only sign-in and d
       for (const route of ['/a/page', '/a/page?raw=1', '/a/page/source']) assert.equal((await fetch(server.base + route)).status, links, route);
       const source = await server.api('GET', '/api/artifacts/page/source');
       assert.equal(await source.text(), '<p>mine</p>');
+      const res = await server.api('GET', '/api/artifacts/site/source');
+      assert.equal(res.status, 200, 'a zipped site can be taken out too');
+      const files = new AdmZip(Buffer.from(await res.arrayBuffer())).getEntries().map((e) => [e.entryName, e.getData().toString()]);
+      assert.deepEqual(files, [['css/a.css', 'p{}'], ['index.html', '<p>site</p>']]);
     });
   }
   const setup = await open.api('POST', '/api/auth/setup', { username: 'operator', password: 'correct-horse' });
