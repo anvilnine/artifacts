@@ -9,9 +9,11 @@
 - Source reads now include a revision. Send it with an API, MCP or CLI update to catch edits made since you read the file. The dashboard checks it when you replace a file, repoint a redirect or restore a version over a single file, and offers to reload the file when its content changed somewhere else.
 - When you return to an open draft, the page tells you if a newer one was saved and offers a button to load it. Your place and anything you typed stay until you choose to load it. It also says when you can no longer open the draft. This works in the viewer frame and on Markdown, BPMN and PDF pages.
 - Restore now shows which lines will change in the current file before you confirm. If the file changes while you read the comparison, the restore is refused. The API has it at `GET /api/artifacts/:slug/versions/:id/compare`.
+- Create an API key from anywhere in the dashboard. Press Cmd+K or Ctrl+K, type `token` and select **New API key**.
 
 ### Changed
 
+- The wider command palette groups actions, pages, projects and files. Use the arrow keys to select a result while you type.
 - The Docker quick start builds from source with Compose. After each image push, CI tests a signed-out pull and fails if the image is private.
 - The quick start runs on localhost from start to finish. It uses a Publish key and shows the complete private link. The prebuilt image example also starts on localhost.
 - The README compares free self-hosting with the planned paid Cloud pilot and links to the pilot plan. It no longer promises custom domains or managed backups. It also lists the desktop packages that 1.8.0 added.

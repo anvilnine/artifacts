@@ -167,7 +167,7 @@
   .nav a[aria-current=page] { background: var(--paper); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--hair), inset 0 1.5px 0 var(--rim); }
   .nav .n { margin-left: auto; font: 500 11px var(--mono); color: var(--faint); }
   .nav a.drop-on, .tree a.drop-on, .crumbs a.drop-on { background: var(--tint); color: var(--ink); box-shadow: inset 0 0 0 2px var(--acc-t); }
-  .command-list .mi, #menu .mi { overflow-wrap: anywhere; }
+  #menu .mi { overflow-wrap: anywhere; }
   #menu { max-height: calc(100dvh - 16px); overflow-y: auto; }
   .file-more { float: right; position: relative; z-index: 2; }
   .sheet > .file-more { position: absolute; top: 1px; right: 12px; }
@@ -454,6 +454,43 @@
   .dlg-b { color: var(--muted); margin: -6px 0 14px; overflow-wrap: anywhere; }
   .dlg-f { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 18px; }
   dialog[open] .dlg { animation: rise .32s var(--ease); }
+  #dCommands::backdrop { backdrop-filter: blur(5px); }
+  #dCommands { filter: drop-shadow(0 18px 36px rgba(var(--srgb), .28)); }
+  #dCommands .dlg { padding: 0; }
+  @media (min-width: 761px) {
+    #dCommands { margin: clamp(16px, 50dvh - 260px, 18dvh) auto auto; }
+    #dCommands .dlg { width: 720px; max-height: calc(82dvh - 16px); }
+  }
+  .command-bar { display: flex; align-items: center; gap: 14px; padding: 0 32px 0 22px; border-bottom: 1px solid var(--hair); }
+  .command-bar > svg.i { width: 25px; height: 25px; color: var(--acc-t); }
+  #commandQuery { flex: 1; height: 72px; padding: 0; border: 0; background: transparent; font-size: 21px; outline: none; caret-color: var(--acc-t); }
+  .command-bar:focus-within { border-color: var(--acc-t); }
+  #dCommands kbd { display: inline-grid; place-items: center; min-width: 23px; height: 23px; padding: 0 5px; font-size: 12px; border-radius: 6px; color: var(--muted); background: var(--paper); box-shadow: inset 0 0 0 1px var(--hair), 0 1px var(--hair); }
+  .command-bar button { border: 0; background: transparent; padding: 8px; }
+  .command-bar button:hover kbd { background: var(--tint); }
+  .command-list { max-height: min(394px, 82dvh - 140px); padding: 8px 10px; overflow: auto; overscroll-behavior: contain; }
+  .command-list .kick { margin: 14px 14px 8px; color: var(--faint); }
+  .command-list [role=option] { display: flex; gap: 13px; align-items: center; padding: 10px 14px; min-height: 44px; font-size: 16px; font-weight: 500; border-radius: 10px; cursor: pointer; }
+  .command-list [role=option] span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .command-list svg.i { color: var(--muted); width: 20px; height: 20px; }
+  .command-list [aria-selected=true] { color: var(--acc-t); background: var(--tint); }
+  .command-list [aria-selected=true] svg { color: inherit; }
+  .command-list [aria-selected=true]::after { content: '↵' / ''; margin-left: auto; font: 500 18px var(--mono); }
+  .command-foot { display: flex; gap: 6px; align-items: center; padding: 12px 22px; border-top: 1px solid var(--hair); color: var(--muted); background: var(--wash); font-size: 13px; }
+  .command-foot kbd:last-child { margin-left: 14px; }
+  #commandEmpty { text-align: center; padding: 36px; color: var(--muted); }
+  #commandKey { padding: 20px 24px 24px; }
+  #commandKey .dlg-h { align-items: center; }
+  #commandKey h2 { padding: 0; }
+  #commandKey .reveal code { white-space: normal; overflow-wrap: anywhere; }
+  @media (min-width: 761px) {
+    #commandKey fieldset { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    #commandKey .radio-card { margin: 6px 0 0; }
+    #commandKey .field:has(.presets) { grid-template-columns: 1fr auto; column-gap: 12px; }
+    #commandKey .field > label { grid-column: 1 / -1; }
+    #commandKey .presets { grid-area: 2 / 2; align-self: center; margin: 0; }
+    #commandKey .hint { grid-column: 1 / -1; }
+  }
   @keyframes rise { from { transform: translateY(14px); opacity: 0; } }
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
   .drop { display: grid; place-items: center; gap: 10px; text-align: center; padding: 26px 16px; border-radius: 14px; border: 2px dashed var(--edge); background: var(--well); margin-bottom: 14px; }
@@ -731,6 +768,11 @@
     /* --kb is the on-screen keyboard where the browser overlays it (iOS); see visualViewport */
     dialog { max-width: 100vw; width: 100vw; margin: auto 0 var(--kb, 0px); max-height: 100dvh; }
     .dlg, .dlg.narrow { width: 100%; border-radius: 20px 20px 0 0; max-height: min(92dvh, calc(var(--vvh, 100dvh) - 8px)); padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); --ear: 0px; }
+    .command-bar { gap: 8px; padding: 0 6px 0 14px; }
+    #commandQuery { height: 58px; }
+    .command-list { max-height: min(92dvh - 60px, var(--vvh, 100dvh) - 68px); padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+    .command-foot { display: none; }
+    #commandKey { padding: 14px 16px calc(18px + env(safe-area-inset-bottom)); }
     .dlg::after { display: none; }
     .dlg-f .btn { flex: 1; }
     .row2, .cols, .paths { grid-template-columns: minmax(0, 1fr); }
@@ -1207,6 +1249,27 @@
     <button class="btn" type="button" data-close>Close</button>
     <button class="btn" type="button" id="batchUndo"></button>
     <button class="btn btn-blue" type="button" id="batchRetry"></button>
+  </div>
+</div></dialog>
+
+<dialog id="dCommands" aria-label="Search or run"><div class="dlg">
+  <div id="commandSearch">
+    <div class="command-bar">
+      <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="commandQuery" type="text" role="combobox" aria-label="Search or run" aria-controls="commandList" aria-expanded="true" aria-autocomplete="list" placeholder="Search files, projects or actions" autocomplete="off" spellcheck="false" autofocus>
+      <button type="button" data-close aria-label="Close"><kbd>Esc</kbd></button>
+    </div>
+    <div id="commandList" class="command-list" role="listbox" aria-label="Results"></div>
+    <p id="commandEmpty" role="status" hidden>No matches</p>
+    <div class="command-foot" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> Navigate <kbd>↵</kbd> Select</div>
+  </div>
+  <div id="commandKey" hidden>
+    <div class="dlg-h">
+      <button class="btn btn-ghost ib" type="button" id="commandBack" aria-label="Back to search"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg></button>
+      <h2>New API key</h2>
+      <button class="btn btn-ghost ib" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div id="commandReveal" role="status"></div>
   </div>
 </div></dialog>
 
@@ -2812,48 +2875,84 @@
   });
 
   function commands() {
-    const box = document.createElement('div');
-    box.innerHTML = '<label class="field"><input type="search" aria-label="Search or run" placeholder="Search files, projects or actions" autocomplete="off"></label><div class="plist command-list"></div>';
-    const input = qs('input', box), list = qs('.plist', box);
+    const dialog = $('dCommands'), input = $('commandQuery'), list = $('commandList');
     const actions = [
       ['New file', 'plus', () => openNew()],
       ['New project', 'folder-plus', () => newProject(currentProject())],
+      ['New API key', 'key', openCommandKey, 'create tokens keys'],
+    ];
+    const active = isDesk(S.route) && S.tabs.get(locKey(S.route));
+    if (active && S.route.name !== 'library') actions.push(['Tab menu', 'pin', () => tabActions($('tabMenu'), locKey(S.route))]);
+    const pages = [
       ['All files', 'files', () => { location.hash = '#library'; }],
       ['Connect', 'plug', () => { location.hash = '#connect'; }],
       ['Settings', 'sliders', () => { location.hash = '#settings'; }],
     ];
-    const active = isDesk(S.route) && S.tabs.get(locKey(S.route));
-    if (active && S.route.name !== 'library') actions.push(['Tab menu', 'pin', () => tabActions($('tabMenu'), locKey(S.route))]);
-    for (const [key, view] of views) actions.push([view.label, view.icon, () => { location.hash = '#' + key; }]);
-    actions.push(['Trash', 'trash', () => { location.hash = '#trash'; }]);
-    for (const path of allPaths()) actions.push([pathLabel(path), 'folder', () => { location.hash = projHash(path); }]);
+    for (const [key, view] of views) pages.push([view.label, view.icon, () => { location.hash = '#' + key; }]);
+    pages.push(['Trash', 'trash', () => { location.hash = '#trash'; }]);
+    const projects = allPaths().map(path => [pathLabel(path), 'folder', () => { location.hash = projHash(path); }]);
+    const files = [];
     for (const a of S.items) {
       const name = titleOf(a) === a.slug ? a.slug : titleOf(a) + ' · ' + a.slug;
-      actions.push([name, 'files', () => { location.hash = '#a/' + encodeURIComponent(a.slug); }]);
-      actions.push(['Copy link · ' + name, 'copy', () => copyLink(a)]);
+      files.push([name, 'files', () => { location.hash = '#a/' + encodeURIComponent(a.slug); }]);
+      files.push(['Copy link · ' + name, 'copy', () => copyLink(a)]);
+    }
+    let selected;
+    function select(row) {
+      selected?.setAttribute('aria-selected', 'false');
+      selected = row;
+      if (!row) return input.removeAttribute('aria-activedescendant');
+      row.setAttribute('aria-selected', 'true');
+      input.setAttribute('aria-activedescendant', row.id);
     }
     function filter() {
       const words = input.value.toLowerCase().trim().split(/\s+/);
-      const matches = actions.filter(([label]) => words.every(w => label.toLowerCase().includes(w))).slice(0, 60);
-      list.innerHTML = matches.map(([label, icon]) => `<button type="button" class="mi">${ic(icon)}<span>${esc(label)}</span></button>`).join('') || '<p role="status">No matches</p>';
-      qsa('button', list).forEach((b, i) => b.onclick = () => {
-        $('dAsk').close();
-        matches[i][2]();
-      });
+      list.replaceChildren();
+      let count = 0;
+      for (const [title, items] of [['Actions', actions], ['Go to', pages], ['Projects', projects], ['Files', files]]) {
+        const group = document.createElement('div');
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-label', title);
+        group.innerHTML = `<p class="kick" aria-hidden="true">${title}</p>`;
+        for (const [label, icon, run, aliases = ''] of items) {
+          if (count === 60) break;
+          const text = (label + ' ' + aliases).toLowerCase();
+          if (!words.every(w => text.includes(w))) continue;
+          const row = document.createElement('div');
+          row.id = 'command-' + count++;
+          row.setAttribute('role', 'option');
+          row.setAttribute('aria-selected', 'false');
+          row.innerHTML = `${ic(icon)}<span>${esc(label)}</span>`;
+          row.onpointermove = e => { if (e.pointerType === 'mouse' && row !== selected) select(row); };
+          row.onmousedown = e => e.preventDefault();
+          row.onclick = () => {
+            if (run !== openCommandKey) dialog.close();
+            run();
+          };
+          group.append(row);
+        }
+        if (group.childElementCount > 1) list.append(group);
+      }
+      $('commandEmpty').hidden = !!count;
+      select(qs('[role=option]', list));
       list.scrollTop = 0;
     }
+    clearQuickKey();
+    $('commandBack').hidden = quickKeyForm.hidden = false;
+    backToCommands();
+    input.value = '';
     filter();
     input.oninput = filter;
-    box.onkeydown = e => {
-      if (e.isComposing) return;
-      if (e.key === 'Escape') { e.preventDefault(); $('dAsk').close(); return; }
-      if (e.key === 'Enter' && e.target === input) { e.preventDefault(); qs('button', list)?.click(); }
-      if (!['ArrowUp','ArrowDown'].includes(e.key)) return;
+    input.onkeydown = e => {
+      if (e.isComposing || !selected) return;
+      if (e.key === 'Enter') { e.preventDefault(); selected.click(); return; }
+      if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
       e.preventDefault();
-      const choices = [input, ...qsa('button', list)];
-      choices[(choices.indexOf(e.target) + (e.key === 'ArrowUp' ? -1 : 1) + choices.length) % choices.length].focus();
+      const rows = qsa('[role=option]', list);
+      select(rows[(rows.indexOf(selected) + (e.key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length]);
+      selected.scrollIntoView({ block: 'nearest' });
     };
-    ask({ title: 'Search or run', node: box, noOk: true, focus: input, cancelText: 'Close' });
+    openDlg(dialog);
   }
   qsa('[data-commands]').forEach(b => b.onclick = commands);
   addEventListener('keydown', e => {
@@ -5138,18 +5237,28 @@
   const spanC = (cls, t) => `<span class="${cls}">${esc(t)}</span>`;
   const shellArg = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
   const requiredKey = '${ARTIFACTS_API_KEY:?Set ARTIFACTS_API_KEY first}';
-  let revealedKey = null, connectVisit = 0, expiryTimer;
+  let revealedKey = null, connectVisit = 0, quickVisit = 0, expiryTimer;
   function clearKeyReveal() {
-    copyTurn++;
     revealedKey = null;
     $('keyReveal').replaceChildren();
     renderCli();
+    dropKeyCopies();
+  }
+  // The key shown in the command palette. Closing it, leaving the page and signing out all end here.
+  function clearQuickKey() {
+    quickVisit++;
+    $('commandReveal').replaceChildren();
+    dropKeyCopies();
+  }
+  function dropKeyCopies() {
+    copyTurn++;
     const manual = qs('[data-manual-copy]', $('dAskBody'));
     if (manual) { manual.remove(); $('dAsk').close(); }
   }
   // Ignore key creation and clipboard results from a previous visit.
   function leaveConnect() { connectVisit++; clearKeyReveal(); }
-  addEventListener('pagehide', leaveConnect);
+  function dropKeys() { leaveConnect(); clearQuickKey(); }
+  addEventListener('pagehide', () => { dropKeys(); if ($('dCommands').open) $('dCommands').close(); });
   function cliExports(key) {
     return [
       'export ARTIFACTS_URL=' + shellArg(S.baseUrl),
@@ -5171,7 +5280,7 @@
   function renderConnect() {
     renderCli();
     renderMcp();
-    if (!renderConnect.loaded) { renderConnect.loaded = true; loadKeys(); setKeyExpiry(90); }
+    if (!renderConnect.loaded) { renderConnect.loaded = true; loadKeys(); resetConnectKey(); }
   }
   function renderMcp() {
     const kind = (qs('input[name=mcpKind]:checked') || {}).value || 'claude';
@@ -5202,11 +5311,6 @@
     });
   });
 
-  function setKeyExpiry(days) { $('keyExpiry').value = days ? isoDay(days) : ''; syncKeyExp(); }
-  function syncKeyExp() { $('keyExpHint').textContent = $('keyExpiry').value ? 'Stops working at the end of ' + fmtDate($('keyExpiry').value + 'T12:00:00', true) + '.' : 'Never expires. Revoke it when you are done with it.'; }
-  $('keyPresets').addEventListener('click', (e) => { const b = e.target.closest('[data-d]'); if (b) setKeyExpiry(+b.dataset.d); });
-  $('keyExpiry').addEventListener('input', syncKeyExp);
-  $('keyExpiry').min = isoDay(0);
   async function loadKeys() {
     const r = await api('GET', '/api/keys');
     $('keyListErr').textContent = r.ok ? '' : 'Could not load keys: ' + errText(r);
@@ -5246,27 +5350,95 @@
       $('keyName').focus();
     }
   });
-  guardSubmit($('keyForm'), async () => {
-    $('keyErr').textContent = '';
-    const name = $('keyName').value.trim();
-    if (!name) { $('keyErr').textContent = 'Name the key after where it will live, such as “Laptop CLI”.'; return $('keyName').focus(); }
-    const day = $('keyExpiry').value;
-    if (day && day < isoDay(0)) { $('keyErr').textContent = 'That date has passed. Pick a future date, or Never.'; return $('keyExpiry').focus(); }
-    const scope = (qs('input[name=scope]:checked') || {}).value || 'publish';
-    const version = connectVisit;
-    const r = await api('POST', '/api/keys', { name, scopes: [scope], expiresAt: day ? endOfDay(day) : undefined });
-    if (version !== connectVisit) { if (r.ok) loadKeys(); return; }
-    if (!r.ok || !r.data.key) { $('keyErr').textContent = errText(r, 'Could not create the key'); return; }
-    $('keyForm').reset();
-    setKeyExpiry(90);
-    revealedKey = r.data;
-    const key = r.data.key;
-    $('keyReveal').innerHTML = `<div class="reveal"><p><b>Copy this key now.</b> It is shown once; the server keeps only a hash of it.</p>
+  const quickKeyForm = $('keyForm').cloneNode(true);
+  quickKeyForm.id = 'quickKeyForm';
+  quickKeyForm.style.marginTop = '';
+  qs('h3', quickKeyForm).remove();
+  qsa('[id]', quickKeyForm).forEach(el => el.id = 'quick-' + el.id);
+  qs('label[for]', quickKeyForm).htmlFor = 'quick-keyExpiry';
+  qs('input[type=date]', quickKeyForm).setAttribute('aria-describedby', 'quick-keyExpHint');
+  $('commandReveal').before(quickKeyForm);
+
+  function openCommandKey() {
+    $('commandSearch').hidden = true;
+    $('commandKey').hidden = false;
+    $('dCommands').setAttribute('aria-label', 'New API key');
+    resetQuickKey();
+    qs('input[type=text]', quickKeyForm).focus();
+  }
+  function backToCommands() {
+    $('commandKey').hidden = true;
+    $('commandSearch').hidden = false;
+    $('dCommands').setAttribute('aria-label', 'Search or run');
+    $('commandQuery').focus();
+  }
+  $('commandBack').onclick = backToCommands;
+  $('dCommands').addEventListener('cancel', e => {
+    if (quickKeyForm.dataset.busy) e.preventDefault();
+    else if (!$('commandKey').hidden && !quickKeyForm.hidden) {
+      e.preventDefault();
+      backToCommands();
+    }
+  });
+  $('dCommands').addEventListener('click', e => {
+    if (e.target === $('dCommands') && (quickKeyForm.dataset.busy || quickKeyForm.hidden)) e.stopPropagation();
+    if (quickKeyForm.dataset.busy && e.target.closest('button')) e.stopPropagation();
+  }, true);
+  $('dCommands').addEventListener('closed', () => {
+    clearQuickKey();
+    $('commandList').replaceChildren();
+    $('commandQuery').value = '';
+    $('commandQuery').removeAttribute('aria-activedescendant');
+    $('commandQuery').oninput = $('commandQuery').onkeydown = null;
+  });
+
+  function bindKeyForm(form, box) {
+    const nameInput = qs('input[type=text]', form), expiry = qs('input[type=date]', form);
+    const error = qs('.err', form), hint = qs('.hint', form);
+    function syncExpiry() {
+      hint.textContent = expiry.value ? 'Stops working at the end of ' + fmtDate(expiry.value + 'T12:00:00', true) + '.' : 'Never expires. Revoke it when you are done with it.';
+    }
+    function setExpiry(days) { expiry.value = days ? isoDay(days) : ''; syncExpiry(); }
+    function reset() {
+      form.reset();
+      error.textContent = '';
+      expiry.min = isoDay(0);
+      setExpiry(90);
+    }
+    qs('.presets', form).onclick = e => { const b = e.target.closest('[data-d]'); if (b) setExpiry(+b.dataset.d); };
+    expiry.oninput = syncExpiry;
+    guardSubmit(form, async () => {
+      error.textContent = '';
+      const name = nameInput.value.trim();
+      if (!name) { error.textContent = 'Name the key after where it will live, such as “Laptop CLI”.'; return nameInput.focus(); }
+      const day = expiry.value;
+      if (day && day < isoDay(0)) { error.textContent = 'That date has passed. Pick a future date, or Never.'; return expiry.focus(); }
+      const scope = qs('input[name=scope]:checked', form).value;
+      const quick = form === quickKeyForm;
+      const visit = () => quick ? quickVisit : connectVisit, version = visit();
+      const r = await api('POST', '/api/keys', { name, scopes: [scope], expiresAt: day ? endOfDay(day) : undefined });
+      if (r.ok && renderConnect.loaded) loadKeys();
+      if (version !== visit()) return;
+      if (!r.ok || !r.data.key) { error.textContent = errText(r, 'Could not create the key'); return; }
+      reset();
+      if (quick) $('commandBack').hidden = form.hidden = true;
+      else revealedKey = r.data;
+      revealKey(box, r.data.key, () => {
+        if (quick) { clearQuickKey(); $('dCommands').close(); }
+        else { clearKeyReveal(); nameInput.focus(); }
+      });
+      if (!quick) renderCli();
+    });
+    return reset;
+  }
+  const resetConnectKey = bindKeyForm($('keyForm'), $('keyReveal'));
+  const resetQuickKey = bindKeyForm(quickKeyForm, $('commandReveal'));
+
+  function revealKey(box, key, done) {
+    box.innerHTML = `<div class="reveal"><p><b>Copy this key now.</b> It is shown once; the server keeps only a hash of it.</p>
       <div class="linkchip"><code>${esc(key)}</code><button class="btn sm" type="button" data-kc="key">${ic('copy')}Copy</button></div>
       <p class="cstate" role="status"></p>
       <div class="acts-row" style="margin-top:6px"><button class="btn sm" type="button" data-kc="env">${ic('copy')}Copy as environment variables</button><button class="btn btn-ghost sm" type="button" data-kdone>I saved it</button></div></div>`;
-    renderCli();
-    const box = $('keyReveal');
     qsa('[data-kc]', box).forEach((b) => b.addEventListener('click', () => {
       b.focus({ preventScroll: true });
       const env = b.dataset.kc === 'env';
@@ -5279,10 +5451,9 @@
         if (!ok) copyByHand(text, env ? 'Environment variables' : 'API key');
       });
     }));
-    qs('[data-kdone]', box).addEventListener('click', () => { clearKeyReveal(); $('keyName').focus(); });
+    qs('[data-kdone]', box).addEventListener('click', done);
     qs('[data-kc=key]', box).focus();
-    loadKeys();
-  });
+  }
 
   // ---------------------------------------------------------------------------------------------
   // Settings
@@ -5484,7 +5655,7 @@
   // ---------------------------------------------------------------------------------------------
   let SETUP = false;
   function showLock(msg) {
-    leaveConnect();
+    dropKeys();
     qsa('dialog[open]').forEach((d) => d.close());
     closeMenu(true);
     hideToast();
