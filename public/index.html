@@ -153,11 +153,8 @@
   @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
 
   /* ---- marks: the operator's logo when set, else the Dropkiln mark ---- */
-  .logo-slot { display: contents; }
-  .logo-slot svg.mark { display: none; }
-  .logo-slot img.mark { height: 30px; width: auto; max-width: 132px; object-fit: contain; border-radius: 6px; flex: none; }
-  .logo-slot:has(img.mark) + .dk-logo { display: none; }
-  .dk-logo { width: 30px; height: 30px; border-radius: 8px; flex: none; }
+  .mark { height: 30px; width: auto; max-width: 132px; object-fit: contain; border-radius: 6px; flex: none; }
+  .dk-logo { width: 30px; border-radius: 8px; }
 
   /* ---- shell ---- */
   #app { display: none; }
@@ -685,7 +682,7 @@
   .compact .rail { padding: 16px 10px 12px; }
   .compact .rail .brand { justify-content: center; padding: 2px 0 20px; }
   .compact :is(.rail .brand .wm, .nav a span, .nav .n, .nav button.navbtn span, .rail-projects, .who > span:last-child) { display: none; }
-  .compact .rail .logo-slot img.mark { max-width: 44px; }
+  .compact .rail img.mark { max-width: 44px; }
   .compact .nav :is(a, button.navbtn, button.navbtn:hover) { justify-content: center; padding: 0; height: 44px; }
   .compact .navbtn.projbtn { display: flex !important; }
   .compact .rail-views { display: none; }
@@ -881,13 +878,12 @@
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M9 15l6-6M11 6l.5-.5a4.2 4.2 0 0 1 6 6l-.5.5M13 18l-.5.5a4.2 4.2 0 0 1-6-6l.5-.5"/></symbol>
   <symbol id="i-dup" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2M14 11v6M11 14h6"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></symbol>
-  <symbol id="logo" viewBox="0 0 1254 1254"><rect width="1254" height="1254" fill="#2E16DF"/><path d="M263 97H850L1140 387V990A150 150 0 0 1 990 1140H263A150 150 0 0 1 113 990V247A150 150 0 0 1 263 97Z" fill="#F0F0F2"/><path d="M850 97 1140 387V407H904A72 72 0 0 1 832 335V97Z" fill="#B9B6D3"/><path d="M850 97 1140 387H914A64 64 0 0 1 850 323Z" fill="#D9D7E4"/><path d="M312 1140V918A314 314 0 0 1 940 918V1140Z" fill="#0C0B15"/><path d="M462 1108C420 1065 400 1010 405 960 412 880 460 830 520 795 585 757 640 715 612 665 700 700 760 790 730 888 765 875 778 855 778 833 840 890 865 985 838 1040 825 1070 808 1092 790 1108Z" fill="#FF6A1A"/><path d="M540 1108C505 1070 500 1020 518 975 545 915 600 875 636 860 625 895 640 925 668 950 705 985 730 1030 715 1075 708 1092 700 1100 692 1108Z" fill="#FFD447"/><rect x="273" y="432" width="707" height="120" rx="60" fill="#0C0B15"/><path d="M470 252H726L818 344V540H410V312A60 60 0 0 1 470 252Z" fill="#FAF9FA" stroke="#847FA9" stroke-width="14" stroke-linejoin="round"/><path d="M726 252 818 344H758A32 32 0 0 1 726 312Z" fill="#D7D5E7" stroke="#847FA9" stroke-width="14" stroke-linejoin="round"/><path d="M273 492H980A60 60 0 0 1 920 552H333A60 60 0 0 1 273 492Z" fill="#0C0B15"/></symbol>
 </svg>
 
 <div id="lock">
   <div class="lock-in">
     <div class="lift" id="lockCard"><div class="lift-in">
-      <div class="lock-brand"><span class="logo-slot">{{LOCK_MARK}}</span><svg class="dk-logo" aria-hidden="true"><use href="#logo"/></svg><span class="wm" data-product>{{PRODUCT}}</span></div>
+      <div class="lock-brand">{{MARK}}<span class="wm" data-product>{{PRODUCT}}</span></div>
       <h1 id="lockTitle">Sign in</h1>
       <p class="sub" id="lockSub">Your files, links and keys live on this server.</p>
       <p class="own" id="lockOwn" hidden>No admin exists yet. Whoever finishes this form first owns this server, so do it now.</p>
@@ -905,7 +901,7 @@
 <div id="app">
   <a class="skip" href="#main" id="skipLink">Skip to content</a>
   <aside id="sidebar" class="rail" aria-label="Main">
-    <a class="brand" href="#library"><span class="logo-slot">{{HEADER_MARK}}</span><svg class="dk-logo" aria-hidden="true"><use href="#logo"/></svg><span class="wm" data-product>{{PRODUCT}}</span></a>
+    <a class="brand" href="#library">{{MARK}}<span class="wm" data-product>{{PRODUCT}}</span></a>
     <nav class="nav" aria-label="Sections">
       <a href="#library" data-r="library" title="Library" id="navLibrary"><svg class="i" aria-hidden="true"><use href="#i-files"/></svg><span>Library</span><b class="n" id="nLib"></b></a>
       <button class="navbtn projbtn" type="button" data-projects title="Projects" aria-label="Projects"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg><span>Projects</span></button>
@@ -929,7 +925,7 @@
 
   <div class="colw">
     <header class="topbar">
-      <a class="brand" href="#library"><span class="logo-slot">{{HEADER_MARK}}</span><svg class="dk-logo" aria-hidden="true"><use href="#logo"/></svg><span class="wm" data-product>{{PRODUCT}}</span></a>
+      <a class="brand" href="#library">{{MARK}}<span class="wm" data-product>{{PRODUCT}}</span></a>
       <button class="btn btn-ghost ib" type="button" data-commands aria-label="Search or run" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg></button>
       <button class="btn btn-ghost ib" type="button" data-theme-toggle aria-label="Switch to dark theme"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg></button>
       <button class="btn btn-ghost ib" type="button" id="whoBtn2" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu"><span class="av" id="whoAv2">A</span></button>

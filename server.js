@@ -4410,6 +4410,12 @@ app.get('/fonts/:file', (req, res, next) => {
   res.type('font/woff2').send(font);
 });
 
+const DROPKILN_ICON = await fs.readFile(path.join(__dirname, 'public', 'dropkiln.svg'));
+const DROPKILN_FAVICON = await fs.readFile(path.join(__dirname, 'public', 'favicon.ico'));
+app.get('/dropkiln.svg', (req, res) => {
+  res.type('image/svg+xml').send(DROPKILN_ICON);
+});
+
 app.get('/favicon.ico', (req, res) => {
   const icon = dashboardFavicon(config.current.branding);
   if (!icon) return res.status(204).end();
@@ -4418,6 +4424,7 @@ app.get('/favicon.ico', (req, res) => {
   // are operator-supplied bytes: DATA_IMAGE_RE already pins the type to one of four raster
   // formats, so nothing here is reachable, and the header costs nothing.
   res.set({ 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+  if (icon.builtin) return res.type('image/x-icon').send(DROPKILN_FAVICON);
   if (icon.redirect) return res.redirect(302, icon.redirect);
   res.type(icon.contentType).send(icon.body);
 });

@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dropkiln branding preview</title>
+<style>
+  :root { --bg:#0b0d0f; --panel:#14171a; --line:#2a2f34; --ink:#edeae4; --dim:#9da3a9; --hot:#FF6A1A; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:32px; background:var(--bg); color:var(--ink);
+         font:15px/1.55 ui-sans-serif,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  h2 { font-size:15px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim);
+       margin:40px 0 14px; border-bottom:1px solid var(--line); padding-bottom:8px; }
+  p.note { color:var(--dim); margin:0 0 8px; max-width:70ch; }
+  .row { display:flex; flex-wrap:wrap; gap:14px; align-items:flex-end; }
+  .cell { background:var(--panel); border:1px solid var(--line); border-radius:10px;
+          padding:12px; text-align:center; }
+  .cell.on-light { background:#fbf9f5; }
+  .cell img, .cell object { display:block; margin:0 auto 8px; image-rendering:auto; }
+  .cap { font:11px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--dim); word-break:break-all; max-width:150px; }
+  .cell.on-light .cap { color:#465058; }
+  code { font:12px ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--hot); }
+</style>
+</head>
+<body>
+<h1>Dropkiln branding</h1>
+<p class="note">K03 uses the same colors on light and dark surfaces. The panels below show how the mark reads on each background.</p>
+
+<h2>Masters</h2>
+<div class="row">
+<div class="cell on-light"><img src="dropkiln-full.svg" width="128" height="128" alt=""><div class="cap">full</div></div>
+<div class="cell on-light"><img src="dropkiln-android.svg" width="128" height="128" alt=""><div class="cap">android</div></div>
+<div class="cell on-light"><img src="dropkiln-maskable.svg" width="128" height="128" alt=""><div class="cap">maskable</div></div>
+
+  <div class="cell"><img src="dropkiln-icon-dark.svg" width="128" height="128" alt=""><div class="cap">dropkiln-icon-dark.svg</div></div>
+  <div class="cell on-light"><img src="dropkiln-icon-light.svg" width="128" height="128" alt=""><div class="cap">dropkiln-icon-light.svg</div></div>
+  <div class="cell"><img src="dropkiln-square-dark.svg" width="128" height="128" alt=""><div class="cap">dropkiln-square-dark.svg</div></div>
+  <div class="cell on-light"><img src="dropkiln-square-light.svg" width="128" height="128" alt=""><div class="cap">dropkiln-square-light.svg</div></div>
+  <div class="cell"><img src="dropkiln-glyph-light.svg" width="128" height="128" alt=""><div class="cap">dropkiln-glyph-light.svg</div></div>
+  <div class="cell on-light"><img src="dropkiln-glyph-dark.svg" width="128" height="128" alt=""><div class="cap">dropkiln-glyph-dark.svg</div></div>
+  <div class="cell"><img src="dropkiln-icon-theme.svg" width="128" height="128" alt=""><div class="cap">dropkiln-icon-theme.svg</div></div>
+</div>
+<p class="note">The shared plate uses 12% side padding. Android uses 16%. The web maskable tile keeps the file inside its safe circle.</p>
+<div class="row">
+  <div class="cell"><img src="dropkiln-glyph-light.svg" width="32" height="32" alt=""><img src="dropkiln-glyph-light.svg" width="16" height="16" alt=""><div class="cap">glyph-light 32, 16</div></div>
+  <div class="cell on-light"><img src="dropkiln-glyph-dark.svg" width="32" height="32" alt=""><img src="dropkiln-glyph-dark.svg" width="16" height="16" alt=""><div class="cap">glyph-dark 32, 16</div></div>
+  <div class="cell" style="background:#fff"><img src="dropkiln-glyph-dark.svg" width="32" height="32" alt=""><img src="dropkiln-glyph-dark.svg" width="16" height="16" alt=""><div class="cap" style="color:#465058">glyph-dark on white</div></div>
+</div>
+
+<h2>favicon-dark</h2>
+<div class="row" id="favicon-dark"></div>
+<h2>favicon-light</h2>
+<div class="row on-light-row" id="favicon-light"></div>
+
+<h2>pwa-dark</h2>
+<div class="row" id="pwa-dark"></div>
+<h2>pwa-light</h2>
+<div class="row on-light-row" id="pwa-light"></div>
+
+<h2>icons-dark</h2>
+<div class="row" id="icons-dark"></div>
+<h2>icons-light</h2>
+<div class="row on-light-row" id="icons-light"></div>
+
+<h2>android-dark</h2>
+<div class="row" id="android-dark"></div>
+<h2>android-light</h2>
+<div class="row on-light-row" id="android-light"></div>
+
+<h2>ios-dark</h2>
+<div class="row" id="ios-dark"></div>
+<h2>ios-light</h2>
+<div class="row on-light-row" id="ios-light"></div>
+
+<h2>macos-dark</h2>
+<div class="row" id="macos-dark"></div>
+<h2>macos-light</h2>
+<div class="row on-light-row" id="macos-light"></div>
+
+<h2>windows-dark</h2>
+<div class="row" id="windows-dark"></div>
+<h2>windows-light</h2>
+<div class="row on-light-row" id="windows-light"></div>
+
+<script>
+const SETS = {
+  favicon: ['apple-touch-icon.png', 'favicon-16x16.png', 'favicon-192x192.png', 'favicon-32x32.png', 'favicon-48x48.png', 'favicon-96x96.png', 'icon-192.png', 'icon-512.png'],
+  pwa: ['apple-touch-icon-120x120.png', 'apple-touch-icon-152x152.png', 'apple-touch-icon.png', 'favicon-16x16.png', 'favicon-32x32.png', 'icon-144x144.png', 'icon-192x192.png', 'icon-256x256.png', 'icon-384x384.png', 'icon-48x48.png', 'icon-512x512.png', 'icon-72x72.png', 'icon-96x96.png', 'maskable-icon-192x192.png', 'maskable-icon-512x512.png'],
+  icons: ['1024x1024.png', '128x128.png', '16x16.png', '256x256.png', '32x32.png', '48x48.png', '512x512.png', '64x64.png'],
+  android: ['drawable-nodpi/k03_background.png', 'drawable-nodpi/k03_foreground.png', 'mipmap-hdpi/ic_launcher.png', 'mipmap-hdpi/ic_launcher_foreground.png', 'mipmap-mdpi/ic_launcher.png', 'mipmap-mdpi/ic_launcher_foreground.png', 'mipmap-xhdpi/ic_launcher.png', 'mipmap-xhdpi/ic_launcher_foreground.png', 'mipmap-xxhdpi/ic_launcher.png', 'mipmap-xxhdpi/ic_launcher_foreground.png', 'mipmap-xxxhdpi/ic_launcher.png', 'mipmap-xxxhdpi/ic_launcher_foreground.png', 'play-store-icon.png'],
+  ios: ['AppIcon.appiconset/icon-1024.png', 'AppIcon.appiconset/icon-120.png', 'AppIcon.appiconset/icon-152.png', 'AppIcon.appiconset/icon-167.png', 'AppIcon.appiconset/icon-180.png', 'AppIcon.appiconset/icon-20.png', 'AppIcon.appiconset/icon-29.png', 'AppIcon.appiconset/icon-40.png', 'AppIcon.appiconset/icon-58.png', 'AppIcon.appiconset/icon-60.png', 'AppIcon.appiconset/icon-76.png', 'AppIcon.appiconset/icon-87.png'],
+  macos: ['AppIcon.appiconset/icon_128x128.png', 'AppIcon.appiconset/icon_128x128@2x.png', 'AppIcon.appiconset/icon_16x16.png', 'AppIcon.appiconset/icon_16x16@2x.png', 'AppIcon.appiconset/icon_256x256.png', 'AppIcon.appiconset/icon_256x256@2x.png', 'AppIcon.appiconset/icon_32x32.png', 'AppIcon.appiconset/icon_32x32@2x.png', 'AppIcon.appiconset/icon_512x512.png', 'AppIcon.appiconset/icon_512x512@2x.png'],
+  windows: ['LargeTile.png', 'SmallTile.png', 'Square150x150Logo.png', 'Square44x44Logo.png', 'Wide310x150Logo.png', 'icon-16.png', 'icon-256.png', 'icon-32.png', 'icon-48.png'],
+};
+const MAX = 128;
+for (const [set, files] of Object.entries(SETS)) {
+  for (const tone of ['dark','light']) {
+    const host = document.getElementById(set + '-' + tone);
+    if (!host) continue;
+    for (const f of files) {
+      const cell = document.createElement('div');
+      cell.className = 'cell' + (tone === 'light' ? ' on-light' : '');
+      const img = new Image();
+      img.src = set + '-' + tone + '/' + f;
+      img.alt = '';
+      img.onload = () => {
+        const w = Math.min(img.naturalWidth, MAX);
+        img.width = w;
+        img.height = Math.round(img.naturalHeight * (w / img.naturalWidth));
+        cap.textContent = f + '  ' + img.naturalWidth + 'x' + img.naturalHeight;
+      };
+      img.onerror = () => { cap.textContent = f + '  MISSING'; cap.style.color = '#ff4d4d'; };
+      const cap = document.createElement('div');
+      cap.className = 'cap';
+      cap.textContent = f;
+      cell.append(img, cap);
+      host.append(cell);
+    }
+  }
+}
+</script>
+</body>
+</html>
