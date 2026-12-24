@@ -26,12 +26,12 @@
 - Connect copies CLI and Claude Code commands without shell prompts or comments. Claude Code stops before registration if the shell has no key. The CLI uses the displayed key only if it can publish. Otherwise it requires a key in the shell.
 - Connect clears the displayed key when you revoke it, leave the page or sign out. Manual copying preserves line breaks and returns focus to Copy. Codex accepts server URLs containing quotes.
 - Copy buttons inside dialogs work when the dashboard runs over plain HTTP on another host name. They used to report success and copy nothing.
-- With Git storage, a write whose push failed now reaches the remote on the next try, also after a restart. The next try used to report success without pushing. A working copy that is behind the remote catches up when the server starts. If the two went separate ways, every write is refused until you reconcile them.
-- A failed rename leaves the file at its old address. If the server stopped halfway, the next start leaves one file, at the old or the new address.
+- With Git storage, a write whose push failed now reaches the remote on the next try, also after a restart. The next try used to report success without pushing. A working copy that is behind the remote catches up when the server starts. If the two went separate ways, every write is refused until you [reconcile them](docs/storage-github.md#when-the-copies-disagree).
+- A failed rename leaves the file at its old address. If the server stopped halfway, the next start finishes the rename or undoes it. With Git storage, a stop just before the commit can leave the file at both addresses.
 - Details asks for a date when you enter only an expiry time.
 - Trash shows which file you are about to restore or delete when two have the same title. The buttons carry the title and slug for screen readers, and the question and the message after it show both. Questions in Details and the library do the same. Pins, versions and feedback show their ID, draft or date, projects show their full path, and API keys that share a name show their prefix.
-- Keyboard focus moves to a neighbouring file after you restore, delete or trash one. It returns to the button you used after you replace content, repoint a redirect or upload a build. The page used to lose it.
-- Pressing a Trash button again while its request is still running does nothing.
+- Keyboard focus moves to a neighbouring file after you restore or delete one in Trash, or move one to Trash from the library. It returns to the button you used after you replace content, repoint a redirect or upload a build. The page used to lose it.
+- Holding Enter presses a button once. Trash buttons are off while a request for that file runs.
 
 ## 1.8.0
 

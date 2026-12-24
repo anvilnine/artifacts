@@ -95,7 +95,7 @@
   .btn.sm { height: 32px; padding: 0 10px; font-size: 13px; border-radius: 9px; }
   .btn.sm.ib { width: 32px; padding: 0; }
   .btn.wide { width: 100%; }
-  .btn[disabled], .btn.busy { opacity: .55; pointer-events: none; }
+  .btn[disabled], .btn.busy, .btn[aria-disabled=true] { opacity: .55; pointer-events: none; }
   @media (hover: hover) {
     .btn:hover { transform: translateY(-1px); }
     .btn-blue:hover, .btn-danger.solid:hover { box-shadow: inset 0 0 0 2px var(--hole), 0 3px 0 var(--hole); }
@@ -450,7 +450,7 @@
   .dlg.narrow { width: 460px; }
   .dlg::after { content: ''; position: absolute; top: 0; right: 0; width: var(--ear); height: var(--ear); background: linear-gradient(to top right, var(--fold) calc(50% - .75px), var(--hair) calc(50% - .75px) 50%, transparent 50%); border-bottom-left-radius: 7px; }
   .dlg-h { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 16px; padding-right: 18px; }
-  .dlg-h h2 { font-size: 22px; flex: 1; font-weight: 800; font-stretch: 88%; letter-spacing: -.02em; overflow-wrap: anywhere; padding-top: 6px; }
+  .dlg-h h2 { font-size: 22px; flex: 1; min-width: 0; font-weight: 800; font-stretch: 88%; letter-spacing: -.02em; overflow-wrap: anywhere; padding-top: 6px; }
   .dlg-b { color: var(--muted); margin: -6px 0 14px; overflow-wrap: anywhere; }
   .dlg-f { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 18px; }
   dialog[open] .dlg { animation: rise .32s var(--ease); }
@@ -1887,6 +1887,10 @@
   }
   // Focus is on the body, or on something hidden, after the page redraws without the focused button.
   const focusLost = () => !document.activeElement?.offsetParent;
+  // Focus moves on after an action, so a held Enter would press whatever comes next, over and over.
+  document.addEventListener('keydown', (e) => {
+    if (e.repeat && e.key === 'Enter' && !e.target.closest?.('textarea, [contenteditable]')) e.preventDefault();
+  }, true);
   document.addEventListener('click', (e) => {
     const c = e.target.closest('[data-close]');
     if (c) { const d = c.closest('dialog'); if (d) d.close(); }
@@ -2263,43 +2267,68 @@
     }));
   }
   let trashRequest = 0;
-  async function loadTrash() {
+  const trashBusy = new Set();
+  // `after` is a finished action: the list stays up while it is read again, so other changes show.
+  async function loadTrash(after) {
     const request = ++trashRequest;
     const box = $('trashList');
-    box.textContent = 'Loading…';
+    if (!after) box.textContent = 'Loading…';
     const r = await api('GET', '/api/trash');
     if (request !== trashRequest || S.route.name !== 'trash') return;
-    if (!r.ok) { box.textContent = errText(r); return; }
+    if (!r.ok) { if (!after) box.textContent = errText(r); return; }
+    // The list is a live region. Rebuilding it for nothing would read every row aloud.
+    const shown = qsa('.trash-row', box).map((x) => x.dataset.at);
+    if (after && shown.length && shown.join() === r.data.map((a) => a.slug + a.trashedAt).join()) return;
     box.replaceChildren();
     if (!r.data.length) box.textContent = 'Trash is empty.';
     for (const a of r.data) {
       const row = document.createElement('div');
       row.className = 'trash-row';
+      row.dataset.slug = a.slug;
+      row.dataset.at = a.slug + a.trashedAt;
       row.innerHTML = `<div><b>${esc(titleOf(a))}</b><div class="hint">${esc(a.slug)} · Deletes ${esc(fmtDate(a.purgeAt, true))}</div></div>
         <button class="btn" type="button" data-restore aria-label="Restore ${esc(nameOf(a))}">Restore</button><button class="btn btn-danger" type="button" data-purge aria-label="Delete permanently ${esc(nameOf(a))}">Delete permanently</button>`;
       row.onclick = async e => {
         const button = e.target.closest('button');
-        if (!button || qs('.busy', row)) return;
+        if (!button || trashBusy.has(a.slug)) return;
         const purge = button.hasAttribute('data-purge');
         const action = purge ? 'Delete permanently' : 'Restore';
         const message = purge ? 'This deletes the file permanently. You cannot undo it.' : 'The same address will use its previous access settings. Old key links stay revoked.';
-        if (!await confirmDlg(action + ' ' + nameOf(a) + '?', message, action, purge)) return;
-        button.classList.add('busy');
+        const mine = () => qs(`.trash-row[data-slug="${CSS.escape(a.slug)}"]`, box);
+        if (!await confirmDlg(action + ' ' + nameOf(a) + '?', message, action, purge)) {
+          if (!row.isConnected && focusLost()) qs(purge ? '[data-purge]' : '[data-restore]', mine() || box)?.focus();
+          return;
+        }
+        if (trashBusy.has(a.slug)) return;
+        const working = (on) => qsa('button', mine() || row).forEach((b) => { if (on) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled'); });
+        // On a phone a message would cover the question about another file.
+        const say = async (...args) => {
+          const d = $('dAsk');
+          if (d.open) await new Promise((done) => d.addEventListener('close', done, { once: true }));
+          toast(...args);
+        };
+        trashBusy.add(a.slug);
+        working(true);
         const url = '/api/trash/' + encodeURIComponent(a.slug) + (purge ? '' : '/restore') + '?trashedAt=' + encodeURIComponent(a.trashedAt);
         const result = await api(purge ? 'DELETE' : 'POST', url);
-        if (!result.ok) { button.classList.remove('busy'); return toast(errText(result), { error: true }); }
+        trashBusy.delete(a.slug);
+        if (!result.ok) { working(false); return say('Could not ' + (purge ? 'delete ' : 'restore ') + nameOf(a) + '. ' + errText(result), { error: true }); }
         if (purge) forget(a.slug);
-        if (row.isConnected) {
-          const next = row.nextElementSibling || row.previousElementSibling;
-          row.remove();
-          if (!next) box.textContent = 'Trash is empty.';
+        // The rows below, then the ones above from the nearest up.
+        const slugs = qsa('.trash-row', box).map((x) => x.dataset.slug), at = slugs.indexOf(a.slug);
+        const near = [...slugs.slice(at + 1), ...slugs.slice(0, Math.max(at, 0)).reverse()];
+        if (row.isConnected) row.remove();
+        if (S.route.name === 'trash') {
+          await loadTrash(true);
+          const next = near.map((slug) => qs(`.trash-row[data-slug="${CSS.escape(slug)}"]`, box)).find(Boolean) || qs('.trash-row', box);
           const to = next ? qs(purge ? '[data-purge]' : '[data-restore]', next) : qs('#vTrash h1');
           if (!next) to.tabIndex = -1;
-          if (focusLost()) to.focus();
-        } else if (S.route.name === 'trash') loadTrash(); // The list was read again before this finished.
+          if (S.route.name === 'trash' && focusLost()) to.focus();
+        }
         await refresh();
-        toast(purge ? 'Deleted ' + nameOf(a) + ' permanently.' : 'Restored ' + nameOf(a) + '.');
+        say(purge ? 'Deleted ' + nameOf(a) + ' permanently.' : 'Restored ' + nameOf(a) + '.');
       };
+      if (trashBusy.has(a.slug)) qsa('button', row).forEach((b) => b.setAttribute('aria-disabled', 'true'));
       box.append(row);
     }
   }
@@ -2942,7 +2971,8 @@
         if (copy) rows.push(['Copy link · ' + name, 'copy', () => copyLink(a), duplicate]);
       }
       // Asking for the link by name puts it before files that only mention these words.
-      const wanted = /^copy link (.+)/.exec(query);
+      const exact = matches.some(a => foldText(titleOf(a)) === query);
+      const wanted = !exact && /^copy link (.+)/.exec(query);
       const linked = new Set(wanted ? searchArtifacts(S.items, wanted[1]) : []);
       for (const a of linked) {
         add(a, { open: false });

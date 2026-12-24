@@ -284,6 +284,8 @@ export async function createAt(root) {
       // live artifact with missing files.
       // A retired ZIP directory has no commit marker. Its own meta.json can be a directory.
       if (!slug.includes('/')) await fs.rm(resolveKey(`${slug}/meta.json`), { force: true });
+      // Below a slug, a linked folder could lead out of the store. Deleting a link itself is safe.
+      else await assertInsideRoot(slug, resolveKey(slug));
       await fs.rm(resolveKey(slug), { recursive: true, force: true });
     },
   };

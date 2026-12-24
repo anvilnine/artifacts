@@ -94,6 +94,16 @@ wiped working copy and the artifact is still there — it re-cloned from GitHub.
 | **Write volume** | Each publish/patch is a network push. Fine for interactive/preview use, wrong for a firehose — pick S3/Postgres for that. |
 | **Credentials** | Only `GIT_TOKEN` (or `GIT_USERNAME`/`GIT_PASSWORD`). Never in the URL (rejected at boot); scrubbed from error logs. |
 
+## When the copies disagree
+
+If somebody else pushed to the branch while the server held a change it could not push, neither copy
+contains the other. Pages stay readable and every write answers `500`. To start again from the remote:
+
+1. Stop the server and rename its working copy (`GIT_WORK_DIR`, or `DATA_DIR` if that is unset).
+2. Start the server. It clones the branch again.
+3. Compare `artifacts/` in the renamed folder with the new one. Publish again what only the old one has.
+4. Delete the renamed folder when nothing is missing.
+
 ## Security follow-ups
 
 - **Rotate `GIT_TOKEN`** if it transited a chat/paste; regenerate the fine-grained PAT and update

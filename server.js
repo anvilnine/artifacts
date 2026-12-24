@@ -1574,6 +1574,7 @@ async function patchArtifact(slug, patch, expected, createdAt) {
   if (renaming && !SLUG_RE.test(newSlug)) {
     throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
   }
+  if (renaming) await settleMark(slug);
   return withMetaChains(renaming ? [slug, newSlug] : [slug], () => applyPatch(slug, patch, newSlug, expected, createdAt));
 }
 
@@ -1726,14 +1727,18 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
   let undo;
   const before = { ...meta, pins: meta.pins?.map((pin) => ({ ...pin })) };
   const failed = async (err) => {
-    await undo?.().catch((e) => console.error('Could not undo a rename', slug, newSlug, e));
-    throw err;
+    const stored = await undo?.().catch((e) => console.error('Could not undo a rename', slug, newSlug, e));
+    if (!stored) throw err;
   };
   if (renaming) {
+    await checkSettled(slug, meta);
     const record = (m) => storage.put(`${slug}/meta.json`, JSON.stringify(m, null, 2), { contentType: 'application/json' });
     await record({ ...meta, renamingTo: newSlug });
     undo = async () => {
-      if (await storage.getBuffer(`${newSlug}/meta.json`)) {
+      const there = await readStoredMeta(newSlug);
+      // The last write was stored and only its answer was lost. The rename is done.
+      if (there?.slug === newSlug) return true;
+      if (there) {
         if (await storage.getBuffer(`${slug}/meta.json`)) await settleRename(newSlug);
         else await storage.move(newSlug, slug);
       }
@@ -1779,6 +1784,7 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
   await storage.flush?.();
   // The rename is saved. The hourly scan retries a failed delete.
   if (renaming) await cleanPins(storage, meta).catch((err) => console.error('Could not remove pins', newSlug, err));
+  if (before.pins?.some((pin) => pin.feedback)) await recount(meta.slug).catch((err) => console.error('Could not count feedback', meta.slug, err));
   dropMdRender(activeSlug); // both names: a rename moves the artifact off activeSlug
   dropMdRender(meta.slug);
   if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
@@ -1796,18 +1802,23 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
 // (the delete removes what the patch just wrote).
 async function deleteArtifact(slug, expected, createdAt) {
   if (!SLUG_RE.test(slug)) throw new ApiError(404, `slug "${slug}" not found`);
+  await settleMark(slug);
   return withMetaChain(slug, () => removeArtifact(slug, expected, createdAt));
 }
 
 async function removeArtifact(slug, expected, createdAt) {
-  const meta = await readStoredMeta(slug, { strict: true });
+  const meta = await readStoredMeta(slug);
+  // A record that does not parse is no proof that the file is gone.
+  if (!meta && await storage.getBuffer(`${slug}/meta.json`)) throw new ApiError(409, 'cannot confirm the stored artifact');
   if (!meta) throw missingArtifact(slug);
   checkUpdatedAt(meta, expected, createdAt);
+  await checkSettled(slug, meta);
   if (await endForGood(slug, meta)) {
     // Gone for everyone from here on. History and pins go before the record, so a scan can still
     // find them if this stops halfway.
     try {
-      await storage.deleteSlug(`${slug}/versions`);
+      // A linked folder is left alone. Deleting the slug removes the link.
+      await storage.deleteSlug(`${slug}/versions`).catch((err) => { if (!(err instanceof UnsafeKeyError)) throw err; });
       await storage.deleteSlug(slug);
     } catch (err) {
       console.error('Could not finish a delete. The hourly scan retries it', slug, err);
@@ -1841,16 +1852,18 @@ async function claimSlug(slug) {
     await removeArtifact(slug);
     meta = await readStoredMeta(slug);
   }
-  if (!meta) await storage.deleteSlug(`${slug}/versions/pins`);
+  // A record that does not parse is damaged, not missing. Its pins and feedback stay for a repair.
+  if (!meta && !(await storage.getBuffer(`${slug}/meta.json`))) await storage.deleteSlug(`${slug}/versions/pins`);
   return meta;
 }
 
 // A rename stores where it is going before it moves the files. A folder whose record still names
 // the old slug and carries that mark is a rename that stopped. Any other folder with a foreign
 // slug was put there by hand and is left alone. The caller holds both slugs.
+const stoppedRename = (meta, slug) => !!meta && meta.slug !== slug && meta.renamingTo === slug;
 async function settleRename(slug) {
   const meta = await readStoredMeta(slug);
-  if (!meta || meta.slug === slug || meta.renamingTo !== slug) return;
+  if (!stoppedRename(meta, slug)) return;
   const from = await readStoredMeta(meta.slug);
   if (from?.slug === meta.slug && from.createdAt === meta.createdAt) {
     // The original is still there, or Git restored it. This folder is what the move left.
@@ -1858,14 +1871,38 @@ async function settleRename(slug) {
       await storage.deleteSlug(`${slug}/versions`);
       await storage.deleteSlug(slug);
       await storage.flush?.();
+      return;
     }
-    return;
+    // An older backup of the original came back meanwhile. Keep both where the owner sees them.
+    console.error(`"${slug}" is newer than "${from.slug}", which it was renamed from. Kept both.`);
   }
   meta.slug = slug;
   delete meta.renamingTo;
   retirePins(meta);
   meta.updatedAt = nextUpdatedAt(meta);
   await commitPins(storage, meta);
+}
+
+// S3 copies a file before it deletes the original, so a rename that failed can leave a copy. The
+// original keeps its mark until that copy is gone. Deleting or renaming the original before that
+// would make the copy look like the file itself. Call before taking the lock.
+async function settleMark(slug) {
+  const to = (await readStoredMeta(slug))?.renamingTo;
+  if (typeof to !== 'string' || !SLUG_RE.test(to) || to === slug) return;
+  await withMetaChains([slug, to], async () => {
+    await settleRename(to);
+    const meta = await readStoredMeta(slug);
+    if (meta?.slug !== slug || meta.renamingTo !== to) return;
+    delete meta.renamingTo;
+    await commitPins(storage, meta);
+  });
+}
+
+// Under the lock, for a mark that appeared or could not be settled.
+async function checkSettled(slug, meta) {
+  if (meta.slug === slug && meta.renamingTo && stoppedRename(await readStoredMeta(meta.renamingTo), meta.renamingTo)) {
+    throw new ApiError(409, 'An earlier rename of this file is still being cleaned up. Try again in a moment.');
+  }
 }
 
 const listTrash = () => listArtifactMetas({ trash: true });
@@ -1876,6 +1913,7 @@ function trashItem({ slug, type, title, trashedAt }) {
 
 async function changeTrash(slug, action, expected, createdAt) {
   if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found');
+  if (action === 'delete') await settleMark(slug);
   return withMetaChain(slug, async () => {
     const meta = await readStoredMeta(slug);
     const inTrash = meta?.trashedAt !== undefined;
@@ -2745,6 +2783,7 @@ async function managePins(action, slug, id, body = {}) {
     if (action === 'revoke') {
       // The revoke already committed. The hourly scan retries a failed delete.
       await cleanPins(storage, meta).catch(err => console.error('Could not remove pin', slug, id, err));
+      if (pin.feedback) await recount(slug).catch(err => console.error('Could not count feedback', slug, err));
       return { revoked: id };
     }
     return link(pin);
@@ -2779,6 +2818,10 @@ async function saveFeedbackCount(slug, count) {
     await storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
   }
   await storage.flush?.();
+}
+
+async function recount(slug) {
+  await saveFeedbackCount(slug, (await readFeedback(storage, slug)).length);
 }
 
 // Feedback outlives its pin, so this reads it from a disabled or expired file too. It never
@@ -4249,20 +4292,15 @@ async function cleanTrashAndPins() {
     await purgeTrash({ listTrash: () => all.filter(m => m.trashedAt), withMetaChain, readStoredMeta, removeArtifact });
     for (const meta of all) {
       const counted = meta.pins?.some(pin => pin.feedback);
+      if (meta.renamingTo) await settleMark(meta.slug).catch(err => console.error('Could not settle a rename', meta.slug, err));
       if (!counted && (!meta.pins?.length || activePins(meta).length === meta.pins.length)) continue;
       const { slug } = meta;
       await withMetaChain(slug, async () => {
         const current = await readStoredMeta(slug);
         if (current?.slug !== slug) return;
-        // A stop between a response and its count would hide the response from the library.
-        if (counted) {
-          const { length } = await readFeedback(storage, slug);
-          if ((current.feedbackCount || 0) !== length) {
-            await saveFeedbackCount(slug, length);
-            return cleanPins(storage, await readStoredMeta(slug));
-          }
-        }
         await cleanPins(storage, current);
+        // A stop between a response and its count would hide the response from the library.
+        if (counted) await recount(slug);
       }).catch(err => console.error('Could not clean pins', slug, err));
     }
   } catch (err) {
