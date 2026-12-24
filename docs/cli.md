@@ -31,7 +31,7 @@ artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] 
 artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
 artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
 artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--notes text]
-artifacts list [--tag t] [--project p]
+artifacts list [--tag t] [--project p [--descendants]] [--query text] [--limit n]
 artifacts rename <slug> <new-slug>
 artifacts disable <slug> | enable <slug>
 artifacts frame <slug> <on|off|default>
@@ -200,7 +200,16 @@ automatic preview right after `--clear`. See [preview images](api.md#preview-ima
 
 ## Projects
 
-A **project** groups artifacts built for the same thing (one project per artifact, distinct from tags). Set it with `publish --project acme-redesign`, change it with `artifacts project <slug> <name>` (`none` clears it), and list a project with `artifacts list --project acme-redesign`. A project can be nested as a path, `--project "Acme/Website/Q4"` (up to 4 levels); `list --project` matches the exact path only. The web UI groups the published list into collapsible sections per project, with a search box across project / title / slug / tags.
+A **project** groups artifacts built for the same thing (one project per artifact, distinct from tags). Set it with `publish --project acme-redesign`, change it with `artifacts project <slug> <name>` (`none` clears it), and list a project with `artifacts list --project acme-redesign`. A project can be nested as a path, `--project "Acme/Website/Q4"` (up to 4 levels); `list --project` matches the exact path unless you add `--descendants`. The web UI groups the published list into collapsible sections per project, with a search box across project / title / slug / tags.
+
+```bash
+artifacts list --project Acme --descendants --query "launch plan" --limit 5
+```
+
+This searches Acme and projects under it, including Acme/Web and excluding Acme2.
+Every word must match the title, slug, project path or tags. Exact titles and slugs rank first.
+A search returns up to 20 rows by default. Use `--limit` with a positive integer to change that
+or to cap a list without a query. The last line tells you if more match.
 
 ## Viewer frame
 

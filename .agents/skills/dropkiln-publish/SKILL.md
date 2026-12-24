@@ -16,7 +16,13 @@ else saved first: read the source again, reapply your changes to it and use its 
 and revision. Change the type only when asked. Omit access settings unless asked to change them.
 Never create a second artifact to work around a failed update.
 
-For "show my project", call `list_artifacts` with the project name. For a specific
+If you need the slug, call `list_artifacts` with `query` and the known `project`.
+Use words from the title, slug, project path or tags. A search returns up to 20 rows by default.
+If more match, narrow the query or raise `limit`. Compare slugs, projects and dates.
+If several fit, ask which draft to use before editing or sharing.
+
+For "show my project", call `list_artifacts` with the exact project name. Add
+`descendants: true` to include nested projects. For a specific
 artifact or an uploaded app build, call `get_artifact_card` with its slug. Use the
 CLI for binary uploads and ZIP sites. Never send binary data in tool arguments.
 

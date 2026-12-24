@@ -882,6 +882,16 @@ if echo "$sub" | grepq '"ci-nest-c"'; then fail "descendants took the CiNest2 si
 if curl -s "$BASE/api/artifacts?project=CiNest" -H "$AUTH" | grepq '"ci-nest-b"'; then fail "plain project filter is no longer exact"; fi
 echo "ok: descendants filter"
 
+# Only matching rows in the subtree count toward the limit.
+search="$BASE/api/artifacts?project=CiNest&descendants=1"
+cut=$(curl -sf -i "$search&q=ci-nest&limit=1" -H "$AUTH")
+echo "$cut" | grepq -i '^X-More-Matches: true' || fail "missing search cutoff"
+[ "$(echo "$cut" | grep -o '"slug":' | wc -l)" -eq 1 ] || fail "search ignored limit"
+found=$(curl -sf -i "$search&q=ci-nest-b&limit=1" -H "$AUTH")
+echo "$found" | grepq '"ci-nest-b"' || fail "search missed nested match"
+if echo "$found" | grepq -i '^X-More-Matches:'; then fail "search ignored q or reported a false cutoff"; fi
+echo "ok: bounded search in nested projects"
+
 for bad in 'CiNest//Q4' 'A/B/C/D/E'; do
   code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/projects" -H "$AUTH" -H "$JSON" -d "{\"path\":\"$bad\"}")
   expect_code 400 "$code" "project path $bad refused"

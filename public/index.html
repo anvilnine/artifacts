@@ -468,10 +468,13 @@
   #dCommands kbd { display: inline-grid; place-items: center; min-width: 23px; height: 23px; padding: 0 5px; font-size: 12px; border-radius: 6px; color: var(--muted); background: var(--paper); box-shadow: inset 0 0 0 1px var(--hair), 0 1px var(--hair); }
   .command-bar button { border: 0; background: transparent; padding: 8px; }
   .command-bar button:hover kbd { background: var(--tint); }
-  .command-list { max-height: min(394px, 82dvh - 140px); padding: 8px 10px; overflow: auto; overscroll-behavior: contain; }
+  #commandMore:not(:empty) + .command-list { --notice: 26px; }
+  .command-list { max-height: min(394px, 82dvh - 140px - var(--notice, 0px)); padding: 8px 10px; overflow: auto; overscroll-behavior: contain; }
   .command-list .kick { margin: 14px 14px 8px; color: var(--faint); }
   .command-list [role=option] { display: flex; gap: 13px; align-items: center; padding: 10px 14px; min-height: 44px; font-size: 16px; font-weight: 500; border-radius: 10px; cursor: pointer; }
   .command-list [role=option] span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .command-list .same-title span { white-space: normal; overflow-wrap: anywhere; }
+  #commandMore:not(:empty) { display: block; padding: 5px 22px; font-size: 13px; line-height: 16px; color: var(--muted); }
   .command-list svg.i { color: var(--muted); width: 20px; height: 20px; }
   .command-list [aria-selected=true] { color: var(--acc-t); background: var(--tint); }
   .command-list [aria-selected=true] svg { color: inherit; }
@@ -770,7 +773,7 @@
     .dlg, .dlg.narrow { width: 100%; border-radius: 20px 20px 0 0; max-height: min(92dvh, calc(var(--vvh, 100dvh) - 8px)); padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); --ear: 0px; }
     .command-bar { gap: 8px; padding: 0 6px 0 14px; }
     #commandQuery { height: 58px; }
-    .command-list { max-height: min(92dvh - 60px, var(--vvh, 100dvh) - 68px); padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+    .command-list { max-height: calc(min(92dvh - 60px, var(--vvh, 100dvh) - 68px) - var(--notice, 0px)); padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
     .command-foot { display: none; }
     #commandKey { padding: 14px 16px calc(18px + env(safe-area-inset-bottom)); }
     .dlg::after { display: none; }
@@ -1259,6 +1262,7 @@
       <input id="commandQuery" type="text" role="combobox" aria-label="Search or run" aria-controls="commandList" aria-expanded="true" aria-autocomplete="list" placeholder="Search files, projects or actions" autocomplete="off" spellcheck="false" autofocus>
       <button type="button" data-close aria-label="Close"><kbd>Esc</kbd></button>
     </div>
+    <span id="commandMore" role="status"></span>
     <div id="commandList" class="command-list" role="listbox" aria-label="Results"></div>
     <p id="commandEmpty" role="status" hidden>No matches</p>
     <div class="command-foot" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> Navigate <kbd>↵</kbd> Select</div>
@@ -2874,6 +2878,7 @@
     if (button) fileMenu(button, bySlug(button.dataset.fileMenu));
   });
 
+  /* searchArtifacts */
   function commands() {
     const dialog = $('dCommands'), input = $('commandQuery'), list = $('commandList');
     const actions = [
@@ -2891,11 +2896,38 @@
     for (const [key, view] of views) pages.push([view.label, view.icon, () => { location.hash = '#' + key; }]);
     pages.push(['Trash', 'trash', () => { location.hash = '#trash'; }]);
     const projects = allPaths().map(path => [pathLabel(path), 'folder', () => { location.hash = projHash(path); }]);
-    const files = [];
+    const fold = text => text.normalize('NFC').toLowerCase();
+    const seen = new Set(), repeated = new Set();
     for (const a of S.items) {
-      const name = titleOf(a) === a.slug ? a.slug : titleOf(a) + ' · ' + a.slug;
-      files.push([name, 'files', () => { location.hash = '#a/' + encodeURIComponent(a.slug); }]);
-      files.push(['Copy link · ' + name, 'copy', () => copyLink(a)]);
+      const title = fold(titleOf(a));
+      if (seen.has(title)) repeated.add(title);
+      seen.add(title);
+    }
+    const maxRows = 60;
+    function fileRows(query, words) {
+      const matches = query ? searchArtifacts(S.items, query) : S.items;
+      const rows = [];
+      function add(a, copyOnly) {
+        const duplicate = repeated.has(fold(titleOf(a)));
+        let name = titleOf(a) === a.slug ? a.slug : titleOf(a) + ' · ' + a.slug;
+        if (duplicate) name += ' · ' + (a.project || 'No project');
+        if (!copyOnly) rows.push([name, 'files', () => { location.hash = '#a/' + encodeURIComponent(a.slug); }, duplicate]);
+        rows.push(['Copy link · ' + name, 'copy', () => copyLink(a), duplicate]);
+      }
+      for (const a of matches) {
+        add(a, false);
+        if (rows.length > maxRows) return rows;
+      }
+      // Keep "copy link" searchable without treating those words as file metadata.
+      const rest = words.filter(w => !'copy link'.includes(w));
+      if (query && rest.length < words.length) {
+        const shown = new Set(matches);
+        for (const a of rest.length ? searchArtifacts(S.items, rest.join(' ')) : S.items) {
+          if (!shown.has(a)) add(a, true);
+          if (rows.length > maxRows) break;
+        }
+      }
+      return rows;
     }
     let selected;
     function select(row) {
@@ -2906,19 +2938,26 @@
       input.setAttribute('aria-activedescendant', row.id);
     }
     function filter() {
-      const words = input.value.toLowerCase().trim().split(/\s+/);
+      const query = fold(input.value.trim());
+      const words = query.split(/\s+/);
+      const files = fileRows(query, words);
       list.replaceChildren();
-      let count = 0;
+      let count = 0, more = false;
       for (const [title, items] of [['Actions', actions], ['Go to', pages], ['Projects', projects], ['Files', files]]) {
+        // Leave room for up to 20 files, with both Open and Copy link for each.
+        const cap = items === files ? maxRows : maxRows - Math.min(40, files.length);
         const group = document.createElement('div');
         group.setAttribute('role', 'group');
         group.setAttribute('aria-label', title);
         group.innerHTML = `<p class="kick" aria-hidden="true">${title}</p>`;
-        for (const [label, icon, run, aliases = ''] of items) {
-          if (count === 60) break;
-          const text = (label + ' ' + aliases).toLowerCase();
-          if (!words.every(w => text.includes(w))) continue;
+        for (const [label, icon, run, extra] of items) {
+          if (items !== files) {
+            const text = fold(label + ' ' + (extra || ''));
+            if (!words.every(w => text.includes(w))) continue;
+          }
+          if (count === cap) { more = true; break; }
           const row = document.createElement('div');
+          if (items === files && extra) row.className = 'same-title';
           row.id = 'command-' + count++;
           row.setAttribute('role', 'option');
           row.setAttribute('aria-selected', 'false');
@@ -2933,6 +2972,7 @@
         }
         if (group.childElementCount > 1) list.append(group);
       }
+      $('commandMore').textContent = more ? 'More match. Keep typing to narrow the list.' : '';
       $('commandEmpty').hidden = !!count;
       select(qs('[role=option]', list));
       list.scrollTop = 0;

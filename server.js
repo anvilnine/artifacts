@@ -51,6 +51,7 @@ import { readZipEntry } from './lib/zip-entry.js';
 import { createConfigStore } from './lib/config.js';
 import { ApiError, clientFacingError } from './lib/errors.js';
 import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
+import { searchArtifacts } from './lib/search.js';
 import { artifactExpired } from './lib/expiry.js';
 import { contentRevision, readSource, readStored, rejectUnsupportedRevision, RevisionConflict } from './lib/revision.js';
 import { compareVersion, readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
@@ -205,7 +206,8 @@ const PIN_FEEDBACK = await fs.readFile(path.join(__dirname, 'shells', 'pin-feedb
 const DRAFT_NOTICE = await fs.readFile(path.join(__dirname, 'shells', 'draft-notice.html'), 'utf8');
 const NOT_FOUND_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'not-found.html'), 'utf8');
 // The console is a shell like any other now: read once, branding filled per request.
-const DASHBOARD_SHELL = await fs.readFile(path.join(__dirname, 'public', 'index.html'), 'utf8');
+const DASHBOARD_SHELL = (await fs.readFile(path.join(__dirname, 'public', 'index.html'), 'utf8'))
+  .replace('/* searchArtifacts */', () => searchArtifacts.toString());
 
 // Per-artifact visibility. Absent meta.visibility === 'public' (today's behavior:
 // anyone with the unguessable link views). 'private' and 'password' are gated at
@@ -1526,10 +1528,8 @@ async function listArtifactMetas({ trash = false } = {}) {
     .filter(Boolean);
 }
 
-async function listArtifacts({ tag, project, descendants = false } = {}) {
-  let items = (await listArtifactMetas())
-    .map((m) => ({ ...publicMeta(m), tags: m.tags || [] }))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+async function listArtifacts({ tag, project, descendants = false, query, limit }) {
+  let items = (await listArtifactMetas()).map((m) => ({ ...publicMeta(m), tags: m.tags || [] }));
   if (tag !== undefined) {
     const wanted = String(tag).trim().toLowerCase();
     items = items.filter((a) => a.tags.includes(wanted));
@@ -1541,7 +1541,10 @@ async function listArtifacts({ tag, project, descendants = false } = {}) {
     // descendants=1 takes the whole subtree (`Acme` and `Acme/...`), never a sibling like `Acme2`.
     items = items.filter((a) => (descendants ? atOrUnder(own(a), wanted) : own(a) === wanted));
   }
-  return items;
+  if (query) items = searchArtifacts(items, query);
+  else items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const more = limit !== undefined && items.length > limit;
+  return { items: more ? items.slice(0, limit) : items, more };
 }
 
 // Chained per slug so the record this reads is the one the last write left, not the one the
@@ -3198,12 +3201,24 @@ app.post('/api/artifacts/:slug/duplicate', requireAuth('publish'), async (req, r
 
 app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
   try {
-    const { tag, project, descendants } = req.query;
+    const { tag, project, descendants, q, limit } = req.query;
     const opts = {};
     if (typeof tag === 'string' && tag !== '') opts.tag = tag;
     if (typeof project === 'string' && project !== '') opts.project = project;
     if (descendants === '1' || descendants === 'true') opts.descendants = true;
-    res.json(await listArtifacts(opts));
+    if (q !== undefined) {
+      if (typeof q !== 'string') throw new ApiError(400, 'pass q once');
+      opts.query = q.trim();
+    }
+    if (limit !== undefined) {
+      if (typeof limit !== 'string' || !/^[1-9]\d*$/.test(limit) || !Number.isSafeInteger(Number(limit))) {
+        throw new ApiError(400, 'limit must be a positive integer');
+      }
+      opts.limit = Number(limit);
+    }
+    const { items, more } = await listArtifacts(opts);
+    if (more) res.set('X-More-Matches', 'true');
+    res.json(items);
   } catch (err) {
     next(err);
   }
@@ -3894,19 +3909,30 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
       _meta: CARD_META,
       title: 'List artifacts',
       description:
-        'List all published artifacts. Each entry carries slug, type, title, createdAt, updatedAt, tags, and whichever of project, expiresAt, frame, visibility, disabled, files, target, description, ogImage and hasPassword the artifact has set. A public artifact has no visibility field at all. A redirect carries target, the URL its 301 points at, unless it was published before targets were stored on the artifact. description and ogImage are the link-preview fields. No passwords or tokens. Pass tag and/or project to filter.',
+        'Find artifacts by title, slug, project or tag. A query returns up to 20 matches by default with slug, title, type, project and dates. If several fit, ask which slug to use. Without a query, list full metadata, including target for redirects and hasPassword for protected files. No passwords or tokens.',
       inputSchema: {
         tag: z.string().optional().describe('Only return artifacts with this tag'),
-        project: z.string().optional().describe('Only return artifacts in this project'),
+        project: z.string().optional().describe('Exact project path unless descendants is true'),
+        descendants: z.boolean().optional().describe('Include nested projects under project'),
+        query: z.string().trim().min(1).optional().describe('Match every word, with exact titles and slugs first'),
+        limit: z.number().int().positive().optional().describe('Maximum rows. A second text block says if more match.'),
       },
     },
-    async ({ tag, project }) => {
+    async ({ tag, project, descendants, query, limit }) => {
       requireScope('read');
-      const opts = {};
-      if (tag) opts.tag = tag;
-      if (project) opts.project = project;
-      const items = await listArtifacts(opts);
-      return { content: [{ type: 'text', text: JSON.stringify(items, null, 2) }] };
+      const { items, more } = await listArtifacts({
+        tag: tag || undefined, project: project || undefined, descendants, query,
+        limit: limit ?? (query ? 20 : undefined),
+      });
+      // The MCP library uses the last three fields to label access and disable unavailable files.
+      const rows = query ? items.map(a => ({
+        slug: a.slug, title: a.title, type: a.type, project: a.project || null,
+        createdAt: a.createdAt, updatedAt: a.updatedAt,
+        visibility: a.visibility, disabled: a.disabled, expiresAt: a.expiresAt,
+      })) : items;
+      const content = [{ type: 'text', text: JSON.stringify(rows, null, query ? 0 : 2) }];
+      if (more) content.push({ type: 'text', text: 'More match. Narrow the search or raise the limit.' });
+      return { content };
     },
   );
 

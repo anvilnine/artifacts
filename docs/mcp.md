@@ -22,7 +22,7 @@ Every tool the server registers. `?` marks an optional argument.
 | `set_artifact_frame` | `slug`, `frame` (`true` framed, `false` unframed, `null` inherits the server default) | confirmation |
 | `disable_artifact` | `slug` | confirmation (URL serves 404, content kept) |
 | `enable_artifact` | `slug` | confirmation |
-| `list_artifacts` | `tag?`, `project?` | JSON list |
+| `list_artifacts` | `tag?`, `project?`, `descendants?`, `query?`, `limit?` | JSON list, then a text notice if more match |
 | `pin_artifact` | `slug`, `expectedRevision`, `expiresAt?`, `feedback?` | JSON with the [private pin](api.md#private-pins) ID, revision, expiry and signed URL for the current file (requires `publish`). `feedback: true` lets anyone with the link send a note and a decision |
 | `get_artifact_feedback` | `slug` | JSON `{notice, responses}` with the [feedback](api.md#reviewer-feedback) sent through the file's pins (requires `publish`) |
 | `get_artifact_card` | `slug` | share URL and card for an active artifact (requires `read`) |
@@ -62,7 +62,16 @@ Publish one with the [CLI](cli.md) (`artifacts publish Kiln.ipa`) or `POST /api/
 Once it exists, it lists, renames, expires, tags and deletes through these tools like any other
 artifact, and `list_artifacts` carries what was read from it under `app`.
 
-`list_artifacts` returns what `GET /api/artifacts` returns: `slug`, `type`, `title`, `createdAt`,
+To find a draft, call `list_artifacts` with
+`{"query":"launch plan","project":"Acme","descendants":true,"limit":5}`.
+Omit `descendants` for the exact project. Set it to true to include `Acme/Web` and exclude `Acme2`.
+Each word must match the title, slug, project path or tags. Exact titles and slugs rank first.
+A query defaults to 20 rows. Each row gives the slug, title, type, project, creation and update dates,
+plus visibility, disabled status and expiry when set. If several drafts fit, ask which slug to use.
+A positive integer `limit` also works without a query. If more match, a second text block says so.
+The first block stays a JSON array.
+
+Without a query, `list_artifacts` returns what `GET /api/artifacts` returns: `slug`, `type`, `title`, `createdAt`,
 `updatedAt` and `tags` on every entry, plus whichever of `project`, `expiresAt`, `frame`,
 `visibility`, `disabled`, `files`, `target`, `description`, `ogImage`, `pdf`, `app` and `hasPassword` the
 artifact has set. `pdf` is a PDF artifact's viewer settings (`{mode, download}`), present only on

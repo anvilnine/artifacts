@@ -21,7 +21,7 @@ Usage:
   artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
   artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
   artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--notes text]
-  artifacts list [--tag t] [--project p]
+  artifacts list [--tag t] [--project p [--descendants]] [--query text] [--limit n]
   artifacts rename <slug> <new-slug>
   artifacts disable <slug>
   artifacts enable <slug>
@@ -94,6 +94,9 @@ const { values: opts, positionals } = parseArgs({
     tags: { type: 'string' },
     tag: { type: 'string' },
     project: { type: 'string' },
+    query: { type: 'string' },
+    limit: { type: 'string' },
+    descendants: { type: 'boolean' },
     description: { type: 'string' },
     'og-image': { type: 'string' },
     expires: { type: 'string' },
@@ -148,7 +151,7 @@ const key = opts.key || process.env.ARTIFACTS_API_KEY;
 // directly, so it needs the server's env (DATA_DIR / STORAGE_BACKEND) and no URL at all.
 if (!url && command !== 'sweep') fail('server URL required: pass --url or set ARTIFACTS_URL');
 
-async function api(method, apiPath, { body, contentType, auth = true } = {}) {
+async function api(method, apiPath, { body, contentType, auth = true, onHeaders } = {}) {
   if (auth && !key) fail('API key required: pass --key or set ARTIFACTS_API_KEY');
   const headers = {};
   if (auth) headers.authorization = `Bearer ${key}`;
@@ -156,6 +159,7 @@ async function api(method, apiPath, { body, contentType, auth = true } = {}) {
   const res = await fetch(url + apiPath, { method, headers, body });
   const text = await res.text();
   if (!res.ok) fail(`${res.status} ${res.statusText}: ${text.trim()}`);
+  onHeaders?.(res.headers);
   return text;
 }
 
@@ -354,8 +358,20 @@ switch (command) {
     const params = new URLSearchParams();
     if (opts.tag) params.set('tag', opts.tag);
     if (opts.project) params.set('project', opts.project);
+    if (opts.descendants) {
+      if (!opts.project) fail('--descendants requires --project');
+      params.set('descendants', '1');
+    }
+    if (opts.query !== undefined) {
+      if (!opts.query.trim()) fail('--query requires search text');
+      params.set('q', opts.query);
+    }
+    if (opts.limit !== undefined || opts.query) params.set('limit', opts.limit ?? '20');
     const qs = params.size ? `?${params}` : '';
-    const artifacts = await apiJson('GET', `/api/artifacts${qs}`);
+    let more;
+    const artifacts = JSON.parse(await api('GET', `/api/artifacts${qs}`, {
+      onHeaders: headers => { more = headers.get('x-more-matches') === 'true'; },
+    }));
     for (const a of artifacts) {
       const frameFlag = a.frame === true ? 'frame:on' : a.frame === false ? 'frame:off' : null;
       const visFlag = a.visibility === 'private' ? 'private' : a.visibility === 'password' ? 'password' : null;
@@ -375,6 +391,7 @@ switch (command) {
         `${a.slug}\t${a.type}\t${a.title || ''}${meta ? `\t${meta}` : ''}${flags.length ? `\t[${flags.join(', ')}]` : ''}`,
       );
     }
+    if (more) console.log('More match. Narrow the search or raise --limit.');
     break;
   }
 
