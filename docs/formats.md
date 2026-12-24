@@ -547,13 +547,13 @@ A new build takes the place of one that testers can install, even when the new o
 Turn this check on to keep the current build in that case. It is off by default, so you can still
 store any build.
 
-- REST: add `requireInstallable=true` to `POST /api/artifacts/app` or `PUT /api/artifacts/{slug}/app`.
+- REST: send the build to `POST /api/artifacts/app/installable` or `PUT /api/artifacts/{slug}/app/installable`.
 - CLI: `artifacts update kiln-beta Kiln.ipa --require-installable`. `publish` takes it too.
 - Dashboard: tick **Refuse a build that cannot install** when you replace a build with an IPA or AAB.
 
 | Build | Refused when |
 |---|---|
-| IPA | The profile is missing, expired or for the App Store, or `BASE_URL` is `http://`. These are the [cases above](#the-install-page). A server on plain HTTP refuses every IPA. |
+| IPA | The profile is missing, damaged, expired or for the App Store, or `BASE_URL` is `http://`. These are the [cases above](#the-install-page). A server on plain HTTP refuses every IPA. |
 | AAB | No APK came out of it: [conversion](deploy.md#universal-apk-conversion) is off, failed or timed out. |
 | APK, DMG, PKG, MSIX, DEB | Never. There is nothing to check beyond the file format, which every upload goes through. The response says `not_checked` and the CLI prints a warning. |
 
@@ -561,7 +561,9 @@ The check reads the new file before the server stores anything. After a refusal,
 its release notes, its dates and its version history are as they were.
 
 A build that gets through can still fail on a phone. The server does not check the signature, the
-devices in a profile against your testers, or the OS version on their phones. A profile can also
+devices in a profile against your testers, the profiles of app extensions, or the OS version on their
+phones. It does not compare platforms either: an APK or a DMG can replace an IPA, and testers on
+iPhone then have nothing to install. A profile can also
 expire after the upload. Restoring an earlier build from version history skips the check.
 
 ### Release notes

@@ -2443,7 +2443,7 @@ APP_DL=$(mktemp)
 curl -sf -o "$APP_DL" "$BASE/a/ci-apk/Kiln-Demo-2.3.1.apk" || fail "the apk download failed"
 cmp -s "$APP_DL" "$APP_FIXTURE" || fail "the apk download is not the uploaded file"
 # This server makes no APK from a bundle, so the install check refuses one and the APK stays up.
-out=$(curl -s -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-apk/app?requireInstallable=true" \
+out=$(curl -s -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-apk/app/installable" \
   -H "$AUTH" --data-binary "@$REPO_DIR/test/fixtures/app/sample.aab")
 case "$out" in *'"reason":"build_not_installable"}422') ;; *) fail "the install check took an aab: $out" ;; esac
 curl -sf -o "$APP_DL" "$BASE/a/ci-apk/app.apk" || fail "a refused build took the last one down"

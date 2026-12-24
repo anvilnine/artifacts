@@ -92,13 +92,14 @@ test('upsert creates only on a confirmed miss and keeps create settings off the 
   ]);
 });
 
-test('--require-installable sends nothing to a server that would ignore it', async (t) => {
+test('--require-installable uses a route that an older server does not have', async (t) => {
   const requests = [];
-  let appBuilds;
+  let old = true;
   const server = createServer((req, res) => {
     requests.push(`${req.method} ${req.url}`);
     req.resume();
-    res.end(JSON.stringify(req.method === 'GET' ? { appBuilds } : { slug: 'demo', url: 'https://example.test/a/demo', type: 'ipa', installCheck: 'no_known_blocker' }));
+    res.statusCode = old ? 404 : 200;
+    res.end(JSON.stringify(old ? { error: 'not found' } : { slug: 'demo', url: 'https://example.test/a/demo', type: 'ipa', installCheck: 'no_known_blocker' }));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
@@ -108,8 +109,7 @@ test('--require-installable sends nothing to a server that would ignore it', asy
   const script = fileURLToPath(new URL('../cli.js', import.meta.url));
   const update = () => promisify(execFile)(process.execPath, [script, 'update', 'demo', file, '--require-installable'], { env });
   await assert.rejects(update(), /Nothing was uploaded/);
-  assert.deepEqual(requests, ['GET /api/config']);
-  appBuilds = { requireInstallable: true };
+  old = false;
   await update();
-  assert.equal(requests.at(-1), 'PUT /api/artifacts/demo/app?type=ipa&requireInstallable=true');
+  assert.deepEqual(new Set(requests), new Set(['PUT /api/artifacts/demo/app/installable?type=ipa']));
 });

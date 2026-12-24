@@ -89,7 +89,7 @@ artifacts update kiln-beta build/ios/ipa/Kiln.ipa --require-installable
 ```
 
 An APK or desktop package has no such check, so it uploads with a warning. If the server is too old
-to know the option, the CLI stops before it uploads anything. See
+for this check, it refuses the upload and the current build stays. See
 [what the server checks](formats.md#refuse-a-build-that-cannot-install).
 
 `source` on an app artifact writes the build file. See [App builds](formats.md#app-builds-apk-aab-ipa).

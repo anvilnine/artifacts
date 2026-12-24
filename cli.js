@@ -79,14 +79,8 @@ async function sendAppBuild(method, apiPath, file, type, settings) {
   try { releaseNotes = parseReleaseNotes(opts.notes ?? ''); } catch (err) { fail(err.message.replace('releaseNotes', '--notes')); }
   const params = new URLSearchParams({ type });
   if (Object.hasOwn(DESKTOP_PLATFORMS, type) && !settings.title) params.set('filename', path.basename(file));
-  if (opts['require-installable']) {
-    // An older server ignores the option and would replace the build, so ask before sending it.
-    const { appBuilds } = await apiJson('GET', '/api/config');
-    if (!appBuilds?.requireInstallable) fail('this server is too old to check --require-installable. Nothing was uploaded. Update the server, or upload without the option.');
-    params.set('requireInstallable', 'true');
-  }
   for (const [k, v] of Object.entries(settings)) if (v !== undefined && v !== '') params.set(k, v);
-  const out = confirmUpload(parse(await api(method, `${apiPath}?${params}`, {
+  const out = confirmUpload(parse(await api(method, `${apiPath}${opts['require-installable'] ? '/installable' : ''}?${params}`, {
     body: await fs.readFile(file),
     contentType: 'application/octet-stream',
   })), method === 'PUT' ? args[0] : settings.slug || undefined);
@@ -97,7 +91,8 @@ async function sendAppBuild(method, apiPath, file, type, settings) {
   if (!opts.json && opts['require-installable']) {
     console.error(out.installCheck === 'not_checked'
       ? `warning: --require-installable has nothing to check in a .${out.type} file, so it was uploaded unchecked`
-      : 'install check: no known blocker. Devices, the signature and the OS version were not checked.');
+      : out.installCheck ? 'install check: no known blocker. Devices, the signature and the OS version were not checked.'
+        : 'warning: the server did not say whether it checked this build');
   }
   // In a body: long notes do not fit in a URL, and URLs end up in proxy logs.
   if (releaseNotes) await apiJson('PATCH', `/api/artifacts/${out.slug}`, { releaseNotes });
@@ -199,9 +194,8 @@ async function api(method, apiPath, { body, contentType, auth = true, onHeaders,
   const res = await fetch(url + apiPath, {
     method, headers, body, redirect: opts.upsert || opts.json ? 'manual' : 'follow',
   });
-  let text = await res.text();
+  const text = await res.text();
   if (!res.ok) {
-    if (opts['require-installable']) text = text.replace('requireInstallable', '--require-installable');
     let detail;
     try { detail = JSON.parse(text); } catch {}
     // An older server or a proxy can return 404 without confirming a free address.
@@ -209,6 +203,10 @@ async function api(method, apiPath, { body, contentType, auth = true, onHeaders,
     if (allowMissing && missing) return null;
     if (allowMissing && res.status === 404) {
       fail('404 without confirmation that the slug is free. Check the server URL and version before retrying --upsert.', 404, detail);
+    }
+    // An older server has no route for a checked build, so it stored nothing.
+    if (res.status === 404 && !detail?.reason && opts['require-installable']) {
+      fail('this server is too old to check --require-installable. Nothing was uploaded. Update the server, or upload without the option.', 404);
     }
     const status = `${res.status} ${res.statusText}`;
     const message = opts.json ? detail?.error || status : `${status}: ${text.trim()}`;

@@ -4332,6 +4332,7 @@
     ipa: 'Keeps the current build if the signing profile or a plain HTTP server would block an install. Devices, the signature and the iOS version are not checked.',
     aab: 'Keeps the current build unless this server can make an APK from the bundle.',
   };
+  const guardedFiles = new WeakSet();
   function installGuard(type, on) {
     if (!GUARD_HINT[type]) return null;
     const node = document.createElement('label');
@@ -4339,8 +4340,9 @@
     node.innerHTML = `<input type="checkbox" data-guard${on ? ' checked' : ''}><div><b>${GUARD_LABEL}</b><span>${GUARD_HINT[type]}</span></div>`;
     return node;
   }
-  function nameGuard(r) {
-    if (r.data && r.data.reason === 'build_not_installable') r.data.error = r.data.error.replace('requireInstallable', '“' + GUARD_LABEL + '”');
+  // A tab can outlive an update that put an older server back. That one has no such route.
+  function guardResult(r) {
+    if (r.status === 404 && !(r.data && r.data.reason)) r.data = { error: 'This server cannot check builds. The current build stays. Reload the page.' };
     return r;
   }
   // Same name as a file already on the desk: offer to update it in place (same link) or copy.
@@ -4370,7 +4372,8 @@
     if (f.ogImage) meta.ogImage = f.ogImage;
     const vis = ex.visibility ? f.visibility : '';
     const changes = [vis && 'access (' + VIS[vis] + ')', 'project' in meta && 'project (' + pathLabel(meta.project) + ')', meta.title && 'title', meta.tags && 'tags', meta.expiresAt && 'expiry', 'frame' in meta && 'frame', (meta.description || meta.ogImage) && 'link preview'].filter(Boolean);
-    const guard = installGuard(spec.type);
+    // A refused file that is published again from the form keeps the check on.
+    const guard = installGuard(spec.type, guardedFiles.has(spec.file));
     const asked = ask({ node: guard, title: '“' + slug + '” is already on your desk', body: 'Publish this as a new version of it, or as a separate copy with its own link?', choices: [
       { value: 'replace', label: 'Update “' + titleOf(a) + '”', desc: 'Same link, new content. ' + (changes.length ? 'Also applies the ' + changes.join(', ') + ' you set.' : 'Keeps its access (' + accessText(a) + '), project and any custom title.') },
       { value: 'copy', label: 'Publish a copy', desc: 'A new file with a new link. The old one stays as it is.' },
@@ -4384,8 +4387,10 @@
     if (spec.kind === 'app') {
       const q = queryOf(null, { ...meta, visibility: vis === 'password' ? 'private' : vis }, spec.type, spec.file);
       if (meta.project === '') q.set('project', '');
-      if (guard && qs('input', guard).checked) q.set('requireInstallable', 'true');
-      r = nameGuard(await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + '/app?' + q, spec.file, 'application/octet-stream', onProgress));
+      const guarded = guard && qs('input', guard).checked;
+      if (guarded) guardedFiles.add(spec.file); else guardedFiles.delete(spec.file);
+      r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + '/app' + (guarded ? '/installable' : '') + '?' + q, spec.file, 'application/octet-stream', onProgress);
+      if (guarded) guardResult(r);
     } else {
       if (spec.content === undefined) spec.content = spec.type === 'pdf' ? await readDataUrl(spec.file) : await spec.file.text();
       const body = { content: spec.content, type: spec.type, expectedRevision, ...meta };
@@ -5334,7 +5339,7 @@
     if (refused) notes.value = refused.notes;
     const guard = installGuard(type, !!refused);
     if (guard) box.appendChild(guard);
-    const asked = ask({ title: 'Upload ' + file.name + ' to ' + nameOf(a) + '?', body: 'The link stays the same. The notes replace the ones on the current build.', node: box, read: () => notes.value.trim(), okText: 'Upload', focus: refused ? qs('input', guard) : notes });
+    const asked = ask({ title: 'Upload ' + file.name + ' to ' + nameOf(a) + '?', body: 'The link stays the same. The notes replace the ones on the current build.', node: box, read: () => notes.value.trim(), okText: 'Upload', focus: refused ? $('dAskCancel') : notes });
     if (refused) $('dAskErr').textContent = refused.error;
     const releaseNotes = await asked;
     if (releaseNotes === null) return;
@@ -5342,13 +5347,14 @@
     toast('Uploading ' + file.name + '…');
     let last = 0;
     const q = queryOf(null, {}, type, file);
-    if (guarded) q.set('requireInstallable', 'true');
-    const r = nameGuard(await upload('PUT', '/api/artifacts/' + encodeURIComponent(a.slug) + '/app?' + q, file, 'application/octet-stream', (f) => {
+    const r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(a.slug) + '/app' + (guarded ? '/installable' : '') + '?' + q, file, 'application/octet-stream', (f) => {
       const pct = Math.floor(f * 100);
       if (pct - last >= 10) { last = pct; $('toastMsg').textContent = pct < 100 ? 'Uploading ' + file.name + ' · ' + pct + '%' : 'Reading the build…'; }
-    }));
-    // A dialog opened during the upload keeps its place, and the toast says why instead.
-    if (r.data.reason === 'build_not_installable' && !qs('dialog[open]')) {
+    });
+    if (guarded) guardResult(r);
+    // A dialog opened during the upload keeps its place, and so does somebody who is typing: their
+    // next Space and Enter would land on the check and the Upload button. The toast says why instead.
+    if (r.data.reason === 'build_not_installable' && !qs('dialog[open]') && !document.activeElement?.closest('input, textarea, select, [contenteditable]')) {
       hideToast();
       return sendBuild(a, file, { notes: releaseNotes, error: r.data.error });
     }

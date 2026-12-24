@@ -162,19 +162,19 @@ test('app builds: upload, page, private install flow, replace and refusals', asy
   assert.equal((await setNotes('a-page', 'x')).status, 400);
   assert.equal((await srv.api('PUT', '/api/artifacts/nope-nope/app', fixture('sample.apk'))).status, 404);
 
-  // With requireInstallable on, a refused build leaves the file, its notes and its history alone.
-  const guarded = (slug, build, query = 'requireInstallable=true') => srv.api('PUT', `/api/artifacts/${slug}/app?releaseNotes=New&${query}`, build);
+  // On the checked route, a refused build leaves the file, its notes and its history alone.
+  const guarded = (slug, build, route = 'app/installable') => srv.api('PUT', `/api/artifacts/${slug}/${route}?releaseNotes=New`, build);
   const state = async () => JSON.stringify([(await (await srv.api('GET', '/api/artifacts')).json()).find((a) => a.slug === 'kiln-ipa'), await (await srv.api('GET', history)).json()]);
   const kept = await state();
   const expired = makeIpa({ profile: { kind: 'adhoc', expiresAt: '2020-01-01T00:00:00Z' } });
   const refused = await guarded('kiln-ipa', expired);
   assert.equal(refused.status, 422);
   assert.equal((await refused.json()).reason, 'build_not_installable');
-  assert.equal((await guarded('kiln-ipa', expired, 'requireInstallable=yes')).status, 400);
+  assert.equal((await guarded('kiln-ipa', expired, 'app/installed')).status, 404);
   assert.equal(await state(), kept);
   assert.equal((await (await guarded('kiln-ipa', makeIpa())).json()).installCheck, 'no_known_blocker');
   assert.equal((await (await guarded('kiln-ipa', fixture('sample.apk'))).json()).installCheck, 'not_checked');
-  assert.equal((await guarded('kiln-ipa', expired, '')).status, 200);
+  assert.equal((await guarded('kiln-ipa', expired, 'app')).status, 200);
 
   // A copy brings the build and what was read from it.
   const dup = await srv.api('POST', '/api/artifacts/kiln-apk/duplicate', { slug: 'kiln-apk-copy' });
@@ -248,7 +248,7 @@ fs.copyFileSync(args[args.indexOf('-jar') + 1], value('--output'));
   assert.deepEqual(Buffer.from(await (await fetch(`${root}/source`, { headers })).arrayBuffer()), aab);
 
   // A converter that cannot run is a 500 on its own, and a refusal with the check on.
-  const guard = '/api/artifacts/bundle/app?requireInstallable=true';
+  const guard = '/api/artifacts/bundle/app/installable';
   assert.equal((await srv.api('PUT', guard, rejected.toBuffer())).status, 422);
   await rm(path.join(dir, 'password'));
   assert.equal((await srv.api('PUT', '/api/artifacts/bundle/app', aab)).status, 500);

@@ -42,7 +42,6 @@ import {
   inspectAppBuild,
   ipaInstallBlocker,
   notInstallable,
-  parseRequireInstallable,
   isAppType,
   parseReleaseNotes,
 } from './lib/app-build.js';
@@ -963,7 +962,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
 // The build is read before the write chain is joined. It is CPU work on the request's own bytes
 // (a zip directory walk, two small inflates, a SHA-256) and needs no lock, and a bad file should
 // be refused without holding the slug.
-async function saveAppArtifact(buffer, input, { replace = false } = {}) {
+async function saveAppArtifact(buffer, input, { replace = false, mustInstall = false } = {}) {
   const wanted = wantedSlug(input.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) {
     throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
@@ -971,7 +970,7 @@ async function saveAppArtifact(buffer, input, { replace = false } = {}) {
   const expect = typeof input.type === 'string' && input.type ? input.type : undefined;
   const { type, app } = inspectAppBuild(buffer, { expect });
   const finalSlug = wanted || nanoid();
-  return withMetaChain(finalSlug, () => storeAppArtifact(buffer, finalSlug, type, app, input, { replace }));
+  return withMetaChain(finalSlug, () => storeAppArtifact(buffer, finalSlug, type, app, input, { replace, mustInstall }));
 }
 
 // What the server already knows would stop this build from installing off its page, or null. Only an
@@ -994,7 +993,7 @@ function conversionFailed(err, replacing) {
   return notInstallable(`No APK came out of this App Bundle: ${why}`, replacing);
 }
 
-async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, restoring = false }) {
+async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, restoring = false, mustInstall = false }) {
   const ttlMs = capLifetime(input.ttl);
   const { title, description, ogImage, expiresAt, tags, project, visibility, password, releaseNotes } = input;
   const expiry = expiresAt !== undefined ? parseExpiresAt(expiresAt) : undefined;
@@ -1003,7 +1002,6 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   const summary = description !== undefined ? parseDescription(description) : undefined;
   const previewImage = ogImage !== undefined ? parseOgImage(ogImage) : undefined;
   const notes = releaseNotes !== undefined ? parseReleaseNotes(releaseNotes) : '';
-  const mustInstall = parseRequireInstallable(input.requireInstallable);
   if (visibility !== undefined && !VISIBILITIES.includes(visibility)) {
     throw new ApiError(400, 'visibility must be public, private, or password');
   }
@@ -1011,8 +1009,12 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
     throw new ApiError(400, 'password is required when visibility is "password"');
   }
 
-  const existing = replace ? await readMeta(finalSlug) : await claimSlug(finalSlug);
-  if (existing && !replace) throw new ApiError(409, `slug "${finalSlug}" already exists`);
+  const existing = replace ? await readMeta(finalSlug) : null;
+  const taken = () => new ApiError(409, `slug "${finalSlug}" already exists`);
+  if (!replace) {
+    const stored = await readStoredMeta(finalSlug);
+    if (stored && !(trashDeadline(stored.trashedAt) <= Date.now())) throw taken();
+  }
   if (replace && !existing) throw await noArtifact(finalSlug);
   // A new build replaces a build. Turning a page or a site into an install page through this
   // door would delete its content as a side effect of an upload, so that stays a delete and a
@@ -1029,6 +1031,8 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   }
   const blocker = mustInstall ? installBlocker(type, app, universal) : null;
   if (blocker) throw notInstallable(blocker, replace);
+  // Clears what an expired delete left at the address, so it waits until nothing can refuse the build.
+  if (!replace && await claimSlug(finalSlug)) throw taken();
   if (universal) app.universalApk = { size: universal.size, sha256: universal.sha256 };
   if (notes) app.releaseNotes = notes;
 
@@ -2781,30 +2785,35 @@ const appBody = express.raw({ type: () => true, limit: appMaxBytes() });
 
 function appQuery(query) {
   rejectUnsupportedRevision(query.expectedRevision);
-  const { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes, requireInstallable } = query;
+  // Another server version could ignore this option and replace the build, so it is a route of its own.
+  if (query.requireInstallable !== undefined) throw new ApiError(400, 'send a build that must install to the /app/installable route');
+  const { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes } = query;
   const fileTitle = typeof query.filename === 'string'
     ? path.win32.parse(query.filename).name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 200)
     : undefined;
-  return { slug, type, title, fileTitle, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes, requireInstallable };
+  return { slug, type, title, fileTitle, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes };
 }
 
-app.post('/api/artifacts/app', requireAuth('publish'), appBody, async (req, res, next) => {
+// An older server answers 404 to the /installable routes and stores nothing.
+const mustInstall = (req) => req.path.endsWith('/installable');
+
+app.post(['/api/artifacts/app', '/api/artifacts/app/installable'], requireAuth('publish'), appBody, async (req, res, next) => {
   try {
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
       throw new ApiError(400, 'raw build body required: send the app build file as the request body');
     }
-    res.status(201).json(await saveAppArtifact(req.body, appQuery(req.query)));
+    res.status(201).json(await saveAppArtifact(req.body, appQuery(req.query), { mustInstall: mustInstall(req) }));
   } catch (err) {
     next(err);
   }
 });
 
-app.put('/api/artifacts/:slug/app', requireAuth('publish'), appBody, async (req, res, next) => {
+app.put(['/api/artifacts/:slug/app', '/api/artifacts/:slug/app/installable'], requireAuth('publish'), appBody, async (req, res, next) => {
   try {
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
       throw new ApiError(400, 'raw build body required: send the app build file as the request body');
     }
-    res.json(await saveAppArtifact(req.body, { ...appQuery(req.query), slug: req.params.slug }, { replace: true }));
+    res.json(await saveAppArtifact(req.body, { ...appQuery(req.query), slug: req.params.slug }, { replace: true, mustInstall: mustInstall(req) }));
   } catch (err) {
     next(err);
   }
@@ -3523,12 +3532,9 @@ app.delete('/api/projects', requireAuth('publish'), async (req, res, next) => {
 // baseUrl rides along because the dashboard cannot derive it: the origin it was opened on is
 // not always the BASE_URL artifact links are built from (a reverse proxy, an IP instead of the
 // hostname). Reading it here keeps the QR dialog from calling /link, which would mint a
-// capability token just to print a URL. It is not config: PUT ignores it. appBuilds tells the CLI
-// that this server knows requireInstallable, before a build goes up: an older one ignores the option.
+// capability token just to print a URL. It is not config: PUT ignores it.
 app.get('/api/config', requireAuth('read'), (req, res) => {
-  res.json({
-    ...config.current, baseUrl: BASE_URL, previews: { auto: Boolean(PREVIEW_CHROMIUM) }, appBuilds: { requireInstallable: true },
-  });
+  res.json({ ...config.current, baseUrl: BASE_URL, previews: { auto: Boolean(PREVIEW_CHROMIUM) } });
 });
 
 app.put('/api/config', requireAuth('full'), async (req, res, next) => {
