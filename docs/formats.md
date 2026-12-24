@@ -553,8 +553,11 @@ page carries its own header.
 | `/a/{slug}/manifest.plist` | IPA only: the manifest iOS fetches after an Install tap |
 | `/a/{slug}/source` | the build, the same as every other type's `/source` |
 
-The download name keeps to letters, digits, `.`, `_` and `-`. Anything else under the slug is a
-404.
+The download name keeps to letters, digits, `.`, `_` and `-`. A download name of an earlier build, with the
+same extension, redirects to the current one. Anything else under the slug is a 404.
+
+The install page adds `?build=` to its own requests for the file. If the link has another build by then, the
+answer is a 404 and the tester has to reload the page. A copied link has no `build` and always brings the current build.
 
 ### Private and password builds
 

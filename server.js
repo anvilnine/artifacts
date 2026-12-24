@@ -540,10 +540,10 @@ function appFilePath(meta) {
   return `/a/${meta.slug}/${appDownloadName(meta)}`;
 }
 
-const buildMark = (meta) => appInfo(meta).sha256?.slice(0, 16);
+// A record from before checksums were kept is told apart by its date.
+const buildMark = (meta) => appBuildId(meta).split('.').map((sha) => sha.slice(0, 12)).join('.') || String(Date.parse(meta.updatedAt) || 0);
 function withBuild(url, meta) {
-  const mark = buildMark(meta);
-  return mark ? `${url}${url.includes('?') ? '&' : '?'}build=${mark}` : url;
+  return `${url}${url.includes('?') ? '&' : '?'}build=${buildMark(meta)}`;
 }
 
 function withInstallToken(urlPath, token) {
@@ -578,6 +578,7 @@ function buildAppHtml(meta, req) {
     qrSvg: qrSvg(shareUrl, { scale: 4, margin: 0 }),
     https: BASE_URL.startsWith('https://'),
     platform: guessPlatform(req.get('user-agent') || ''),
+    mark: buildMark(meta),
   });
   return fillShell(APP_SHELL, { ...slots, SOCIAL: socialTags(meta, canonicalUrl(meta)) });
 }
@@ -593,6 +594,12 @@ async function serveAppFile(req, res, meta) {
   // iOS fetches the manifest and then the app, some time after the tap. Another build may be up by
   // then. A miss makes iOS report a failed install, which beats installing what the page never showed.
   if (req.query.build !== undefined && req.query.build !== buildMark(meta)) return notFound(res);
+  // The file is stored before its record. Opened under the lock, the bytes and the mark belong together.
+  const send = req.query.build === undefined ? (key) => serveObject(req, res, key)
+    : (key) => withMetaChain(meta.slug, async () => {
+      const now = await readMeta(meta.slug);
+      return now && buildMark(now) === req.query.build ? serveObject(req, res, key) : notFound(res);
+    });
   if (meta.type === 'ipa' && rel === 'manifest.plist') {
     // The IPA URL inside carries a token when the build is gated: the one this request came
     // with if it had one, else a fresh one for a reader who opened the manifest with a cookie.
@@ -608,11 +615,11 @@ async function serveAppFile(req, res, meta) {
   const files = appBuildFiles(meta);
   if (files.universalApk && rel === 'universal.apk') {
     res.set('Content-Disposition', `attachment; filename="${appDownloadName({ ...meta, type: 'apk' })}"`);
-    return serveObject(req, res, files.universalApk);
+    return send(files.universalApk);
   }
   if (rel === appDownloadName(meta) || rel === `app.${meta.type}`) {
     res.set('Content-Disposition', `attachment; filename="${appDownloadName(meta)}"`);
-    return serveObject(req, res, files.source);
+    return send(files.source);
   }
   // The name holds the version, so a page left open or a saved link asks for a name that is gone.
   // It gets the current build under its own name.
@@ -723,7 +730,7 @@ async function readStoredMeta(slug, { strict = false } = {}) {
   try {
     const meta = JSON.parse(buf.toString('utf8'));
     // Valid JSON of another shape is as damaged as a cut file.
-    if (meta && typeof meta === 'object' && !Array.isArray(meta) && (!strict || meta.slug === slug)) return meta;
+    if (meta && typeof meta === 'object' && !Array.isArray(meta) && (strict ? meta.slug === slug : typeof meta.slug === 'string')) return meta;
   } catch {}
   if (strict) {
     let named;
@@ -1046,6 +1053,8 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
     if (stored && !(trashDeadline(stored.trashedAt) <= Date.now())) throw taken();
   }
   if (replace && !existing) throw await noArtifact(finalSlug);
+  // A page that was left open can name a file that another one has replaced since.
+  if (replace) checkUpdatedAt(existing, undefined, input.createdAt);
   // A new build replaces a build. Turning a page or a site into an install page through this
   // door would delete its content as a side effect of an upload, so that stays a delete and a
   // fresh publish.
@@ -1547,6 +1556,7 @@ async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
   if (isAppType(source.type) && source.app && typeof source.app === 'object') {
     meta.app = { ...source.app };
     if (body.title !== undefined) delete meta.app.autoTitle;
+    else if (automaticTitle(source)) meta.app.autoTitle = title;
   }
   if (source.type === 'redirect') {
     meta.target = copiedTarget;
@@ -1844,7 +1854,7 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
     await checkSettled(slug, meta);
     const record = (m) => storage.put(`${slug}/meta.json`, JSON.stringify(m, null, 2), { contentType: 'application/json' });
     // The ID tells this attempt from an earlier one to the same address, which a backup can bring back.
-    await record({ ...meta, renamingTo: newSlug, renameId: crypto.randomUUID() });
+    await record({ ...meta, renamingTo: newSlug, renameId: crypto.randomUUID(), renameAt: new Date().toISOString() });
     undo = async () => {
       const there = await readStoredMeta(newSlug);
       // The last write was stored and only its answer was lost. The rename is done.
@@ -1859,6 +1869,7 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
     meta.slug = newSlug;
     delete meta.renamingTo;
     delete meta.renameId;
+    delete meta.renameAt;
     activeSlug = newSlug;
   }
 
@@ -1984,13 +1995,16 @@ async function settleRename(slug) {
   const was = meta.slug;
   const from = await readStoredMeta(meta.slug);
   if (from?.slug === meta.slug && from.createdAt === meta.createdAt) {
-    // The original is still there. Its mark proves that this folder is what the move left. Git and
-    // a backup bring back an original without the mark, so then the contents decide. A read that
-    // fails leaves the decision to a later try.
-    let leftover = from.renamingTo === slug && typeof from.renameId === 'string' && from.renameId === meta.renameId;
-    if (!leftover && from.updatedAt >= meta.updatedAt) {
+    // The original is still there, and this folder is what the move left, unless it holds more. A
+    // backup can bring back an older original, also one with the mark of an earlier attempt, and an
+    // older version of the app reuses such a mark. So the contents decide. A response from before
+    // this attempt that only this folder has was deleted from the original. A later one is new. A
+    // read that fails leaves the decision to a later try.
+    let leftover = from.updatedAt >= meta.updatedAt;
+    if (leftover) {
+      const same = from.renamingTo === slug && typeof from.renameId === 'string' && from.renameId === meta.renameId;
       const kept = new Set((await readFeedback(storage, from.slug)).map((r) => r.id));
-      leftover = (await readFeedback(storage, slug)).every((r) => kept.has(r.id));
+      leftover = (await readFeedback(storage, slug)).every((r) => kept.has(r.id) || (same && r.createdAt <= meta.renameAt));
     }
     if (leftover) {
       await storage.deleteSlug(`${slug}/versions`);
@@ -2009,6 +2023,7 @@ async function settleRename(slug) {
   meta.slug = slug;
   delete meta.renamingTo;
   delete meta.renameId;
+  delete meta.renameAt;
   retirePins(meta);
   meta.updatedAt = nextUpdatedAt(meta);
   await commitPins(storage, meta);
@@ -2034,6 +2049,7 @@ async function settleMark(slug) {
     if (meta?.slug !== slug || meta.renamingTo !== to) return;
     delete meta.renamingTo;
     delete meta.renameId;
+    delete meta.renameAt;
     await commitPins(storage, meta);
   });
 }
@@ -2329,6 +2345,8 @@ function pipeStream(req, res, stream) {
     res.status(500).type('text/plain').send('internal error');
   });
   stream.pipe(res);
+  // Once it is open, a write that takes the key away no longer changes what comes out.
+  return new Promise((resolve) => { for (const event of ['open', 'data', 'end', 'error', 'close']) stream.once(event, resolve); });
 }
 
 // The route has validated meta and set ARTIFACT_HEADERS. A missing object or
@@ -2353,14 +2371,14 @@ async function serveObject(req, res, key) {
           'Content-Range': `bytes ${range.start}-${range.end}/${info.size}`,
           'Content-Length': String(range.end - range.start + 1),
         });
-        return pipeStream(req, res, got.stream);
+        return await pipeStream(req, res, got.stream);
       }
     }
     const got = await storage.get(key);
     if (!got) return missing(req, res);
     res.status(200).set({ 'Content-Type': contentType, 'Accept-Ranges': 'bytes' });
     if (got.size != null) res.set('Content-Length', String(got.size));
-    pipeStream(req, res, got.stream);
+    await pipeStream(req, res, got.stream);
   } catch (err) {
     if (err instanceof UnsafeKeyError) {
       if (!res.headersSent) missing(req, res);
@@ -2853,9 +2871,9 @@ function appQuery(query) {
   rejectUnsupportedRevision(query.expectedRevision);
   // Another server version could ignore this option and replace the build, so it is a route of its own.
   if (query.requireInstallable !== undefined) throw new ApiError(400, 'send a build that must install to the /app/installable route');
-  const { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes } = query;
+  const { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes, createdAt } = query;
   const fileTitle = fileStem(query.filename);
-  return { slug, type, title, fileTitle, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes };
+  return { slug, type, title, fileTitle, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes, createdAt };
 }
 
 const newBuild = (mustInstall) => async (req, res, next) => {

@@ -107,12 +107,27 @@ An MCP client that follows `server.json` can start Dropkiln with Docker and conn
 from a release tag. If that image cannot be pulled, [build from source](deploy.md). The entry
 names the image of one release, which must pass the
 [signed-out image check](../CONTRIBUTING.md#check-the-docker-image). The server listens on
-`http://localhost:3000`, on your computer only. Files stay in the `artifacts-data` volume.
+`http://127.0.0.1:3000`, on your computer only.
+
+Before you start it, check two things on this computer:
+
+- Port 3000 is free.
+- No other Dropkiln server uses the `artifacts-data` volume. The new container opens the files
+  already in that volume. Two servers must not write to it at once.
 
 | The client asks for | Enter |
 |---|---|
 | `ARTIFACTS_API_KEY` | A new key from `openssl rand -hex 32`. The client also sends it as `Authorization: Bearer <key>`. |
-| `BASE_URL` | Keep `http://localhost:3000` unless a proxy gives the server another address. |
+| `BASE_URL` | Keep `http://127.0.0.1:3000` unless a proxy gives the server another address. |
+
+After the first start, open `http://127.0.0.1:3000` and create the admin account. Do this before you
+open any published page. Until then, anything that reaches the server can create the account, also a
+script in a page you published.
+
+Your client starts and stops the container. If it leaves one running, find it with `docker ps` and run
+`docker stop <container>`. To update, install the newer entry. The files stay in the volume.
+Removing the entry from your client also keeps them. To delete every published file, stop the container and run
+`docker volume rm artifacts-data`.
 
 VS Code 1.113 runs Docker entries over stdio, which Dropkiln does not support. Start the server
 [yourself](deploy.md). Then add an HTTP server in VS Code with its `/mcp` URL and an `Authorization` header

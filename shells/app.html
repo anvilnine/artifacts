@@ -270,7 +270,7 @@
   @media (prefers-reduced-motion: reduce) { .btn { transition: none; } .btn:active { transform: none; } }
 </style>
 </head>
-<body class="p-{{PLATFORM}} t-{{TYPE}} {{QR_CLASS}}" data-build="{{BUILD_SHA}}" data-version="{{BUILD_VERSION}}" data-files="{{BUILD_FILES}}">
+<body class="p-{{PLATFORM}} t-{{TYPE}} {{QR_CLASS}}" data-build="{{BUILD_SHA}}" data-version="{{BUILD_VERSION}}" data-files="{{BUILD_FILES}}" data-mark="{{BUILD_MARK}}">
 <main>
   <section class="card hero" aria-labelledby="app-name">
     <div class="id">
@@ -363,6 +363,7 @@
       const late = new Promise((resolve, reject) => setTimeout(reject, 1500));
       try { await Promise.race([navigator.clipboard.writeText(text), late]); return true; } catch {}
       if (!still()) return false;
+      const before = document.activeElement;
       const field = document.createElement('textarea');
       field.value = text;
       field.readOnly = true;
@@ -371,6 +372,7 @@
       field.select();
       const ok = document.execCommand('copy');
       field.remove();
+      before?.focus({ preventScroll: true });
       return ok;
     }
     for (const button of document.querySelectorAll('[data-copy]')) {
@@ -400,9 +402,11 @@
       setTimeout(() => { copyReport.textContent = 'Copy report'; }, 1500);
       if (!still()) return;
       manual.hidden = ok;
-      if (ok) return copyReport.focus();
+      const back = document.activeElement === problem; // they went back to the note while waiting
+      if (ok) return back || copyReport.focus();
       const field = manual.querySelector('textarea');
       field.value = text;
+      if (back) return;
       field.focus();
       field.setSelectionRange(0, field.value.length);
     });
@@ -425,12 +429,21 @@
       newer.append(title, 'You last ' + (last.install ? 'requested ' : 'downloaded ') +
         (last.version || 'a build') + ' on ' + when + '.');
       newer.hidden = false;
-      const which = document.getElementById('report-last');
-      const apart = last.version && version && last.version !== version;
-      which.textContent = 'You last requested ' + (apart ? last.version : 'another build') + ' here. This report is about ' +
-        (apart ? version : 'the build on this page') + '. If the problem is in the other one, say so in your note.';
-      which.hidden = false;
     }
+    // Read again each time, because another tab can request another build.
+    function lastRequest() {
+      let seen = null;
+      try { seen = JSON.parse(localStorage.getItem(storeKey)); } catch {}
+      const which = document.getElementById('report-last');
+      which.hidden = !(build && seen?.build && seen.build !== build);
+      if (which.hidden) return;
+      const apart = seen.version && version && seen.version !== version;
+      which.textContent = 'You last requested ' + (apart ? seen.version : 'another build') + ' here. This report is about ' +
+        (apart ? version : 'the build on this page') + '. If the problem is in the other one, say so in your note.';
+    }
+    lastRequest();
+    addEventListener('storage', lastRequest);
+    report.addEventListener('toggle', lastRequest);
     function remember(install) {
       newer.hidden = true;
       if (!build) return;
@@ -444,28 +457,30 @@
     reload.addEventListener('click', () => location.reload());
     const [heading, advice] = replaced.querySelectorAll('strong, span');
     const texts = [heading.textContent, advice.textContent];
-    let asked = 0, answered = 0, requested = '';
+    let asked = 0, answered = 0, requested = false;
     // `order` is when the question went out. An older answer cannot undo a newer one.
     function judge(status, files, order) {
-      if (order < answered) return !replaced.hidden;
-      answered = order;
-      const gone = status === 403 || status === 404 || status === 410;
+      const gone = [401, 403, 404, 410].includes(status);
       // A good answer without a build means that the link now shows something else.
       const same = status === 200 && files === b.dataset.files;
-      if (!gone && status !== 200) return !replaced.hidden;
+      // No verdict, as from a server that is down. An answer that gives none cannot count as newer.
+      if (!gone && status !== 200) return replaced.hidden ? null : true;
+      if (order < answered) return !replaced.hidden;
+      answered = order;
       replaced.hidden = same;
-      if (same) { requested = ''; return false; }
+      if (same) { requested = false; return false; }
       heading.textContent = gone && !files ? 'This link no longer opens' : texts[0];
-      const about = { file: 'The file you requested may be that build. ', install: 'An install you just started may fail. ' }[requested] || '';
-      advice.textContent = about + texts[1];
-      if (requested) try { localStorage.removeItem(storeKey); } catch {}
+      advice.textContent = (requested ? 'What you just requested may fail. ' : '') + texts[1];
+      // Another tab may have requested the new build since.
+      if (requested) try { if (JSON.parse(localStorage.getItem(storeKey))?.build === build) localStorage.removeItem(storeKey); } catch {}
       return true;
     }
     function check() {
       const order = ++asked;
       return fetch(location.pathname, { method: 'HEAD', cache: 'no-store' })
-        .then((res) => judge(res.status, res.headers.get('X-Artifact-Build'), order), () => !replaced.hidden);
+        .then((res) => judge(res.status, res.headers.get('X-Artifact-Build'), order), () => judge(0, null, order));
     }
+    const bound = (href) => href + (href.includes('?') ? '&' : '?') + 'build=' + b.dataset.mark;
     // Never takes the keyboard from somebody who is writing a report.
     function point(el) { if (!report.contains(document.activeElement)) el.focus(); }
     function returned() { if (!document.hidden) check(); }
@@ -516,6 +531,10 @@
           check().then((other) => {
             link.removeAttribute('aria-disabled');
             if (other) return point(reload);
+            if (other === null) {
+              link.textContent = 'Could not check this build · Retry';
+              return;
+            }
             checked = true;
             link.click();
             checked = false;
@@ -525,9 +544,14 @@
         // Keep native navigation for iOS, large builds and retries after a browser blocks a save.
         if (install || p === 'ios' || big) {
           sent(install ? 'Install requested' : kind + ' download requested');
-          // The browser is already fetching, so all this can do is say what it may have fetched. An
-          // install names its build, so iOS gets that one or an error.
-          requested = install ? 'install' : p === 'ios' ? 'file' : '';
+          // The browser is already fetching. Both kinds of request name this build, so they bring that
+          // one or an error. The address goes back after the click, so a copied link stays general.
+          requested = true;
+          if (!install) {
+            const plain = link.href;
+            link.href = bound(link.href);
+            setTimeout(() => { link.href = plain; }, 0);
+          }
           check();
           return;
         }
@@ -544,11 +568,16 @@
         cancel.addEventListener('click', () => request.abort());
         link.after(cancel);
         request.onloadend = () => cancel.remove();
-        request.open('GET', link.href);
+        request.open('GET', bound(link.href));
         request.responseType = 'blob';
         const order = ++asked;
         request.onreadystatechange = () => {
-          if (request.readyState !== 2 || !judge(request.status, request.getResponseHeader('X-Artifact-Build'), order)) return;
+          if (request.readyState !== 2) return;
+          const files = request.getResponseHeader('X-Artifact-Build');
+          const other = judge(request.status, files, order);
+          // What this answer says about its own bytes counts, whatever a newer check said about the page.
+          if (!other && !(request.status === 200 && files !== b.dataset.files)) return;
+          replaced.hidden = false;
           request.abort();
           point(reload);
         };

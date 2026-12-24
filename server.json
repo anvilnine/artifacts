@@ -17,6 +17,11 @@
       "runtimeArguments": [
         {
           "type": "named",
+          "name": "--init",
+          "description": "Stop the server cleanly"
+        },
+        {
+          "type": "named",
           "name": "-p",
           "value": "127.0.0.1:3000:3000",
           "description": "Open the server on port 3000 of this computer only"
@@ -30,7 +35,7 @@
       ],
       "transport": {
         "type": "streamable-http",
-        "url": "http://localhost:3000/mcp",
+        "url": "http://127.0.0.1:3000/mcp",
         "headers": [
           {
             "name": "Authorization",
@@ -60,7 +65,7 @@
           "name": "BASE_URL",
           "description": "Address people use to open your links, such as https://artifacts.example.com",
           "isRequired": false,
-          "default": "http://localhost:3000",
+          "default": "http://127.0.0.1:3000",
           "format": "string"
         }
       ]

@@ -31,10 +31,11 @@
 - The dashboard shows which files stayed public or missed another bulk change. Retry and Undo leave later edits alone. Undo covers confirmed moves and disables even if other files fail. A failed project rename names the files left behind. Trash now tries every selected file.
 - Connect copies CLI and Claude Code commands without shell prompts or comments. Claude Code stops before registration if the shell has no key. The CLI uses the displayed key only if it can publish. Otherwise it requires a key in the shell.
 - Connect clears the displayed key when you revoke it, leave the page or sign out. Manual copying preserves line breaks and returns focus to Copy. Codex accepts server URLs containing quotes.
-- An install page that was open while you uploaded another build no longer downloads that build under the old details. It says the link has a different build, and its buttons wait for a reload. An iPhone installs the build on its page or reports a failed install.
+- An install page that was open while you uploaded another build no longer downloads that build under the old details. It says the link has a different build, and its buttons wait for a reload. A download or install brings the build shown on the page or fails.
 - Copy buttons inside dialogs work when the dashboard runs over plain HTTP on another host name. They used to report success and copy nothing.
 - With Git storage, a write whose push failed now reaches the remote on the next try, also after a restart. The next try used to report success without pushing. A working copy that is behind the remote catches up when the server starts. If the two went separate ways, every write is refused until you [reconcile them](docs/storage-github.md#when-the-copies-disagree).
 - A failed rename leaves the file at its old address. If the server stopped halfway, the next start finishes the rename or undoes it. If a restored backup brought the old address back meanwhile, a copy with newer text or feedback waits in Trash. With Git storage, a stop just before the commit can leave the file at both addresses.
+- Replacing an app build from an old dashboard tab is refused when a different file has taken the address since.
 - A file whose stored record is damaged can no longer be overwritten or deleted by a request to its address. The answer names the record to repair.
 - After you publish a private file, the dashboard shows the date its key ends. The date was missing.
 - Details asks for a date when you enter only an expiry time.

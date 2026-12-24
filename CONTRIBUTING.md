@@ -77,7 +77,8 @@ volumes and leaves images in the local cache. If a pull returns `unauthorized`, 
 Publish after the image, because the registry reads the image to check who owns the name. The
 commands below were written without access to the registry. Compare them with `mcp-publisher --help`
 and the [authentication guide](https://modelcontextprotocol.io/registry/authentication) the first time.
-Replace `1.9.0` with the release version.
+Replace `1.9.0` with the release version. Do not publish from `v1.8.0` or an earlier tag, because its
+`server.json` still has the former title and lacks the settings a client needs.
 
 1. Set the GHCR package to **Public**, as above.
 2. Make the release from a clean, up to date `main`, then wait for the `docker` job of the tag. It
@@ -110,6 +111,7 @@ Replace `1.9.0` with the release version.
    ```
 
    Keep the answer of `mcp-publisher publish`. It says whether the entry was accepted.
+   A published version cannot be changed. To fix an entry, make a new release.
 
 5. Look it up by exact name, then by brand.
 
@@ -145,6 +147,11 @@ lookup and remove the badge until these are fixed:
   error means the image is private, its tag is missing or its label differs. A permission error means the account cannot publish for `anvilnine`.
 - **An older version.** The new release was not published. Repeat steps 2 to 5 for it.
 - **Right version, wrong details.** Release a new patch version and publish that. Do not reuse a version number.
+- **The release is bad.** Publish a fixed patch release first. Then mark the bad version as deprecated.
+  `mcp-publisher --help` shows whether your version has a command for that. Keep the image of any version still
+  listed, because clients pull it by its tag.
+- **A lookup of `io.github.kuyazee/artifacts` lists an entry.** That is the project's name before it moved. Mark it as
+  deprecated too, signed in with the account that owns that name.
 - **The exact name works but `dropkiln` finds nothing.** The search may only read server names. Keep
   the name: a new one would need a new ownership label and leave existing installs on the old entry.
 

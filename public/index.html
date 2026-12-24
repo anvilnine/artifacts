@@ -1802,13 +1802,18 @@
   // Every copy goes through here, so the warning does too. The message that follows the copy carries
   // it. A place that shows its result in the page gets a message of its own.
   let unreachable = '';
-  async function copyText(textOrPromise) {
+  let copies = 0;
+  async function copyText(textOrPromise, links = (text) => text) {
+    const turn = ++copies;
     const ok = await writeCopy(textOrPromise);
-    const host = ok ? onlyHere(await textOrPromise) : '';
-    if (host && !qs('dialog[open] .base-notice')) {
+    const host = ok ? onlyHere(links(await textOrPromise)) : '';
+    // After a newer copy the screen belongs to that one, also to its error.
+    if (host && turn === copies && !qs('dialog[open] .base-notice')) {
       unreachable = host;
       setTimeout(() => {
-        if (unreachable === host) toast('Copied.', { error: true });
+        if (unreachable !== host) return;
+        unreachable = '';
+        if (turn === copies) toast('Copied. ' + reachText(host), { error: true });
       }, 0);
     }
     return ok;
@@ -1854,7 +1859,7 @@
     const r = await api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/link');
     if (!r.ok || !r.data.url) throw new Error(errText(r, 'Could not mint a link'));
     // The server came back with another address. Public links and notices on this page follow it.
-    if (!r.data.url.startsWith(S.baseUrl + '/')) loadConfig();
+    if (!r.data.url.startsWith(S.baseUrl + '/')) refreshBase();
     return r.data.url;
   }
   // The share link for a card. Password files share the bare address: a ?k= link would walk
@@ -2226,6 +2231,7 @@
   const allPaths = () => [...S.projects.keys()];
 
   async function loadData(quiet = false) {
+    if (S.loaded) refreshBase(); // the server can come back with another address
     const [list, projs] = await Promise.all([
       api('GET', '/api/artifacts'),
       S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
@@ -2257,7 +2263,7 @@
   function loadErrorHtml() {
     return `<div class="empty-desk"><h2>Could not load your files</h2><p>${esc(S.loadError)}</p><button class="btn" type="button" data-reload>Try again</button></div>`;
   }
-  async function refresh() { loadConfig(); if (await loadData() || !S.loaded) renderAll(); }
+  async function refresh() { if (await loadData() || !S.loaded) renderAll(); }
   // The new page has a new button. Return to the one that asked, unless focus went elsewhere.
   async function refreshFrom(a, act) {
     await refresh();
@@ -3511,9 +3517,13 @@
     const picked = selected(), list = picked.filter((a) => !a.disabled && !expired(a));
     if (!list.length) return toast('Disabled and expired files have no working link to copy.', { error: true });
     const lines = (urls) => urls.length === 1 ? urls[0] : list.map((a, i) => titleOf(a) + (a.app && a.app.version ? ' ' + a.app.version + (a.app.build && a.app.build !== a.app.version ? ' (' + a.app.build + ')' : '') : '') + '\n' + urls[i]).join('\n\n');
-    let text = '';
-    const p = Promise.all(list.map((a) => a.visibility === 'private' ? mintLink(a) : canonicalLink(a))).then((urls) => (text = lines(urls)));
-    copyText(p).then((ok) => {
+    let text = '', links = '';
+    const p = Promise.all(list.map((a) => a.visibility === 'private' ? mintLink(a) : canonicalLink(a))).then((urls) => {
+      links = urls.join('\n');
+      return (text = lines(urls));
+    });
+    // A title can hold an address too. Only the links count for the warning.
+    copyText(p, () => links).then((ok) => {
       if (ok) {
         const left = picked.length - list.length;
         return toast([plural(list.length, 'link') + ' copied.',
@@ -4466,6 +4476,7 @@
     if (spec.kind === 'app') {
       const q = queryOf(null, { ...meta, visibility: vis === 'password' ? 'private' : vis }, spec.type, spec.file);
       if (meta.project === '') q.set('project', '');
+      if (a.createdAt) q.set('createdAt', a.createdAt); // not another file that took the address since
       const guarded = guard && qs('input', guard).checked;
       if (guarded) guardedFiles.add(spec.file); else guardedFiles.delete(spec.file);
       r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + '/app' + (guarded ? '/installable' : '') + '?' + q, spec.file, 'application/octet-stream', onProgress);
@@ -5275,8 +5286,8 @@
     const canonical = canonicalLink(a);
     const box = document.createElement('div');
     box.style.cssText = 'display:grid;justify-items:center;gap:12px';
-    box.innerHTML = `${baseNotice()}<img src="/api/artifacts/${encodeURIComponent(a.slug)}/qr?scale=8" alt="QR code for ${esc(S.cfg ? canonical : titleOf(a))}" style="width:232px;height:232px;background:#fff;border-radius:10px;padding:8px;box-shadow:inset 0 0 0 1.5px var(--hair)">
-      <code class="mono" style="font-size:12px;color:var(--muted);overflow-wrap:anywhere;text-align:center">${S.cfg ? esc(canonical) : 'Could not read the server’s address. Scan the code to see where it leads before you share it.'}</code>
+    box.innerHTML = `${baseNotice()}<img src="/api/artifacts/${encodeURIComponent(a.slug)}/qr?scale=8" alt="QR code for ${esc(S.baseKnown ? canonical : titleOf(a))}" style="width:232px;height:232px;background:#fff;border-radius:10px;padding:8px;box-shadow:inset 0 0 0 1.5px var(--hair)">
+      <code class="mono" style="font-size:12px;color:var(--muted);overflow-wrap:anywhere;text-align:center">${S.baseKnown ? esc(canonical) : 'Could not read the server’s address. Scan the code to see where it leads before you share it.'}</code>
       <div class="acts-row"><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr?format=png&scale=12" download="${esc(a.slug)}.png">${ic('upload')}PNG</a><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr" download="${esc(a.slug)}.svg">${ic('upload')}SVG</a></div>`;
     qs('img', box).addEventListener('error', () => { box.innerHTML = '<p class="hint">The QR code could not be loaded. The file may have been deleted; reload the page.</p>'; });
     // The code points at the permanent link, so the three kinds of access read differently.
@@ -5434,6 +5445,7 @@
     toast('Uploading ' + file.name + '…');
     let last = 0;
     const q = queryOf(null, {}, type, file);
+    if (a.createdAt) q.set('createdAt', a.createdAt); // not another file that took the address since
     const r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(a.slug) + '/app' + (guarded ? '/installable' : '') + '?' + q, file, 'application/octet-stream', (f) => {
       const pct = Math.floor(f * 100);
       if (pct - last >= 10) { last = pct; $('toastMsg').textContent = pct < 100 ? 'Uploading ' + file.name + ' · ' + pct + '%' : 'Reading the build…'; }
@@ -5747,17 +5759,27 @@
     syncAccentPicker();
     syncFrameCouple();
   }
+  // The address alone. A form in Settings keeps what is typed into it.
+  async function refreshBase() {
+    const r = await api('GET', '/api/config');
+    if (!r.ok) return;
+    useBase(r.data.baseUrl);
+  }
+  function useBase(baseUrl) {
+    S.baseKnown = !!baseUrl; // a server from before this field leaves the address open
+    if (baseUrl) S.baseUrl = baseUrl;
+    $('connectNotice').innerHTML = $('libraryNotice').innerHTML = baseNotice();
+    if (S.route && S.route.name === 'connect') renderConnect(); // the commands name the same address
+    $('whoHost').textContent = hostOf();
+  }
   async function loadConfig() {
     const r = await api('GET', '/api/config');
     if (!r.ok) return;
     const cfg = r.data;
     S.cfg = cfg;
-    if (cfg.baseUrl) S.baseUrl = cfg.baseUrl;
-    $('connectNotice').innerHTML = $('libraryNotice').innerHTML = baseNotice();
-    if (S.route && S.route.name === 'connect') renderConnect(); // the commands name the same address
+    useBase(cfg.baseUrl);
     if (cfg.frame) S.frame = { enabled: !!cfg.frame.enabled, default: !!cfg.frame.default };
     S.previewsAuto = !!(cfg.previews && cfg.previews.auto);
-    $('whoHost').textContent = hostOf();
     writeSettings(cfg);
     savedSettings = JSON.stringify(readSettings());
     setDirty();
