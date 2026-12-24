@@ -47,11 +47,11 @@ async function seed(state) {
   }
   if (!existing.has('paper-boats')) {
     const zip = new AdmZip();
-    zip.addLocalFolder(new URL('shop', here).pathname);
+    zip.addLocalFolder(new URL('../playwright-report/shop', here).pathname);
     await call('POST', `/api/artifacts/zip?slug=paper-boats&title=Paper+boats&project=${project}`, zip.toBuffer());
   }
 
-  const first = await readFile(new URL('print-queue.html', here), 'utf8');
+  const first = await readFile(new URL('../private-handoff/print-queue.html', here), 'utf8');
   if (!existing.has('print-queue')) {
     await call('POST', '/api/artifacts', { slug: 'print-queue', title: 'Print queue', type: 'html', project, content: first });
   }
@@ -69,7 +69,15 @@ async function seed(state) {
 const link = (slug) => call('GET', `/api/artifacts/${slug}/link`).then((file) => file.url, () => 'no longer there');
 
 await waitForServer();
-let state = await readFile(stateFile, 'utf8').then(JSON.parse, () => null);
+const stored = await readFile(stateFile, 'utf8').catch(() => null);
+let state;
+try {
+  state = JSON.parse(stored);
+} catch {
+  console.error(`The demo's own record, ${stateFile}, is damaged. The server and its files still work.
+To start over, remove the demo: bash examples/local-demo/demo.sh down`);
+  process.exit(1);
+}
 if (!state) {
   state = { password: crypto.randomBytes(9).toString('hex') };
   await save(state);

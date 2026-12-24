@@ -10,7 +10,7 @@ test('package.json ships every top-level file the CLI and the server import', ()
     if (seen.has(name)) return;
     seen.add(name);
     const source = readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
-    for (const [, path] of source.matchAll(/(?:from|import\()\s*'\.\/([\w./-]+)'/g)) {
+    for (const [, path] of source.matchAll(/(?:from|import)\s*\(?\s*['"]\.\/([^'"]+)['"]/g)) {
       const [top, ...rest] = path.split('/');
       assert.ok(files.includes(rest.length ? `${top}/` : top), `${name} imports ./${path}, which "files" leaves out`);
       if (!rest.length) visit(top);

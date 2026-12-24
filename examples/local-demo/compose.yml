@@ -4,8 +4,9 @@ services:
   artifacts:
     build:
       context: .
+      dockerfile: examples/local-demo/Dockerfile
       labels:
-        dropkiln.demo: "true"
+        dropkiln.demo: dropkiln-demo
     # Only this computer can open the demo.
     ports:
       - "127.0.0.1:${DEMO_PORT}:3000"
@@ -16,11 +17,16 @@ services:
     volumes:
       - artifacts-data:/data
     labels:
-      dropkiln.demo: "true"
+      dropkiln.demo: dropkiln-demo
     # Without it, every stop takes ten seconds.
     init: true
+
+networks:
+  default:
+    labels:
+      dropkiln.demo: dropkiln-demo
 
 volumes:
   artifacts-data:
     labels:
-      dropkiln.demo: "true"
+      dropkiln.demo: dropkiln-demo

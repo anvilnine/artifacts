@@ -34,7 +34,8 @@
     "server.json",
     "shells/",
     "storage/",
-    "!**/.env*",
+    "!**/.*",
+    "!**/.*/**",
     "!**/data/**"
   ],
   "scripts": {
