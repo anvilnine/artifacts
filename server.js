@@ -1571,6 +1571,7 @@ async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
   if (source.type === 'zip') {
     if (typeof source.files === 'number') meta.files = source.files;
     if (typeof source.bytes === 'number') meta.bytes = source.bytes;
+    if (source.bytesOf) meta.bytesOf = source.bytesOf;
     if (source.siteId) meta.siteId = source.siteId;
   }
   // The build file came across with copySlug, so what was read from it comes across too.
@@ -3661,7 +3662,8 @@ app.get('/api/usage', requireAuth('full'), async (req, res, next) => {
   }
 });
 
-app.put('/api/usage', requireAuth('full'), async (req, res, next) => {
+// A report leaves the server, so only the admin can turn it on. A managed key cannot.
+app.put('/api/usage', requireAdmin, async (req, res, next) => {
   try {
     await usage.setEnabled(req.body?.enabled);
     res.json(await usage.status());
@@ -4477,14 +4479,15 @@ app.get('/', (req, res) => {
   res.type('html').send(html);
 });
 
-// The routes that publish or replace content. A refusal here counts as a failed publish.
+// The routes that publish or replace content. A refusal here counts as a failed publish, when the
+// caller may publish at all. A broken body is refused before any route looks at the key.
 const PUBLISH_PATH = /^\/api\/artifacts(?:\/[a-z0-9-]+)?(?:\/(?:zip|app))?(?:\/installable)?$/;
 
 // Which errors get to name themselves lives in lib/errors.js so a test can hand it the shapes
 // body-parser throws. A caller error is answered and not logged: a malformed body is a typo on
 // the other end, and a stack trace per typo buries the logs that matter.
 app.use((err, req, res, next) => {
-  if (['POST', 'PUT'].includes(req.method) && PUBLISH_PATH.test(req.path)) usage.failed(err);
+  if (['POST', 'PUT'].includes(req.method) && PUBLISH_PATH.test(req.path) && hasScope(identify(req)?.scopes ?? [], 'publish')) usage.failed(err);
   const answer = clientFacingError(err);
   if (answer) {
     // A storage call that ran out of time names how long to wait; nothing else here does.

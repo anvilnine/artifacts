@@ -1134,7 +1134,7 @@
                 <table class="keys"><caption class="sr">Files by format</caption><thead><tr><th>Format</th><th>Files</th></tr></thead><tbody id="useTypes"></tbody></table>
                 <table class="keys"><caption class="sr">Files by size</caption><thead><tr><th>Size</th><th>Files</th></tr></thead><tbody id="useSizes"></tbody></table>
               </div>
-              <label class="radio-card" style="margin-top:16px"><input type="checkbox" id="useReport" disabled><div><b>Send a daily usage report to Anvil Nine</b><span id="useReportHint">Off by default. A report holds the counts on this page, failed publishes by kind, the server version, the storage type and a random ID. It never holds titles, links, project names, content or people.</span></div></label>
+              <label class="radio-card" style="margin-top:16px"><input type="checkbox" id="useReport" disabled><div><b>Send usage reports every day</b><span id="useReportHint">Off by default. A report holds the counts on this page, failed publishes by kind, the server version, the storage type and a random ID. It never holds titles, links, project names, content or people.</span></div></label>
               <p class="hint" id="useReportState" role="status"></p>
               <details id="usePayloadBox" hidden><summary class="hint" style="cursor:pointer">See the exact report</summary><pre class="slab" style="padding-top:14px" id="usePayload" tabindex="0"></pre></details>
             </div>
@@ -5851,31 +5851,37 @@
     const size = (n) => (n < 1e6 ? Math.ceil(n / 1e3).toLocaleString() + ' KB' : n < 1e9 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e9).toFixed(1) + ' GB');
     const files = (n) => n.toLocaleString() + (n === 1 ? ' file' : ' files');
     $('useState').textContent = files(u.artifacts) + ', ' + size(u.bytes) + ' of content. ' + files(u.publishedLast24h) + ' added in the last 24 hours.'
-      + (u.unmeasured ? ' The size leaves out ' + files(u.unmeasured) + ' this server could not measure.' : '');
+      + (u.unmeasured ? ' The size leaves out ' + files(u.unmeasured) + ' this server could not measure.' : '')
+      + ' Pins, earlier versions and Trash are not counted.';
     useRows('useTypes', Object.entries(u.types).sort((a, b) => b[1] - a[1]).map(([k, n]) => [USE_TYPES[k] || k.toUpperCase(), n]));
     useRows('useSizes', Object.keys(USE_SIZES).filter((k) => u.sizes[k]).map((k) => [USE_SIZES[k], u.sizes[k]]));
     $('useTables').hidden = !u.artifacts;
     $('useReport').checked = r.enabled && r.available;
     $('useReport').disabled = !r.available;
     $('useReportState').textContent = !r.available ? 'This server has no report address. Set USAGE_REPORT_URL and restart it to use this.'
-      : !r.enabled ? '' : r.lastError ? 'The last report was not sent: ' + r.lastError + '. The server tries again within a day.'
+      : !r.enabled ? 'Off. Reports would go to ' + r.url : r.lastError ? 'The last report was not sent: ' + r.lastError + '. The server tries again within a day.'
       : r.lastSentAt ? 'Last report sent ' + new Date(r.lastSentAt).toLocaleString() + ' to ' + r.url : 'On. The next report goes to ' + r.url;
     $('usePayload').textContent = JSON.stringify(u, null, 2);
     $('usePayloadBox').hidden = false;
   }
+  let useTurn = 0; // A count that was asked for before the switch was pressed must not set it back.
   async function loadUsage() {
+    const turn = useTurn;
     const r = await api('GET', '/api/usage');
+    if (turn !== useTurn) return;
     if (r.ok) showUsage(r.data);
     else $('useState').textContent = 'Could not count the files: ' + errText(r);
   }
   $('useReport').addEventListener('change', async (e) => {
     const box = e.target;
+    useTurn++;
     box.disabled = true;
+    const done = () => { box.disabled = false; if (document.activeElement === document.body) box.focus(); };
     $('useReportState').textContent = box.checked ? 'Sending the first report…' : 'Turning reports off…';
     const r = await api('PUT', '/api/usage', { enabled: box.checked });
-    if (r.ok) return showUsage(r.data);
+    if (r.ok) { showUsage(r.data); return done(); }
     box.checked = !box.checked;
-    box.disabled = false;
+    done();
     $('useReportState').textContent = 'Not saved: ' + errText(r);
   });
 

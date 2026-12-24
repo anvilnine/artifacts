@@ -254,11 +254,15 @@ Keeping them apart is what lets a password change sign out every admin session w
 ### Usage reports
 
 **Settings → Usage** counts what this server holds: files by format, sizes and how many were added in
-the last day. The counts stay on the server.
+the last day. Pins, earlier versions and Trash are not counted. The counts stay on the server.
 
-An admin can also send Anvil Nine one report a day, which helps decide what to support next. Reports
-are off by default. Two things turn them on: `USAGE_REPORT_URL` on the server, and the switch in
-**Settings → Usage**. The same page shows the exact report before you turn it on.
+An admin can also have the server send reports to Anvil Nine, which helps decide what to support next.
+Reports are off by default. Two things turn them on: `USAGE_REPORT_URL` on the server, and the switch in
+**Settings → Usage**. Only the admin login or the bootstrap key can use the switch. The same page shows
+the address and the exact report before you turn it on.
+
+The first report goes out when you turn them on. After that the server sends one a minute after each start
+and then every 24 hours. With several replicas, each one sends its own.
 
 A report looks like this, and holds no other field:
 
@@ -485,6 +489,7 @@ with e.g. [Litestream](https://litestream.io)).
 Stop the server, keep a copy of the whole storage with `auth.json`, and start the older version on it.
 Files, links, keys, Trash and earlier versions still work there. Use it only to read until you upgrade again:
 
+- A ZIP site that an older version replaces counts as a file with no known size until you replace it again.
 - An older version ignores pins, feedback and revision checks. A change that ends pins does not end them there.
   [Revoke them again](api.md#private-pins) after the upgrade.
 - A replacement, a restore or a new history limit rewrites the list of earlier versions without their draft
