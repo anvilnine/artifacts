@@ -55,6 +55,7 @@ import { artifactExpired } from './lib/expiry.js';
 import { readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
 import { purgeTrash, trashDeadline } from './lib/trash.js';
 import { createUsage, parseReportUrl } from './lib/usage-report.js';
+import { createLimits } from './lib/limits.js';
 import { createOrigins, servedOnContentHost } from './lib/origins.js';
 import { qrPng, qrSvg } from './lib/qr.js';
 import {
@@ -133,6 +134,14 @@ const config = await createConfigStore(storage);
 let reportUrl;
 try {
   reportUrl = parseReportUrl(process.env.USAGE_REPORT_URL);
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
+// Optional limits and paused modes. Nothing set means none. See lib/limits.js.
+let limits;
+try {
+  limits = createLimits({ env: process.env, storage, listMetas: () => listArtifactMetas({ trash: 'all' }) });
 } catch (err) {
   console.error(err.message);
   process.exit(1);
@@ -778,8 +787,7 @@ const ZIP_ALLOWED_EXT = new Set([
 // Files permitted by exact basename — covers extensionless/dotfile build
 // artifacts (Flutter's `NOTICES` license bundle and `.last_build_id` marker).
 const ZIP_ALLOWED_NAMES = new Set(['NOTICES', '.last_build_id']);
-const ZIP_MAX_FILES = 2000;
-const ZIP_MAX_UNCOMPRESSED = 100 * 1024 * 1024;
+const { files: ZIP_MAX_FILES, bytes: ZIP_MAX_UNCOMPRESSED } = limits.zipMax(2000, 100 * 1024 * 1024);
 
 // Validates the archive is a hostable static site and returns {relPath, entry}
 // pairs, with a single shared top-level folder stripped if present.
@@ -858,7 +866,7 @@ function extractSiteFiles(zip) {
   return files;
 }
 
-const ZIP_TOO_BIG = 'zip uncompressed size exceeds 100 MB';
+const ZIP_TOO_BIG = `zip uncompressed size exceeds ${ZIP_MAX_UNCOMPRESSED / (1024 * 1024)} MB`;
 
 // Chained on the target slug like every other write: the 409 below is a read followed by a
 // write, so a zip deploy and an inline publish naming one slug both used to answer 201 and the
@@ -873,6 +881,7 @@ async function saveZipArtifact(buffer, input, replace) {
 }
 
 async function storeZipArtifact(buffer, finalSlug, input, replace) {
+  limits.accept('zip');
   const ttlMs = capLifetime(input.ttl);
   const existing = replace ? await readMeta(finalSlug) : await readStoredMeta(finalSlug);
   if (replace && existing?.slug !== finalSlug) throw new ApiError(404, `slug "${finalSlug}" not found`);
@@ -925,7 +934,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
   if (!existing) seedTokenEpoch(meta);
   if (meta.visibility === 'private' || meta.visibility === 'password') await ensureSessionSecret();
   const stalePreview = settleAutoPreview(meta);
-  await zipSites.publish(existing, meta, files);
+  await limits.write({ bytes: meta.bytes, isNew: !existing }, () => zipSites.publish(existing, meta, files));
   if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   queueAutoPreview(finalSlug, meta);
   return { slug: finalSlug, url: tokenedUrl(meta, ttlMs), files: files.length, visibility: meta.visibility || 'public' };
@@ -954,6 +963,7 @@ async function saveAppArtifact(buffer, input, { replace = false } = {}) {
 }
 
 async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, restoring = false }) {
+  limits.accept(type);
   const ttlMs = capLifetime(input.ttl);
   const { title, description, ogImage, expiresAt, tags, project, visibility, password, releaseNotes } = input;
   const expiry = expiresAt !== undefined ? parseExpiresAt(expiresAt) : undefined;
@@ -1016,10 +1026,11 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   seedTokenEpoch(meta, existing?.visibility);
   const files = appBuildFiles(meta);
   const stalePreview = settleAutoPreview(meta);
-  await writeContent(storage, existing, meta, async () => {
+  const bytes = buffer.length + (universal?.bytes.length ?? 0);
+  await limits.write({ bytes, isNew: !existing }, () => writeContent(storage, existing, meta, async () => {
     if (universal) await storage.put(files.universalApk, universal.bytes, { contentType: APP_MIME.apk });
     await storage.put(files.source, buffer, { contentType: APP_MIME[type] });
-  });
+  }));
   if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   await dropStaleObjects(storage, finalSlug, existing?.type, type, { oldApp: existing?.app, newApp: app });
   await storage.flush?.();
@@ -1140,6 +1151,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   if (!TYPES.includes(type)) {
     throw new ApiError(400, `type must be one of: ${TYPES.join(', ')}`);
   }
+  limits.accept(type);
   // App builds run 20 to 200 MB, past what a JSON body carries, so they have an endpoint of
   // their own that takes the raw file.
   if (isAppType(type)) {
@@ -1266,14 +1278,15 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   seedTokenEpoch(meta, existing?.visibility);
   // An automatic preview shows the old content now; see "Preview images" for what happens to it.
   const stalePreview = settleAutoPreview(meta);
-  await writeContent(storage, existing, meta, async () => {
+  const bytes = Buffer.byteLength(body) + (html === undefined ? 0 : Buffer.byteLength(html));
+  await limits.write({ bytes, isNew: !existing }, () => writeContent(storage, existing, meta, async () => {
     if (html !== undefined) {
       await storage.put(`${finalSlug}/index.html`, html, { contentType: 'text/html; charset=utf-8' });
     }
     await storage.put(`${finalSlug}/source.${SOURCE_EXT[type]}`, body, {
       contentType: type === 'pdf' ? 'application/pdf' : 'text/plain; charset=utf-8',
     });
-  });
+  }));
   // The old type's objects are unreachable now that meta names the new one, so drop them. After
   // the meta write and before flush; the ordering and the swallowed failure are explained in
   // lib/artifact-files.js.
@@ -1309,12 +1322,16 @@ async function duplicateArtifact(sourceSlug, body = {}, { keyId = null } = {}) {
   }
   // Both names: the target because the 409 below is a read-then-write, and the source because
   // copySlug walks its directory while a PATCH there may be renaming a scratch file into place.
-  return withMetaChains([sourceSlug, targetSlug], () => copyArtifact(sourceSlug, targetSlug, body, keyId));
+  return withMetaChains([sourceSlug, targetSlug], async () => {
+    const source = await readMeta(sourceSlug);
+    if (!source) throw new ApiError(404, `slug "${sourceSlug}" not found`);
+    limits.accept(source.type);
+    return limits.write({ bytes: await limits.sizeOf(source), isNew: true }, () =>
+      copyArtifact(source, sourceSlug, targetSlug, body, keyId));
+  });
 }
 
-async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
-  const source = await readMeta(sourceSlug);
-  if (!source) throw new ApiError(404, `slug "${sourceSlug}" not found`);
+async function copyArtifact(source, sourceSlug, targetSlug, body, keyId) {
   if (await readStoredMeta(targetSlug)) {
     throw new ApiError(409, `slug "${targetSlug}" already exists`);
   }
@@ -1503,8 +1520,8 @@ async function listArtifactMetas({ trash = false } = {}) {
     .map(({ slug, buffer }) => {
       try {
         const meta = JSON.parse(buffer.toString('utf8'));
-        if (trash !== (meta.trashedAt !== undefined)) return null;
-        if (trash && (meta.slug !== slug || !SLUG_RE.test(slug))) return null;
+        if (trash !== 'all' && trash !== (meta.trashedAt !== undefined)) return null;
+        if (trash === true && (meta.slug !== slug || !SLUG_RE.test(slug))) return null;
         return meta;
       } catch {
         return null; // skip a corrupt meta rather than failing the whole list
@@ -1787,7 +1804,9 @@ async function changeTrash(slug, action, expected) {
       if (!(trashDeadline(meta.trashedAt) > Date.now())) throw new ApiError(404, 'artifact not found');
       delete meta.trashedAt;
     }
-    await storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
+    const save = () => storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
+    // A restored file is live again, so it needs a free place. Its bytes were counted all along.
+    await (action === 'restore' ? limits.write({ isNew: true }, save) : save());
     await storage.flush?.();
     dropMdRender(slug);
     return action === 'trash' ? trashItem(meta) : { restored: slug };
@@ -1851,6 +1870,10 @@ function declaredBodySize(req) {
   const len = Number(req.headers['content-length']);
   return Number.isFinite(len) ? len : 0;
 }
+
+// A closed server answers every link the way it answers one that never existed. Sign-in and the
+// signed-in API keep working, so the owner can still take their files out.
+app.use('/a', (req, res, next) => (limits.mode === 'closed' ? notFound(res) : next()));
 
 // With CONTENT_URL set, the two addresses never do each other's work. This runs before any body is
 // read. Automatic previews are drawn from this server's own loopback address, which may show both.
@@ -1922,7 +1945,7 @@ app.use((req, res, next) => {
 // The credential test lowercases the path rather than reading it as sent. Case sensitive
 // routing means `/API/auth/login` matches no route and 404s, but this comparison runs before
 // routing, and a 404 that buffered 10 MB first is still the flood.
-const jsonPublish = express.json({ limit: '10mb' });
+const jsonPublish = express.json({ limit: limits.uploadMax(10 * 1024 * 1024) });
 const jsonCredential = express.json({ limit: '16kb' });
 const jsonSmall = express.json({ limit: BIG_BODY_BYTES });
 app.use((req, res, next) => {
@@ -2413,11 +2436,18 @@ app.post('/api/artifacts', requireAuth('publish'), async (req, res, next) => {
 
 const zipBody = express.raw({
   type: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'],
-  limit: '50mb',
+  limit: limits.uploadMax(50 * 1024 * 1024),
 });
 
-app.post('/api/artifacts/zip', requireAuth('publish'), zipBody, uploadZip);
-app.put('/api/artifacts/:slug/zip', requireAuth('publish'), zipBody, uploadZip);
+// Runs before the body is read, so a format this server refuses is named as the reason even when
+// the file is also over the size limit.
+const accepts = (type) => (req, res, next) => {
+  limits.accept(type);
+  next();
+};
+
+app.post('/api/artifacts/zip', requireAuth('publish'), accepts('zip'), zipBody, uploadZip);
+app.put('/api/artifacts/:slug/zip', requireAuth('publish'), accepts('zip'), zipBody, uploadZip);
 
 async function uploadZip(req, res, next) {
   try {
@@ -2435,14 +2465,14 @@ async function uploadZip(req, res, next) {
 // App builds arrive as the raw file, any Content-Type: the bytes are checked for what they are,
 // so a client that labels an IPA application/octet-stream and one that sends the APK MIME type
 // both work. requireAuth runs first, so nobody below publish scope gets a body buffered.
-const appBody = express.raw({ type: () => true, limit: appMaxBytes() });
+const appBody = express.raw({ type: () => true, limit: limits.uploadMax(appMaxBytes()) });
 
 function appQuery(query) {
   const { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes } = query;
   return { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes };
 }
 
-app.post('/api/artifacts/app', requireAuth('publish'), appBody, async (req, res, next) => {
+app.post('/api/artifacts/app', requireAuth('publish'), accepts('app'), appBody, async (req, res, next) => {
   try {
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
       throw new ApiError(400, 'raw build body required: send the app build file as the request body');
@@ -2453,7 +2483,7 @@ app.post('/api/artifacts/app', requireAuth('publish'), appBody, async (req, res,
   }
 });
 
-app.put('/api/artifacts/:slug/app', requireAuth('publish'), appBody, async (req, res, next) => {
+app.put('/api/artifacts/:slug/app', requireAuth('publish'), accepts('app'), appBody, async (req, res, next) => {
   try {
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
       throw new ApiError(400, 'raw build body required: send the app build file as the request body');
@@ -2836,7 +2866,7 @@ app.get('/_preview/:ticket', async (req, res, next) => {
 
 // Raw bytes, any Content-Type: the route reads the header and the magic numbers itself, so a
 // wrong label is a 400 with a reason rather than an empty body.
-const previewBody = express.raw({ type: () => true, limit: PREVIEW_MAX_BYTES });
+const previewBody = express.raw({ type: () => true, limit: limits.uploadMax(PREVIEW_MAX_BYTES) });
 
 async function previewTarget(slug) {
   const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
@@ -2844,7 +2874,7 @@ async function previewTarget(slug) {
   return meta;
 }
 
-app.put('/api/artifacts/:slug/preview', requireAuth('publish'), previewBody, async (req, res, next) => {
+app.put('/api/artifacts/:slug/preview', requireAuth('publish'), accepts(), previewBody, async (req, res, next) => {
   try {
     const { slug } = req.params;
     if (!SLUG_RE.test(slug)) throw new ApiError(404, `slug "${slug}" not found`);
@@ -2858,7 +2888,8 @@ app.put('/api/artifacts/:slug/preview', requireAuth('publish'), previewBody, asy
     if (sniffed !== declared) {
       throw new ApiError(400, `the body is ${sniffed} but was sent as ${declared}`);
     }
-    const preview = await withMetaChain(slug, () => writePreview(slug, req.body, sniffed, 'upload'));
+    const preview = await withMetaChain(slug, () =>
+      limits.write({ bytes: req.body.length }, () => writePreview(slug, req.body, sniffed, 'upload')));
     res.json({ slug, preview });
   } catch (err) {
     next(err);
@@ -3043,7 +3074,7 @@ app.delete('/api/projects', requireAuth('publish'), async (req, res, next) => {
 // hostname). Reading it here keeps the QR dialog from calling /link, which would mint a
 // capability token just to print a URL. It is not config: PUT ignores it.
 app.get('/api/config', requireAuth('read'), (req, res) => {
-  res.json({ ...config.current, baseUrl: BASE_URL, artifactUrl: ARTIFACT_URL, previews: { auto: Boolean(PREVIEW_CHROMIUM) } });
+  res.json({ ...config.current, baseUrl: BASE_URL, artifactUrl: ARTIFACT_URL, previews: { auto: Boolean(PREVIEW_CHROMIUM) }, limits: limits.settings });
 });
 
 app.put('/api/config', requireAuth('full'), async (req, res, next) => {
@@ -3058,9 +3089,12 @@ app.put('/api/config', requireAuth('full'), async (req, res, next) => {
   }
 });
 
+// `limits` is null on a server without them, which then does not measure old versions and Trash.
+const usageStatus = async () => ({ ...(await usage.status()), limits: limits.limited ? await limits.usage() : null });
+
 app.get('/api/usage', requireAuth('full'), async (req, res, next) => {
   try {
-    res.json(await usage.status());
+    res.json(await usageStatus());
   } catch (err) {
     next(err);
   }
@@ -3069,7 +3103,7 @@ app.get('/api/usage', requireAuth('full'), async (req, res, next) => {
 app.put('/api/usage', requireAuth('full'), async (req, res, next) => {
   try {
     await usage.setEnabled(req.body?.enabled);
-    res.json(await usage.status());
+    res.json(await usageStatus());
   } catch (err) {
     next(err);
   }

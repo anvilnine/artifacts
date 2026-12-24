@@ -1105,6 +1105,7 @@
             </form>
             <div class="panel" id="sec-usage"><h2>Usage</h2>
               <p class="hint" id="useState" role="status" style="margin:-6px 0 14px">Counting…</p>
+              <dl class="kv" id="useRoom" hidden></dl>
               <div class="cols" id="useTables" hidden>
                 <table class="keys"><caption class="sr">Files by format</caption><thead><tr><th>Format</th><th>Files</th></tr></thead><tbody id="useTypes"></tbody></table>
                 <table class="keys"><caption class="sr">Files by size</caption><thead><tr><th>Size</th><th>Files</th></tr></thead><tbody id="useSizes"></tbody></table>
@@ -1160,7 +1161,7 @@
       <div class="drop" id="newDrop"><svg class="i" style="width:26px;height:26px;color:var(--acc-t)" aria-hidden="true"><use href="#i-upload"/></svg>
         <p class="picked" id="picked" hidden></p><p class="hint" id="pickHint">Drag files here, or</p>
         <label class="btn"><input type="file" id="fileIn" class="sr" multiple accept=".html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa,.dmg,.pkg,.msix,.deb">Choose files</label>
-        <p class="hint">HTML, Markdown, JSX, TSX, BPMN, PDF (7 MB), a zipped site (50 MB), or an app build (APK, AAB, IPA, DMG, PKG, MSIX, DEB).</p></div>
+        <p class="hint" id="typeHint">HTML, Markdown, JSX, TSX, BPMN, PDF (7 MB), a zipped site (50 MB), or an app build (APK, AAB, IPA, DMG, PKG, MSIX, DEB).</p></div>
     </div>
     <div id="srcPaste" hidden>
       <label class="field"><span>Content <span class="detected" id="detected"></span></span><textarea id="content" rows="7" placeholder="&lt;h1&gt;Hello&lt;/h1&gt;, # Markdown, or a React component with a default export" spellcheck="false"></textarea></label>
@@ -1459,6 +1460,7 @@
     baseUrl: location.origin,
     frame: { enabled: true, default: true },
     previewsAuto: false,
+    limits: {},              // what the server refuses: { mode, types, uploadBytes }
     cfg: null,
     user: store.get('dk-user', 'admin'),
     q: '', chips: [], sort: store.get('dk-sort', 'updated'), view: store.get('dk-view', 'grid'),
@@ -3820,6 +3822,19 @@
   qsa('input[name=src]').forEach((r) => r.addEventListener('change', () => setSrc(r.value)));
   qsa('input[name=vis]').forEach((r) => r.addEventListener('change', () => { NEW.touched.add('vis'); syncVis(); }));
   const extOf = (name) => (String(name).split('.').pop() || '').toLowerCase();
+  // A server can accept fewer formats and smaller files. The form offers only what will be taken.
+  const offers = (type) => !S.limits.types || S.limits.types.includes(type);
+  const acceptList = () => ['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'zip', ...APP_TYPES].filter(offers)
+    .flatMap((t) => (t === 'html' ? ['.html', '.htm'] : t === 'md' ? ['.md', '.markdown'] : ['.' + t])).join(',');
+  function offerTypes() {
+    const { types, uploadBytes } = S.limits;
+    $('fileIn').accept = acceptList();
+    if (!types) return;
+    for (const o of qsa('#type option')) if (!offers(o.value)) o.remove();
+    if (!offers('redirect')) qs('input[name=src][value=link]').closest('label').remove();
+    const mb = (uploadBytes || 0) / 1048576;
+    $('typeHint').textContent = types.map((t) => TYPES[t] || t).join(', ') + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (offers('pdf') && mb > 7 ? ', 7 MB for a PDF.' : '.') : '');
+  }
   function setPicked(files) {
     NEW.files = [...files];
     const p = $('picked');
@@ -3837,8 +3852,8 @@
   function detectType(text) {
     const s = text.trim();
     if (!s) return null;
-    if (/^https?:\/\/\S+$/i.test(s)) return 'redirect';
-    if (/<(\w+:)?definitions\b[\s\S]*bpmn/i.test(s)) return 'bpmn';
+    if (offers('redirect') && /^https?:\/\/\S+$/i.test(s)) return 'redirect';
+    if (offers('bpmn') && /<(\w+:)?definitions\b[\s\S]*bpmn/i.test(s)) return 'bpmn';
     if (/^\s*(import\s[^;]+from\s|export\s+default\b)/m.test(s)) {
       return /\binterface\s+\w+\s*\{|\btype\s+\w+\s*=|:\s*(React\.)?(FC|ReactNode|JSX\.Element)\b|\(\s*\w+\s*:\s*\w+|\}\s*:\s*\{[^}]*:|\}\s*:\s*[A-Z]\w*\s*\)|useState<\w/.test(s) ? 'tsx' : 'jsx';
     }
@@ -3876,7 +3891,7 @@
     NEW.typeTouched = false;
     NEW.touched.clear();
     NEW.tags.set([]);
-    $('fileIn').accept = '.html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa,.dmg,.pkg,.msix,.deb';
+    $('fileIn').accept = acceptList();
     $('newErr').textContent = '';
     $('detected').textContent = '';
     $('moreOpts').open = false;
@@ -5025,6 +5040,8 @@
     S.artifactUrl = cfg.artifactUrl;
     if (cfg.frame) S.frame = { enabled: !!cfg.frame.enabled, default: !!cfg.frame.default };
     S.previewsAuto = !!(cfg.previews && cfg.previews.auto);
+    S.limits = cfg.limits || {};
+    offerTypes();
     $('whoHost').textContent = hostOf();
     writeSettings(cfg);
     savedSettings = JSON.stringify(readSettings());
@@ -5062,11 +5079,21 @@
       return tr;
     }));
   }
-  function showUsage({ report: u, reporting: r }) {
+  function showUsage({ report: u, reporting: r, limits: room }) {
     const size = (n) => (n < 1e6 ? Math.ceil(n / 1e3).toLocaleString() + ' KB' : n < 1e9 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e9).toFixed(1) + ' GB');
     const files = (n) => n.toLocaleString() + (n === 1 ? ' file' : ' files');
     $('useState').textContent = files(u.artifacts) + ', ' + size(u.bytes) + ' of content. ' + files(u.publishedLast24h) + ' added in the last 24 hours.'
       + (u.unmeasured ? ' The size leaves out ' + files(u.unmeasured) + ' this server could not measure.' : '');
+    $('useRoom').hidden = !room;
+    if (room) {
+      // Limits are set in units of 1,048,576 bytes, so they are shown in the same ones.
+      const mb = (n) => (n < 1048576 ? Math.ceil(n / 1024) + ' KB' : n < 1024 * 1048576 ? +(n / 1048576).toFixed(1) + ' MB' : +(n / 1073741824).toFixed(2) + ' GB');
+      const rows = [
+        ['Files', room.files.toLocaleString() + (room.limitFiles ? ' of ' + room.limitFiles.toLocaleString() : '')],
+        ['Storage', mb(room.bytes) + (room.limitBytes ? ' of ' + mb(room.limitBytes) : '') + '. Old versions and Trash count too.'],
+      ];
+      $('useRoom').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+    }
     useRows('useTypes', Object.entries(u.types).sort((a, b) => b[1] - a[1]).map(([k, n]) => [USE_TYPES[k] || k.toUpperCase(), n]));
     useRows('useSizes', Object.keys(USE_SIZES).filter((k) => u.sizes[k]).map((k) => [USE_SIZES[k], u.sizes[k]]));
     $('useTables').hidden = !u.artifacts;

@@ -129,3 +129,14 @@ test('a duplicate leaves history behind but keeps a site folder named versions',
   await store.move('source', 'renamed');
   assert.equal((await store.getBuffer('renamed/versions/old')).toString(), 'old body');
 });
+
+test('listKeys names every object under one folder, none beside it, and follows no symlink', async () => {
+  const { root, store } = await tmpStore();
+  const outside = await tmpDir('artifacts-outside-');
+  await fs.writeFile(path.join(outside, 'secret.txt'), 'x');
+  for (const key of ['conv/site-1/index.html', 'conv/site-1/css/a.css', 'conv/site-10/index.html']) await store.put(key, 'x');
+  await fs.symlink(outside, path.join(root, 'conv/site-1/out'));
+  assert.deepEqual((await store.listKeys('conv/site-1')).sort(), ['conv/site-1/css/a.css', 'conv/site-1/index.html']);
+  assert.deepEqual(await store.listKeys('conv/gone'), []);
+  await assert.rejects(store.listKeys('../conv'));
+});
