@@ -230,6 +230,21 @@ curl -s "$BASE/api/config" -H "$AUTH" | grepq '"width":"wide"' || fail "config u
 echo "ok: config update round-trip + partial merge"
 curl -sf -X PUT "$BASE/api/config" -H "$AUTH" -H "$JSON" -d '{"md":{"width":"normal"}}' > /dev/null
 
+# usage: the counts work on every backend, need full scope, and reporting cannot be turned on by
+# accident on a server with no report address
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/usage")
+expect_code 401 "$code" "usage needs a key"
+use_count() { curl -sf "$BASE/api/usage" -H "$AUTH" | sed -E 's/.*"artifacts":([0-9]+).*/\1/'; }
+use_before=$(use_count)
+curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d '{"slug":"ci-usage","type":"html","content":"<p>x</p>"}' > /dev/null
+[ "$(use_count)" -eq $((use_before + 1)) ] || fail "usage did not count a publish"
+curl -s "$BASE/api/usage" -H "$AUTH" | grepq '"enabled":false' || fail "usage reports are not off by default"
+curl -s "$BASE/api/usage" -H "$AUTH" | grepq '"unmeasured":0' || fail "usage could not measure a stored file"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/usage" -H "$AUTH" -H "$JSON" -d '{"enabled":true}')
+expect_code 400 "$code" "usage reports refused with no address"
+curl -sf -X DELETE "$BASE/api/artifacts/ci-usage" -H "$AUTH" > /dev/null
+echo "ok: usage counts"
+
 # publish md -> serve-time render carries the theme bootstrap and rendered body
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
   -d '{"content":"# md smoke\n\nhi","type":"md","slug":"ci-md","visibility":"public"}' > /dev/null
