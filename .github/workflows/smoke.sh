@@ -2260,15 +2260,22 @@ curl -sf -X PUT "$BASE/api/config" -H "$AUTH" -H "$JSON" \
 curl -s -D - -o /dev/null "$BASE/favicon.ico" | grepq -i '^content-type: image/png' \
   || fail "an inline favicon is not served as an image"
 curl -s "$BASE/favicon.ico" | grepq '^hello$' || fail "inline favicon bytes did not decode"
-# back to unbranded, and the console is the page it was before any of this
+# A custom identity without its own favicon keeps a neutral tab.
+curl -sf -X PUT "$BASE/api/config" -H "$AUTH" -H "$JSON" \
+  -d '{"branding":{"faviconUrl":""}}' > /dev/null
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/favicon.ico")
+expect_code 204 "$code" "custom brand without a favicon"
+# Resetting the brand restores both shipped images.
 curl -sf -X PUT "$BASE/api/config" -H "$AUTH" -H "$JSON" \
   -d '{"branding":{"productName":"","logoUrl":"","faviconUrl":"","accentColor":"","footerText":""}}' > /dev/null
 curl -s -o "$console" "$BASE/"
 grepq '<title>Dropkiln</title>' < "$console" || fail "console did not go back to unbranded"
-grep -q '<svg class="mark"' "$console" || fail "the built-in mark did not come back"
+grepq 'src="/dropkiln.svg"' < "$console" || fail "the built-in mark did not come back"
+curl -fsS -D - -o /dev/null "$BASE/dropkiln.svg" | grepq -i '^content-type: image/svg+xml' \
+  || fail "the built-in mark did not load"
 rm "$console"
-code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/favicon.ico")
-expect_code 204 "$code" "favicon.ico back to empty"
+curl -fsS -D - -o /dev/null "$BASE/favicon.ico" | grepq -i '^content-type: image/x-icon' \
+  || fail "the built-in favicon did not come back"
 echo "ok: the console follows the branding block"
 node "$CLI_DIR/cli.js" frame ci-cli-2 off > /dev/null
 node "$CLI_DIR/cli.js" project ci-cli-2 web-revamp > /dev/null

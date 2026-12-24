@@ -10,6 +10,8 @@
 
 ### Changed
 
+- The dashboard and error pages now show the folded file and kiln. Browser tabs use
+  the transparent file icon by default. Custom logos and favicons still take precedence.
 - The wider command palette groups actions, pages, projects and files. Use the arrow keys to select a result while you type.
 
 ## 1.8.0

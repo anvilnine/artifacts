@@ -165,9 +165,8 @@ Whether an artifact is framed resolves as `config.frame.enabled && (meta.frame ?
 ### Branding
 
 The `branding` block is what the viewer-facing shells read instead of carrying a product name and
-brand colors of their own. Every field defaults to an empty string, and an empty string means "keep
-the built-in look", so a server that has never had branding set renders byte for byte what it
-rendered before the block existed.
+brand colors of their own. Each field defaults to an empty string. Clearing a field restores its
+built-in behavior.
 
 | Field | Accepts | Refused with a 400 |
 |---|---|---|
@@ -184,7 +183,7 @@ applied nowhere: the whole `PUT` fails, so a bad value never lands half-written.
 **Where a brand asset lives.** A logo or favicon has to come from this origin or be inlined,
 because the chrome pages carry `img-src 'self' data:` and a viewer's browser blocks anything else.
 A hotlinked logo is also a third-party request from every page a viewer opens, which T2.6.10 rules
-out. There is no static file route on this server, so until T2.6.10 adds a real upload the three
+out. There is no general static file route on this server, so until T2.6.10 adds a real upload the three
 working options are: publish the image as a public artifact and point at `/a/<slug>/logo.png`,
 serve the path from whatever reverse proxy or CDN sits in front of this server on the same origin,
 or inline it as a `data:` URI (the 8192-char cap holds a small PNG). SVG is refused as a `data:`
@@ -218,7 +217,7 @@ Where each field lands:
 | `shells/not-found.html` (the 404 and 410 pages) | Favicon, the logo in place of the built-in mark, accent color, footer line. One card renders both: a miss and an expired artifact differ only in the status number and the copy. |
 | `shells/md.html` (markdown pages) | Favicon, and the accent color for links, inline code and the blockquote rule. |
 | `shells/jsx.html` (React pages) | Favicon and the error readout's label. |
-| The dashboard (`public/index.html`) | Favicon, the tab title, the logo in place of the anvil mark on the sign-in card and in the header, the product name in place of the wordmark, and the accent for every interactive color the console uses. `/favicon.ico` follows too: a path redirects there, an inline image is decoded and served, and an unbranded install keeps the empty 204 the route always gave. |
+| The dashboard (`public/index.html`) | Favicon, the tab title, the logo in place of the file and kiln on the sign-in card and in the header, the product name in place of the wordmark, and the accent for every interactive color the console uses. `/favicon.ico` serves the transparent file by default. It redirects to a configured path or serves a configured inline image. Hosts with their own logo or a different product name get an empty 204 until they set a favicon. |
 | Share-link tags (`og:` / `twitter:`) | `og:site_name` from the product name, and the logo as `og:image` for an artifact that carries none. A path `logoUrl` is resolved against `BASE_URL`, because an unfurler fetches it from its own host. A `data:` logo supplies no `og:image`: no unfurler reads one. |
 
 `productName` names the product, not the thing the product publishes. It reaches the frame chip,
