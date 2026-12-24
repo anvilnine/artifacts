@@ -4,6 +4,7 @@
 
 ### Added
 
+- Try a [private handoff between two MCP clients](docs/mcp.md#hand-a-private-draft-to-another-agent) with a sample print queue. Keep both edits, check the original link and rotate it after review.
 - When you open the dashboard over the network and shared links point to localhost, Connect and the sharing controls show [how to set `BASE_URL`](docs/deploy.md#links-point-to-localhost). The message after a copy says so too, and Share asks first. Local use stays quiet.
 - Keep a working tester link when a new build cannot install. Tick **Refuse a build that cannot install** when you replace a build with an IPA or AAB, pass `--require-installable` in the CLI, or send the build to the `/app/installable` routes. An expired, missing or App Store profile, a server on plain HTTP, or a bundle that gives no APK is refused, and the current build stays. APK and desktop files have no such check. [What the server checks](docs/formats.md#refuse-a-build-that-cannot-install).
 - `artifacts deploy --upsert` creates a preview only when the server confirms the slug is free. Use `--json` with deploy, publish, update or delete in scripts. Exit code 3 means the server confirmed that the file does not exist, also without `--json`. The [PR workflow](docs/ci-preview.md) updates one comment and keeps private links out of logs and comments.

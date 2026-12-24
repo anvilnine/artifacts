@@ -157,6 +157,30 @@ code for an uploaded app build. Treat the QR code like the share link. Interacti
 actions require a running agent session. The original link still works until it
 expires or you revoke access.
 
+### Hand a private draft to another agent
+
+Try the [sample print queue](../examples/private-handoff/print-queue.html) with two
+MCP clients on one server. Give each client its own Publish key. Use a fresh slug
+if `print-queue` is taken.
+
+1. Ask the first agent to call `publish_artifact` with the file contents, title
+   `Print queue`, slug `print-queue`, type `html`, `visibility: "private"` and `frame: false`.
+   Give the reviewer the full URL from the result. Keep the API keys private.
+2. Have the second agent call `list_artifacts` with `{"query":"Print queue"}`.
+   Confirm the slug, then call `get_artifact_source`. Keep both the first block
+   (including `revision`) and the HTML in the second block. Pause before saving.
+3. Ask the first agent to move pickup to 16:30 with `update_artifact`. Send the
+   slug, type, full edited HTML and the publish result's `structuredContent.revision`
+   as `expectedRevision`.
+4. Ask the second agent to change Reef's `data-state` to `Printed` in its copy.
+   Use the same update fields with the revision from step 2. Expect status 409.
+   Read the source again, apply the change to the 16:30 copy and retry with its revision.
+5. Open the original link signed out. **Queued** should show only Grove.
+   In the dashboard, open **Details** and choose **Rotate** under **Danger zone**.
+   Confirm **Rotate link**. Reload the reviewer's tab. It should return 404.
+   Rotation ends all earlier links, browser unlocks and private pins for this file.
+   Anyone who saved a copy still has it.
+
 ## Claude Code
 
 Set `ARTIFACTS_API_KEY` in your shell before pasting this command.
