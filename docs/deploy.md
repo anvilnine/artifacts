@@ -123,6 +123,7 @@ What to know before turning it on:
 | `ARTIFACTS_ADMIN_USERNAME` | no | — | Seed the admin account on first boot (else use the dashboard setup screen) |
 | `ARTIFACTS_ADMIN_PASSWORD` | no | — | Password for the seeded admin account |
 | `BASE_URL` | recommended | `http://localhost:3000` | Public origin in returned URLs; an `https://` value marks the session cookie `Secure` |
+| `CONTENT_URL` | no | unset | Serve artifacts from an address of their own, such as `https://files.example.net`. See [A separate address for artifacts](#a-separate-address-for-artifacts) |
 | `STORAGE_BACKEND` | no | `local` | Storage backend: `local`, `s3`, `git`, `postgres`, or `sqlite` |
 | `DATA_DIR` | no | `/data` | `local` backend only — directory of plain files |
 | `PORT` | no | `3000` | Listen port |
@@ -235,6 +236,21 @@ On a fleet the one-request window applies again. Two replicas writing to one slu
 lose a field, and a rename and a publish aiming at one destination can both pass their collision
 check, which leaves one of them serving bytes under the other's record. Neither case can leave a
 `meta.json` that does not parse: a `put` replaces the whole object in one step on every backend.
+
+
+### A separate address for artifacts
+
+An artifact can contain script. When it shares the dashboard's address, that script runs on the same
+origin as the page you are signed in to. Set `CONTENT_URL` to give artifacts another address.
+
+1. Point a second hostname at this server. Use a different domain from the dashboard, for example
+   `artifacts.example.com` and `artifacts.example.net`. Two names under one domain still share cookies
+   set for that domain.
+2. Set `CONTENT_URL` to it and restart. Your proxy must pass the original `Host` header.
+
+New links use that address. Links you already shared on the dashboard's address redirect to it and keep
+their key. The dashboard, the API and MCP stop answering on the artifact address. Leave `CONTENT_URL`
+unset to keep one address for everything.
 
 ## Storage backends
 

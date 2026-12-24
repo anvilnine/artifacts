@@ -55,6 +55,7 @@ import { artifactExpired } from './lib/expiry.js';
 import { readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
 import { purgeTrash, trashDeadline } from './lib/trash.js';
 import { createUsage, parseReportUrl } from './lib/usage-report.js';
+import { createOrigins, servedOnContentHost } from './lib/origins.js';
 import { qrPng, qrSvg } from './lib/qr.js';
 import {
   AUTO_PREVIEW_TYPES, PREVIEW_MAX_BYTES, PREVIEW_TYPES, RENDER_TIMEOUT_MS,
@@ -102,6 +103,15 @@ const VERSION = JSON.parse(await fs.readFile(path.join(__dirname, 'package.json'
 const PORT = Number(process.env.PORT || 3000);
 const BASE_URL = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
 const API_KEY = process.env.ARTIFACTS_API_KEY;
+let origins;
+try {
+  origins = createOrigins({ baseUrl: BASE_URL, contentUrl: process.env.CONTENT_URL });
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
+const ARTIFACT_URL = origins.artifactBase;
+const OWNER_OPEN_TTL_MS = 5 * 60 * 1000;
 const TRUST_PROXY = (process.env.TRUST_PROXY || 'none').toLowerCase(); // none | cloudflare | xff
 
 if (!API_KEY) {
@@ -249,7 +259,7 @@ function grantEpoch(meta) {
 // relative assets resolve. Both the share link and the QR code start here, so the slash rule
 // lives in one place.
 function canonicalUrl(meta) {
-  return `${BASE_URL}/a/${meta.slug}${meta.type === 'zip' ? '/' : ''}`;
+  return `${ARTIFACT_URL}/a/${meta.slug}${meta.type === 'zip' ? '/' : ''}`;
 }
 
 function tokenedUrl(meta, ttlMs) {
@@ -290,7 +300,7 @@ async function issueUnlock(res, meta, capExp) {
   );
   const options = {
     httpOnly: true,
-    secure: BASE_URL.startsWith('https'),
+    secure: ARTIFACT_URL.startsWith('https'),
     sameSite: 'lax',
     maxAge: ttl,
   };
@@ -423,7 +433,7 @@ function buildMdHtml(source, meta, mdCfg = config.current.md, branding = config.
   return fillShell(MD_SHELL, {
     ...mdBrandSlots(branding),
     TITLE: escapeHtml(meta.title || meta.slug),
-    SOCIAL: socialTags(meta, canonicalUrl(meta), socialBranding(branding, BASE_URL)),
+    SOCIAL: socialTags(meta, canonicalUrl(meta), socialBranding(branding, ARTIFACT_URL)),
     FONT: MD_FONT_STACKS[mdCfg.font],
     MAXWIDTH: MD_WIDTH_PX[mdCfg.width],
     FONTSIZE: MD_SIZE_PX[mdCfg.size],
@@ -555,7 +565,7 @@ function shareTtl(req, meta) {
 function buildAppHtml(meta, req) {
   const token = needsInstallToken(meta) ? signInstallToken(meta) : '';
   const { universalApk } = appBuildFiles(meta);
-  const manifestUrl = `${BASE_URL}${withInstallToken(`/a/${meta.slug}/manifest.plist`, token)}`;
+  const manifestUrl = `${ARTIFACT_URL}${withInstallToken(`/a/${meta.slug}/manifest.plist`, token)}`;
   // What the QR code opens on the phone and the Share button sends. A private build gets its capability link, which the
   // reader of this page already holds. A password build gets the bare link and asks the phone
   // for the password, so the code on the screen is not a way around it.
@@ -568,7 +578,7 @@ function buildAppHtml(meta, req) {
     },
     shareUrl,
     qrSvg: qrSvg(shareUrl, { scale: 4, margin: 0 }),
-    https: BASE_URL.startsWith('https://'),
+    https: ARTIFACT_URL.startsWith('https://'),
     platform: guessPlatform(req.get('user-agent') || ''),
   });
   return fillShell(APP_SHELL, { ...slots, SOCIAL: socialTags(meta, canonicalUrl(meta)) });
@@ -587,7 +597,7 @@ async function serveAppFile(req, res, meta) {
     if (needsInstallToken(meta)) token = installTokenValid(req, meta) ? req.query.t : signInstallToken(meta);
     res.set('Cache-Control', 'no-store');
     return res.type('application/xml; charset=utf-8').send(buildInstallManifest({
-      ipaUrl: `${BASE_URL}${withInstallToken(appFilePath(meta), token)}`,
+      ipaUrl: `${ARTIFACT_URL}${withInstallToken(appFilePath(meta), token)}`,
       info: appInfo(meta),
       title: meta.title,
     }));
@@ -658,7 +668,7 @@ function buildFrameHtml(meta, rawUrl) {
   return fillShell(FRAME_SHELL, {
     ...frameBrandSlots(config.current.branding),
     TITLE: escapeHtml(meta.title || meta.slug),
-    SOCIAL: socialTags(meta, canonicalUrl(meta), socialBranding(config.current.branding, BASE_URL)),
+    SOCIAL: socialTags(meta, canonicalUrl(meta), socialBranding(config.current.branding, ARTIFACT_URL)),
     RAW_URL: escapeHtml(rawUrl),
     COPY_BTN: meta.visibility === 'private' ? '' : '<button id="copy" type="button" title="Copy link to this artifact">Copy link</button><button id="share" type="button" title="Share this artifact" aria-label="Share this artifact" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7l6.6-3.4M8.7 13.3l6.6 3.4"/></svg></button>',
     THEME_BTN: meta.type === 'md' || meta.type === 'bpmn'
@@ -1188,7 +1198,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // A redirect that points at its own slug answers its own 301, so a visitor's browser hops
   // until it gives up. Refused here rather than at serve time: the link is dead either way,
   // and the publisher is the one who can fix it.
-  if (type === 'redirect' && pointsAtOwnSlug(body, finalSlug, BASE_URL)) {
+  if (type === 'redirect' && pointsAtOwnSlug(body, finalSlug, ARTIFACT_URL)) {
     throw new ApiError(
       400,
       `a redirect cannot point at its own slug: "${body}" is /a/${finalSlug} on this server`,
@@ -1384,7 +1394,7 @@ async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
     // The copy lands on a different slug, so a target that was somebody else's problem on the
     // original is a loop here: duplicating a hop onto the very slug it points at built the
     // self-reference a direct publish refuses.
-    if (pointsAtOwnSlug(copiedTarget, targetSlug, BASE_URL)) {
+    if (pointsAtOwnSlug(copiedTarget, targetSlug, ARTIFACT_URL)) {
       throw new ApiError(
         400,
         `a redirect cannot point at its own slug: "${copiedTarget}" is /a/${targetSlug} on this server`,
@@ -1666,7 +1676,7 @@ async function applyPatch(slug, patch, newSlug) {
       meta,
       readSource: () => storage.getBuffer(`${slug}/source.url`),
       slug: newSlug,
-      baseUrl: BASE_URL,
+      baseUrl: ARTIFACT_URL,
     });
     if (looping) {
       throw new ApiError(
@@ -1840,6 +1850,32 @@ const publishLimiter = createRateLimiter({ windowMs: 60_000, max: 20 });
 function declaredBodySize(req) {
   const len = Number(req.headers['content-length']);
   return Number.isFinite(len) ? len : 0;
+}
+
+// With CONTENT_URL set, the two addresses never do each other's work. This runs before any body is
+// read. Automatic previews are drawn from this server's own loopback address, which may show both.
+app.use((req, res, next) => {
+  if (!origins.split) return next();
+  if (origins.isContentHost(req)) return servedOnContentHost(req) ? next() : notFound(res);
+  if ((req.get('origin') || '').toLowerCase() === ARTIFACT_URL) {
+    return res.status(403).json({ error: 'requests from the artifact address are not accepted here' });
+  }
+  if (!/^\/a\//i.test(req.path) || (req.get('host') === `127.0.0.1:${PORT}` && fromLoopback(req))) return next();
+  if (!['GET', 'HEAD'].includes(req.method)) return notFound(res);
+  sendToContentHost(req, res).catch(next);
+});
+
+// Sends a dashboard-address link to the artifact address. The owner's session does not go along, so
+// a signed-in owner gets a key that lasts just long enough to open the page.
+async function sendToContentHost(req, res) {
+  const url = new URL(req.originalUrl, ARTIFACT_URL);
+  const slug = req.path.split('/')[2];
+  if (!url.searchParams.has('k') && sessionPrincipal(req) && SLUG_RE.test(slug)) {
+    const meta = await readMeta(slug);
+    if (['private', 'password'].includes(meta?.visibility)) url.searchParams.set('k', signCapToken(slug, grantEpoch(meta), OWNER_OPEN_TTL_MS));
+  }
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  res.redirect(302, `${ARTIFACT_URL}${url.pathname}${url.search}`);
 }
 
 // Does this request carry a body at all? This is the same question body-parser asks, and asking
@@ -3007,7 +3043,7 @@ app.delete('/api/projects', requireAuth('publish'), async (req, res, next) => {
 // hostname). Reading it here keeps the QR dialog from calling /link, which would mint a
 // capability token just to print a URL. It is not config: PUT ignores it.
 app.get('/api/config', requireAuth('read'), (req, res) => {
-  res.json({ ...config.current, baseUrl: BASE_URL, previews: { auto: Boolean(PREVIEW_CHROMIUM) } });
+  res.json({ ...config.current, baseUrl: BASE_URL, artifactUrl: ARTIFACT_URL, previews: { auto: Boolean(PREVIEW_CHROMIUM) } });
 });
 
 app.put('/api/config', requireAuth('full'), async (req, res, next) => {

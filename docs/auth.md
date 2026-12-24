@@ -165,7 +165,8 @@ signed with a separate secret and keep working, the same way they survive a pass
 The cookie is `SameSite=Strict`, so another site cannot borrow it. Artifact content is served from
 the same origin as the API, so script inside an artifact you published can, the same way it can
 reach every other route the cookie opens. Publish only content you trust, or run artifacts on a
-separate hostname.
+separate hostname with
+[`CONTENT_URL`](deploy.md#a-separate-address-for-artifacts).
 
 On more than one replica a logout revokes nothing on its own: the other replicas keep honoring the
 old secret until something writes on them, so a captured cookie stays a live admin credential

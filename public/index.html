@@ -1472,9 +1472,9 @@
   if (!['grid', 'list'].includes(S.view)) S.view = 'grid';
   const bySlug = (slug) => S.items.find((a) => a.slug === slug);
 
-  // Links are built from the server's BASE_URL, not this page's origin: a reverse proxy or an IP
-  // address in the bar does not change the address a visitor gets.
-  const canonicalLink = (a) => S.baseUrl + '/a/' + a.slug + (a.type === 'zip' ? '/' : '');
+  // Links are built from the address the server says artifacts answer on, not this page's origin: a
+  // reverse proxy or an IP address in the bar does not change the address a visitor gets.
+  const canonicalLink = (a) => (S.artifactUrl || S.baseUrl) + '/a/' + a.slug + (a.type === 'zip' ? '/' : '');
   const hostOf = () => { try { return new URL(S.baseUrl).host; } catch { return location.host; } };
 
   // Preview pictures are fetched with the CSRF header (the server refuses a cookie-only read of
@@ -5022,6 +5022,7 @@
     const cfg = r.data;
     S.cfg = cfg;
     if (cfg.baseUrl) S.baseUrl = cfg.baseUrl;
+    S.artifactUrl = cfg.artifactUrl;
     if (cfg.frame) S.frame = { enabled: !!cfg.frame.enabled, default: !!cfg.frame.default };
     S.previewsAuto = !!(cfg.previews && cfg.previews.auto);
     $('whoHost').textContent = hostOf();
