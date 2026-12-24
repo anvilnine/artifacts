@@ -531,6 +531,29 @@ slug, the link, visibility, tags, project and title. The page shows the new vers
 view. From the CLI that is `artifacts update kiln-beta Kiln.ipa`, and the file's page in the dashboard
 has **Upload new build**.
 
+### Refuse a build that cannot install
+
+A new build takes the place of one that testers can install, even when the new one cannot install.
+Turn this check on to keep the current build in that case. It is off by default, so you can still
+store any build.
+
+- REST: add `requireInstallable=true` to `POST /api/artifacts/app` or `PUT /api/artifacts/{slug}/app`.
+- CLI: `artifacts update kiln-beta Kiln.ipa --require-installable`. `publish` takes it too.
+- Dashboard: tick **Refuse a build that cannot install** when you replace a build with an IPA or AAB.
+
+| Build | Refused when |
+|---|---|
+| IPA | The profile is missing, expired or for the App Store, or `BASE_URL` is `http://`. These are the [cases above](#the-install-page). A server on plain HTTP refuses every IPA. |
+| AAB | No APK came out of it: [conversion](deploy.md#universal-apk-conversion) is off, failed or timed out. |
+| APK, DMG, PKG, MSIX, DEB | Never. There is nothing to check beyond the file format, which every upload goes through. The response says `not_checked` and the CLI prints a warning. |
+
+The check reads the new file before the server stores anything. After a refusal, the current build,
+its release notes, its dates and its version history are as they were.
+
+A build that gets through can still fail on a phone. The server does not check the signature, the
+devices in a profile against your testers, or the OS version on their phones. A profile can also
+expire after the upload. Restoring an earlier build from version history skips the check.
+
 ### Release notes
 
 Release notes are plain text, up to 4,000 characters. Line breaks are kept and markup is shown as

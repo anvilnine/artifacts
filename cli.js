@@ -17,11 +17,11 @@ import { createStorage } from './storage/index.js';
 const USAGE = `artifacts — publish to a self-hosted artifacts instance
 
 Usage:
-  artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text]
+  artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable]
   artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
   artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
   artifacts deploy <dir|zip> --slug s --upsert [create options]
-  artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--notes text]
+  artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--notes text] [--require-installable]
   artifacts list [--tag t] [--project p [--descendants]] [--query text] [--limit n]
   artifacts rename <slug> <new-slug>
   artifacts disable <slug>
@@ -54,6 +54,8 @@ the server confirmed a missing artifact. --upsert creates only on that response.
 
 App builds publish an install or download page. \`update\` with one swaps the build and keeps
 the link. --notes shows testers what changed. An update without it clears the old notes.
+--require-installable refuses an IPA or AAB that the server knows cannot install from its page
+and leaves the current build up. APK and desktop files have no such check.
 
 Connection (flags override env):
   --url   server origin        [env: ARTIFACTS_URL]
@@ -75,6 +77,12 @@ async function sendAppBuild(method, apiPath, file, type, settings) {
   let releaseNotes;
   try { releaseNotes = parseReleaseNotes(opts.notes ?? ''); } catch (err) { fail(err.message.replace('releaseNotes', '--notes')); }
   const params = new URLSearchParams({ type });
+  if (opts['require-installable']) {
+    // An older server ignores the option and would replace the build, so ask before sending it.
+    const { appBuilds } = await apiJson('GET', '/api/config');
+    if (!appBuilds?.requireInstallable) fail('this server is too old to check --require-installable. Nothing was uploaded. Update the server, or upload without the option.');
+    params.set('requireInstallable', 'true');
+  }
   for (const [k, v] of Object.entries(settings)) if (v !== undefined && v !== '') params.set(k, v);
   const out = JSON.parse(await api(method, `${apiPath}?${params}`, {
     body: await fs.readFile(file),
@@ -84,6 +92,11 @@ async function sendAppBuild(method, apiPath, file, type, settings) {
   const version = app.version ? ` ${app.version}${app.build && app.build !== app.version ? ` (${app.build})` : ''}` : '';
   if (!opts.json) console.log(out.url);
   if (!opts.json) console.error(`${app.name || out.slug}${version} · ${out.type}`);
+  if (!opts.json && opts['require-installable']) {
+    console.error(out.installCheck === 'not_checked'
+      ? `warning: --require-installable has nothing to check in a .${out.type} file, so it was uploaded unchecked`
+      : 'install check: no known blocker. Devices, the signature and the OS version were not checked.');
+  }
   // In a body: long notes do not fit in a URL, and URLs end up in proxy logs.
   if (releaseNotes) await apiJson('PATCH', `/api/artifacts/${out.slug}`, { releaseNotes });
   return out;
@@ -129,6 +142,7 @@ const parser = {
     margin: { type: 'string' },
     preview: { type: 'string' },
     notes: { type: 'string' },
+    'require-installable': { type: 'boolean' },
     clear: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   },
@@ -159,6 +173,7 @@ if (expectedRevision !== undefined && command !== 'update') fail('--expected-rev
 if (opts.upsert && command !== 'deploy') fail('--upsert requires deploy');
 if (opts.replace && opts.upsert) fail('choose either --replace or --upsert');
 if (opts.replace && command !== 'deploy') fail('--replace requires deploy');
+if (opts['require-installable'] && !['publish', 'update'].includes(command)) fail('--require-installable requires publish or update');
 if (opts.ttl !== undefined) {
   if (!['publish', 'deploy', 'rotate'].includes(command)) fail('--ttl requires publish, deploy, or rotate');
   if (!opts.ttl) fail('--ttl requires a number of days or never');
@@ -179,8 +194,9 @@ async function api(method, apiPath, { body, contentType, auth = true, onHeaders,
   const res = await fetch(url + apiPath, {
     method, headers, body, redirect: opts.upsert || opts.json ? 'manual' : 'follow',
   });
-  const text = await res.text();
+  let text = await res.text();
   if (!res.ok) {
+    if (opts['require-installable']) text = text.replace('requireInstallable', '--require-installable');
     let detail;
     try { detail = JSON.parse(text); } catch {}
     // An older server or a proxy can return 404 without confirming a free address.
@@ -298,6 +314,7 @@ switch (command) {
       break;
     }
     if (opts.notes) fail('--notes only applies to app builds');
+    if (opts['require-installable']) fail('--require-installable only applies to app builds');
     const content = await readContent(args[0], publishType);
     const out = await apiJson('POST', '/api/artifacts', {
       content,
@@ -391,6 +408,7 @@ switch (command) {
       break;
     }
     if (opts.notes) fail('--notes only applies to app builds');
+    if (opts['require-installable']) fail('--require-installable only applies to app builds');
     const content = await readContent(args[1], updateType);
     const out = await apiJson('PUT', `/api/artifacts/${args[0]}`, {
       content,

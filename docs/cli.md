@@ -27,11 +27,11 @@ printf 'Publish key: '; read -rs ARTIFACTS_API_KEY; echo; export ARTIFACTS_API_K
 ## Commands
 
 ```
-artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text]
+artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable]
 artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
 artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
 artifacts deploy <dir|zip> --slug s --upsert [create options]
-artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--notes text]
+artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--notes text] [--require-installable]
 artifacts list [--tag t] [--project p [--descendants]] [--query text] [--limit n]
 artifacts rename <slug> <new-slug>
 artifacts disable <slug> | enable <slug>
@@ -79,6 +79,18 @@ ZIP sites and app builds do not support [revision checks](api.md#editing-a-singl
 For private or password-protected artifacts, `source` uses your configured read key. Public source still works without a key.
 
 `--notes` adds [release notes](formats.md#release-notes) to the build. An `update` without it clears the old ones.
+
+`--require-installable` on `publish` or `update` refuses an IPA or AAB that the server knows cannot
+install from its page, such as an IPA with an expired profile. The current build stays up. The
+command exits 1, and `--json` gives `reason: build_not_installable`:
+
+```bash
+artifacts update kiln-beta build/ios/ipa/Kiln.ipa --require-installable
+```
+
+An APK or desktop package has no such check, so it uploads with a warning. If the server is too old
+to know the option, the CLI stops before it uploads anything. See
+[what the server checks](formats.md#refuse-a-build-that-cannot-install).
 
 `source` on an app artifact writes the build file. See [App builds](formats.md#app-builds-apk-aab-ipa).
 

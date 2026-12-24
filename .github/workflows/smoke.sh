@@ -2442,9 +2442,15 @@ echo "$page" | grepq -F 'href="/a/ci-apk/Kiln-Demo-2.3.1.apk" download' || fail 
 APP_DL=$(mktemp)
 curl -sf -o "$APP_DL" "$BASE/a/ci-apk/Kiln-Demo-2.3.1.apk" || fail "the apk download failed"
 cmp -s "$APP_DL" "$APP_FIXTURE" || fail "the apk download is not the uploaded file"
+# This server makes no APK from a bundle, so the install check refuses one and the APK stays up.
+out=$(curl -s -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-apk/app?requireInstallable=true" \
+  -H "$AUTH" --data-binary "@$REPO_DIR/test/fixtures/app/sample.aab")
+case "$out" in *'"reason":"build_not_installable"}422') ;; *) fail "the install check took an aab: $out" ;; esac
+curl -sf -o "$APP_DL" "$BASE/a/ci-apk/app.apk" || fail "a refused build took the last one down"
+cmp -s "$APP_DL" "$APP_FIXTURE" || fail "a refused build changed the last one"
 rm "$APP_DL"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-apk" -H "$AUTH" > /dev/null
-echo "ok: app build upload, install page and download"
+echo "ok: app build upload, install page, download and install check"
 
 # --- dashboard: the served shell parses and still lines up with its own markup ---
 # Nothing else in CI loads `/`, so a broken inline script in public/index.html used to

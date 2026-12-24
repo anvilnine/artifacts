@@ -91,3 +91,25 @@ test('upsert creates only on a confirmed miss and keeps create settings off the 
     ['POST', '/api/artifacts/zip?slug=demo&visibility=public'],
   ]);
 });
+
+test('--require-installable sends nothing to a server that would ignore it', async (t) => {
+  const requests = [];
+  let appBuilds;
+  const server = createServer((req, res) => {
+    requests.push(`${req.method} ${req.url}`);
+    req.resume();
+    res.end(JSON.stringify(req.method === 'GET' ? { appBuilds } : { slug: 'demo', url: 'https://example.test/a/demo', type: 'ipa', installCheck: 'no_known_blocker' }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const file = join(await tmpDir(), 'Kiln.ipa');
+  await writeFile(file, 'build');
+  const env = { ARTIFACTS_URL: `http://127.0.0.1:${server.address().port}`, ARTIFACTS_API_KEY: 'test' };
+  const script = fileURLToPath(new URL('../cli.js', import.meta.url));
+  const update = () => promisify(execFile)(process.execPath, [script, 'update', 'demo', file, '--require-installable'], { env });
+  await assert.rejects(update(), /Nothing was uploaded/);
+  assert.deepEqual(requests, ['GET /api/config']);
+  appBuilds = { requireInstallable: true };
+  await update();
+  assert.equal(requests.at(-1), 'PUT /api/artifacts/demo/app?type=ipa&requireInstallable=true');
+});

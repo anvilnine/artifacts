@@ -4,6 +4,7 @@
 
 ### Added
 
+- Keep a working tester link when a new build cannot install. Tick **Refuse a build that cannot install** when you replace a build with an IPA or AAB, pass `--require-installable` in the CLI, or send `requireInstallable=true` to the app routes. An expired, missing or App Store profile, a server on plain HTTP, or a bundle that gives no APK is refused, and the current build stays. APK and desktop files have no such check. [What the server checks](docs/formats.md#refuse-a-build-that-cannot-install).
 - `artifacts deploy --upsert` creates a preview only when the server confirms the slug is free. Use `--json` with deploy, publish, update or delete in scripts. The [PR workflow](docs/ci-preview.md) updates one comment and keeps private links out of logs and comments.
 - Search drafts by title, slug, project or tag in the command palette, REST API, MCP or CLI. Exact titles and slugs come first. The palette shows the project and slug for repeated titles. MCP and CLI searches return up to 20 matches by default and can include nested projects.
 - Pin a current or earlier HTML, JSX, TSX, Markdown, BPMN or PDF version from Details. Each private link keeps that version until it expires or you revoke it. The REST API and `pin_artifact` MCP tool can create pins too.

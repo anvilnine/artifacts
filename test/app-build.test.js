@@ -126,6 +126,7 @@ test('ipaInstallBlocker names the reason an IPA cannot install from a link', () 
   assert.match(ipaInstallBlocker(info({ kind: 'app-store' })), /App Store/);
   assert.match(ipaInstallBlocker(info(null)), /no provisioning profile/);
   assert.match(ipaInstallBlocker(info({ kind: 'adhoc', expiresAt: '2020-01-01T00:00:00Z' })), /expired/);
+  assert.match(ipaInstallBlocker(info({ kind: 'adhoc' }), { https: false }), /only over HTTPS/);
 });
 
 test('install manifest carries the four keys iOS requires, escaped', () => {

@@ -4321,6 +4321,23 @@
     if (slug) body.slug = slug;
     return api('POST', '/api/artifacts', body);
   }
+  // The opt-in check for a build that replaces one. Only an IPA and an AAB have anything to check.
+  const GUARD_LABEL = 'Refuse a build that cannot install';
+  const GUARD_HINT = {
+    ipa: 'Keeps the current build if the signing profile or a plain HTTP server would block an install. Devices, the signature and the iOS version are not checked.',
+    aab: 'Keeps the current build unless this server can make an APK from the bundle.',
+  };
+  function installGuard(type, on) {
+    if (!GUARD_HINT[type]) return null;
+    const node = document.createElement('label');
+    node.className = 'radio-card';
+    node.innerHTML = `<input type="checkbox" data-guard${on ? ' checked' : ''}><div><b>${GUARD_LABEL}</b><span>${GUARD_HINT[type]}</span></div>`;
+    return node;
+  }
+  function nameGuard(r) {
+    if (r.data && r.data.reason === 'build_not_installable') r.data.error = r.data.error.replace('requireInstallable', '“' + GUARD_LABEL + '”');
+    return r;
+  }
   // Same name as a file already on the desk: offer to update it in place (same link) or copy.
   // An update takes the new content plus whatever the person chose in the form (access, project,
   // title, and any tags, expiry, frame or link preview they filled in); the rest stays as it was.
@@ -4348,17 +4365,22 @@
     if (f.ogImage) meta.ogImage = f.ogImage;
     const vis = ex.visibility ? f.visibility : '';
     const changes = [vis && 'access (' + VIS[vis] + ')', 'project' in meta && 'project (' + pathLabel(meta.project) + ')', meta.title && 'title', meta.tags && 'tags', meta.expiresAt && 'expiry', 'frame' in meta && 'frame', (meta.description || meta.ogImage) && 'link preview'].filter(Boolean);
-    const v = await ask({ title: '“' + slug + '” is already on your desk', body: 'Publish this as a new version of it, or as a separate copy with its own link?', choices: [
+    const guard = installGuard(spec.type);
+    const asked = ask({ node: guard, title: '“' + slug + '” is already on your desk', body: 'Publish this as a new version of it, or as a separate copy with its own link?', choices: [
       { value: 'replace', label: 'Update “' + titleOf(a) + '”', desc: 'Same link, new content. ' + (changes.length ? 'Also applies the ' + changes.join(', ') + ' you set.' : 'Keeps its access (' + accessText(a) + '), project and title.') },
       { value: 'copy', label: 'Publish a copy', desc: 'A new file with a new link. The old one stays as it is.' },
     ], current: 'replace', okText: 'Continue' });
+    // A copy replaces nothing, so the check goes with the other choice.
+    if (guard) qsa('input[type=radio]', guard.parentElement).forEach((r) => r.addEventListener('change', () => { guard.hidden = r.value === 'copy'; }));
+    const v = await asked;
     if (v === null) return { cancelled: true };
     if (v !== 'replace') return null;
     let r;
     if (spec.kind === 'app') {
       const q = queryOf(null, { ...meta, visibility: vis === 'password' ? 'private' : vis }, spec.type);
       if (meta.project === '') q.set('project', '');
-      r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + '/app?' + q, spec.file, 'application/octet-stream', onProgress);
+      if (guard && qs('input', guard).checked) q.set('requireInstallable', 'true');
+      r = nameGuard(await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + '/app?' + q, spec.file, 'application/octet-stream', onProgress));
     } else {
       if (spec.content === undefined) spec.content = spec.type === 'pdf' ? await readDataUrl(spec.file) : await spec.file.text();
       const body = { content: spec.content, type: spec.type, expectedRevision, ...meta };
@@ -5289,29 +5311,45 @@
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = [...APP_TYPES].map((t) => '.' + t).join(',');
-    input.addEventListener('change', async () => {
+    input.addEventListener('change', () => {
       const file = input.files[0];
       if (!file) return;
-      const type = extOf(file.name);
-      if (!APP_TYPES.has(type)) return toast('Choose an app build.', { error: true });
-      const box = document.createElement('div');
-      box.innerHTML = '<label class="field"><span>Release notes (optional)</span><textarea rows="5" maxlength="4000" placeholder="What changed in this build"></textarea></label>';
-      const notes = qs('textarea', box);
-      const releaseNotes = await ask({ title: 'Upload ' + file.name + ' to ' + nameOf(a) + '?', body: 'The link stays the same. The notes replace the ones on the current build.', node: box, read: () => notes.value.trim(), okText: 'Upload', focus: notes });
-      if (releaseNotes === null) return;
-      toast('Uploading ' + file.name + '…');
-      let last = 0;
-      const r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(a.slug) + '/app?type=' + type, file, 'application/octet-stream', (f) => {
-        const pct = Math.floor(f * 100);
-        if (pct - last >= 10) { last = pct; $('toastMsg').textContent = pct < 100 ? 'Uploading ' + file.name + ' · ' + pct + '%' : 'Reading the build…'; }
-      });
-      if (!r.ok) return toast(errText(r, 'Upload failed'), { error: true });
-      await sendNotes(r, a.slug, releaseNotes);
-      await refreshFrom(a, 'rebuild');
-      if (r.warn) return toast('The new build is live. ' + r.warn, { error: true });
-      toast('New build' + (r.data.app && r.data.app.version ? ' ' + r.data.app.version : '') + ' is live at the same link.');
+      if (!APP_TYPES.has(extOf(file.name))) return toast('Choose an app build.', { error: true });
+      sendBuild(a, file);
     });
     input.click();
+  }
+  // `refused`: what the install check said, with the notes that were typed. The dialog opens again on
+  // it, so the same file can go up with the check off.
+  async function sendBuild(a, file, refused) {
+    const type = extOf(file.name);
+    const box = document.createElement('div');
+    box.innerHTML = '<label class="field"><span>Release notes (optional)</span><textarea rows="5" maxlength="4000" placeholder="What changed in this build"></textarea></label>';
+    const notes = qs('textarea', box);
+    if (refused) notes.value = refused.notes;
+    const guard = installGuard(type, !!refused);
+    if (guard) box.appendChild(guard);
+    const asked = ask({ title: 'Upload ' + file.name + ' to ' + nameOf(a) + '?', body: 'The link stays the same. The notes replace the ones on the current build.', node: box, read: () => notes.value.trim(), okText: 'Upload', focus: refused ? qs('input', guard) : notes });
+    if (refused) $('dAskErr').textContent = refused.error;
+    const releaseNotes = await asked;
+    if (releaseNotes === null) return;
+    const guarded = !!guard && qs('input', guard).checked;
+    toast('Uploading ' + file.name + '…');
+    let last = 0;
+    const r = nameGuard(await upload('PUT', '/api/artifacts/' + encodeURIComponent(a.slug) + '/app?type=' + type + (guarded ? '&requireInstallable=true' : ''), file, 'application/octet-stream', (f) => {
+      const pct = Math.floor(f * 100);
+      if (pct - last >= 10) { last = pct; $('toastMsg').textContent = pct < 100 ? 'Uploading ' + file.name + ' · ' + pct + '%' : 'Reading the build…'; }
+    }));
+    // A dialog opened during the upload keeps its place, and the toast says why instead.
+    if (r.data.reason === 'build_not_installable' && !qs('dialog[open]')) {
+      hideToast();
+      return sendBuild(a, file, { notes: releaseNotes, error: r.data.error });
+    }
+    if (!r.ok) return toast(errText(r, 'Upload failed'), { error: true });
+    await sendNotes(r, a.slug, releaseNotes);
+    await refreshFrom(a, 'rebuild');
+    if (r.warn) return toast('The new build is live. ' + r.warn, { error: true });
+    toast('New build' + (r.data.app && r.data.app.version ? ' ' + r.data.app.version : '') + ' is live at the same link.');
   }
   async function retarget(a) {
     const expectedRevision = a.revision;

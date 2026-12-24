@@ -40,6 +40,8 @@ import {
   buildInstallManifest,
   inspectAppBuild,
   ipaInstallBlocker,
+  notInstallable,
+  parseRequireInstallable,
   isAppType,
   parseReleaseNotes,
 } from './lib/app-build.js';
@@ -955,6 +957,26 @@ async function saveAppArtifact(buffer, input, { replace = false } = {}) {
   return withMetaChain(finalSlug, () => storeAppArtifact(buffer, finalSlug, type, app, input, { replace }));
 }
 
+// What the server already knows would stop this build from installing off its page, or null. Only an
+// ipa and an aab have anything to check. An apk's signature and Android version are the phone's to judge.
+function installBlocker(type, app, universal) {
+  if (type === 'ipa') return ipaInstallBlocker(appInfo({ type, app }), { https: BASE_URL.startsWith('https://') });
+  if (type === 'aab' && !universal) {
+    return 'A phone cannot install an App Bundle, and this server is not set up to make an APK from one. Upload an APK, or turn on universal APK conversion on the server.';
+  }
+  return null;
+}
+
+// With the check on, a conversion that fails for any reason means no APK. A 429 is another upload's
+// turn and says nothing about this bundle, so it stays a retry.
+function conversionFailed(err, replacing) {
+  if (err instanceof ApiError && err.status === 429) return err;
+  let why = 'the bundle converter on this server did not run. The server log has the cause.';
+  if (err instanceof ApiError) why = err.message.replace(/\.?$/, '.');
+  else console.error(err);
+  return notInstallable(`No APK came out of this App Bundle: ${why}`, replacing);
+}
+
 async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, restoring = false }) {
   const ttlMs = capLifetime(input.ttl);
   const { title, description, ogImage, expiresAt, tags, project, visibility, password, releaseNotes } = input;
@@ -964,6 +986,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   const summary = description !== undefined ? parseDescription(description) : undefined;
   const previewImage = ogImage !== undefined ? parseOgImage(ogImage) : undefined;
   const notes = releaseNotes !== undefined ? parseReleaseNotes(releaseNotes) : '';
+  const mustInstall = parseRequireInstallable(input.requireInstallable);
   if (visibility !== undefined && !VISIBILITIES.includes(visibility)) {
     throw new ApiError(400, 'visibility must be public, private, or password');
   }
@@ -981,7 +1004,14 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
     throw new ApiError(400, `slug "${finalSlug}" is a ${existing.type} artifact; only an app build can be replaced with a new build`);
   }
 
-  const universal = type === 'aab' ? await buildUniversalApk(buffer) : undefined;
+  let universal;
+  try {
+    if (type === 'aab') universal = await buildUniversalApk(buffer);
+  } catch (err) {
+    throw mustInstall ? conversionFailed(err, replace) : err;
+  }
+  const blocker = mustInstall ? installBlocker(type, app, universal) : null;
+  if (blocker) throw notInstallable(blocker, replace);
   if (universal) app.universalApk = { size: universal.size, sha256: universal.sha256 };
   if (notes) app.releaseNotes = notes;
   const now = nextUpdatedAt(existing);
@@ -1033,6 +1063,8 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
     type,
     visibility: meta.visibility || 'public',
     app: { name: app.name, id: app.id, version: app.version, build: app.build, size: app.size, universalApk: app.universalApk },
+    // Never "passed": devices, the signature and the OS version are not checked for any type.
+    ...(mustInstall && { installCheck: type === 'ipa' || type === 'aab' ? 'no_known_blocker' : 'not_checked' }),
   };
 }
 
@@ -2704,8 +2736,8 @@ const appBody = express.raw({ type: () => true, limit: appMaxBytes() });
 
 function appQuery(query) {
   rejectUnsupportedRevision(query.expectedRevision);
-  const { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes } = query;
-  return { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes };
+  const { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes, requireInstallable } = query;
+  return { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes, requireInstallable };
 }
 
 app.post('/api/artifacts/app', requireAuth('publish'), appBody, async (req, res, next) => {
@@ -3443,9 +3475,12 @@ app.delete('/api/projects', requireAuth('publish'), async (req, res, next) => {
 // baseUrl rides along because the dashboard cannot derive it: the origin it was opened on is
 // not always the BASE_URL artifact links are built from (a reverse proxy, an IP instead of the
 // hostname). Reading it here keeps the QR dialog from calling /link, which would mint a
-// capability token just to print a URL. It is not config: PUT ignores it.
+// capability token just to print a URL. It is not config: PUT ignores it. appBuilds tells the CLI
+// that this server knows requireInstallable, before a build goes up: an older one ignores the option.
 app.get('/api/config', requireAuth('read'), (req, res) => {
-  res.json({ ...config.current, baseUrl: BASE_URL, previews: { auto: Boolean(PREVIEW_CHROMIUM) } });
+  res.json({
+    ...config.current, baseUrl: BASE_URL, previews: { auto: Boolean(PREVIEW_CHROMIUM) }, appBuilds: { requireInstallable: true },
+  });
 });
 
 app.put('/api/config', requireAuth('full'), async (req, res, next) => {
