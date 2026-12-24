@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { writeSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -49,8 +50,8 @@ Usage:
 Maintenance (runs on the server host against its own storage, not over HTTP):
   artifacts sweep [--apply] [--older-than <hours>]
 
---json on deploy, publish, update and delete prints one result or error. Exit 3 means
-the server confirmed a missing artifact. --upsert creates only on that response.
+--json on deploy, publish, update and delete prints one result or error. With or
+without it, exit 3 means the server confirmed a missing artifact. --upsert creates only on that response.
 
 App builds publish an install or download page. \`update\` with one swaps the build and keeps
 the link. --notes shows testers what changed. An update without it clears the old notes.
@@ -84,10 +85,10 @@ async function sendAppBuild(method, apiPath, file, type, settings) {
     params.set('requireInstallable', 'true');
   }
   for (const [k, v] of Object.entries(settings)) if (v !== undefined && v !== '') params.set(k, v);
-  const out = JSON.parse(await api(method, `${apiPath}?${params}`, {
+  const out = confirmUpload(parse(await api(method, `${apiPath}?${params}`, {
     body: await fs.readFile(file),
     contentType: 'application/octet-stream',
-  }));
+  })), method === 'PUT' ? args[0] : settings.slug || undefined);
   const app = out.app || {};
   const version = app.version ? ` ${app.version}${app.build && app.build !== app.version ? ` (${app.build})` : ''}` : '';
   if (!opts.json) console.log(out.url);
@@ -101,6 +102,9 @@ async function sendAppBuild(method, apiPath, file, type, settings) {
   if (releaseNotes) await apiJson('PATCH', `/api/artifacts/${out.slug}`, { releaseNotes });
   return out;
 }
+
+// Set once the server has stored an upload, for a failure in the notes or preview image after it.
+let stored;
 
 const parser = {
   options: {
@@ -213,18 +217,51 @@ async function api(method, apiPath, { body, contentType, auth = true, onHeaders,
   return text;
 }
 
+// An answer that is not from this API must not pass for a stored upload. Its text stays out of the
+// message, because it can hold a private link.
+function confirmUpload(out, slug) {
+  const valid = typeof out?.slug === 'string' && (slug === undefined || out.slug === slug)
+    && typeof out.url === 'string' && /^https?:\/\//.test(out.url)
+    && (out.visibility === undefined || ['public', 'private', 'password'].includes(out.visibility));
+  if (!valid) fail('The server did not confirm the upload. Check the server URL, then check the file before you retry.', 200);
+  stored = out;
+  const hidden = out.disabled ? 'disabled' : out.expired ? 'expired' : '';
+  if (hidden) console.error(`warning: ${out.slug} is ${hidden}, so its link does not open`);
+  return out;
+}
+
 async function apiJson(method, apiPath, body) {
   const text = await api(method, apiPath, {
     body: body === undefined ? undefined : JSON.stringify(body),
     contentType: body === undefined ? undefined : 'application/json',
   });
-  return JSON.parse(text);
+  return parse(text);
+}
+
+// Node's own message quotes the text, which can hold a private link.
+function parse(text) {
+  try { return JSON.parse(text); } catch { fail('The server answer is not complete JSON. Check the server URL.', 200); }
+}
+
+// Written before exit, also to a slow reader. process.exit drops what console.log still holds.
+function printJson(value) {
+  let data = Buffer.from(JSON.stringify(value) + '\n');
+  while (data.length) {
+    try {
+      data = data.subarray(writeSync(1, data));
+    } catch (err) {
+      if (err.code !== 'EAGAIN') process.exit(1); // nobody reads the answer
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
 }
 
 function fail(message, status = null, detail, code = 1) {
   if (opts.json) {
-    const error = { error: message, status, reason: detail?.reason, currentRevision: detail?.currentRevision };
-    console.log(JSON.stringify(error));
+    printJson({
+      error: message, status, reason: detail?.reason, currentRevision: detail?.currentRevision,
+      ...(stored && { stored: true, slug: stored.slug, url: stored.url }),
+    });
     process.exit(code);
   }
   console.error(`artifacts: ${message}`);
@@ -316,7 +353,7 @@ switch (command) {
     if (opts.notes) fail('--notes only applies to app builds');
     if (opts['require-installable']) fail('--require-installable only applies to app builds');
     const content = await readContent(args[0], publishType);
-    const out = await apiJson('POST', '/api/artifacts', {
+    const out = confirmUpload(await apiJson('POST', '/api/artifacts', {
       content,
       type: publishType,
       ttl: opts.ttl,
@@ -330,7 +367,7 @@ switch (command) {
       ...(opts.frame && opts.frame !== 'default' && { frame: opts.frame === 'on' }),
       ...(opts.visibility !== undefined && { visibility: opts.visibility }),
       ...(opts.password !== undefined && { password: opts.password }),
-    });
+    }), opts.slug || undefined);
     result = out;
     if (!opts.json) console.log(out.url);
     if (!opts.json && out.revision) console.error('revision:', out.revision);
@@ -382,7 +419,8 @@ switch (command) {
     if (response === null) {
       response = await api('POST', '/api/artifacts/zip' + (params.size ? `?${params}` : ''), upload);
     }
-    const out = JSON.parse(response);
+    const out = confirmUpload(parse(response), opts.slug || undefined);
+    if (!out.visibility) fail('The server did not say who can open the site. Update the server.', 200);
     result = out;
     if (opts.json) break;
     // A file count appended to a captured ?k= URL becomes part of the token.
@@ -410,7 +448,7 @@ switch (command) {
     if (opts.notes) fail('--notes only applies to app builds');
     if (opts['require-installable']) fail('--require-installable only applies to app builds');
     const content = await readContent(args[1], updateType);
-    const out = await apiJson('PUT', `/api/artifacts/${args[0]}`, {
+    const out = confirmUpload(await apiJson('PUT', `/api/artifacts/${args[0]}`, {
       content,
       type: updateType,
       expectedRevision,
@@ -421,7 +459,7 @@ switch (command) {
       ...(opts['og-image'] !== undefined && { ogImage: opts['og-image'] }),
       ...(opts.visibility !== undefined && { visibility: opts.visibility }),
       ...(opts.password !== undefined && { password: opts.password }),
-    });
+    }), args[0]);
     result = out;
     if (!opts.json) console.log(out.url);
     if (!opts.json && out.revision) console.error('revision:', out.revision);
@@ -763,7 +801,6 @@ switch (command) {
   fail(err.message);
 }
 if (opts.json) {
-  const valid = command === 'delete' ? result?.deleted === args[0] : result?.slug && result?.url;
-  if (!valid) fail('unexpected response from the server');
-  console.log(JSON.stringify(result));
+  if (command === 'delete' && result?.deleted !== args[0]) fail('The server did not confirm the deletion.', 200);
+  printJson(result);
 }

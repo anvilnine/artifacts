@@ -17,7 +17,7 @@ test('CLI replaces a zip with one PUT and sends link lifetimes to the right endp
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     requests.push({ method: req.method, url: req.url, body: Buffer.concat(chunks) });
-    res.end(JSON.stringify({ url: 'https://example.test/a/demo/?k=token', visibility: 'private', files: 1 }));
+    res.end(JSON.stringify({ slug: 'demo', url: 'https://example.test/a/demo/?k=token', visibility: 'private', files: 1 }));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());

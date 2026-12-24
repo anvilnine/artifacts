@@ -62,7 +62,7 @@ Name the key, pick one scope and an expiry (30 days, 90 days, a year, never or a
 
 ```bash
 artifacts keys create laptop-cli --scopes publish
-artifacts keys create ci --scopes read,publish --expires 2027-01-01
+artifacts keys create ci --scopes read,publish --expires YYYY-MM-DD
 artifacts keys list
 ```
 

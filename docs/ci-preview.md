@@ -28,21 +28,24 @@ Which scope depends on how you redeploy:
 | Redeploy style | What CI runs | Scope needed |
 |---|---|---|
 | **Stable slug, static site** (one preview URL, overwrite each push) | `deploy --replace` after the first upload | `publish` |
-| **New slug per change** (a fresh URL per commit / PR) | `deploy` only, unique slug | `publish` |
+| **One slug per pull request** | `deploy --upsert`, then `delete` when it closes | `publish`, and `full` for the delete |
+| **New slug per change** (a fresh URL per commit) | `deploy` only, unique slug | `publish` |
 | **Single file** (one HTML/JSX/TSX/MD page, not a zip site) | `update` replaces it in place | `publish` |
 
-Use a `publish` key unless the job also deletes previews on close.
-
-Run once as an admin with the bootstrap key in the environment.
+Run once as an admin with the bootstrap key in the environment. Set `EXPIRES` to the day the keys should stop working.
 
 ```bash
-artifacts keys create ci-preview --scopes publish --expires 2027-01-01
+EXPIRES=YYYY-MM-DD
+artifacts keys create ci-preview --scopes publish --expires "$EXPIRES"
+# Only for Pattern B, which deletes a preview when its pull request closes:
+artifacts keys create ci-cleanup --scopes full --expires "$EXPIRES"
 ```
 
-The token prints once. Store it as a repository (or org) secret, e.g. `ARTIFACTS_KEY`:
+Each token prints once. Store them as repository secrets. `gh` asks for each value:
 
 ```bash
-printf '%s' "<the-token>" | gh secret set ARTIFACTS_KEY --repo you/your-site
+gh secret set ARTIFACTS_KEY --repo you/your-site
+gh secret set ARTIFACTS_CLEANUP_KEY --repo you/your-site
 ```
 
 The host origin (`ARTIFACTS_URL` / `BASE_URL`) is public. Set it as a plain workflow `env`.
@@ -118,8 +121,9 @@ jobs:
 Use a dedicated preview host for this repository. Reserve the `pr-<number>` names
 for this workflow. Give `ARTIFACTS_KEY` the `publish` scope. Store a separate
 `full` key in `ARTIFACTS_CLEANUP_KEY` for permanent deletion on close. Only run
-this job for trusted branches in the same repository. Forks skip it entirely.
-Keep the `pull_request` trigger. Never run a fork's build with secrets.
+this job for trusted branches in the same repository. Forks and Dependabot skip it,
+because GitHub gives their runs no secrets. Keep the `pull_request` trigger. Never
+run a fork's build with secrets. A self-hosted runner needs `jq`.
 
 Set `VISIBILITY` to `private` or `public` before the first push. Later uploads
 keep the site's current access. To make an existing public preview private,
@@ -141,7 +145,9 @@ permissions:
 
 jobs:
   preview:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     concurrency:
       group: artifacts-preview-${{ github.event.number }}
@@ -152,58 +158,60 @@ jobs:
       SLUG: pr-${{ github.event.number }}
       ARTIFACT_BASE: /a/pr-${{ github.event.number }}
     steps:
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/checkout@v4
-        if: github.event.action != 'closed'
-        with:
-          persist-credentials: false
-      - name: Build
-        if: github.event.action != 'closed'
-        run: |
-          npm ci
-          npm run build
-      - name: Check the current pull request
-        id: current
+      # Act on the pull request as it is now, whichever event started this run.
+      - name: Read the pull request
+        id: head
         uses: actions/github-script@v7
         with:
+          result-encoding: string
           script: |
             const { data: pr } = await github.rest.pulls.get({
               ...context.repo, pull_number: context.issue.number
             })
-            if (context.payload.action === 'closed') return pr.state === 'closed'
-            return pr.state === 'open' && pr.head.sha === context.payload.pull_request.head.sha
+            return pr.state === 'open' ? pr.head.sha : 'closed'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/checkout@v4
+        if: steps.head.outputs.result != 'closed'
+        with:
+          ref: ${{ steps.head.outputs.result }}
+          persist-credentials: false
+      - name: Build
+        if: steps.head.outputs.result != 'closed'
+        run: |
+          npm ci
+          npm run build
       - name: Deploy preview
-        if: steps.current.outputs.result == 'true' && github.event.action != 'closed'
+        if: steps.head.outputs.result != 'closed'
         id: deploy
         env:
           ARTIFACTS_API_KEY: ${{ secrets.ARTIFACTS_KEY }}
         shell: bash
         run: |
           set -euo pipefail
+          jq --version > /dev/null
           result=$(npx --yes github:anvilnine/artifacts deploy dist --slug "$SLUG" \
             --upsert --visibility "$VISIBILITY" --json) || {
-            jq -r '"Preview upload failed (HTTP \(.status // "unavailable"))"' <<< "$result" >&2
+            jq -r '"Preview upload failed (HTTP \(.status // "none")): \(.error)"' <<< "$result" >&2
             exit 1
           }
-          visibility=$(jq -er --arg slug "$SLUG" '
-            select(.slug == $slug) | .visibility |
-            select(. == "public" or . == "private" or . == "password")
-          ' <<< "$result")
-          echo "visibility=$visibility" >> "$GITHUB_OUTPUT"
+          jq -er '"access=\(if .disabled or .expired then "hidden" else .visibility end)"' \
+            <<< "$result" >> "$GITHUB_OUTPUT"
       - name: Update the preview comment
         if: steps.deploy.outcome == 'success'
         uses: actions/github-script@v7
         env:
-          ACCESS: ${{ steps.deploy.outputs.visibility }}
+          ACCESS: ${{ steps.deploy.outputs.access }}
         with:
           script: |
             const marker = '<!-- artifacts-pr-preview -->'
             const { ACCESS, VISIBILITY, ARTIFACTS_URL, SLUG } = process.env
-            const message = ACCESS === 'public' && VISIBILITY === 'public'
-              ? `Preview: ${ARTIFACTS_URL}/a/${SLUG}/`
-              : 'Preview updated. Ask the author for access in a private channel.'
+            const message = ACCESS === 'hidden'
+              ? 'The preview is disabled or has expired. Its link does not open.'
+              : ACCESS === 'public' && VISIBILITY === 'public'
+                ? `Preview: ${ARTIFACTS_URL.replace(/\/+$/, '')}/a/${SLUG}/`
+                : 'Preview updated. Ask the author for access in a private channel.'
             const body = `${marker}\n${message}`
             const issue_number = context.issue.number
             const { issues } = github.rest
@@ -218,23 +226,34 @@ jobs:
               await issues.createComment({ ...context.repo, issue_number, body })
             }
       - name: Delete preview
-        if: steps.current.outputs.result == 'true' && github.event.action == 'closed'
+        if: steps.head.outputs.result == 'closed'
         env:
           ARTIFACTS_API_KEY: ${{ secrets.ARTIFACTS_CLEANUP_KEY }}
         shell: bash
         run: |
           set -euo pipefail
-          result=$(npx --yes github:anvilnine/artifacts delete "$SLUG" --json) || {
-            code=$?
-            if [ "$code" -ne 3 ]; then exit "$code"; fi
-            jq -e '.status == 404 and .reason == "artifact_not_found"' <<< "$result" > /dev/null
-          }
+          jq --version > /dev/null
+          code=0
+          result=$(npx --yes github:anvilnine/artifacts delete "$SLUG" --json) || code=$?
+          # 3 means the server confirmed that the preview is already gone.
+          if [ "$code" -ne 0 ] && [ "$code" -ne 3 ]; then
+            jq -r '"Preview cleanup failed (HTTP \(.status // "none")): \(.error)"' <<< "$result" >&2
+            exit 1
+          fi
 ```
 
-The concurrency group serializes uploads, comments and cleanup for one PR.
-The live check skips a stale push or rerun and prevents an old close event
-from deleting a reopened preview. A rerun of the current push updates the
-same bot comment.
+Jobs for one pull request run one at a time. GitHub keeps only one waiting job
+in the group, so a rerun can replace a newer push that waits. Each job therefore
+reads the current head and state first. Whichever job is left builds the newest
+commit, or removes the preview of a closed pull request. A rerun updates the same
+bot comment. Leave the hidden first line of that comment in place, because the
+job finds it by that line.
+
+GitHub starts no `pull_request` workflow while the branch has a merge conflict,
+so closing one of those can leave its preview online. Look for leftovers with
+`artifacts list --query pr-`, or put an end date on new previews: add
+`--expires "$(date -u -d '+30 days' +%F)"` to the deploy command. A preview that
+has expired stays closed after later pushes until you change its expiry.
 
 `--upsert` tries a replacement first. Only a confirmed missing site triggers
 one create, including after a permanent deletion by hand. Trash reserves the

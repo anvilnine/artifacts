@@ -239,20 +239,24 @@ Add `?raw=1` to an artifact URL to view it without the frame (this is the URL th
 
 Add `--json` to `deploy`, `publish`, `update` or `delete` for one JSON object on
 stdout. A successful upload returns the server result with `slug`, `url` and
-`visibility`. ZIP sites include `files`. Single files include `revision`.
-A delete returns `deleted`. Keep the result private. The URL can contain an
+`visibility`. ZIP sites include `files`. Single files include `revision`. App
+builds include `type` and `app`. `disabled` or `expired` means that the upload is
+stored and its link does not open. A delete returns `deleted`. Keep the result private. The URL can contain an
 access token.
 
 Errors include `error` and the HTTP `status` (`null` for local or network
-failures). Some errors also give a `reason` or `currentRevision`.
+failures). Some errors also give a `reason` or `currentRevision`. If the file was
+stored and a later step failed, such as the notes or the preview image, the error
+has `stored: true` with the `slug` and `url`. Do not upload it again as a new file.
 
 ```json
 {"error":"slug \"pr-42\" not found","status":404,"reason":"artifact_not_found"}
 ```
 
 Exit 0 means success. Exit 3 means the server confirmed the artifact was
-missing. Other failures exit 1, including a 404 from a proxy or an older
-server that gives no reason.
+missing. Plain `update`, `delete` and `deploy --replace` use the same exit codes.
+Other failures exit 1, including a file in Trash, a damaged record and a 404 from a
+proxy or an older server that gives no reason.
 
 ```sh
 result=$(artifacts deploy dist --slug pr-42 --upsert --visibility private --json)

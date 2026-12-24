@@ -693,7 +693,8 @@ function buildStatusHtml(copy) {
 // Serving and editing see only live records. Name checks also see the slugs reserved by Trash.
 async function readMeta(slug) {
   const meta = zipSites.visible(slug, await readStoredMeta(slug));
-  return meta?.trashedAt === undefined ? meta : null;
+  // An unfinished copy takes no requests, or an edit would make it look like a file of its own.
+  return meta?.trashedAt === undefined && !stoppedRename(meta, slug) ? meta : null;
 }
 
 async function readStoredMeta(slug, { strict = false } = {}) {
@@ -871,6 +872,21 @@ function missingArtifact(slug) {
   return new ApiError(404, `slug "${slug}" not found`, 'artifact_not_found');
 }
 
+// A record that does not parse is no proof that the file is gone.
+async function refuseDamaged(slug) {
+  if (await storage.getBuffer(`${slug}/meta.json`)) {
+    throw new ApiError(409, `The record of "${slug}" is damaged. Repair or remove ${slug}/meta.json in storage.`, 'record_damaged');
+  }
+}
+
+// For a replace that found no live file. The reason says "not found" only if the address is free.
+async function noArtifact(slug) {
+  const meta = await readStoredMeta(slug);
+  if (!meta) await refuseDamaged(slug);
+  if (!meta || trashDeadline(meta.trashedAt) <= Date.now()) return missingArtifact(slug);
+  return new ApiError(404, `slug "${slug}" not found`, meta.trashedAt === undefined ? 'record_damaged' : 'artifact_in_trash');
+}
+
 async function storeZipArtifact(buffer, finalSlug, input, replace) {
   const ttlMs = capLifetime(input.ttl);
   const stored = replace ? await readStoredMeta(finalSlug, { strict: true }) : await claimSlug(finalSlug);
@@ -904,7 +920,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
     throw new ApiError(400, 'invalid zip file');
   }
   const files = extractSiteFiles(zip);
-  if (replace && !existing) throw missingArtifact(finalSlug);
+  if (replace && !existing) throw await noArtifact(finalSlug);
 
   const now = nextUpdatedAt(existing);
   const meta = existing ? structuredClone(existing) : {
@@ -932,7 +948,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
   await zipSites.publish(existing, meta, files);
   if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   queueAutoPreview(finalSlug, meta);
-  return { slug: finalSlug, url: tokenedUrl(meta, ttlMs), files: files.length, visibility: meta.visibility || 'public' };
+  return { slug: finalSlug, url: tokenedUrl(meta, ttlMs), files: files.length, visibility: meta.visibility || 'public', ...hiddenState(meta) };
 }
 
 // ---------------------------------------------------------------------------
@@ -996,7 +1012,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
 
   const existing = replace ? await readMeta(finalSlug) : await claimSlug(finalSlug);
   if (existing && !replace) throw new ApiError(409, `slug "${finalSlug}" already exists`);
-  if (replace && !existing) throw missingArtifact(finalSlug);
+  if (replace && !existing) throw await noArtifact(finalSlug);
   // A new build replaces a build. Turning a page or a site into an install page through this
   // door would delete its content as a side effect of an upload, so that stays a delete and a
   // fresh publish.
@@ -1062,6 +1078,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
     url: tokenedUrl(meta, ttlMs),
     type,
     visibility: meta.visibility || 'public',
+    ...hiddenState(meta),
     app: { name: app.name, id: app.id, version: app.version, build: app.build, size: app.size, universalApk: app.universalApk },
     // Never "passed": devices, the signature and the OS version are not checked for any type.
     ...(mustInstall && { installCheck: type === 'ipa' || type === 'aab' ? 'no_known_blocker' : 'not_checked' }),
@@ -1113,6 +1130,8 @@ function parseExpiresAt(value) {
 // The rule itself is in lib/expiry.js, where a unit test can reach the records a request
 // cannot make. The five call sites below keep the short local name.
 const isExpired = artifactExpired;
+// A replace keeps a file disabled or expired. The answer says so, or a script would announce a dead link.
+const hiddenState = (meta) => ({ ...(meta.disabled && { disabled: true }), ...(isExpired(meta) && { expired: true }) });
 
 // Writes to one slug run one at a time, and one chained write gets WRITE_CEILING_MS to come
 // back before the caller is told to retry. That is the whole-handler ceiling, not the per-call
@@ -1202,7 +1221,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   if (existing && !replace) {
     throw new ApiError(409, `slug "${finalSlug}" already exists`);
   }
-  if (replace && !existing) throw missingArtifact(finalSlug);
+  if (replace && !existing) throw await noArtifact(finalSlug);
   if (existing?.type === 'zip' || isAppType(existing?.type)) rejectUnsupportedRevision(input.expectedRevision);
   if (existing?.type === 'zip') {
     throw new ApiError(400, 'cannot replace a zip site with inline content; use PUT /api/artifacts/:slug/zip');
@@ -1336,7 +1355,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // it is created lazily (at setup otherwise), so force it here. A record that was
   // ever non-public keeps its epoch, so this can also run for a public one, which costs nothing.
   if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
-  const out = { slug: finalSlug, url: tokenedUrl(meta, ttlMs), visibility: meta.visibility || 'public' };
+  const out = { slug: finalSlug, url: tokenedUrl(meta, ttlMs), visibility: meta.visibility || 'public', ...hiddenState(meta) };
   // A redirect answers with the target it stored, which is not always the string that was sent:
   // the host case-folds, a bare host gains a slash, and everything else percent-encodes. Without
   // it a caller that wants to show the target has to guess or re-fetch the list.
@@ -1759,7 +1778,12 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
   let undo;
   const before = { ...meta, pins: meta.pins?.map((pin) => ({ ...pin })) };
   const failed = async (err) => {
-    const stored = await undo?.().catch((e) => console.error('Could not undo a rename', slug, newSlug, e));
+    const stored = await undo?.().catch((e) => {
+      console.error('Could not undo a rename', slug, newSlug, e);
+      // Until it is settled the file can be at neither address. Do not wait for the hourly scan.
+      setTimeout(() => withMetaChains([slug, newSlug], () => settleRename(newSlug))
+        .catch((late) => console.error('Could not settle a rename', slug, newSlug, late)), 60 * 1000).unref();
+    });
     if (!stored) throw err;
   };
   if (renaming) {
@@ -1840,9 +1864,10 @@ async function deleteArtifact(slug, expected, createdAt) {
 
 async function removeArtifact(slug, expected, createdAt) {
   const meta = await readStoredMeta(slug);
-  // A record that does not parse is no proof that the file is gone.
-  if (!meta && await storage.getBuffer(`${slug}/meta.json`)) throw new ApiError(409, 'cannot confirm the stored artifact');
+  if (!meta) await refuseDamaged(slug);
   if (!meta) throw missingArtifact(slug);
+  // The only copy of a file whose rename stopped. The scan gives it back its address.
+  if (stoppedRename(meta, slug)) throw new ApiError(409, 'A rename to this address has not finished. Try again in a moment.', 'rename_unfinished');
   checkUpdatedAt(meta, expected, createdAt);
   await checkSettled(slug, meta);
   if (await endForGood(slug, meta)) {
@@ -1884,8 +1909,10 @@ async function claimSlug(slug) {
     await removeArtifact(slug);
     meta = await readStoredMeta(slug);
   }
-  // A record that does not parse is damaged, not missing. Its pins and feedback stay for a repair.
-  if (!meta && !(await storage.getBuffer(`${slug}/meta.json`))) await storage.deleteSlug(`${slug}/versions/pins`);
+  if (!meta) {
+    await refuseDamaged(slug);
+    await storage.deleteSlug(`${slug}/versions/pins`);
+  }
   return meta;
 }
 
@@ -1899,14 +1926,20 @@ async function settleRename(slug) {
   const from = await readStoredMeta(meta.slug);
   if (from?.slug === meta.slug && from.createdAt === meta.createdAt) {
     // The original is still there, or Git restored it. This folder is what the move left.
-    if (from.updatedAt >= meta.updatedAt) {
+    const kept = new Set((await readFeedback(storage, from.slug).catch(() => [])).map((r) => r.id));
+    const extra = await readFeedback(storage, slug).then((list) => list.some((r) => !kept.has(r.id)), () => true);
+    if (from.updatedAt >= meta.updatedAt && !extra) {
       await storage.deleteSlug(`${slug}/versions`);
       await storage.deleteSlug(slug);
       await storage.flush?.();
       return;
     }
-    // An older backup of the original came back meanwhile. Keep both where the owner sees them.
-    console.error(`"${slug}" is newer than "${from.slug}", which it was renamed from. Kept both.`);
+    // It holds something the original lacks, as after an older backup of the original came back.
+    // Trash keeps it for the owner without putting it online.
+    console.error(`"${slug}" has text or feedback that "${from.slug}" lacks after a stopped rename. Moved it to Trash.`);
+    meta.trashedAt = new Date().toISOString();
+    if (meta.tokenEpoch !== undefined) meta.tokenEpoch = (meta.tokenEpoch ?? 0) + 1;
+    else seedTokenEpoch(meta);
   }
   meta.slug = slug;
   delete meta.renamingTo;
@@ -2376,7 +2409,8 @@ app.post('/a/_pins/:slug/:id/feedback', async (req, res, next) => {
     feedbackLimiter.count(id);
     const saved = await withMetaChain(slug, async () => {
       const pin = await openPin(); // It can be revoked while this waits its turn.
-      if (pin) await saveFeedbackCount(slug, await addFeedback(storage, slug, pin, response, grant.browser));
+      // Counted before it is stored. A failure between the two must not hide a response.
+      if (pin) await saveFeedbackCount(slug, await addFeedback(storage, slug, pin, response, grant.browser, n => saveFeedbackCount(slug, n, false)));
       return !!pin;
     });
     if (!saved) return notFound(res);
@@ -2839,17 +2873,17 @@ app.get('/api/artifacts/:slug/pins', requireAuth('full'), pinAction('list'));
 app.patch('/api/artifacts/:slug/pins/:id', requireAuth('full'), pinAction('edit'));
 app.delete('/api/artifacts/:slug/pins/:id', requireAuth('full'), pinAction('revoke'));
 
-// The library shows how many responses a file has without reading each list. Written after the list,
-// so a crash can only leave a wrong number. Opening the file or the hourly scan corrects it.
-// updatedAt stays.
-async function saveFeedbackCount(slug, count) {
+// The library shows how many responses a file has without reading each list. A new response is
+// counted before it is stored, so a stop between the two shows one too many, never one too few.
+// Opening the file or the hourly scan corrects it. updatedAt stays.
+async function saveFeedbackCount(slug, count, flush = true) {
   const meta = await readMeta(slug);
   if (meta?.slug === slug && (meta.feedbackCount || 0) !== count) {
     if (count) meta.feedbackCount = count;
     else delete meta.feedbackCount;
     await storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
   }
-  await storage.flush?.();
+  if (flush) await storage.flush?.();
 }
 
 async function recount(slug) {

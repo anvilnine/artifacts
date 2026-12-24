@@ -1907,7 +1907,7 @@
       if (askState) askState.resolve(null);
       const id = ++askSeq;
       const d = $('dAsk');
-      if (o.danger) hideToast();
+      hideToast(); // On a phone it would cover the question.
       $('dAskT').textContent = o.title;
       $('dAskB').textContent = o.body || '';
       $('dAskB').hidden = !o.body;
@@ -2275,7 +2275,7 @@
     if (!after) box.textContent = 'Loading…';
     const r = await api('GET', '/api/trash');
     if (request !== trashRequest || S.route.name !== 'trash') return;
-    if (!r.ok) { if (!after) box.textContent = errText(r); return; }
+    if (!r.ok) { if (!after || !qs('.trash-row', box)) box.textContent = 'Could not read Trash. ' + errText(r); return; }
     // The list is a live region. Rebuilding it for nothing would read every row aloud.
     const shown = qsa('.trash-row', box).map((x) => x.dataset.at);
     if (after && shown.length && shown.join() === r.data.map((a) => a.slug + a.trashedAt).join()) return;
@@ -2302,10 +2302,13 @@
         if (trashBusy.has(a.slug)) return;
         const working = (on) => qsa('button', mine() || row).forEach((b) => { if (on) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled'); });
         // On a phone a message would cover the question about another file.
-        const say = async (...args) => {
+        const say = async (msg, opts) => {
           const d = $('dAsk');
           if (d.open) await new Promise((done) => d.addEventListener('close', done, { once: true }));
-          toast(...args);
+          // A failure stays readable when another file's result comes in.
+          const t = $('toast');
+          if (t.matches('.on.err')) toast($('toastMsg').textContent + ' ' + msg, { error: true });
+          else toast(msg, opts);
         };
         trashBusy.add(a.slug);
         working(true);
@@ -2317,7 +2320,7 @@
         // The rows below, then the ones above from the nearest up.
         const slugs = qsa('.trash-row', box).map((x) => x.dataset.slug), at = slugs.indexOf(a.slug);
         const near = [...slugs.slice(at + 1), ...slugs.slice(0, Math.max(at, 0)).reverse()];
-        if (row.isConnected) row.remove();
+        mine()?.remove();
         if (S.route.name === 'trash') {
           await loadTrash(true);
           const next = near.map((slug) => qs(`.trash-row[data-slug="${CSS.escape(slug)}"]`, box)).find(Boolean) || qs('.trash-row', box);
