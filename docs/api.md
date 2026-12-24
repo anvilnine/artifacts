@@ -70,7 +70,7 @@ Semantics:
 - A write that stores a redirect answers with `target`, the normalized URL it stored, which is not always the string that was sent.
 - QR codes: `GET /api/artifacts/:slug/qr` returns an image of the artifact's canonical URL (`<base>/a/<slug>`, with the trailing slash for a zip site). `format` is `svg` (default) or `png`, `scale` is 1 to 16 pixels per module (default 8) and `margin` is 0 to 8 modules of quiet zone (default 4). Both take digits only: anything else, including a value out of range, is a `400` rather than a silent fallback. Rendering a PNG is the only synchronous CPU on a `read` route, which is what the scale ceiling is for. The code always carries the permanent link, never a capability link: a `?k=` token expires and can be revoked, and a printed code cannot be reissued. A scan of a password artifact lands on the unlock page; a private artifact answers `404` on its bare link, so make it public or password-protected before printing the code. A disabled or expired artifact still has a QR, the same way it still has a share link. Encoding is byte mode at error-correction level M, up to 666 bytes, generated in-process with no external service.
 - Link previews: `description` and `ogImage` are what a chat app shows when someone pastes the link. `description` is one line, max 300 characters, with runs of whitespace collapsed to single spaces. `ogImage` must be an absolute `http://` or `https://` URL and cannot carry a username or password, capped at 2048 characters on the normalized URL; another artifact's URL works, a relative path does not, because the chat app fetches the image from its own base. Anything else is a `400`, not a silent drop. `PUT` keeps both when they are omitted, the way it keeps `tags` and `project`; `PATCH` with `""` clears one. Both ride `GET /api/artifacts`. The tags render in the viewer frame, in a markdown page and in the pdf viewer page, so an html, jsx, tsx or zip artifact carries them only while it is framed, and a redirect stores them and renders nothing. Both keep storing and both keep listing either way, so the dashboard dialogs and the CLI say when a preview will not show rather than letting it look set. Full rules in [Link previews](formats.md#link-previews).
-- To avoid overwriting a later change, append `?updatedAt=<ISO>` to `PATCH /api/artifacts/:slug`, `DELETE /api/artifacts/:slug` or `POST /api/artifacts/:slug/trash`. Use the exact `updatedAt` from `GET /api/artifacts` or the last successful PATCH. The server checks it just before writing. A mismatch returns `409` and leaves the file alone. Omit the parameter to skip the check. Preview renders and project renames leave `updatedAt` alone.
+- To avoid overwriting a later change, append `?updatedAt=<ISO>` to `PATCH /api/artifacts/:slug`, `DELETE /api/artifacts/:slug` or `POST /api/artifacts/:slug/trash`. Use the exact `updatedAt` from `GET /api/artifacts` or the last successful PATCH. Add `&createdAt=` from the same row to also refuse a different file that took over the address. The server checks both just before writing. A mismatch returns `409` and leaves the file alone. Omit the parameter to skip the check. Preview renders and project renames leave `updatedAt` alone.
 - `POST` with an existing slug → `409` (use `PUT` to update).
 - Disabled artifacts return `404`; expired ones (`expiresAt` in the past, or holding a value that cannot be read as a date at all) return `410`. Both keep their content: re-enable or clear/extend the expiry to serve again.
 - What those two statuses look like depends on who asked. A request whose `Accept` header names `text/html`, which is what a browser sends for a navigation, gets the branded card built from `shells/not-found.html`: `404 Artifact unavailable`, or `410 Artifact expired` with copy that says the expiry date passed. Anything else (curl, `fetch()`, an `<img>`, a range read) keeps the one-line `not found` / `artifact expired` body, so an asset request never gets an HTML page in place of the asset. `GET /a/:slug` itself always answers with the card, the way it always has for a miss. The JSON API routes are unaffected and keep their `{error}` bodies.
@@ -138,14 +138,15 @@ It identifies no person. The address after the redirect only works in an unlocke
 POST   /api/artifacts/:slug/pins      {expectedRevision, versionId?, expiresAt?, feedback?} → 201   [publish, full for versionId]
 GET    /api/artifacts/:slug/pins      → {pins, defaultExpiry}                             [full]
 PATCH  /api/artifacts/:slug/pins/:id  {expiresAt?, feedback?} → same link, changed settings [full]
-DELETE /api/artifacts/:slug/pins/:id  → {revoked, slug, updatedAt, previousUpdatedAt}                              [full]
+DELETE /api/artifacts/:slug/pins/:id  → {revoked}                                         [full]
 ```
 
 Send the live `expectedRevision` from the source read, even when selecting an earlier `versionId`
 from the version list. A save in between returns `409` with `currentRevision`. A missing version
 returns `404`. The create and edit responses include `id`, `type`, `revision`, `size` in bytes,
-`createdAt`, `expiresAt`, `feedback` and `url`, plus the file's `slug`, `updatedAt` and `previousUpdatedAt`. Listing returns active pins with
-their signed URLs. Pin changes advance the file's `updatedAt` and leave its content revision alone.
+`savedAt` for the draft it holds, `createdAt`, `expiresAt`, `feedback` and `url`. Listing returns
+active pins with their signed URLs. Pin changes leave the file's `updatedAt` and content revision alone.
+A browser that opened a pin keeps access for seven days after its last visit, or until the pin ends.
 
 - HTML, JSX, TSX, Markdown, BPMN and PDF only. ZIP sites, builds and redirects return `400`.
 - Use a future ISO timestamp. Creation defaults to seven days or `CAP_TOKEN_MAX_TTL_DAYS` if shorter.
@@ -155,6 +156,8 @@ their signed URLs. Pin changes advance the file's `updatedAt` and leave its cont
 - Saves, visibility changes and history limits leave pins alone. A duplicate starts with none.
   Rename, link rotation, disable, file expiry, Trash and deletion end all pins permanently.
   Restoring the file or extending its expiry after it expired cannot bring them back.
+- A version from before pins ignores them. If you roll back to one and rotate, disable or trash a file there,
+  its pins open again after you upgrade. Revoke them again then.
 - The viewer checks access every 10 seconds and on return. A refusal removes the copy from the tab.
   Background tabs can delay checks. The server cannot recall downloads, screenshots or offline copies.
 - The server stores each copy under `versions/pins/`. It clears expired and unfinished writes on startup,
@@ -268,11 +271,11 @@ on as `previews: {auto: true|false}`.
 
 `GET /a/:slug` can wrap the artifact in a slim top frame (title + copy-link + hide toggle) that loads the artifact in an iframe. `?raw=1` returns the bare artifact — it's the URL the frame's iframe points at, and the escape hatch for embedding. Redirects are the exception: they are never framed, and `?raw=1` still answers the 301.
 
-The frame loads `?raw=1&dk-revision=<revision>`. If the live file has another revision, or the page in the frame linked to itself and dropped the label, the server redirects to the address that names it. The page is then made from the same bytes, so the frame knows which draft is on screen. Other query parameters are kept.
+The frame loads `?raw=1&dk-revision=<revision>`. If the live file has another revision, or the page in the frame linked to itself and dropped the label, the server redirects to the address that names it. The page is then made from the same bytes, so the frame knows which draft is on screen. Other query parameters are kept. The name `dk-revision` is reserved in these addresses. A browser that sends no `Sec-Fetch-*` headers gets no label back after such a link, so that view shows no notice.
 
 ### Newer draft notice
 
-A reader can keep a draft open while the author saves another. When the reader returns to the tab, or comes Back to the page, it sends one `HEAD /a/:slug/source` and compares `X-Artifact-Revision` with the draft on screen. A different revision shows "A newer draft is available." with a button that loads it. The page never reloads by itself. It checks only on return, at most once every 3 seconds. A return inside that gap is checked when the gap ends. A PDF page also checks once after loading. An expired file is reported as no longer available. For a `404` the notice says that the draft cannot be opened right now, because it may have been removed or the reader's access may have ended. The old text stays in both cases.
+A reader can keep a draft open while the author saves another. When the reader returns to the tab, or comes Back to the page, it sends one `HEAD /a/:slug/source` and compares `X-Artifact-Revision` with the draft on screen. A different revision shows "A newer draft is available." with a button that loads it. The page never reloads by itself. It checks only on return, at most once every 3 seconds. A return inside that gap is checked when the gap ends. A PDF page also checks once after loading, and again if the file does not show. An expired file is reported as no longer available. For a `404` the notice says that the draft cannot be opened right now, because it may have been removed or the reader's access may have ended. The old text stays in both cases.
 
 | View | Notice |
 |---|---|

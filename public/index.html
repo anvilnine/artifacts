@@ -2111,9 +2111,13 @@
   }
   async function refresh() { if (await loadData() || !S.loaded) renderAll(); }
   // After a conflict. A new type can drop a field, so typed text has to be settled first.
-  function reloadFile() {
+  async function reloadFile() {
     if (S.detailDirty) return toast('The file changed somewhere else. Save or discard your changes, then reload it.', { error: true });
-    return refresh();
+    // The form is about to be replaced, so nothing can be typed into it meanwhile.
+    const form = qs('#detailForm', $('vFile'));
+    if (form) form.inert = true;
+    await refresh();
+    if (form) form.inert = false;
   }
   document.addEventListener('click', (e) => { if (e.target.closest('[data-reload]')) refresh(); });
 
@@ -2167,7 +2171,7 @@
   }
 
   async function trashFiles(list) {
-    if (!list.length || !await confirmDlg('Move ' + (list.length === 1 ? '“' + titleOf(list[0]) + '”' : plural(list.length, 'file')) + ' to Trash?', 'Links stop working now. Trash reserves each address for 30 days, then deletes the files permanently.', 'Move to Trash', true)) return;
+    if (!list.length || !await confirmDlg('Move ' + (list.length === 1 ? '“' + titleOf(list[0]) + '”' : plural(list.length, 'file')) + ' to Trash?', 'Links stop working now. Trash reserves each address for 30 days, then deletes the files permanently. Private pins end permanently.', 'Move to Trash', true)) return;
     const ok = await changeMany(list, { trash: true, message: 'Moved to Trash.' });
     if (ok && S.route.name === 'file' && list.some(a => a.slug === S.route.slug)) { S.detailDirty = false; go('#trash'); }
   }
@@ -3385,7 +3389,7 @@
     return stamp;
   }
   const changeUrl = (a, trash) => '/api/artifacts/' + encodeURIComponent(a.slug) +
-    (trash ? '/trash' : '') + '?updatedAt=' + encodeURIComponent(a.updatedAt);
+    (trash ? '/trash' : '') + '?updatedAt=' + encodeURIComponent(a.updatedAt) + (a.createdAt ? '&createdAt=' + encodeURIComponent(a.createdAt) : '');
 
   async function sendChanges(pending, op) {
     let i = 0;
@@ -4384,6 +4388,10 @@
   // A redraw of the file page (after Disable, a new preview, Repoint, a refresh) keeps whatever is
   // typed into the Details form and not saved yet. Untouched fields take the new record's values,
   // or saving would put back what somebody else changed.
+  const FORM_PAIRS = [
+    { what: 'access', is: (k) => k === 'dVis' || k === 'password' },
+    { what: 'expiry', is: (k) => k === 'expires' || k === 'expTime' },
+  ];
   function snapForm(form) {
     const active = document.activeElement;
     const was = form._base;
@@ -4395,11 +4403,18 @@
       focus: active && form.contains(active) && active.dataset.f ? active.dataset.f : '',
     };
     if (!was) return snap;
+    const allFields = snap.fields, allRadios = snap.radios, all = [...allFields, ...allRadios];
     const same = (list) => new Set(list.map((pair) => JSON.stringify(pair)));
     const fields = same(was.fields), radios = same(was.radios);
     snap.fields = snap.fields.filter((pair) => !fields.has(JSON.stringify(pair)));
     snap.radios = snap.radios.filter((pair) => !radios.has(JSON.stringify(pair)));
     if (snap.tags && snap.tags.join() === was.tags.join()) snap.tags = null;
+    // A password belongs to its access choice and a time to its date. Keep each pair whole.
+    snap.pairs = FORM_PAIRS.filter(({ is }) => all.some((pair) => is(pair[0]) && !fields.has(JSON.stringify(pair)) && !radios.has(JSON.stringify(pair))));
+    for (const { is } of snap.pairs) {
+      snap.fields = snap.fields.filter((pair) => !is(pair[0])).concat(allFields.filter((pair) => is(pair[0])));
+      snap.radios = snap.radios.filter((pair) => !is(pair[0])).concat(allRadios.filter((pair) => is(pair[0])));
+    }
     return snap;
   }
   function restoreForm(form, snap) {
@@ -4459,7 +4474,9 @@
     const change = async (pin, versionId) => {
       if (S.detailDirty) return toast('Save or discard your changes first.', { error: true });
       const date = new Date(pin ? pin.expiresAt : defaultExpiry);
-      date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+      // The field takes local time. Shift the instant: setMinutes works in local time and can cross a
+      // clock change.
+      const local = new Date(+date - date.getTimezoneOffset() * 60000);
       const expectedRevision = a.revision;
       const node = document.createElement('label');
       node.className = 'radio-card';
@@ -4468,7 +4485,7 @@
         node: pin ? undefined : node,
         title: pin ? 'Change pin expiry' : 'Pin this version?',
         body: pin ? 'The same link will use the new expiry.' : 'Anyone with this private link can open a fixed copy until the link or file expires.',
-        input: { type: 'datetime-local', label: 'Expires in your local time', value: date.toISOString().slice(0, 16) },
+        input: { type: 'datetime-local', label: 'Expires in your local time', value: local.toISOString().slice(0, 16) },
         okText: pin ? 'Save expiry' : 'Create pin',
         validate: async value => {
           if (!(Date.parse(value) > Date.now())) return 'Choose a future date and time.';
@@ -4493,7 +4510,7 @@
       const row = document.createElement('div');
       row.className = 'version-row';
       row.innerHTML = `<div><b>Pin ${esc(pin.id.slice(0, 8))}</b>
-        <div class="hint">${esc(pin.type)} · Revision ${esc(pin.revision.slice(0, 8))}<br>Pinned ${esc(fmtFull(pin.createdAt))}<br>Expires ${esc(fmtFull(pin.expiresAt))}${pin.feedback ? '<br>Accepts feedback' : ''}</div></div>
+        <div class="hint">${esc(pin.type)} · ${pin.revision === a.revision ? 'Current draft' : 'Draft from ' + esc(fmtFull(pin.savedAt))}<br>Pinned ${esc(fmtFull(pin.createdAt))}<br>Expires ${esc(fmtFull(pin.expiresAt))}${pin.feedback ? '<br>Accepts feedback' : ''}</div></div>
         <button type="button" class="btn sm" data-pin-copy>Copy link</button>
         <button type="button" class="btn sm" data-pin-edit>Change expiry</button>
         <button type="button" class="btn sm" data-pin-feedback>${pin.feedback ? 'Stop feedback' : 'Accept feedback'}</button>
@@ -4538,7 +4555,7 @@
       row.className = 'version-row';
       const title = { 'looks-good': 'Looks good', 'needs-changes': 'Needs changes' }[r.decision] || 'Note';
       row.innerHTML = `<div><b>${title}</b>${r.note ? `<p class="feedback-note" dir="auto">${esc(r.note)}</p>` : ''}
-        <div class="hint">On ${r.revision === a.revision ? 'the current draft' : 'an earlier draft'}, pin ${esc(r.pinId.slice(0, 8))} · Revision ${esc(r.revision.slice(0, 8))}<br>Pinned ${esc(fmtFull(r.pinnedAt))}<br>Sent ${esc(fmtFull(r.createdAt))}</div></div>
+        <div class="hint">On ${r.revision === a.revision ? 'the current draft' : 'an earlier draft'}, pin ${esc(r.pinId.slice(0, 8))}<br>Pinned ${esc(fmtFull(r.pinnedAt))}<br>Sent ${esc(fmtFull(r.createdAt))}</div></div>
         <button type="button" class="btn sm btn-danger">Delete</button>`;
       qs('button', row).onclick = remove([r.id], 'Delete this feedback?');
       section.append(row);
@@ -4757,7 +4774,12 @@
     wirePreviews(v);
     const form = qs('#detailForm', v);
     form._base = snapForm(form);
-    if (snap) restoreForm(form, snap);
+    if (snap) {
+      const at = (base, is) => JSON.stringify([...base.fields, ...base.radios].filter((pair) => is(pair[0])));
+      const both = (snap.pairs || []).filter(({ is }) => at(old._base, is) !== at(form._base, is)).map(({ what }) => what);
+      restoreForm(form, snap);
+      if (both.length) qs('[data-ferr]', form).textContent = 'The ' + both.join(' and ') + ' also changed somewhere else. Your edit is still here. Check it before you save.';
+    }
   }
 
   function wireDetail(a, v) {

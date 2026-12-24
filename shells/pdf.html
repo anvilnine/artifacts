@@ -152,6 +152,9 @@
       function probe() {
         setTimeout(function () {
           if (obj.dataset.loaded) return;
+          // The server may have refused a file that was replaced meanwhile. The newer draft notice,
+          // here or in the viewer frame, checks again on this event.
+          window.dispatchEvent(new Event('focus'));
           stage.appendChild(fallback); // out of the object, where it will actually be drawn
           obj.remove();
         }, 1500);

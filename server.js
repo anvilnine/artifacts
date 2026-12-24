@@ -55,7 +55,7 @@ import { artifactExpired } from './lib/expiry.js';
 import { contentRevision, readSource, readStored, rejectUnsupportedRevision, RevisionConflict } from './lib/revision.js';
 import { compareVersion, readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
 import { addFeedback, deleteFeedback, FEEDBACK_NOTICE, parseFeedback, readFeedback } from './lib/feedback.js';
-import { activePins, cleanPins, commitPins, createPin, pinExpiry, pinKey, retirePins } from './lib/pins.js';
+import { activePins, cleanPins, commitPins, createPin, endPins, pinExpiry, pinKey, retirePins } from './lib/pins.js';
 import { purgeTrash, trashDeadline } from './lib/trash.js';
 import { qrPng, qrSvg } from './lib/qr.js';
 import {
@@ -649,11 +649,13 @@ function dropMdRender(slug) {
   }
 }
 
+const pinDate = (at) => `${escapeHtml(String(at).slice(0, 16).replace('T', ' '))} UTC`;
+
 // Parent "frame" page: a slim toolbar with the artifact loaded in an iframe.
-function buildFrameHtml(meta, rawUrl, revision, pinnedAt, feedback) {
+function buildFrameHtml(meta, rawUrl, revision, pin, feedback) {
   return fillShell(FRAME_SHELL, {
-    DRAFT_NOTICE: pinnedAt ? PIN_NOTICE : revision ? draftNotice('') : '',
-    FIXED: pinnedAt ? `<div class="fixed">Fixed copy · ${escapeHtml(pinnedAt.slice(0, 16).replace('T', ' '))} UTC</div>${feedback ? PIN_FEEDBACK : ''}` : '',
+    DRAFT_NOTICE: pin ? PIN_NOTICE : revision ? draftNotice('') : '',
+    FIXED: pin ? `<div class="fixed">Fixed copy · Draft from ${pinDate(pin.savedAt)} · Pinned ${pinDate(pin.createdAt)}</div>${feedback ? PIN_FEEDBACK : ''}` : '',
     ...frameBrandSlots(config.current.branding),
     TITLE: escapeHtml(meta.title || meta.slug),
     SOCIAL: socialTags(meta, canonicalUrl(meta), socialBranding(config.current.branding, BASE_URL)),
@@ -1074,21 +1076,15 @@ const { withMetaChain, withMetaChains } = createWriteQueue({ ceilingMs: WRITE_CE
 
 // Never reuse a timestamp for two writes in this process, even after delete and republish.
 let lastUpdate = 0;
-const futureStamps = new Set();
 function nextUpdatedAt(meta) {
   lastUpdate = Math.max(Date.now(), lastUpdate + 1);
-  // A file dated ahead of the clock stays ahead alone. Its date must not spread to other files,
-  // and two such files must not share a stamp: one can take over the other's slug.
-  let next = Math.max(lastUpdate, (Date.parse(meta?.updatedAt) || 0) + 1);
-  if (next > lastUpdate) {
-    while (futureStamps.has(next)) next += 1;
-    futureStamps.add(next);
-  }
-  return new Date(next).toISOString();
+  // A file dated ahead of the clock stays ahead alone. Its date must not spread to other files.
+  return new Date(Math.max(lastUpdate, (Date.parse(meta?.updatedAt) || 0) + 1)).toISOString();
 }
 
-function checkUpdatedAt(meta, expected) {
-  if (expected !== undefined && expected !== meta.updatedAt) {
+// createdAt tells apart two files that held one slug in turn, also when their stamps match.
+function checkUpdatedAt(meta, expected, createdAt) {
+  if ((expected !== undefined && expected !== meta.updatedAt) || (createdAt !== undefined && createdAt !== meta.createdAt)) {
     throw new ApiError(409, 'This file changed somewhere else. Reload before changing it.');
   }
 }
@@ -1551,7 +1547,7 @@ async function listArtifacts({ tag, project, descendants = false } = {}) {
 // Chained per slug so the record this reads is the one the last write left, not the one the
 // request found when it arrived. Two one-field PATCHes to one artifact, which the dashboard
 // sends a lot of, used to end with only the second field set.
-async function patchArtifact(slug, patch, expected) {
+async function patchArtifact(slug, patch, expected, createdAt) {
   // Checked here rather than after the chain starts, so a caller-supplied path segment that is
   // not a slug never becomes a chain key.
   if (!SLUG_RE.test(slug)) throw new ApiError(404, `slug "${slug}" not found`);
@@ -1563,7 +1559,7 @@ async function patchArtifact(slug, patch, expected) {
   if (renaming && !SLUG_RE.test(newSlug)) {
     throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
   }
-  return withMetaChains(renaming ? [slug, newSlug] : [slug], () => applyPatch(slug, patch, newSlug, expected));
+  return withMetaChains(renaming ? [slug, newSlug] : [slug], () => applyPatch(slug, patch, newSlug, expected, createdAt));
 }
 
 // Reads a patch and returns the values to write, or throws on the first one the server refuses.
@@ -1665,14 +1661,14 @@ async function parsePatch(patch, meta) {
   return changes;
 }
 
-async function applyPatch(slug, patch, newSlug, expected) {
+async function applyPatch(slug, patch, newSlug, expected, createdAt) {
   const ttlMs = capLifetime(patch?.ttl);
   const meta = await readMeta(slug);
   if (!meta) {
     throw new ApiError(404, `slug "${slug}" not found`);
   }
 
-  checkUpdatedAt(meta, expected);
+  checkUpdatedAt(meta, expected, createdAt);
   // Every field is parsed before the rename below, because the rename moves storage: a patch
   // carrying both a new slug and a value the server refuses used to move the artifact and then
   // throw, leaving a list row whose link is dead and a live URL that appears in no row.
@@ -1711,6 +1707,7 @@ async function applyPatch(slug, patch, newSlug, expected) {
 
   let activeSlug = slug;
   if (renaming) {
+    await endPins(storage, meta);
     await storage.move(slug, newSlug);
     meta.slug = newSlug;
     activeSlug = newSlug;
@@ -1763,17 +1760,19 @@ async function applyPatch(slug, patch, newSlug, expected) {
 // requests answered 200 and the list kept a row whose /a/<slug> serves a 404, with no content
 // left to put back. Serialized, the delete either wins (the patch gets a clean 404) or it loses
 // (the delete removes what the patch just wrote).
-async function deleteArtifact(slug, expected) {
+async function deleteArtifact(slug, expected, createdAt) {
   if (!SLUG_RE.test(slug)) throw new ApiError(404, `slug "${slug}" not found`);
-  return withMetaChain(slug, () => removeArtifact(slug, expected));
+  return withMetaChain(slug, () => removeArtifact(slug, expected, createdAt));
 }
 
-async function removeArtifact(slug, expected) {
+async function removeArtifact(slug, expected, createdAt) {
   const meta = await readStoredMeta(slug);
   if (!meta) {
     throw new ApiError(404, `slug "${slug}" not found`);
   }
-  checkUpdatedAt(meta, expected);
+  checkUpdatedAt(meta, expected, createdAt);
+  // A damaged pin record must not keep a file from being deleted.
+  if (meta.slug === slug) await endPins(storage, meta).catch((err) => console.error('Could not remove pins', slug, err));
   await storage.deleteSlug(slug);
   await storage.flush?.();
   dropMdRender(slug);
@@ -1785,7 +1784,7 @@ function trashItem({ slug, type, title, trashedAt }) {
   return { slug, type, title, trashedAt, purgeAt: new Date(trashDeadline(trashedAt)).toJSON() };
 }
 
-async function changeTrash(slug, action, expected) {
+async function changeTrash(slug, action, expected, createdAt) {
   if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found');
   return withMetaChain(slug, async () => {
     const meta = await readStoredMeta(slug);
@@ -1794,7 +1793,7 @@ async function changeTrash(slug, action, expected) {
       throw new ApiError(404, 'artifact not found');
     }
     if (action === 'trash') {
-      checkUpdatedAt(meta, expected);
+      checkUpdatedAt(meta, expected, createdAt);
       meta.trashedAt = new Date().toISOString();
       // Restoring the same address must not revive an old owner link or browser unlock.
       if (meta.tokenEpoch !== undefined) meta.tokenEpoch = (meta.tokenEpoch ?? 0) + 1;
@@ -2148,17 +2147,20 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
     const meta = await readMeta(slug);
     const pin = meta?.slug === slug && activePins(meta).find(p => p.id === id);
     if (!pin) return notFound(res);
-    if (exchange) {
+    // Kept across a browser restart and renewed while the page is open. Every request still checks
+    // the pin itself, so a longer cookie never outlasts a revoke or an expiry.
+    if (exchange || (opened && !part)) {
       res.cookie('pin', signSession({ typ: 'pin-cookie', slug, id }, auth.sessionSecret), {
         httpOnly: true, sameSite: 'lax', secure: BASE_URL.startsWith('https:'), path,
+        maxAge: Math.min(UNLOCK_TTL_MS, Date.parse(pin.expiresAt) - Date.now()),
       });
-      return res.redirect(302, path);
     }
+    if (exchange) return res.redirect(302, path);
     const view = { ...pin, slug, visibility: 'private' };
     if (!part) {
       res.set('Content-Security-Policy', FRAME_CSP);
       if (req.method === 'HEAD') return res.status(200).end();
-      return res.type('html').send(buildFrameHtml(view, path + '/view', null, pin.createdAt, opened && pin.feedback === true));
+      return res.type('html').send(buildFrameHtml(view, path + '/view', null, pin, opened && pin.feedback === true));
     }
     res.set('Content-Security-Policy', ARTIFACT_CSP + "; frame-ancestors 'self'");
     if (part === 'file.pdf' && pin.type === 'pdf') {
@@ -2249,13 +2251,15 @@ app.use('/a/:slug', async (req, res, next) => {
 // The viewer frame's page names the revision it shows in its own address. The name is prefixed so
 // it never takes a parameter the uploaded page uses itself.
 const REVISION_PARAM = 'dk-revision';
+// Read and removed with the same decoding, or an encoded name could redirect to itself for ever.
 const askedRevision = (req) => {
-  const value = req.query[REVISION_PARAM];
-  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? value : undefined;
+  const value = new URL(req.originalUrl, 'http://x').searchParams.get(REVISION_PARAM);
+  return /^[0-9a-f]{64}$/.test(value || '') ? value : undefined;
 };
 function labelUrl(req, revision) {
   const at = req.originalUrl.indexOf('?');
-  const kept = at < 0 ? [] : req.originalUrl.slice(at + 1).split('&').filter((p) => p && !p.startsWith(REVISION_PARAM));
+  const kept = at < 0 ? [] : req.originalUrl.slice(at + 1).split('&')
+    .filter((p) => p && !new URLSearchParams(p).has(REVISION_PARAM));
   return `${req.path}?${[...kept, `${REVISION_PARAM}=${revision}`].join('&')}`;
 }
 
@@ -2357,6 +2361,9 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
     : null;
   const revision = buf && contentRevision(meta.type, buf);
   if ((wanted || inFrame) && revision && wanted !== revision) return res.redirect(302, labelUrl(req, revision));
+  // The type changed while this loaded and took the source with it. Start over without a label:
+  // serving the stored page under this one would name the wrong draft.
+  if (wanted && !buf) return res.redirect(302, `/a/${slug}?raw=1`);
   if (meta.type === 'md') {
     if (!buf) return notFound(res);
     res.set('Cache-Control', 'no-cache'); // reflect global config changes on next view
@@ -2603,7 +2610,7 @@ app.put('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next) =
 
 app.patch('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next) => {
   try {
-    res.json(await patchArtifact(req.params.slug, req.body, req.query.updatedAt));
+    res.json(await patchArtifact(req.params.slug, req.body, req.query.updatedAt, req.query.createdAt));
   } catch (err) {
     next(err);
   }
@@ -2642,15 +2649,13 @@ async function managePins(action, slug, id, body = {}) {
     }
     if (body.feedback) pin.feedback = true;
     else if (body.feedback === false) delete pin.feedback;
-    const previousUpdatedAt = meta.updatedAt;
-    await commitPins(storage, meta, nextUpdatedAt(meta));
-    const saved = { slug, updatedAt: meta.updatedAt, previousUpdatedAt };
+    await commitPins(storage, meta);
     if (action === 'revoke') {
       // The revoke already committed. The hourly scan retries a failed delete.
       await cleanPins(storage, meta).catch(err => console.error('Could not remove pin', slug, id, err));
-      return { revoked: id, ...saved };
+      return { revoked: id };
     }
-    return { ...link(pin), ...saved };
+    return link(pin);
   });
 }
 
@@ -2764,7 +2769,7 @@ app.get('/api/trash', requireAuth('full'), async (req, res, next) => {
 function trashAction(action) {
   return async (req, res, next) => {
     try {
-      res.json(await changeTrash(req.params.slug, action, action === 'trash' ? req.query.updatedAt : req.query.trashedAt));
+      res.json(await changeTrash(req.params.slug, action, action === 'trash' ? req.query.updatedAt : req.query.trashedAt, req.query.createdAt));
     } catch (err) {
       next(err);
     }
@@ -2777,7 +2782,7 @@ app.delete('/api/trash/:slug', requireAuth('full'), trashAction('delete'));
 
 app.delete('/api/artifacts/:slug', requireAuth('full'), async (req, res, next) => {
   try {
-    await deleteArtifact(req.params.slug, req.query.updatedAt);
+    await deleteArtifact(req.params.slug, req.query.updatedAt, req.query.createdAt);
     res.json({ deleted: req.params.slug });
   } catch (err) {
     next(err);
