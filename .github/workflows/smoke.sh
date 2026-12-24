@@ -1770,6 +1770,11 @@ server_json_version=$(json_field "$REPO_DIR/server.json" version)
 [ "$server_json_version" = "$pkg_version" ] || fail "server.json version '$server_json_version' != package.json '$pkg_version'"
 echo "ok: server.json version matches package.json ($pkg_version)"
 
+# A registry client starts the image named here, so it has to be the one CI pushes for this version.
+image=$(node -p 'require(process.argv[1]).packages[0].identifier' "$REPO_DIR/server.json")
+[ "$image" = "ghcr.io/anvilnine/artifacts:$pkg_version" ] || fail "server.json image '$image' is not the $pkg_version release"
+echo "ok: server.json names the $pkg_version image"
+
 # The MCP registry reads the Dockerfile label to check who owns the io.github.<ns>
 # namespace, so it has to name the same server as server.json.
 mcp_id=$(json_field "$REPO_DIR/server.json" name)

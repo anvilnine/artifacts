@@ -2,7 +2,7 @@
 
 Let Claude Code, Codex, or any MCP client publish artifacts with one tool call. ([← back to README](../README.md))
 
-The server exposes a streamable HTTP endpoint at `/mcp`, bearer-authenticated. Registry listing: [`io.github.anvilnine/artifacts`](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.anvilnine/artifacts).
+The server exposes a streamable HTTP endpoint at `/mcp`, bearer-authenticated. [`server.json`](../server.json) describes it for the MCP registry as `io.github.anvilnine/artifacts`. [Look up the name](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.anvilnine/artifacts) to see if the registry lists it.
 
 Authenticate with a scoped [managed API key](auth.md) (or the bootstrap `ARTIFACTS_API_KEY`). The key's scope gates the tools: `read` allows `list_artifacts`; `publish` allows the mutation tools; `delete_artifact` needs `full`. Mint a `publish` key for a client that should publish but never delete. A tool called beyond the key's scope comes back as a normal tool result flagged `isError`, naming the scope it wanted. A client that only watches for JSON-RPC errors will miss it.
 
@@ -100,6 +100,21 @@ field and touch nothing else, use that row's tool instead of `update_artifact`.
 No MCP tool for zip sites, because the payload is a binary archive. Use the [CLI](cli.md) or the [zip endpoint](api.md#zip-sites-multi-file-static-projects). PDFs are better sent the same way, through the [CLI](cli.md) or the [PDF publish call](formats.md#pdf), even though the type is in the enum.
 
 **New artifacts default to `private`** (set `DEFAULT_VISIBILITY=public` on the server to change this). For a `private` or `password` artifact the returned URL is a capability link (`?k=<token>`) that is immediately viewable, so hand that whole URL out. Pass `visibility: "public"` to publish a bare link instead. See [visibility](api.md#visibility).
+
+## Start from the registry entry
+
+An MCP client that follows `server.json` can start Dropkiln with Docker and connect to it. The entry
+names the image of one release, which must pass the
+[signed-out image check](../CONTRIBUTING.md#check-the-docker-image). The server listens on
+`http://localhost:3000`, on your computer only. Files stay in the `artifacts-data` volume.
+
+| The client asks for | Enter |
+|---|---|
+| `ARTIFACTS_API_KEY` | A new key from `openssl rand -hex 32`. The client also sends it as `Authorization: Bearer <key>`. |
+| `BASE_URL` | Keep `http://localhost:3000` unless a proxy gives the server another address. |
+
+VS Code 1.113 runs Docker entries over stdio, which Dropkiln does not support. Start the server
+[yourself](deploy.md) and add its `/mcp` URL there.
 
 ## T3 Code
 

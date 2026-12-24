@@ -21,6 +21,7 @@
 - The wider command palette groups actions, pages, projects and files. Use the arrow keys to select a result while you type.
 - The Docker quick start builds from source with Compose. After each image push, CI tests a signed-out pull and fails if the image is private.
 - The quick start runs on localhost from start to finish. It uses a Publish key and shows the complete private link. The prebuilt image example also starts on localhost.
+- `server.json`, the entry for the MCP registry, now carries the Dropkiln name and the image of its own release. It lists the port, storage volume and key header a client needs to start the server and connect. The server name stays `io.github.anvilnine/artifacts`. The README drops its registry badge until a lookup shows the entry. [What the entry starts](docs/mcp.md#start-from-the-registry-entry).
 - The README compares free self-hosting with the planned paid Cloud pilot and links to the pilot plan. It no longer promises custom domains or managed backups. It also lists the desktop packages that 1.8.0 added.
 
 ### Fixed
