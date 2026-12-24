@@ -450,12 +450,11 @@ switch (command) {
     if (opts['require-installable']) fail('--require-installable only applies to app builds');
     const content = await readContent(args[1], updateType);
     if (expectedRevision !== undefined) {
-      // An older server ignores the field and overwrites, so ask before the write.
-      if (!key) fail('API key required: pass --key or set ARTIFACTS_API_KEY');
-      const now = await fetch(`${url}/api/artifacts/${encodeURIComponent(args[0])}/source`, {
-        method: 'HEAD', headers: { Authorization: `Bearer ${key}` }, redirect: 'manual',
-      });
-      if (now.ok && !now.headers.get('X-Artifact-Revision')) fail('this server is too old to check --expected-revision. Nothing was changed. Update the server, or omit the option to overwrite.');
+      // An older server ignores the field and overwrites, so ask before the write. This header came with
+      // the revision check, and the list answers whatever state the file is in.
+      let checks;
+      await api('GET', '/api/artifacts?limit=1', { onHeaders: (headers) => { checks = headers.has('X-More-Matches'); } });
+      if (!checks) fail('this server is too old to check --expected-revision. Nothing was changed. Update the server, or omit the option to overwrite.');
     }
     const out = confirmUpload(await apiJson('PUT', `/api/artifacts/${args[0]}`, {
       content,

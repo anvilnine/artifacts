@@ -5543,8 +5543,10 @@
   // The key shown in the command palette. Closing it, leaving the page and signing out all end here.
   function clearQuickKey() {
     quickVisit++;
+    // Only a key has to go. A link copied from the palette keeps its message and its box.
+    const shown = $('commandReveal').childElementCount > 0;
     $('commandReveal').replaceChildren();
-    dropKeyCopies();
+    if (shown) dropKeyCopies();
   }
   function dropKeyCopies() {
     copyTurn++;
