@@ -534,6 +534,10 @@
   .version-row > div, .version-row > b, .retention label { flex: 1 1 150px; }
   .retention select { width: auto; }
   .retention { margin-bottom: 8px; }
+  .version-diff del, .version-diff ins { display: block; text-decoration: none; }
+  .version-diff del { background: var(--danger-bg); color: var(--danger); }
+  .version-diff ins { background: var(--ok-bg); color: var(--ok); }
+  .dlg.narrow:has(.version-diff) { width: 720px; }
   .version-source { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45dvh; overflow: auto; padding: 14px; border-radius: 12px; background: var(--well); }
   .panel > h2 { margin-bottom: 14px; }
   .panel-h { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
@@ -4379,6 +4383,35 @@
     if (form._dirty) form._dirty();
     if (snap.focus) { const el = qs(`[data-f="${snap.focus}"]`, form); if (el) el.focus({ preventScroll: true }); }
   }
+  // What restoring a version changes, from GET /versions/:id/compare. Text nodes only.
+  function versionDiffNode(c) {
+    const box = document.createElement('div');
+    const note = document.createElement('p');
+    note.className = 'hint';
+    box.append(note);
+    const sized = (v) => (TYPES[v.type] || v.type) + (v.size === undefined ? '' : ', ' + Number(v.size).toLocaleString() + ' bytes');
+    if (c.identical) note.textContent = 'This version has the same content as the current one.';
+    else if (!c.hunks) note.textContent = (c.type === c.live.type ? 'No line comparison for this file type. ' : 'The file type changes. ') + 'Current: ' + sized(c.live) + '. This version: ' + sized(c) + '.';
+    if (c.identical || !c.hunks) return box;
+    note.textContent = 'Restoring removes the − lines and adds the + lines.' + (c.cut ? ' Only part of the changes is shown.' : '');
+    const pre = document.createElement('pre');
+    pre.className = 'version-source version-diff';
+    pre.tabIndex = 0;
+    pre.setAttribute('role', 'region');
+    pre.setAttribute('aria-label', 'Changes to the current file');
+    for (const { line, lines } of c.hunks) {
+      const head = document.createElement('b');
+      head.textContent = 'Line ' + line + '\n';
+      pre.append(head);
+      for (const text of lines) {
+        const el = document.createElement({ '-': 'del', '+': 'ins' }[text[0]] || 'span');
+        el.textContent = (text[0] === '-' ? '−' : text[0]) + ' ' + text.slice(1) + '\n';
+        pre.append(el);
+      }
+    }
+    box.append(pre);
+    return box;
+  }
   async function loadVersions(a, box) {
     const base = '/api/artifacts/' + encodeURIComponent(a.slug) + '/versions';
     const result = await api('GET', base);
@@ -4386,7 +4419,6 @@
     if (!result.ok) { box.textContent = errText(result); return; }
     const { limit, versions, revision } = result.data;
     a.revision ??= revision;
-    const expectedRevision = a.revision;
     box.innerHTML = `<div class="retention">
       <label for="keepVersions">Versions to keep</label>
       <select id="keepVersions">${Array.from({length: 10}, (_, i) => `<option${limit === i + 1 ? ' selected' : ''}>${i + 1}</option>`).join('')}</select>
@@ -4429,14 +4461,26 @@
       };
       qs('[data-version-restore]', row).onclick = async () => {
         if (S.detailDirty) return toast('Save or discard your changes before restoring a version.', { error: true });
+        let expectedRevision = a.revision, node;
+        if (a.disabled || expired(a)) {
+          node = document.createElement('p');
+          node.className = 'hint';
+          node.textContent = 'Changes are not shown while the file is ' + (a.disabled ? 'disabled.' : 'expired.');
+        } else {
+          const c = await api('GET', url + '/compare');
+          if (!row.isConnected || S.route.slug !== a.slug) return;
+          if (!c.ok) return toast(errText(c), { error: true });
+          expectedRevision = c.data.revision;
+          node = versionDiffNode(c.data);
+        }
         if (!expectedRevision && !APP_TYPES.has(a.type)) return toast('Reload the file before restoring it.', { error: true });
         const visibility = a.visibility || 'public';
         const reach = visibility === 'public' ? 'Anyone with the link can read public content.' : visibility === 'password' ? 'The current password still applies.' : 'The file stays private.';
         const message = 'This replaces the content at /a/' + a.slug + ' with the ' + version.type + ' version. ' + reach + ' Expiry and disabled settings stay the same. Revoked keys stay revoked.';
-        if (!await confirmDlg('Restore ' + when + '?', message, 'Confirm restore', true)) return;
+        if (!await ask({ title: 'Restore ' + when + '?', body: message, node, okText: 'Confirm restore', danger: true })) return;
         if (!row.isConnected || S.route.slug !== a.slug) return;
         const r = await api('POST', url + '/restore', { visibility, expectedRevision });
-        if (!r.ok) return toast(errText(r), { error: true });
+        if (!r.ok) return toast(r.data.currentRevision ? 'Not restored. The file changed after you opened the comparison. Choose Restore again to see the new changes.' : errText(r), { error: true });
         await refresh();
         qs('#versionHeading', $('vFile'))?.focus({ preventScroll: true });
         toast('Restored at the same address.');

@@ -1264,6 +1264,48 @@ code=$(curl -s -o /dev/null -w '%{http_code}' "$history" -H "$AUTH")
 expect_code 404 "$code" "Trash hides version history"
 curl -sf -X DELETE "$version_item" -H "$AUTH" > /dev/null
 
+# Comparing a version reads two drafts. It must stay with full keys and leave the live one alone.
+BASE="$BASE" KEY="$KEY" PUBLISH="$HOPAUTH" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const root = process.env.BASE + '/api/artifacts';
+const item = root + '/ci-compare';
+const call = (method, url, body, auth = 'Authorization: Bearer ' + process.env.KEY) => fetch(url, {
+  method, redirect: 'manual', body: JSON.stringify(body),
+  headers: { Authorization: auth.replace(/^Authorization: /, ''), 'Content-Type': 'application/json' },
+});
+const get = async url => (await call('GET', url)).json();
+const state = async () => {
+  const { preview, ...row } = (await get(root)).find(a => a.slug === 'ci-compare');
+  return { row, history: await get(item + '/versions') };
+};
+const page = end => 'same line\n'.repeat(500) + end;
+await call('POST', root, { slug: 'ci-compare', type: 'md', content: page('<b>old</b>'), visibility: 'private' });
+try {
+  const { revision } = await (await call('PUT', item, { type: 'md', content: page('new') })).json();
+  const before = await state();
+  const url = item + '/versions/' + before.history.versions[0].id;
+  assert.equal((await call('GET', url + '/compare', undefined, process.env.PUBLISH)).status, 403);
+  const seen = await get(url + '/compare');
+  assert.equal(seen.revision, revision);
+  assert.deepEqual(seen.hunks[0].lines.slice(-2), ['-new', '+<b>old</b>']);
+  assert.deepEqual(await state(), before);
+  // The viewer names the draft it serves, but only to somebody who can open it.
+  const raw = process.env.BASE + '/a/ci-compare?raw=1&revision=';
+  assert.equal((await fetch(raw + 'stale', { redirect: 'manual' })).status, 404);
+  await call('PATCH', item, { visibility: 'public' });
+  const named = await fetch(raw + 'stale', { redirect: 'manual' });
+  assert.ok(named.headers.get('location').endsWith('revision=' + revision));
+  assert.equal((await fetch(raw + revision, { redirect: 'manual' })).status, 200);
+  await call('PUT', item, { type: 'md', content: page('newer') });
+  assert.equal((await call('POST', url + '/restore', { expectedRevision: seen.revision })).status, 409);
+  await call('PATCH', item, { disabled: true });
+  assert.equal((await call('GET', url + '/compare')).status, 404);
+} finally {
+  assert.equal((await call('DELETE', item)).status, 200);
+}
+JS
+echo "ok: a comparison needs a full key, changes nothing and pins the draft a restore replaces"
+
 # Trash must reserve the slug without serving its contents or reviving old links on restore.
 trash_item="$BASE/api/artifacts/ci-trash"
 trash_row="$BASE/api/trash/ci-trash"

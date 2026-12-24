@@ -53,7 +53,7 @@ import { ApiError, clientFacingError } from './lib/errors.js';
 import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
 import { artifactExpired } from './lib/expiry.js';
 import { contentRevision, readSource, rejectUnsupportedRevision, RevisionConflict } from './lib/revision.js';
-import { readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
+import { compareVersion, readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
 import { purgeTrash, trashDeadline } from './lib/trash.js';
 import { qrPng, qrSvg } from './lib/qr.js';
 import {
@@ -198,6 +198,7 @@ const PDF_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'pdf.html'), 
 const BPMN_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'bpmn.html'), 'utf8');
 const APP_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'app.html'), 'utf8');
 const PASSWORD_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'password.html'), 'utf8');
+const DRAFT_NOTICE = await fs.readFile(path.join(__dirname, 'shells', 'draft-notice.html'), 'utf8');
 const NOT_FOUND_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'not-found.html'), 'utf8');
 // The console is a shell like any other now: read once, branding filled per request.
 const DASHBOARD_SHELL = await fs.readFile(path.join(__dirname, 'public', 'index.html'), 'utf8');
@@ -403,8 +404,13 @@ const MD_FONT_STACKS = {
 const MD_WIDTH_PX = { narrow: '640px', normal: '760px', wide: '900px' };
 const MD_SIZE_PX  = { small: '15px', normal: '16px', large: '18px' };
 
-function buildMdHtml(source, meta, mdCfg = config.current.md, branding = config.current.branding) {
+// The script that tells a returning reader about a newer draft. `revision` is the content on the
+// page it sits in, or empty for the viewer frame, which reads it from the page it loaded.
+const draftNotice = (revision) => fillShell(DRAFT_NOTICE, { REVISION: revision });
+
+function buildMdHtml(source, revision, meta, mdCfg = config.current.md, branding = config.current.branding) {
   return fillShell(MD_SHELL, {
+    DRAFT_NOTICE: draftNotice(revision),
     ...mdBrandSlots(branding),
     TITLE: escapeHtml(meta.title || meta.slug),
     SOCIAL: socialTags(meta, canonicalUrl(meta), socialBranding(branding, BASE_URL)),
@@ -447,7 +453,7 @@ function wantsPdfDownload(value) {
 // The per-artifact controls (mode, download) decide which pieces of the page exist at all
 // rather than hiding them with CSS: a Download button that is only display:none is still a URL
 // in the markup, and the toggle would read as weaker than it is.
-function buildPdfHtml(meta) {
+function buildPdfHtml(meta, revision) {
   const title = escapeHtml(meta.title || meta.slug);
   const fileUrl = pdfFileUrl(meta.slug);
   const downloadUrl = `${fileUrl}?download=1`;
@@ -471,6 +477,7 @@ function buildPdfHtml(meta) {
     : '';
 
   return fillShell(PDF_SHELL, {
+    DRAFT_NOTICE: draftNotice(revision),
     TITLE: title,
     SOCIAL: socialTags(meta, canonicalUrl(meta)),
     MODE: flags.mode,
@@ -497,8 +504,9 @@ function buildPdfHtml(meta) {
 // cache: there is no parse here, only one string substitution, and the drawing happens in the
 // reader's browser. The XML goes into a JSON script block with every "<" escaped, so a
 // "</script>" inside a label or a documentation element cannot end the block early.
-function buildBpmnHtml(meta, xml) {
+function buildBpmnHtml(meta, xml, revision) {
   return fillShell(BPMN_SHELL, {
+    DRAFT_NOTICE: draftNotice(revision),
     TITLE: escapeHtml(meta.title || meta.slug),
     SOCIAL: socialTags(meta, canonicalUrl(meta)),
     SOURCE: JSON.stringify(xml).replace(/</g, '\\u003c'),
@@ -593,7 +601,8 @@ async function serveAppFile(req, res, meta) {
 // loop, 8 MB costs ~780ms. A public md artifact is readable by anyone holding the link,
 // so without a cache any reader can stall the whole process once per request.
 //
-// Keyed on the md config and the branding as well as the artifact, so editing either set of
+// Keyed on the revision, the md config and the branding as well as the artifact, so a render can
+// never stand in for a newer source and editing either set of
 // global knobs still takes effect immediately. Writers drop their slug's entries (dropMdRender) rather than relying
 // on updatedAt, which is only millisecond-precise. Bounded by rendered bytes, not entry
 // count, because the entries worth caching are the large ones.
@@ -604,19 +613,19 @@ let mdCacheBytes = 0;
 // SLUG_RE allows no '|', so the separator can never appear in the slug half of the key, which
 // is the half dropMdRender matches on. Branding values may hold one; everything after the first
 // separator is opaque, so that costs nothing.
-function mdCacheKey(slug, mdCfg, branding) {
-  return `${slug}|${mdCfg.font}:${mdCfg.width}:${mdCfg.size}:${mdCfg.theme}|${JSON.stringify(branding)}`;
+function mdCacheKey(slug, revision, mdCfg, branding) {
+  return `${slug}|${revision}|${mdCfg.font}:${mdCfg.width}:${mdCfg.size}:${mdCfg.theme}|${JSON.stringify(branding)}`;
 }
 
-function renderMd(slug, meta, source, mdCfg = config.current.md, branding = config.current.branding) {
-  const key = mdCacheKey(slug, mdCfg, branding);
+function renderMd(slug, meta, source, revision, mdCfg = config.current.md, branding = config.current.branding) {
+  const key = mdCacheKey(slug, revision, mdCfg, branding);
   const hit = mdRenderCache.get(key);
   if (hit !== undefined) {
     mdRenderCache.delete(key); // re-insert so iteration order stays least-recent-first
     mdRenderCache.set(key, hit);
     return hit;
   }
-  const html = buildMdHtml(source, meta, mdCfg, branding);
+  const html = buildMdHtml(source, revision, meta, mdCfg, branding);
   mdRenderCache.set(key, html);
   mdCacheBytes += html.length;
   while (mdCacheBytes > MD_CACHE_MAX_BYTES && mdRenderCache.size > 1) {
@@ -638,8 +647,9 @@ function dropMdRender(slug) {
 }
 
 // Parent "frame" page: a slim toolbar with the artifact loaded in an iframe.
-function buildFrameHtml(meta, rawUrl) {
+function buildFrameHtml(meta, rawUrl, revision) {
   return fillShell(FRAME_SHELL, {
+    DRAFT_NOTICE: revision ? draftNotice('') : '',
     ...frameBrandSlots(config.current.branding),
     TITLE: escapeHtml(meta.title || meta.slug),
     SOCIAL: socialTags(meta, canonicalUrl(meta), socialBranding(config.current.branding, BASE_URL)),
@@ -2124,6 +2134,10 @@ app.use('/a/:slug', async (req, res, next) => {
   }
 });
 
+function rawRevisionUrl(slug, revision) {
+  return `/a/${slug}?raw=1${revision ? `&revision=${revision}` : ''}`;
+}
+
 app.get('/a/:slug', zipSites.track, async (req, res) => {
   const { slug } = req.params;
   const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
@@ -2192,14 +2206,16 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
     if (meta.type === 'zip' && !req.path.endsWith('/')) {
       return res.redirect(301, `/a/${slug}/`);
     }
-    const rawUrl = meta.type === 'zip' ? `/a/${slug}/?raw=1` : `/a/${slug}?raw=1`;
+    const source = await readSource(storage, meta).catch(() => null);
+    const revision = source && contentRevision(meta.type, source);
+    const rawUrl = meta.type === 'zip' ? `/a/${slug}/?raw=1` : rawRevisionUrl(slug, revision);
     res.set({
       'Content-Security-Policy': FRAME_CSP,
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Cache-Control': 'no-cache',
     });
-    return res.type('html').send(buildFrameHtml(meta, rawUrl));
+    return res.type('html').send(buildFrameHtml(meta, rawUrl, revision));
   }
 
   res.set(ARTIFACT_HEADERS);
@@ -2211,23 +2227,30 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
     }
     return serveObject(req, res, `${siteRoot(meta)}/index.html`);
   }
+  // The viewer frame sends the revision it expects, and is redirected to the one it is getting.
+  // Hashed before index.html or file.pdf is read: a save landing in between can only make this
+  // older than the page, so the reader may hear of a draft they already have, never miss one.
+  const wanted = req.query.revision;
+  const buf = wanted !== undefined || ['md', 'bpmn', 'pdf'].includes(meta.type)
+    ? await readSource(storage, meta).catch(() => null)
+    : null;
+  const revision = buf && contentRevision(meta.type, buf);
+  if (wanted !== undefined && revision && wanted !== revision) return res.redirect(302, rawRevisionUrl(slug, revision));
   if (meta.type === 'md') {
-    const buf = await storage.getBuffer(`${slug}/source.md`);
     if (!buf) return notFound(res);
     res.set('Cache-Control', 'no-cache'); // reflect global config changes on next view
-    return res.type('html').send(renderMd(slug, meta, buf.toString('utf8'), config.current.md));
+    return res.type('html').send(renderMd(slug, meta, buf.toString('utf8'), revision, config.current.md));
   }
   if (meta.type === 'bpmn') {
-    const buf = await storage.getBuffer(`${slug}/source.bpmn`);
     if (!buf) return notFound(res);
-    return res.type('html').send(buildBpmnHtml(meta, buf.toString('utf8')));
+    return res.type('html').send(buildBpmnHtml(meta, buf.toString('utf8'), revision));
   }
   if (meta.type === 'pdf') {
     // The viewer page, not the file. The bytes live one path down at /a/<slug>/file.pdf,
     // which is what the shell's <object> loads and what a direct link points at.
-    if (!(await storage.head(`${slug}/source.pdf`).catch(() => null))) return notFound(res);
+    if (!buf) return notFound(res);
     res.set('Cache-Control', 'no-cache'); // the page reflects a settings change on next view
-    return res.type('html').send(buildPdfHtml(meta));
+    return res.type('html').send(buildPdfHtml(meta, revision));
   }
   serveObject(req, res, `${slug}/index.html`);
 });
@@ -2461,10 +2484,10 @@ function versionAction(action) {
           return info;
         }
         if (action === 'limit') return setVersionLimit(storage, meta, req.body?.limit);
-        if (action === 'preview') {
+        if (action === 'preview' || action === 'compare') {
           if (meta.disabled) throw new ApiError(404, 'artifact not found');
           if (isExpired(meta)) throw new ApiError(410, 'artifact expired');
-          return readVersion(storage, meta, id, true);
+          return action === 'compare' ? compareVersion(storage, meta, id) : readVersion(storage, meta, id, true);
         }
         if (req.body?.visibility !== undefined && req.body.visibility !== (meta.visibility || 'public')) {
           throw new ApiError(409, 'access changed since the version was selected');
@@ -2492,6 +2515,7 @@ function versionAction(action) {
 
 app.get('/api/artifacts/:slug/versions', requireAuth('full'), versionAction('list'));
 app.get('/api/artifacts/:slug/versions/:id', requireAuth('full'), versionAction('preview'));
+app.get('/api/artifacts/:slug/versions/:id/compare', requireAuth('full'), versionAction('compare'));
 app.patch('/api/artifacts/:slug/versions', requireAuth('full'), versionAction('limit'));
 app.post('/api/artifacts/:slug/versions/:id/restore', requireAuth('full'), versionAction('restore'));
 

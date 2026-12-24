@@ -15,6 +15,7 @@ PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?
 GET    /api/artifacts/:slug/versions                  → {limit, versions, revision?}   [full]
 PATCH  /api/artifacts/:slug/versions {limit: 1..10}   → {limit, versions}   [full]
 GET    /api/artifacts/:slug/versions/:id              → {id, type, updatedAt, size, excerpt}   [full]
+GET    /api/artifacts/:slug/versions/:id/compare      → {id, type, updatedAt, size, live, revision?, identical?, hunks, cut}   [full]
 POST   /api/artifacts/:slug/versions/:id/restore {visibility?, expectedRevision?} → {slug, type, revision?}   [full]
 GET    /api/trash                         [full]
 POST   /api/artifacts/:slug/trash         [full]
@@ -102,6 +103,25 @@ The dashboard uses `?updatedAt=` separately for actions on the whole record, inc
 `expectedRevision` when restoring a version to guard the file you replace. ZIP sites and
 app builds have no revision. Their raw upload routes reject `?expectedRevision=` with `400`.
 
+### Comparing a version
+
+`GET /api/artifacts/:slug/versions/:id/compare` shows what restoring that version would change in
+the live file. It writes nothing. Send the returned `revision` as `expectedRevision` when you
+restore, and the server answers `409` if the live file changed after the comparison. Disabled and
+expired files answer `404` and `410`, as they do for a version preview.
+
+`hunks` is a list of `{line, lines}`. `line` is the line number in the live file. Each entry in
+`lines` starts with `-` (restoring removes it), `+` (restoring adds it) or a space (unchanged).
+A long line is shortened to the part that differs, with `…` at the cut. `␍` marks a carriage return.
+
+`cut` is `true` when a limit left changes out. After the shared start and end of the two files, the
+comparison reads up to 1 MiB and 20,000 lines from each side and follows up to 1,000 changed lines.
+It returns up to 400 lines, and up to about 400 characters of each.
+
+`hunks` is `null` when the type changes and for PDFs and app builds. `type` and `size` describe the
+version, and `live` holds the same two fields for the live file. `identical` is present when both
+have the same type and are not app builds. A live app build has no `revision`.
+
 One server process checks the revision inside its write queue. Two processes sharing
 storage can still accept competing edits. Route writes through one process for this check.
 
@@ -178,6 +198,22 @@ on as `previews: {auto: true|false}`.
 ## Viewer frame
 
 `GET /a/:slug` can wrap the artifact in a slim top frame (title + copy-link + hide toggle) that loads the artifact in an iframe. `?raw=1` returns the bare artifact — it's the URL the frame's iframe points at, and the escape hatch for embedding. Redirects are the exception: they are never framed, and `?raw=1` still answers the 301.
+
+The frame loads `?raw=1&revision=<revision>`. If the live file has another revision, the server redirects to the address that names it, so the frame knows which draft is on screen.
+
+### Newer draft notice
+
+A reader can keep a draft open while the author saves another. When the reader returns to the tab, the page sends one `HEAD /a/:slug/source` and compares `X-Artifact-Revision` with the draft on screen. A different revision shows "A newer draft is available." with a button that loads it. The page never reloads by itself. It checks only on return, at most once every 3 seconds. If the file was disabled, expired, deleted or its link was revoked, the notice says that the draft is no longer available and the old text stays.
+
+| View | Notice |
+|---|---|
+| Viewer frame around HTML, JSX, TSX, Markdown, BPMN or PDF | Yes |
+| Markdown, BPMN or PDF page without the frame, including `?raw=1` | Yes |
+| HTML, JSX or TSX without the frame | No |
+| ZIP sites and app install pages | No |
+| Any page embedded in another site | No |
+
+Changes to tags, title, project or access never count as a newer draft.
 
 Whether an artifact is framed resolves as `config.frame.enabled && (meta.frame ?? config.frame.default)`:
 
