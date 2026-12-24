@@ -2628,6 +2628,14 @@ curl -s "$BASE/a/ci-cli-zip/" | grepq -F '<meta name="description" content="a zi
 node "$CLI_DIR/cli.js" delete ci-cli-2 > /dev/null
 node "$CLI_DIR/cli.js" delete ci-cli-zip > /dev/null
 
+# A public create setting must never open a private preview on the next push.
+node "$CLI_DIR/cli.js" deploy "$ZIPDIR/site" --slug ci-cli-pr --upsert --visibility private --json > /dev/null
+node "$CLI_DIR/cli.js" deploy "$ZIPDIR/site" --slug ci-cli-pr --upsert --visibility public --json \
+  | grepq '"visibility":"private"' || fail "upsert changed private access"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-cli-pr/")
+expect_code 404 "$code" "anonymous request after private upsert"
+node "$CLI_DIR/cli.js" delete ci-cli-pr > /dev/null
+
 # The CLI infers pdf from the extension, sends the file base64-encoded, and reads `source`
 # back as bytes rather than text.
 printf '%s' "$PDF_B64" | base64 -d > "$ZIPDIR/tiny.pdf" 2>/dev/null || \

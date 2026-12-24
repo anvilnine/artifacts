@@ -694,14 +694,15 @@ async function readMeta(slug) {
   return meta?.trashedAt === undefined ? meta : null;
 }
 
-async function readStoredMeta(slug) {
+async function readStoredMeta(slug, { strict = false } = {}) {
   const buf = await storage.getBuffer(`${slug}/meta.json`);
   if (!buf) return null;
   try {
-    return JSON.parse(buf.toString('utf8'));
-  } catch {
-    return null;
-  }
+    const meta = JSON.parse(buf.toString('utf8'));
+    if (!strict || meta?.slug === slug) return meta;
+  } catch {}
+  if (strict) throw new ApiError(409, 'cannot confirm the stored artifact');
+  return null;
 }
 
 // One 404 shape for every serve-path miss (missing, disabled, locked-private, wrong slug)
@@ -864,11 +865,20 @@ async function saveZipArtifact(buffer, input, replace) {
   return withMetaChain(finalSlug, () => storeZipArtifact(buffer, finalSlug, input, replace));
 }
 
+function missingArtifact(slug) {
+  return new ApiError(404, `slug "${slug}" not found`, 'artifact_not_found');
+}
+
 async function storeZipArtifact(buffer, finalSlug, input, replace) {
   const ttlMs = capLifetime(input.ttl);
-  const existing = replace ? await readMeta(finalSlug) : await claimSlug(finalSlug);
-  if (replace && existing?.slug !== finalSlug) throw new ApiError(404, `slug "${finalSlug}" not found`);
-  if (replace && existing.type !== 'zip') throw new ApiError(400, 'only a zip site can be replaced with a zip');
+  const stored = replace ? await readStoredMeta(finalSlug, { strict: true }) : await claimSlug(finalSlug);
+  // Only a free address can authorize a create. claimSlug finishes an expired delete on POST.
+  const existing = replace && trashDeadline(stored?.trashedAt) <= Date.now() ? null : stored;
+  if (replace && existing?.trashedAt !== undefined) {
+    throw new ApiError(409, 'This address is in Trash. Restore it or choose another slug.', 'artifact_in_trash');
+  }
+  if (replace && existing && !zipSites.visible(finalSlug, existing)) throw new ApiError(409, 'invalid site record');
+  if (replace && existing && existing.type !== 'zip') throw new ApiError(400, 'only a zip site can be replaced with a zip');
   if (!replace && existing) throw new ApiError(409, `slug "${finalSlug}" already exists`);
 
   const { title, description, ogImage, expiresAt, tags, project, visibility, password } = input;
@@ -892,6 +902,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
     throw new ApiError(400, 'invalid zip file');
   }
   const files = extractSiteFiles(zip);
+  if (replace && !existing) throw missingArtifact(finalSlug);
 
   const now = nextUpdatedAt(existing);
   const meta = existing ? structuredClone(existing) : {
@@ -962,7 +973,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
 
   const existing = replace ? await readMeta(finalSlug) : await claimSlug(finalSlug);
   if (existing && !replace) throw new ApiError(409, `slug "${finalSlug}" already exists`);
-  if (replace && !existing) throw new ApiError(404, `slug "${finalSlug}" not found`);
+  if (replace && !existing) throw missingArtifact(finalSlug);
   // A new build replaces a build. Turning a page or a site into an install page through this
   // door would delete its content as a side effect of an upload, so that stays a delete and a
   // fresh publish.
@@ -1159,9 +1170,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   if (existing && !replace) {
     throw new ApiError(409, `slug "${finalSlug}" already exists`);
   }
-  if (replace && !existing) {
-    throw new ApiError(404, `slug "${finalSlug}" not found`);
-  }
+  if (replace && !existing) throw missingArtifact(finalSlug);
   if (existing?.type === 'zip' || isAppType(existing?.type)) rejectUnsupportedRevision(input.expectedRevision);
   if (existing?.type === 'zip') {
     throw new ApiError(400, 'cannot replace a zip site with inline content; use PUT /api/artifacts/:slug/zip');
@@ -1791,10 +1800,8 @@ async function deleteArtifact(slug, expected, createdAt) {
 }
 
 async function removeArtifact(slug, expected, createdAt) {
-  const meta = await readStoredMeta(slug);
-  if (!meta) {
-    throw new ApiError(404, `slug "${slug}" not found`);
-  }
+  const meta = await readStoredMeta(slug, { strict: true });
+  if (!meta) throw missingArtifact(slug);
   checkUpdatedAt(meta, expected, createdAt);
   if (await endForGood(slug, meta)) {
     // Gone for everyone from here on. History and pins go before the record, so a scan can still
@@ -4219,7 +4226,7 @@ app.use((err, req, res, next) => {
     // A storage call that ran out of time names how long to wait; nothing else here does.
     if (answer.retryAfter) res.set('Retry-After', String(answer.retryAfter));
     if (err instanceof RevisionConflict) return res.status(409).json({ error: answer.message, currentRevision: err.currentRevision });
-    return res.status(answer.status).json({ error: answer.message });
+    return res.status(answer.status).json({ error: answer.message, reason: err instanceof ApiError ? err.reason : undefined });
   }
   console.error(err);
   res.status(500).json({ error: 'internal server error' });

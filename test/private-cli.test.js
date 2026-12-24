@@ -57,3 +57,37 @@ test('CLI replaces a zip with one PUT and sends link lifetimes to the right endp
   assert.equal(requests[5].url, '/api/projects/access');
   assert.deepEqual(JSON.parse(requests[5].body), { path: 'Sites/Gallery', access: 'shared' });
 });
+
+test('upsert creates only on a confirmed miss and keeps create settings off the PUT', async (t) => {
+  const requests = [];
+  let reason;
+  const server = createServer((req, res) => {
+    requests.push([req.method, req.url]);
+    req.resume();
+    if (req.method === 'PUT') {
+      res.writeHead(404);
+      res.end(JSON.stringify({ error: 'missing', reason }));
+    } else {
+      res.writeHead(201);
+      res.end(JSON.stringify({ slug: 'demo', url: 'https://example.test/a/demo/', visibility: 'public', files: 1 }));
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const dir = await tmpDir();
+  await writeFile(join(dir, 'index.html'), 'site');
+  const env = { ARTIFACTS_URL: `http://127.0.0.1:${server.address().port}`, ARTIFACTS_API_KEY: 'test' };
+  const script = fileURLToPath(new URL('../cli.js', import.meta.url));
+  const deploy = () => promisify(execFile)(process.execPath, [
+    script, 'deploy', dir, '--slug', 'demo', '--upsert', '--visibility', 'public', '--json',
+  ], { env });
+  await assert.rejects(deploy(), (err) => err.code === 1 && JSON.parse(err.stdout).status === 404);
+  assert.deepEqual(requests, [['PUT', '/api/artifacts/demo/zip']]);
+  reason = 'artifact_not_found';
+  const { stdout } = await deploy();
+  assert.equal(JSON.parse(stdout).visibility, 'public');
+  assert.deepEqual(requests.slice(1), [
+    ['PUT', '/api/artifacts/demo/zip'],
+    ['POST', '/api/artifacts/zip?slug=demo&visibility=public'],
+  ]);
+});

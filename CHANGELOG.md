@@ -4,6 +4,7 @@
 
 ### Added
 
+- `artifacts deploy --upsert` creates a preview only when the server confirms the slug is free. Use `--json` with deploy, publish, update or delete in scripts. The [PR workflow](docs/ci-preview.md) updates one comment and keeps private links out of logs and comments.
 - Search drafts by title, slug, project or tag in the command palette, REST API, MCP or CLI. Exact titles and slugs come first. The palette shows the project and slug for repeated titles. MCP and CLI searches return up to 20 matches by default and can include nested projects.
 - Pin a current or earlier HTML, JSX, TSX, Markdown, BPMN or PDF version from Details. Each private link keeps that version until it expires or you revoke it. The REST API and `pin_artifact` MCP tool can create pins too.
 - A pin can accept feedback. Reviewers send a note, "Looks good" or "Needs changes" from the pinned page, and it stays with that draft after you save the next one. Read and delete responses in Details, over REST, or read them with the `get_artifact_feedback` MCP tool. It is off until you turn it on for a pin. A response shows that somebody had the link, never who. The library shows how many responses a file has. Each version, pin and response names its draft, such as Draft 3f9c2a.

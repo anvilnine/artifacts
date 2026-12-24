@@ -20,6 +20,7 @@ Usage:
   artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text]
   artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
   artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
+  artifacts deploy <dir|zip> --slug s --upsert [create options]
   artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--notes text]
   artifacts list [--tag t] [--project p [--descendants]] [--query text] [--limit n]
   artifacts rename <slug> <new-slug>
@@ -47,6 +48,9 @@ Usage:
 
 Maintenance (runs on the server host against its own storage, not over HTTP):
   artifacts sweep [--apply] [--older-than <hours>]
+
+--json on deploy, publish, update and delete prints one result or error. Exit 3 means
+the server confirmed a missing artifact. --upsert creates only on that response.
 
 App builds publish an install or download page. \`update\` with one swaps the build and keeps
 the link. --notes shows testers what changed. An update without it clears the old notes.
@@ -78,14 +82,14 @@ async function sendAppBuild(method, apiPath, file, type, settings) {
   }));
   const app = out.app || {};
   const version = app.version ? ` ${app.version}${app.build && app.build !== app.version ? ` (${app.build})` : ''}` : '';
-  console.log(out.url);
-  console.error(`${app.name || out.slug}${version} · ${out.type}`);
+  if (!opts.json) console.log(out.url);
+  if (!opts.json) console.error(`${app.name || out.slug}${version} · ${out.type}`);
   // In a body: long notes do not fit in a URL, and URLs end up in proxy logs.
   if (releaseNotes) await apiJson('PATCH', `/api/artifacts/${out.slug}`, { releaseNotes });
   return out;
 }
 
-const { values: opts, positionals } = parseArgs({
+const parser = {
   options: {
     url: { type: 'string' },
     key: { type: 'string' },
@@ -102,6 +106,8 @@ const { values: opts, positionals } = parseArgs({
     expires: { type: 'string' },
     ttl: { type: 'string' },
     replace: { type: 'boolean' },
+    upsert: { type: 'boolean' },
+    json: { type: 'boolean' },
     'expected-revision': { type: 'string' },
     scopes: { type: 'string' },
     type: { type: 'string' },
@@ -127,17 +133,31 @@ const { values: opts, positionals } = parseArgs({
     help: { type: 'boolean', short: 'h' },
   },
   allowPositionals: true,
-});
+};
+
+let opts, positionals;
+try {
+  ({ values: opts, positionals } = parseArgs(parser));
+} catch (err) {
+  if (!process.argv.slice(2).includes('--json')) throw err;
+  opts = { json: true };
+  fail(err.message);
+}
 
 const [command, ...args] = positionals;
+if (opts.json && !['publish', 'deploy', 'update', 'delete'].includes(command)) {
+  fail('--json requires publish, deploy, update or delete');
+}
 
 if (opts.help || !command) {
-  console.log(USAGE);
+  console.log(opts.json ? JSON.stringify({ usage: USAGE }) : USAGE);
   process.exit(command ? 0 : 1);
 }
 
 const expectedRevision = opts['expected-revision'];
 if (expectedRevision !== undefined && command !== 'update') fail('--expected-revision requires update of a single file');
+if (opts.upsert && command !== 'deploy') fail('--upsert requires deploy');
+if (opts.replace && opts.upsert) fail('choose either --replace or --upsert');
 if (opts.replace && command !== 'deploy') fail('--replace requires deploy');
 if (opts.ttl !== undefined) {
   if (!['publish', 'deploy', 'rotate'].includes(command)) fail('--ttl requires publish, deploy, or rotate');
@@ -151,14 +171,28 @@ const key = opts.key || process.env.ARTIFACTS_API_KEY;
 // directly, so it needs the server's env (DATA_DIR / STORAGE_BACKEND) and no URL at all.
 if (!url && command !== 'sweep') fail('server URL required: pass --url or set ARTIFACTS_URL');
 
-async function api(method, apiPath, { body, contentType, auth = true, onHeaders } = {}) {
+async function api(method, apiPath, { body, contentType, auth = true, onHeaders, allowMissing = false } = {}) {
   if (auth && !key) fail('API key required: pass --key or set ARTIFACTS_API_KEY');
   const headers = {};
   if (auth) headers.authorization = `Bearer ${key}`;
   if (contentType) headers['content-type'] = contentType;
-  const res = await fetch(url + apiPath, { method, headers, body });
+  const res = await fetch(url + apiPath, {
+    method, headers, body, redirect: opts.upsert || opts.json ? 'manual' : 'follow',
+  });
   const text = await res.text();
-  if (!res.ok) fail(`${res.status} ${res.statusText}: ${text.trim()}`);
+  if (!res.ok) {
+    let detail;
+    try { detail = JSON.parse(text); } catch {}
+    // An older server or a proxy can return 404 without confirming a free address.
+    const missing = res.status === 404 && detail?.reason === 'artifact_not_found';
+    if (allowMissing && missing) return null;
+    if (allowMissing && res.status === 404) {
+      fail('404 without confirmation that the slug is free. Check the server URL and version before retrying --upsert.', 404, detail);
+    }
+    const status = `${res.status} ${res.statusText}`;
+    const message = opts.json ? detail?.error || status : `${status}: ${text.trim()}`;
+    fail(message, res.status, detail, missing ? 3 : 1);
+  }
   onHeaders?.(res.headers);
   return text;
 }
@@ -171,9 +205,14 @@ async function apiJson(method, apiPath, body) {
   return JSON.parse(text);
 }
 
-function fail(message) {
+function fail(message, status = null, detail, code = 1) {
+  if (opts.json) {
+    const error = { error: message, status, reason: detail?.reason, currentRevision: detail?.currentRevision };
+    console.log(JSON.stringify(error));
+    process.exit(code);
+  }
   console.error(`artifacts: ${message}`);
-  process.exit(1);
+  process.exit(code);
 }
 
 function inferType(file) {
@@ -229,6 +268,9 @@ function parseBool(value, name) {
   fail(`${name} must be true or false`);
 }
 
+// Delay JSON output until any notes and preview image have also succeeded.
+let result;
+try {
 switch (command) {
   case 'publish': {
     need(1, '<file> [--slug s] [--title t] [--expires ISO] [--type t] [--frame on|off]');
@@ -240,7 +282,7 @@ switch (command) {
     }
     const publishType = inferType(args[0]);
     if (isAppType(publishType)) {
-      await sendAppBuild('POST', '/api/artifacts/app', args[0], publishType, {
+      result = await sendAppBuild('POST', '/api/artifacts/app', args[0], publishType, {
         slug: opts.slug,
         title: opts.title ?? (Object.hasOwn(DESKTOP_PLATFORMS, publishType) ? path.parse(args[0]).name : undefined),
         tags: opts.tags,
@@ -251,7 +293,8 @@ switch (command) {
         ttl: opts.ttl,
         visibility: opts.visibility,
         password: opts.password,
-      }).then((out) => opts.preview && uploadPreviewImage(out.slug, opts.preview));
+      });
+      if (opts.preview) await uploadPreviewImage(result.slug, opts.preview);
       break;
     }
     if (opts.notes) fail('--notes only applies to app builds');
@@ -271,18 +314,24 @@ switch (command) {
       ...(opts.visibility !== undefined && { visibility: opts.visibility }),
       ...(opts.password !== undefined && { password: opts.password }),
     });
-    console.log(out.url);
-    if (out.revision) console.error('revision:', out.revision);
+    result = out;
+    if (!opts.json) console.log(out.url);
+    if (!opts.json && out.revision) console.error('revision:', out.revision);
     if (opts.preview) await uploadPreviewImage(out.slug, opts.preview);
     if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
     break;
   }
 
   case 'deploy': {
-    need(1, '<dir|zip> [--slug s [--replace]] [--ttl days|never]');
+    need(1, '<dir|zip> [--slug s [--replace|--upsert]] [--ttl days|never]');
+    if ((opts.replace || opts.upsert) && !/^[a-z0-9][a-z0-9-]{2,63}$/.test(opts.slug || '')) {
+      fail(`${opts.replace ? '--replace' : '--upsert'} requires a valid --slug`);
+    }
+    if (opts.upsert && opts.visibility !== undefined && !['public', 'private', 'password'].includes(opts.visibility)) {
+      fail('--visibility must be public, private, or password');
+    }
     if (opts.replace) {
-      if (!opts.slug || !/^[a-z0-9][a-z0-9-]{2,63}$/.test(opts.slug)) fail('--replace requires a valid --slug');
-      const extra = Object.keys(opts).find((k) => !['url', 'key', 'slug', 'replace', 'ttl'].includes(k));
+      const extra = Object.keys(opts).find((k) => !['url', 'key', 'slug', 'replace', 'ttl', 'json'].includes(k));
       if (extra) fail(`--replace keeps existing settings. Omit --${extra}`);
     }
     const target = args[0];
@@ -305,12 +354,20 @@ switch (command) {
     if (opts.expires) params.set('expiresAt', opts.expires);
     if (opts.visibility) params.set('visibility', opts.visibility);
     if (opts.password) params.set('password', opts.password);
-    const qs = params.size ? `?${params}` : '';
-    const endpoint = opts.replace ? `/api/artifacts/${opts.slug}/zip` : '/api/artifacts/zip';
-    const out = JSON.parse(await api(opts.replace ? 'PUT' : 'POST', endpoint + qs, {
-      body: zipBuffer,
-      contentType: 'application/zip',
-    }));
+    const upload = { body: zipBuffer, contentType: 'application/zip' };
+    let response = null;
+    if (opts.replace || opts.upsert) {
+      const query = opts.ttl ? '?' + new URLSearchParams({ ttl: opts.ttl }) : '';
+      response = await api('PUT', `/api/artifacts/${opts.slug}/zip` + query, {
+        ...upload, allowMissing: opts.upsert,
+      });
+    }
+    if (response === null) {
+      response = await api('POST', '/api/artifacts/zip' + (params.size ? `?${params}` : ''), upload);
+    }
+    const out = JSON.parse(response);
+    result = out;
+    if (opts.json) break;
     // A file count appended to a captured ?k= URL becomes part of the token.
     if (out.visibility === 'public') console.log(`${out.url} (${out.files} files)`);
     else console.log(out.url);
@@ -322,7 +379,7 @@ switch (command) {
     const updateType = inferType(args[1]);
     if (isAppType(updateType)) {
       if (expectedRevision !== undefined) fail('App builds do not support --expected-revision');
-      await sendAppBuild('PUT', `/api/artifacts/${args[0]}/app`, args[1], updateType, {
+      result = await sendAppBuild('PUT', `/api/artifacts/${args[0]}/app`, args[1], updateType, {
         title: opts.title,
         tags: opts.tags,
         project: opts.project,
@@ -347,9 +404,10 @@ switch (command) {
       ...(opts.visibility !== undefined && { visibility: opts.visibility }),
       ...(opts.password !== undefined && { password: opts.password }),
     });
-    console.log(out.url);
-    if (out.revision) console.error('revision:', out.revision);
-    else if (expectedRevision !== undefined) console.error('warning: this server is too old to check --expected-revision, so the file was replaced without the check');
+    result = out;
+    if (!opts.json) console.log(out.url);
+    if (!opts.json && out.revision) console.error('revision:', out.revision);
+    if (!out.revision && expectedRevision !== undefined) console.error('warning: this server is too old to check --expected-revision, so the file was replaced without the check');
     if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
     break;
   }
@@ -552,8 +610,8 @@ switch (command) {
 
   case 'delete': {
     need(1, '<slug>');
-    await apiJson('DELETE', `/api/artifacts/${args[0]}`);
-    console.log(`${args[0]} deleted`);
+    result = await apiJson('DELETE', `/api/artifacts/${args[0]}`);
+    if (!opts.json) console.log(`${args[0]} deleted`);
     break;
   }
 
@@ -681,4 +739,13 @@ switch (command) {
 
   default:
     fail(`unknown command "${command}"\n\n${USAGE}`);
+}
+} catch (err) {
+  if (!opts.json) throw err;
+  fail(err.message);
+}
+if (opts.json) {
+  const valid = command === 'delete' ? result?.deleted === args[0] : result?.slug && result?.url;
+  if (!valid) fail('unexpected response from the server');
+  console.log(JSON.stringify(result));
 }

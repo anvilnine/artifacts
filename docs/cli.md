@@ -30,6 +30,7 @@ printf 'Publish key: '; read -rs ARTIFACTS_API_KEY; echo; export ARTIFACTS_API_K
 artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text]
 artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
 artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
+artifacts deploy <dir|zip> --slug s --upsert [create options]
 artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--notes text]
 artifacts list [--tag t] [--project p [--descendants]] [--query text] [--limit n]
 artifacts rename <slug> <new-slug>
@@ -222,6 +223,36 @@ The same verb carries the five branding flags. A flag you leave out is not sent,
 
 Add `?raw=1` to an artifact URL to view it without the frame (this is the URL the frame's iframe loads). If the link already has `?k=…`, add `&raw=1` instead.
 
+## Scripts and CI
+
+Add `--json` to `deploy`, `publish`, `update` or `delete` for one JSON object on
+stdout. A successful upload returns the server result with `slug`, `url` and
+`visibility`. ZIP sites include `files`. Single files include `revision`.
+A delete returns `deleted`. Keep the result private. The URL can contain an
+access token.
+
+Errors include `error` and the HTTP `status` (`null` for local or network
+failures). Some errors also give a `reason` or `currentRevision`.
+
+```json
+{"error":"slug \"pr-42\" not found","status":404,"reason":"artifact_not_found"}
+```
+
+Exit 0 means success. Exit 3 means the server confirmed the artifact was
+missing. Other failures exit 1, including a 404 from a proxy or an older
+server that gives no reason.
+
+```sh
+result=$(artifacts deploy dist --slug pr-42 --upsert --visibility private --json)
+```
+
+`--upsert` requires a slug. It replaces a ZIP site, then tries one create
+only if the replacement returned 404 with `reason: artifact_not_found`.
+The create uses the requested visibility and other settings. Replacement
+keeps the current settings. Only `--ttl` applies to both returned links.
+A site in Trash returns 409 (`artifact_in_trash`). Restore it or choose
+another slug. See the [pull request workflow](ci-preview.md).
+
 ## Visibility
 
 ```sh
@@ -233,7 +264,7 @@ artifacts project-access Gallery separate
 ```
 
 Create the site once. On later uploads, `--replace` sends a directory or ZIP to
-`PUT /api/artifacts/:slug/zip`. Use only `--slug` and optional `--ttl` with
+`PUT /api/artifacts/:slug/zip`. Use `--slug` and optional `--ttl` and `--json` with
 `--replace`. The server keeps the settings, old links and cookies. A failed
 upload leaves the old files live. For gated sites, `deploy` prints just the URL
 so scripts can use it as a link. Public deploys still print the file count too.
