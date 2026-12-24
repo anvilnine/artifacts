@@ -1663,7 +1663,8 @@
     ta.value = text;
     ta.setAttribute('readonly', '');
     ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
-    document.body.appendChild(ta);
+    // Inside the open dialog: a modal keeps focus from anything outside it, and the copy would be empty.
+    toastHost().appendChild(ta);
     ta.select();
     let ok = false;
     try { ok = document.execCommand('copy'); } catch {}
@@ -3171,7 +3172,7 @@
   // A delete countdown can expire during another batch. Keep its writes behind that report.
   let batchWork;
   async function runBatch(action) {
-    const work = batchWork = Promise.resolve(batchWork).then(action);
+    const work = batchWork = Promise.resolve(batchWork).catch(() => {}).then(action);
     syncBulk();
     try { return await work; }
     finally { if (work === batchWork) { batchWork = null; syncBulk(); } }
@@ -3575,26 +3576,22 @@
           merge = true;
           continue;
         }
-        // The server moves files before the folder registry. A merge retries only the
-        // files left under the old path and finishes moving empty folders.
-        const failed = list.map(a => ({ a, error: errText(r) }));
+        // Name what stayed behind. No Retry: it would move whatever is in the folder by then,
+        // and renaming the folder again is a fresh decision.
+        const again = errText(r).replace(/\.?$/, '. ') + 'Rename the project again to move what is left.';
+        const failed = list.map(a => ({ a, error: again }));
+        let left;
         do {
           await checkChanges(failed, move);
           if (document.body.dataset.state !== 'app') return false;
           renderAll();
-          const left = failed.filter(item => !item.done);
-          if (!left.length) break;
-          if (await reportMany(left) !== 'retry') return false;
-        } while (failed.some(item => item.unknown));
-        if (!S.projects.has(from) && S.projects.has(to) && failed.every(item => item.done)) break;
-        if (!failed.some(item => !item.done && under(item.a.project, from))) {
-          toast(errText(r), { error: true });
-          return false;
-        }
-        if (!merge && S.projects.has(to)) {
-          if (!failed.some(item => item.done) && !(await offer())) return false;
-          merge = true;
-        }
+          left = failed.filter(item => !item.done);
+          for (const item of left) item.retry = false;
+        } while (left.length && await reportMany(left) === 'retry');
+        if (left.length) return false;
+        if (!S.projects.has(from) && S.projects.has(to)) break;
+        toast(again, { error: true });
+        return false;
       }
     } else {
       if (!await changeMany(list, move)) return false;
@@ -5022,7 +5019,7 @@
     const scope = (qs('input[name=scope]:checked') || {}).value || 'publish';
     const version = connectVisit;
     const r = await api('POST', '/api/keys', { name, scopes: [scope], expiresAt: day ? endOfDay(day) : undefined });
-    if (version !== connectVisit) return;
+    if (version !== connectVisit) { if (r.ok) loadKeys(); return; }
     if (!r.ok || !r.data.key) { $('keyErr').textContent = errText(r, 'Could not create the key'); return; }
     $('keyForm').reset();
     setKeyExpiry(90);
