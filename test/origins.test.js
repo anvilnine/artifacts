@@ -1,0 +1,137 @@
+// Artifacts on their own address: a page someone uploads must not share an origin with the dashboard.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+
+import { startServer } from './helpers/server.js';
+
+// fetch() refuses to set Host, so these go through http.request at the server's real address.
+function ask(server, host, route, { method = 'GET', headers = {}, body } = {}) {
+  const { port } = new URL(server.base);
+  return new Promise((resolve, reject) => {
+    const req = http.request({ port, host: '127.0.0.1', path: route, method, headers: { ...headers, host: `${host}.localhost:${port}` } }, (res) => {
+      let text = '';
+      res.on('data', (d) => { text += d; });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+const split = (port) => ({ BASE_URL: `http://dash.localhost:${port}`, CONTENT_URL: `http://files.localhost:${port}` });
+
+async function signIn(server) {
+  const res = await ask(server, 'dash', '/api/auth/setup', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer test-bootstrap-key-0123456789' },
+    body: JSON.stringify({ username: 'operator', password: 'correct-horse' }),
+  });
+  assert.equal(res.status < 300, true, res.text);
+  return { cookie: res.headers['set-cookie'][0].split(';')[0], csrf: JSON.parse(res.text).csrf };
+}
+
+test('with CONTENT_URL set, artifacts and the dashboard answer on different addresses', async (t) => {
+  const server = await startServer(split);
+  t.after(() => server.stop());
+  const { port } = new URL(server.base);
+  const publish = async (body) => (await server.api('POST', '/api/artifacts', { type: 'html', content: '<p>hello</p>', ...body })).json();
+  const open = await publish({ slug: 'open-page', visibility: 'public' });
+  const secret = await publish({ slug: 'secret-page' });
+
+  await t.test('every link handed out is on the files address', async () => {
+    for (const made of [open, secret]) assert.ok(made.url.startsWith(`http://files.localhost:${port}/a/`), made.url);
+    const link = await (await server.api('GET', '/api/artifacts/secret-page/link')).json();
+    assert.ok(link.url.startsWith(`http://files.localhost:${port}/a/`), link.url);
+    assert.equal((await (await server.api('GET', '/api/config')).json()).artifactUrl, `http://files.localhost:${port}`);
+  });
+
+  await t.test('the files address serves artifacts and nothing of the dashboard', async () => {
+    assert.match((await ask(server, 'files', '/a/open-page?raw=1')).text, /hello/);
+    for (const route of ['/', '/api/artifacts', '/api/auth/session', '/mcp', '/healthz', '/API/config', '//api/config', '/a/../api/config']) {
+      assert.equal((await ask(server, 'files', route)).status, 404, route);
+    }
+    const login = await ask(server, 'files', '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(login.status, 404);
+    assert.equal((await ask(server, 'FILES', '/api/config')).status, 404, 'host names are not case sensitive');
+  });
+
+  await t.test('the dashboard address sends /a/ over and keeps the key', async () => {
+    const res = await ask(server, 'dash', '/a/secret-page?k=abc&raw=1');
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.location, `http://files.localhost:${port}/a/secret-page?k=abc&raw=1`);
+    assert.equal((await ask(server, 'dash', '/a/secret-page/unlock', { method: 'POST' })).status, 404);
+  });
+
+  await t.test('a signed-in owner opens a private file through a short key link, and only the owner', async () => {
+    const { cookie } = await signIn(server);
+    const stranger = await ask(server, 'dash', '/a/secret-page');
+    assert.equal(stranger.headers.location, `http://files.localhost:${port}/a/secret-page`);
+    const owner = await ask(server, 'dash', '/a/secret-page', { headers: { cookie } });
+    const link = new URL(owner.headers.location);
+    assert.equal(link.host, `files.localhost:${port}`);
+    const key = JSON.parse(Buffer.from(link.searchParams.get('k').split('.')[0], 'base64url'));
+    assert.ok(key.exp - Date.now() <= 5 * 60_000, 'the key is short-lived');
+    const opened = await ask(server, 'files', link.pathname + link.search);
+    assert.equal(opened.status, 302);
+    assert.equal(opened.headers['set-cookie'].some((c) => c.startsWith('artifacts_session')), false);
+  });
+
+  await t.test('a page on the files address cannot use the owner session', async () => {
+    const { cookie, csrf } = await signIn(server).catch(async () => {
+      const res = await ask(server, 'dash', '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'operator', password: 'correct-horse' }) });
+      return { cookie: res.headers['set-cookie'][0].split(';')[0], csrf: JSON.parse(res.text).csrf };
+    });
+    const headers = { cookie, 'x-artifacts-csrf': csrf };
+    assert.equal((await ask(server, 'dash', '/api/artifacts', { headers })).status, 200, 'the session itself works');
+    assert.equal((await ask(server, 'dash', '/api/artifacts', { headers: { ...headers, origin: `http://files.localhost:${port}` } })).status, 403);
+  });
+});
+
+test('without CONTENT_URL one address serves both, as before', async (t) => {
+  const server = await startServer();
+  t.after(() => server.stop());
+  const made = await (await server.api('POST', '/api/artifacts', { type: 'html', content: '<p>hello</p>', slug: 'one-host', visibility: 'public' })).json();
+  assert.equal(made.url, `${server.base}/a/one-host`);
+  assert.equal((await fetch(made.url)).status, 200);
+  assert.equal((await fetch(`${server.base}/`)).status, 200);
+});
+
+test('only the owner\'s own click gets a key for a private link', async (t) => {
+  const server = await startServer(split);
+  t.after(() => server.stop());
+  await server.api('POST', '/api/artifacts', { slug: 'secret-page', type: 'html', content: 'x' });
+  const { cookie } = await signIn(server);
+  const open = async (site) => (await ask(server, 'dash', '/a/secret-page', { headers: { cookie, ...(site && { 'sec-fetch-site': site }) } })).headers.location;
+  for (const site of [undefined, 'none', 'same-origin']) assert.match(await open(site), /[?&]k=/, String(site));
+  for (const site of ['same-site', 'cross-site']) assert.doesNotMatch(await open(site), /[?&]k=/, site);
+});
+
+test('a cookie another page planted does not hide the real unlock', async (t) => {
+  const server = await startServer(split);
+  t.after(() => server.stop());
+  const { url } = await (await server.api('POST', '/api/artifacts', { slug: 'secret-page', type: 'html', content: '<p>mine</p>' })).json();
+  const { pathname, search } = new URL(url);
+  const real = (await ask(server, 'files', pathname + search)).headers['set-cookie'][0].split(';')[0];
+  const planted = `${real.split('=')[0]}=junk`;
+  for (const cookie of [`${planted}; ${real}`, `${real}; ${planted}`]) {
+    assert.match((await ask(server, 'files', '/a/secret-page?raw=1', { headers: { cookie } })).text, /mine/);
+  }
+});
+
+test('a redirect cannot loop through either address', async (t) => {
+  const server = await startServer(split);
+  t.after(() => server.stop());
+  const { port } = new URL(server.base);
+  for (const host of ['dash', 'files']) {
+    const res = await server.api('POST', '/api/artifacts', { slug: 'loop', type: 'redirect', content: `http://${host}.localhost:${port}/a/loop` });
+    assert.equal(res.status, 400, host);
+  }
+});
+
+test('a CONTENT_URL that would not separate anything stops the start', async () => {
+  for (const CONTENT_URL of ['not a url', 'ftp://files.example.com']) {
+    await assert.rejects(startServer({ CONTENT_URL }), /CONTENT_URL/);
+  }
+  await assert.rejects(startServer((port) => ({ CONTENT_URL: `http://127.0.0.1:${port}` })), /CONTENT_URL/);
+});

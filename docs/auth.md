@@ -40,6 +40,40 @@ Nothing is written on that path, so fix the two variables and boot again. The se
 when there is no admin yet, so a stale value in the environment cannot lock you out of an
 instance that already has one.
 
+## Sign-in from another service
+
+If another service already knows who owns this dashboard, it can sign them in here without a second
+password. Set two variables and restart:
+
+| Env | What it is |
+|---|---|
+| `LOGIN_TICKET_PUBLIC_KEY` | The service's Ed25519 public key, in PEM form. In an env file, write line breaks as `\n`. |
+| `LOGIN_TICKET_URL` | Optional, and recommended. Where the sign-in screen sends people, such as the service's account page. Tickets posted from a page on any other address are refused. |
+
+The service sends the owner's browser to `POST /api/auth/ticket` with one form field, `ticket`:
+
+```
+base64url(JSON) + "." + base64url(signature)
+JSON: { "aud": "<this server's BASE_URL>", "sub": "<owner id>", "iat": 1800000000, "exp": 1800000060, "jti": "<random>" }
+```
+
+The signature covers the encoded JSON as it is sent. `iat` and `exp` are whole seconds, at most 60
+apart. A good ticket sets the session cookie and redirects to `/`. A ticket that is expired, already used, for
+another address, badly signed or issued before this server started answers 401.
+
+With the key set:
+
+- Password sign-in, setup and password change answer 403, so nobody can claim a new server first.
+- Anyone who holds the private key can sign in as the owner. Keep it on the service only.
+- API keys and `ARTIFACTS_API_KEY` work as before.
+- The service must share a parent domain with this server, such as `account.example.com` and
+  `files.example.com`. The session cookie is `SameSite=Strict`, so a browser that comes from another
+  site does not send it on the redirect.
+- The page that posts the ticket needs a `Referrer-Policy` that names its origin, such as
+  `strict-origin`. With `no-referrer` or `same-origin` the browser hides it, and the ticket is refused.
+- Used tickets are remembered in memory, so run one process. For about a second after a restart every
+  ticket is refused.
+
 ## Scopes
 
 | Scope | Grants |
@@ -165,7 +199,8 @@ signed with a separate secret and keep working, the same way they survive a pass
 The cookie is `SameSite=Strict`, so another site cannot borrow it. Artifact content is served from
 the same origin as the API, so script inside an artifact you published can, the same way it can
 reach every other route the cookie opens. Publish only content you trust, or run artifacts on a
-separate hostname.
+separate hostname with
+[`CONTENT_URL`](deploy.md#a-separate-address-for-artifacts).
 
 On more than one replica a logout revokes nothing on its own: the other replicas keep honoring the
 old secret until something writes on them, so a captured cookie stays a live admin credential

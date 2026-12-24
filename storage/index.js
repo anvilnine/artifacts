@@ -19,6 +19,7 @@
 //     listMetas()               -> [{ slug, buffer }]            // every artifact's meta.json
 //     move(oldSlug, newSlug)                                     // rename a whole namespace
 //     copySlug(srcSlug, dstSlug)                                 // copy a namespace's content objects (skip meta.json and versions/)
+//     listKeys(folder)          -> [key]                         // every object under a slug or a folder in it
 //     delete(key)                                                // remove ONE object (never a prefix); a key that is gone is not an error
 //     deleteSlug(slug)                                           // remove a whole namespace
 //     flush?()                  // optional: durably commit a completed write (git)
@@ -109,6 +110,7 @@ const REQUIRED = [
   'head',
   'put',
   'listMetas',
+  'listKeys',
   'move',
   'copySlug',
   'delete',

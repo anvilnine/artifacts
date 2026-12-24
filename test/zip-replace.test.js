@@ -112,3 +112,33 @@ test('an in-flight request can finish reading a legacy ZIP across a replacement'
   assert.equal(await deleted.promise, 'legacy/site');
   assert.equal(data.size, 2);
 });
+
+test('a reader that never finishes cannot keep a replaced site on disk', async () => {
+  const gone = [];
+  let left;
+  const deleted = new Promise((resolve) => { left = resolve; });
+  const storage = { put: async () => {}, deleteSlug: async (root) => { gone.push(root); left(); } };
+  const sites = createZipSites(storage, { readerGraceMs: 1 });
+  sites.track({ params: { slug: 'album' } }, new EventEmitter(), () => {});
+  const old = { slug: 'album', type: 'zip', siteId: '0'.repeat(36), bytes: 5, files: 2 };
+  await sites.publish(old, { ...old }, []);
+  assert.deepEqual(sites.retired(), [{ bytes: 5, files: 2 }], 'counted while it is still there');
+  await deleted;
+  await new Promise(setImmediate);
+  assert.deepEqual(gone, [siteRoot(old)]);
+  assert.deepEqual(sites.retired(), []);
+});
+
+test('a site folder a crash left behind is removed once it is old, and a live one never is', async () => {
+  const hour = 3_600_000;
+  const id = (n) => String(n).repeat(8) + '-0000-0000-0000-000000000000';
+  const ages = { [`album/site-${id(1)}/index.html`]: 9 * hour, [`album/site-${id(2)}/index.html`]: 9 * hour, [`album/site-${id(3)}/index.html`]: 0, 'album/meta.json': 9 * hour, 'album/versions/x': 9 * hour };
+  const gone = [];
+  const sites = createZipSites({
+    listKeys: async () => Object.keys(ages), head: async (key) => ({ size: 1, mtime: 10 * hour - ages[key] }), deleteSlug: async (root) => { gone.push(root); },
+  });
+  await sites.sweep([{ slug: 'album', type: 'zip', siteId: id(9) }], { now: 10 * hour });
+  assert.deepEqual(gone, [], 'a record that names a missing folder deletes nothing');
+  await sites.sweep([{ slug: 'album', type: 'zip', siteId: id(1) }], { now: 10 * hour });
+  assert.deepEqual(gone, [`album/site-${id(2)}`]);
+});

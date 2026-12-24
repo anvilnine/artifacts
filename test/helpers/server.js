@@ -37,7 +37,7 @@ export async function startServer(env = {}) {
       STORAGE_BACKEND: 'local',
       ARTIFACTS_API_KEY: TEST_KEY,
       BASE_URL: base,
-      ...env,
+      ...(typeof env === 'function' ? env(port) : env),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
