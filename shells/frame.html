@@ -42,6 +42,7 @@
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
 
+  .fixed { text-align: center; padding: 6px; background: var(--bar-bg); color: var(--bar-muted); font-size: 13px; }
   #bar {
     flex: 0 0 auto;
     display: flex; align-items: center; gap: 8px;
@@ -81,7 +82,7 @@
   body.frame-hidden #reveal { display: inline-flex; }{{BRAND_STYLE}}
 </style>
 {{DRAFT_NOTICE}}</head>
-<body>
+<body>{{FIXED}}
   <div id="bar">{{BRAND}}
     <span id="title">{{TITLE}}</span>
     {{THEME_BTN}}

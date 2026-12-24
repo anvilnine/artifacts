@@ -1264,6 +1264,72 @@ code=$(curl -s -o /dev/null -w '%{http_code}' "$history" -H "$AUTH")
 expect_code 404 "$code" "Trash hides version history"
 curl -sf -X DELETE "$version_item" -H "$AUTH" > /dev/null
 
+# Pin cookies, signed URLs and live grants must never substitute for one another.
+BASE="$BASE" KEY="$KEY" PUBLISH="$HOPAUTH" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const root = process.env.BASE + '/api/artifacts';
+const slug = 'ci-pin', item = root + '/' + slug, pins = item + '/pins';
+const call = (method, url, body, auth = 'Bearer ' + process.env.KEY) => fetch(url, {
+  method, body: JSON.stringify(body), headers: { Authorization: auth, 'Content-Type': 'application/json' },
+});
+const publish = process.env.PUBLISH.replace(/^Authorization: /, '');
+const view = (url, cookie = '') => fetch(url, { redirect: 'manual', headers: { cookie } });
+const unlock = async url => {
+  const r = await view(url);
+  assert.equal(r.status, 302);
+  return r.headers.get('set-cookie').split(';')[0];
+};
+const created = await call('POST', root, { slug, type: 'md', content: 'first draft', visibility: 'private' });
+assert.equal(created.status, 201);
+try {
+  const { url, revision: expectedRevision } = await created.json();
+  const live = new URL(url), liveCookie = await unlock(live);
+  const make = await call('POST', pins, { expectedRevision }, publish);
+  assert.equal(make.status, 201);
+  const pin = await make.json(), link = new URL(pin.url);
+  const bare = link.origin + link.pathname, cookie = await unlock(link);
+  const missing = await view(bare);
+  assert.equal(missing.status, 404);
+  assert.equal(await missing.text(), await (await view(bare.replace(slug, 'ci-missing'))).text());
+  for (const path of ['', '/view', '/file.pdf']) {
+    assert.equal((await view(bare + path, liveCookie)).status, 404);
+  }
+  assert.equal((await view(bare + live.search)).status, 404);
+  for (const path of ['', '?raw=1', '/source', link.search]) {
+    assert.equal((await view(live.origin + live.pathname + path, cookie)).status, 404);
+  }
+  assert.equal((await view(item + '/versions', cookie)).status, 401);
+  assert.equal((await call('GET', pins, undefined, publish)).status, 403);
+  const b = await (await call('PUT', item, { type: 'md', content: 'second draft' })).json();
+  assert.equal((await call('POST', pins, { expectedRevision })).status, 409);
+  const versionId = (await (await call('GET', item + '/versions')).json()).versions[0].id;
+  const old = { expectedRevision: b.revision, versionId };
+  assert.equal((await call('POST', pins, old, publish)).status, 403);
+  const sibling = await (await call('POST', pins, old)).json();
+  assert.equal(sibling.revision, expectedRevision);
+  const other = new URL(sibling.url);
+  assert.equal((await view(other.origin + other.pathname + link.search, cookie)).status, 404);
+  await call('PATCH', item + '/versions', { limit: 1 });
+  const copy = await view(bare + '/view', cookie);
+  assert.match(copy.headers.get('cache-control'), /no-store/);
+  assert.match(copy.headers.get('x-robots-tag'), /noindex/);
+  assert.match(await copy.text(), /first draft/);
+  assert.equal((await call('DELETE', pins + '/' + pin.id)).status, 200);
+  assert.equal((await view(bare, cookie)).status, 404);
+  assert.equal((await view(link)).status, 404);
+  const secondCookie = await unlock(other);
+  await call('PATCH', item, { rotateToken: true });
+  assert.equal((await view(other.origin + other.pathname, secondCookie)).status, 404);
+  assert.equal((await view(other)).status, 404);
+  const pub = await (await call('PUT', item, { type: 'md', content: 'public', visibility: 'public' })).json();
+  const privatePin = await (await call('POST', pins, { expectedRevision: pub.revision })).json();
+  assert.equal((await view(privatePin.url.split('?')[0])).status, 404);
+} finally {
+  await call('DELETE', item);
+}
+console.log('ok: pin isolation, history pruning, revocation and rotation');
+JS
+
 # Comparing a version reads two drafts. It must stay with full keys and leave the live one alone.
 BASE="$BASE" KEY="$KEY" PUBLISH="$HOPAUTH" node --input-type=module <<'JS'
 import assert from 'node:assert/strict';

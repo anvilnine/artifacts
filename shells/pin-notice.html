@@ -1,0 +1,25 @@
+<script>
+(() => {
+  let checking = false;
+  async function check() {
+    if (checking) return;
+    checking = true;
+    try {
+      const r = await fetch(location.pathname, { method: 'HEAD', cache: 'no-store' });
+      if (r.status === 404) {
+        document.title = 'Link unavailable';
+        const message = document.createElement('main');
+        message.textContent = 'This fixed copy is no longer available.';
+        message.style.cssText = 'margin:auto;padding:2rem;line-height:1.5;text-align:center';
+        document.body.replaceChildren(message);
+        clearInterval(timer);
+      }
+    } catch { /* Retry after a network interruption. */ }
+    finally { checking = false; }
+  }
+  const timer = setInterval(check, 10000);
+  addEventListener('pageshow', check);
+  addEventListener('focus', check);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+})();
+</script>

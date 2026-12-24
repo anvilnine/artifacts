@@ -54,6 +54,7 @@ import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
 import { artifactExpired } from './lib/expiry.js';
 import { contentRevision, readSource, rejectUnsupportedRevision, RevisionConflict } from './lib/revision.js';
 import { compareVersion, readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
+import { activePins, cleanPins, commitPins, createPin, pinExpiry, pinKey, retirePins } from './lib/pins.js';
 import { purgeTrash, trashDeadline } from './lib/trash.js';
 import { qrPng, qrSvg } from './lib/qr.js';
 import {
@@ -198,6 +199,7 @@ const PDF_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'pdf.html'), 
 const BPMN_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'bpmn.html'), 'utf8');
 const APP_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'app.html'), 'utf8');
 const PASSWORD_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'password.html'), 'utf8');
+const PIN_NOTICE = await fs.readFile(path.join(__dirname, 'shells', 'pin-notice.html'), 'utf8');
 const DRAFT_NOTICE = await fs.readFile(path.join(__dirname, 'shells', 'draft-notice.html'), 'utf8');
 const NOT_FOUND_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'not-found.html'), 'utf8');
 // The console is a shell like any other now: read once, branding filled per request.
@@ -406,7 +408,7 @@ const MD_SIZE_PX  = { small: '15px', normal: '16px', large: '18px' };
 
 // The script that tells a returning reader about a newer draft. `revision` is the content on the
 // page it sits in, or empty for the viewer frame, which reads it from the page it loaded.
-const draftNotice = (revision) => fillShell(DRAFT_NOTICE, { REVISION: revision });
+const draftNotice = (revision) => revision === null ? '' : fillShell(DRAFT_NOTICE, { REVISION: revision });
 
 function buildMdHtml(source, revision, meta, mdCfg = config.current.md, branding = config.current.branding) {
   return fillShell(MD_SHELL, {
@@ -453,9 +455,8 @@ function wantsPdfDownload(value) {
 // The per-artifact controls (mode, download) decide which pieces of the page exist at all
 // rather than hiding them with CSS: a Download button that is only display:none is still a URL
 // in the markup, and the toggle would read as weaker than it is.
-function buildPdfHtml(meta, revision) {
+function buildPdfHtml(meta, revision, fileUrl = pdfFileUrl(meta.slug)) {
   const title = escapeHtml(meta.title || meta.slug);
-  const fileUrl = pdfFileUrl(meta.slug);
   const downloadUrl = `${fileUrl}?download=1`;
   const flags = pdfViewerFlags(pdfSettings(meta));
 
@@ -647,9 +648,10 @@ function dropMdRender(slug) {
 }
 
 // Parent "frame" page: a slim toolbar with the artifact loaded in an iframe.
-function buildFrameHtml(meta, rawUrl, revision) {
+function buildFrameHtml(meta, rawUrl, revision, pinnedAt) {
   return fillShell(FRAME_SHELL, {
-    DRAFT_NOTICE: revision ? draftNotice('') : '',
+    DRAFT_NOTICE: pinnedAt ? PIN_NOTICE : revision ? draftNotice('') : '',
+    FIXED: pinnedAt ? `<div class="fixed">Fixed copy · ${escapeHtml(pinnedAt.slice(0, 16).replace('T', ' '))} UTC</div>` : '',
     ...frameBrandSlots(config.current.branding),
     TITLE: escapeHtml(meta.title || meta.slug),
     SOCIAL: socialTags(meta, canonicalUrl(meta), socialBranding(config.current.branding, BASE_URL)),
@@ -715,7 +717,7 @@ function sendStatusCard(res, status, copy) {
     'Content-Security-Policy': FRAME_CSP,
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
-    'Cache-Control': 'no-cache',
+    'Cache-Control': res.get('Cache-Control') || 'no-cache',
     // These URLs answer two different bodies depending on Accept, so a shared cache has to key
     // on it. Without this, one visitor's card could be handed to the next caller's fetch().
     Vary: 'Accept',
@@ -999,6 +1001,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   seedTokenEpoch(meta, existing?.visibility);
   const files = appBuildFiles(meta);
   const stalePreview = settleAutoPreview(meta);
+  if (existing && (isExpired(existing) || isExpired(meta))) retirePins(meta);
   await writeContent(storage, existing, meta, async () => {
     if (universal) await storage.put(files.universalApk, universal.bytes, { contentType: APP_MIME.apk });
     await storage.put(files.source, buffer, { contentType: APP_MIME[type] });
@@ -1264,6 +1267,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   seedTokenEpoch(meta, existing?.visibility);
   // An automatic preview shows the old content now; see "Preview images" for what happens to it.
   const stalePreview = settleAutoPreview(meta);
+  if (existing && (isExpired(existing) || isExpired(meta))) retirePins(meta);
   await writeContent(storage, existing, meta, async () => {
     if (html !== undefined) {
       await storage.put(`${finalSlug}/index.html`, html, { contentType: 'text/html; charset=utf-8' });
@@ -1505,8 +1509,8 @@ async function listArtifactMetas({ trash = false } = {}) {
     .map(({ slug, buffer }) => {
       try {
         const meta = JSON.parse(buffer.toString('utf8'));
-        if (trash !== (meta.trashedAt !== undefined)) return null;
-        if (trash && (meta.slug !== slug || !SLUG_RE.test(slug))) return null;
+        if (trash !== null && trash !== (meta.trashedAt !== undefined)) return null;
+        if (trash !== false && (meta.slug !== slug || !SLUG_RE.test(slug))) return null;
         return meta;
       } catch {
         return null; // skip a corrupt meta rather than failing the whole list
@@ -1724,6 +1728,7 @@ async function applyPatch(slug, patch, newSlug, expected) {
   }
   if (changes.rotateToken) meta.tokenEpoch = (meta.tokenEpoch ?? 0) + 1;
 
+  if (renaming || changes.rotateToken || wasHidden || meta.disabled || isExpired(meta)) retirePins(meta);
   seedTokenEpoch(meta, previousVisibility);
 
   meta.updatedAt = nextUpdatedAt(meta);
@@ -1793,6 +1798,7 @@ async function changeTrash(slug, action, expected) {
       if (!(trashDeadline(meta.trashedAt) > Date.now())) throw new ApiError(404, 'artifact not found');
       delete meta.trashedAt;
     }
+    retirePins(meta);
     meta.updatedAt = nextUpdatedAt(meta);
     await storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
     await storage.flush?.();
@@ -2111,6 +2117,59 @@ const FRAME_CSP = [
   "form-action 'self';",
   "frame-ancestors 'none';",
 ].join(' ');
+
+// _pins cannot be a slug. Keep the viewer on the artifact origin, outside all live gates.
+app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
+  try {
+    const { slug, id, part } = req.params;
+    res.set({ ...ARTIFACT_HEADERS, 'Cache-Control': 'private, no-store' });
+    if (!SLUG_RE.test(slug) || !/^[a-f0-9-]{36}$/.test(id)) return notFound(res);
+    const path = pinPath(slug, id);
+    const matches = (token, typ) => {
+      const grant = verifySession(token, auth.sessionSecret);
+      return grant?.typ === typ && grant.slug === slug && grant.id === id;
+    };
+    const exchange = typeof req.query.k === 'string' && matches(req.query.k, 'pin');
+    if (!exchange && !matches(readCookie(req, 'pin'), 'pin-cookie') && !sessionPrincipal(req)) return notFound(res);
+    const meta = await readMeta(slug);
+    const pin = meta?.slug === slug && activePins(meta).find(p => p.id === id);
+    if (!pin) return notFound(res);
+    if (exchange) {
+      res.cookie('pin', signSession({ typ: 'pin-cookie', slug, id }, auth.sessionSecret), {
+        httpOnly: true, sameSite: 'lax', secure: BASE_URL.startsWith('https:'), path,
+      });
+      return res.redirect(302, path);
+    }
+    const view = { ...pin, slug, visibility: 'private' };
+    if (!part) {
+      res.set('Content-Security-Policy', FRAME_CSP);
+      if (req.method === 'HEAD') return res.status(200).end();
+      return res.type('html').send(buildFrameHtml(view, path + '/view', null, pin.createdAt));
+    }
+    res.set('Content-Security-Policy', ARTIFACT_CSP + "; frame-ancestors 'self'");
+    if (part === 'file.pdf' && pin.type === 'pdf') {
+      if (wantsPdfDownload(req.query.download)) {
+        res.set('Content-Disposition', `attachment; filename="${pdfDownloadName(view)}"`);
+      }
+      return serveObject(req, res, pinKey(slug, pin));
+    }
+    if (part !== 'view') return notFound(res);
+    if (req.get('sec-fetch-dest') === 'document') return res.redirect(302, path);
+    res.type('html');
+    if (pin.type === 'pdf') return res.send(buildPdfHtml(view, null, path + '/file.pdf'));
+    const source = await storage.getBuffer(pinKey(slug, pin));
+    if (!source) return notFound(res);
+    const text = source.toString('utf8');
+    switch (pin.type) {
+      case 'md': return res.send(renderMd(path, view, text, null));
+      case 'bpmn': return res.send(buildBpmnHtml(view, text, null));
+      case 'html': return res.send(text);
+      case 'jsx':
+      case 'tsx': return res.send(buildJsxHtml(text, pin.title || slug));
+      default: return notFound(res);
+    }
+  } catch (err) { next(err); }
+});
 
 // Capability-link exchange: a valid ?k=<token> sets the slug-scoped unlock cookie, then
 // 302s to the same path with only `k` stripped (raw and the deep zip path preserved), so
@@ -2472,6 +2531,63 @@ app.patch('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next)
     next(err);
   }
 });
+
+const pinPath = (slug, id) => `/a/_pins/${slug}/${id}`;
+
+async function managePins(action, slug, id, body = {}) {
+  if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found');
+  return withMetaChain(slug, async () => {
+    const meta = await readMeta(slug);
+    if (!meta || meta.slug !== slug) throw new ApiError(404, 'artifact not found');
+    const maxMs = capLifetime('never');
+    const link = pin => {
+      const token = signSession({ typ: 'pin', slug, id: pin.id }, auth.sessionSecret);
+      return { ...pin, url: `${BASE_URL}${pinPath(slug, pin.id)}?k=${token}` };
+    };
+    if (action === 'list') {
+      return { pins: activePins(meta).map(link), defaultExpiry: pinExpiry(undefined, maxMs) };
+    }
+    if (meta.disabled || isExpired(meta)) throw new ApiError(409, 'This file is disabled or expired.');
+    let pin;
+    if (action === 'create') {
+      await cleanPins(storage, meta);
+      await ensureSessionSecret();
+      pin = await createPin(storage, meta, body, pinExpiry(body.expiresAt, maxMs));
+    } else {
+      pin = activePins(meta).find(p => p.id === id);
+      if (!pin) throw new ApiError(404, 'pin not found');
+      if (action === 'revoke') delete pin.expiresAt;
+      else {
+        if (body.expiresAt === undefined) throw new ApiError(400, 'expiresAt is required');
+        pin.expiresAt = pinExpiry(body.expiresAt, maxMs);
+      }
+    }
+    await commitPins(storage, meta, nextUpdatedAt(meta));
+    if (action === 'revoke') {
+      // The revoke already committed. The hourly scan retries a failed delete.
+      await cleanPins(storage, meta).catch(err => console.error('Could not remove pin', slug, id, err));
+      return { revoked: id, updatedAt: meta.updatedAt };
+    }
+    return { ...link(pin), updatedAt: meta.updatedAt };
+  });
+}
+
+function pinAction(action) {
+  return async (req, res, next) => {
+    try {
+      if (req.body?.versionId !== undefined && !hasScope(req.principal.scopes, 'full')) {
+        throw new ApiError(403, 'Pinning history requires full scope');
+      }
+      const data = await managePins(action, req.params.slug, req.params.id, req.body);
+      res.set('Cache-Control', 'no-store').status(action === 'create' ? 201 : 200).json(data);
+    } catch (err) { next(err); }
+  };
+}
+
+app.post('/api/artifacts/:slug/pins', requireAuth('publish'), pinAction('create'));
+app.get('/api/artifacts/:slug/pins', requireAuth('full'), pinAction('list'));
+app.patch('/api/artifacts/:slug/pins/:id', requireAuth('full'), pinAction('edit'));
+app.delete('/api/artifacts/:slug/pins/:id', requireAuth('full'), pinAction('revoke'));
 
 function versionAction(action) {
   return async (req, res, next) => {
@@ -3473,6 +3589,20 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
   );
 
   server.registerTool(
+    'pin_artifact',
+    {
+      title: 'Pin a draft',
+      description: 'Create a private fixed copy of the current single file. Send the revision you read. The link expires in seven days by default, subject to the server limit.',
+      inputSchema: { slug: z.string(), expectedRevision: z.string(), expiresAt: z.string().optional() },
+    },
+    async ({ slug, expectedRevision, expiresAt }) => {
+      requireScope('publish');
+      const pin = await managePins('create', slug, undefined, { expectedRevision, expiresAt });
+      return { content: [{ type: 'text', text: JSON.stringify(pin) }] };
+    },
+  );
+
+  server.registerTool(
     'rename_artifact',
     {
       title: 'Rename artifact',
@@ -3837,18 +3967,27 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'internal server error' });
 });
 
-async function cleanTrash() {
+async function cleanTrashAndPins() {
   try {
-    await purgeTrash({ listTrash, withMetaChain, readStoredMeta, removeArtifact });
+    const all = await listArtifactMetas({ trash: null });
+    await purgeTrash({ listTrash: () => all.filter(m => m.trashedAt), withMetaChain, readStoredMeta, removeArtifact });
+    for (const meta of all) {
+      if (!meta.pins?.length || activePins(meta).length === meta.pins.length) continue;
+      const { slug } = meta;
+      await withMetaChain(slug, async () => {
+        const current = await readStoredMeta(slug);
+        if (current?.slug === slug) await cleanPins(storage, current);
+      }).catch(err => console.error('Could not clean pins', slug, err));
+    }
   } catch (err) {
-    console.error('Could not scan Trash', err);
+    console.error('Could not scan Trash and pins', err);
   } finally {
-    setTimeout(cleanTrash, 60 * 60 * 1000).unref();
+    setTimeout(cleanTrashAndPins, 60 * 60 * 1000).unref();
   }
 }
 
 app.listen(PORT, () => {
-  void cleanTrash();
+  void cleanTrashAndPins();
   console.log(`artifacts-host listening on :${PORT} (base url ${BASE_URL})`);
   if (TRUST_PROXY === 'none') {
     console.warn(

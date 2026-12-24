@@ -126,6 +126,39 @@ have the same type and are not app builds. A live app build has no `revision`.
 One server process checks the revision inside its write queue. Two processes sharing
 storage can still accept competing edits. Route writes through one process for this check.
 
+## Private pins
+
+Open **Details → Version history → Pin version** on the current file or an earlier version.
+Use **Copy link** under **Private pins**. The signed link opens a fixed copy with its pin date.
+Even for a public or password file, possession of this link alone grants access to that copy.
+It identifies no person. The address after the redirect only works in an unlocked browser or an admin session.
+
+```
+POST   /api/artifacts/:slug/pins      {expectedRevision, versionId?, expiresAt?} → 201   [publish, full for versionId]
+GET    /api/artifacts/:slug/pins      → {pins, defaultExpiry}                             [full]
+PATCH  /api/artifacts/:slug/pins/:id  {expiresAt} → same link with new expiry             [full]
+DELETE /api/artifacts/:slug/pins/:id  → {revoked, updatedAt}                              [full]
+```
+
+Send the live `expectedRevision` from the source read, even when selecting an earlier `versionId`
+from the version list. A save in between returns `409` with `currentRevision`. A missing version
+returns `404`. The create and edit responses include `id`, `type`, `revision`, `size` in bytes,
+`createdAt`, `expiresAt`, `url` and the file's new `updatedAt`. Listing returns active pins with
+their signed URLs. Pin changes advance the file's `updatedAt` and leave its content revision alone.
+
+- HTML, JSX, TSX, Markdown, BPMN and PDF only. ZIP sites, builds and redirects return `400`.
+- Use a future ISO timestamp. Creation defaults to seven days or `CAP_TOKEN_MAX_TTL_DAYS` if shorter.
+  An empty, past or over-limit date returns `400`. A pin always expires, even when the server allows permanent live links.
+- Each file can hold 10 active pins and 32 MiB of pinned source in total, counting each copy.
+  Going over either limit returns `409`. Revoked and expired pins free their quota.
+- Saves, visibility changes and history limits leave pins alone. A duplicate starts with none.
+  Rename, link rotation, disable, file expiry, Trash and deletion end all pins permanently.
+  Restoring the file or extending its expiry after it expired cannot bring them back.
+- The viewer checks access every 10 seconds and on return. A refusal removes the copy from the tab.
+  Background tabs can delay checks. The server cannot recall downloads, screenshots or offline copies.
+- The server stores each copy under `versions/pins/`. It clears expired and unfinished writes on startup,
+  hourly and before creating another pin. The CLI sweep leaves these objects alone. Git history retains old bytes.
+
 ## Preview images
 
 The picture a dashboard card shows for an artifact. Not to be confused with the

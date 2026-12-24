@@ -529,6 +529,7 @@
   .qrbtn img { width: 100px; height: 100px; image-rendering: pixelated; }
   .noqr { max-width: 140px; }
   .panel { background: var(--paper); border-radius: 14px; padding: 20px; box-shadow: inset 0 0 0 1.5px var(--hair), inset 0 1.5px 0 var(--rim); margin-bottom: 18px; min-width: 0; }
+  [data-pins] h3 { margin: 22px 0 0; font-size: 15px; }
   .version-row, .retention { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .version-row { border-top: 1.5px solid var(--hair); padding-top: 12px; margin-top: 12px; }
   .version-row > div, .version-row > b, .retention label { flex: 1 1 150px; }
@@ -4429,6 +4430,70 @@
     box.append(pre);
     return box;
   }
+  const canPin = type => ['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf'].includes(type);
+
+  async function loadPins(a, box) {
+    const base = '/api/artifacts/' + encodeURIComponent(a.slug) + '/pins';
+    const result = await api('GET', base);
+    if (!box.isConnected) return;
+    const list = qs('[data-pins]', box);
+    if (!result.ok) { list.textContent = errText(result); return; }
+    const { pins, defaultExpiry } = result.data;
+    list.textContent = '';
+    const change = async (pin, versionId) => {
+      if (S.detailDirty) return toast('Save or discard your changes first.', { error: true });
+      const date = new Date(pin ? pin.expiresAt : defaultExpiry);
+      date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+      const expectedRevision = a.revision;
+      const done = await ask({
+        title: pin ? 'Change pin expiry' : 'Pin this version?',
+        body: pin ? 'The same link will use the new expiry.' : 'Anyone with this private link can open a fixed copy until the link or file expires.',
+        input: { type: 'datetime-local', label: 'Expires in your local time', value: date.toISOString().slice(0, 16) },
+        okText: pin ? 'Save expiry' : 'Create pin',
+        validate: async value => {
+          if (!(Date.parse(value) > Date.now())) return 'Choose a future date and time.';
+          const expiresAt = new Date(value).toISOString();
+          const r = pin ? await api('PATCH', base + '/' + pin.id, { expiresAt })
+            : await api('POST', base, { expiresAt, expectedRevision, versionId });
+          if (r.data.currentRevision) return 'The file changed. Reload before pinning a version.';
+          if (!r.ok) return errText(r);
+        },
+      });
+      if (!done) return;
+      await refresh();
+      qs('#versionHeading', $('vFile'))?.focus({ preventScroll: true });
+      toast(pin ? 'Expiry saved.' : 'Private link created.');
+    };
+    for (const button of box.querySelectorAll('[data-pin]')) {
+      button.disabled = !a.revision || a.disabled || expired(a);
+      button.onclick = () => change(null, button.dataset.pin || undefined);
+    }
+    if (pins.length) list.innerHTML = '<h3>Private pins</h3><p class="hint">Fixed copies stay available even after you trim version history.</p>';
+    for (const pin of pins.reverse()) {
+      const row = document.createElement('div');
+      row.className = 'version-row';
+      row.innerHTML = `<div><b>Pin ${esc(pin.id.slice(0, 8))}</b>
+        <div class="hint">${esc(pin.type)} · Revision ${esc(pin.revision.slice(0, 8))}<br>Pinned ${esc(fmtFull(pin.createdAt))}<br>Expires ${esc(fmtFull(pin.expiresAt))}</div></div>
+        <button type="button" class="btn sm" data-pin-copy>Copy link</button>
+        <button type="button" class="btn sm" data-pin-edit>Change expiry</button>
+        <button type="button" class="btn sm btn-danger" data-pin-revoke>Revoke</button>`;
+      qs('[data-pin-copy]', row).onclick = async () => {
+        if (await copyText(pin.url)) toast('Private link copied.');
+        else copyByHand(pin.url, 'Private link');
+      };
+      qs('[data-pin-edit]', row).onclick = () => change(pin);
+      qs('[data-pin-revoke]', row).onclick = async () => {
+        if (!await confirmDlg('Revoke this pin?', 'This link will stop working, including in open tabs.', 'Revoke', true)) return;
+        const r = await api('DELETE', base + '/' + pin.id);
+        if (!r.ok) return toast(errText(r), { error: true });
+        await refresh();
+        qs('#versionHeading', $('vFile'))?.focus({ preventScroll: true });
+        toast('Pin revoked.');
+      };
+      list.append(row);
+    }
+  }
+
   async function loadVersions(a, box) {
     const base = '/api/artifacts/' + encodeURIComponent(a.slug) + '/versions';
     const result = await api('GET', base);
@@ -4444,7 +4509,9 @@
       <button type="button" class="btn sm" disabled data-save-limit>Save</button>
     </div>
     <p class="hint">Includes the current version. Older copies are deleted automatically.</p>
-    <div class="version-row"><b>Current · ${esc(a.type)}</b><span class="hint">${esc(fmtFull(a.updatedAt))}</span></div>`;
+    <div class="version-row"><div><b>Current · ${esc(a.type)}</b><div class="hint">${esc(fmtFull(a.updatedAt))}</div></div>
+      ${canPin(a.type) ? '<button type="button" class="btn sm" data-pin disabled>Pin version</button>' : ''}</div>
+    <div data-pins></div>`;
     const select = qs('select', box), save = qs('[data-save-limit]', box);
     select.onchange = () => { save.disabled = Number(select.value) === limit; };
     save.onclick = async () => {
@@ -4468,6 +4535,7 @@
       row.className = 'version-row';
       row.innerHTML = `<div><b>${esc(when)}</b><div class="hint">${esc(summary)}</div></div>
         <button type="button" class="btn sm" data-version-preview${expired(a) || a.disabled ? ' disabled' : ''}>Preview</button>
+        ${canPin(a.type) && canPin(version.type) ? `<button type="button" class="btn sm" data-pin="${esc(version.id)}" disabled>Pin version</button>` : ''}
         <button type="button" class="btn sm" data-version-restore>Restore</button>`;
       qs('[data-version-preview]', row).onclick = async () => {
         const r = await api('GET', url);
@@ -4508,8 +4576,9 @@
         qs('#versionHeading', $('vFile'))?.focus({ preventScroll: true });
         toast('Restored at the same address.');
       };
-      box.append(row);
+      box.insertBefore(row, qs('[data-pins]', box));
     }
+    loadPins(a, box);
   }
 
   function renderDetail(slug) {
@@ -4605,9 +4674,9 @@
         </section>`}
         <div class="panel danger"><h2>Danger zone</h2>
           <div class="dz"><p><b>Change the address</b>The slug is in the link. Every link already shared stops working.</p><button class="btn btn-danger" type="button" data-act="rename">${ic('edit')}Rename</button></div>
-          ${gated(a) ? `<div class="dz"><p><b>Rotate the link</b>Every key link and unlock you already handed out stops working. The file stays.</p><button class="btn btn-danger" type="button" data-act="rotate">${ic('rotate')}Rotate</button></div>` : ''}
-          <div class="dz"><p><b>${a.disabled ? 'Enable' : 'Disable'}</b>${a.disabled ? 'Bring the link back to life.' : 'The link answers “nothing here” until you enable it again.'}</p><button class="btn btn-danger" type="button" data-act="toggle">${ic('off')}${a.disabled ? 'Enable' : 'Disable'}</button></div>
-          <div class="dz"><p><b>Trash</b>Restore within 30 days.</p><button class="btn" type="button" data-act="trash">${ic('trash')}Move to Trash</button></div>
+          ${gated(a) ? `<div class="dz"><p><b>Rotate the link</b>Every key link, browser unlock and private pin stops working.</p><button class="btn btn-danger" type="button" data-act="rotate">${ic('rotate')}Rotate</button></div>` : ''}
+          <div class="dz"><p><b>${a.disabled ? 'Enable' : 'Disable'}</b>${a.disabled ? 'Bring the link back to life.' : 'The link stops working until you enable it again. Private pins end permanently.'}</p><button class="btn btn-danger" type="button" data-act="toggle">${ic('off')}${a.disabled ? 'Enable' : 'Disable'}</button></div>
+          <div class="dz"><p><b>Trash</b>Restore within 30 days. Private pins end permanently.</p><button class="btn" type="button" data-act="trash">${ic('trash')}Move to Trash</button></div>
           <div class="dz"><p><b>Delete permanently</b>Removes the file from this server. You get a few seconds to undo.</p><button class="btn btn-danger solid" type="button" data-act="delete">${ic('trash')}Delete</button></div>
         </div>
       </div>
@@ -4730,10 +4799,12 @@
       else if (act === 'retarget') retarget(a);
       else if (act === 'rename') renameSlug(a);
       else if (act === 'rotate') {
-        if (!(await confirmDlg('Rotate the link for “' + titleOf(a) + '”?', 'Every key link you already sent, and every unlocked browser, stops working. The file stays where it is.', 'Rotate link', true))) return;
+        if (!(await confirmDlg('Rotate the link for “' + titleOf(a) + '”?', 'Every key link, browser unlock and private pin stops working. The file stays where it is.', 'Rotate link', true))) return;
         const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), { rotateToken: true });
         if (!r.ok) return toast(errText(r, 'Could not rotate the link'), { error: true });
         a.updatedAt = r.data.updatedAt;
+        const versions = qs('#versions', v);
+        if (versions) loadVersions(a, versions);
         // The server answers with a key link. For a password file that link walks past the
         // password, so the owner gets the bare address, which still asks for it.
         const url = a.visibility === 'password' ? canonicalLink(a) : r.data.url;

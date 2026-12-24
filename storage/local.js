@@ -31,7 +31,7 @@ export function isScratchFile(name) {
   return SCRATCH_RE.test(name);
 }
 
-// The root and one level down, which is where auth.json and every meta.json live. Not a full
+// Scan the root, each slug and its pin directory for interrupted writes. Avoid a full
 // recursive walk: that would read every file of every zip site before the port opens, and it
 // would follow a symlinked directory out of the storage root. Dirent.isDirectory() is false for
 // a symlink, so this descends into real directories only.
@@ -58,6 +58,12 @@ async function sweepScratch(root) {
     const dir = path.join(root, entry.name);
     const inner = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
     await clear(dir, inner);
+    if (!inner.some(e => e.name === 'versions' && e.isDirectory())) continue;
+    const history = path.join(dir, 'versions');
+    const versions = await fs.readdir(history, { withFileTypes: true }).catch(() => []);
+    if (!versions.some(e => e.name === 'pins' && e.isDirectory())) continue;
+    const pins = path.join(history, 'pins');
+    await clear(pins, await fs.readdir(pins, { withFileTypes: true }).catch(() => []));
   }
   if (swept) {
     console.log(`storage: cleared ${swept} half-written file(s) left behind by a previous run.`);

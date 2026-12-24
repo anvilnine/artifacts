@@ -23,6 +23,7 @@ Every tool the server registers. `?` marks an optional argument.
 | `disable_artifact` | `slug` | confirmation (URL serves 404, content kept) |
 | `enable_artifact` | `slug` | confirmation |
 | `list_artifacts` | `tag?`, `project?` | JSON list |
+| `pin_artifact` | `slug`, `expectedRevision`, `expiresAt?` | JSON with the [private pin](api.md#private-pins) ID, revision, expiry and signed URL for the current file (requires `publish`) |
 | `get_artifact_card` | `slug` | share URL and card for an active artifact (requires `read`) |
 | `get_artifact_source` | `slug` | JSON `{slug, type, title, revision}`, then the source |
 | `delete_artifact` | `slug` | confirmation |
