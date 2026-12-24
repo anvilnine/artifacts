@@ -37,6 +37,8 @@ PUT    /api/projects/access  {path, access: shared|separate} → {path, access} 
 DELETE /api/projects?path=<path>                                             → {deleted}   [publish]
 GET    /api/config                                                           → {frame: {enabled, default}, md: {font, width, size, theme}, branding: {productName, logoUrl, faviconUrl, accentColor, footerText}, baseUrl, previews: {auto}}   [read]
 PUT    /api/config           {frame?: {enabled?, default?}, md?: {font?, width?, size?, theme?}, branding?: {productName?, logoUrl?, faviconUrl?, accentColor?, footerText?}} → updated config   [full]
+GET    /api/usage            counts of what this server holds, and the report setting   → {report, reporting: {available, enabled, url, lastSentAt, lastError}}   [full]
+PUT    /api/usage            {enabled: boolean} turns the daily report on or off      → same as GET   [full]
 GET    /a/:slug              rendered artifact, framed when active (public unless private/password)
 GET    /a/:slug?k=<token>    capability-link exchange: sets the unlock cookie, 302s to a clean URL (private/password)
 GET    /a/:slug?raw=1        bare artifact without the frame

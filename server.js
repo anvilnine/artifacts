@@ -63,6 +63,7 @@ import { compareVersion, readVersion, setVersionLimit, versionList, writeContent
 import { addFeedback, deleteFeedback, FEEDBACK_NOTICE, parseFeedback, readFeedback } from './lib/feedback.js';
 import { activePins, cleanPins, commitPins, createPin, pinExpiry, pinKey, retirePins } from './lib/pins.js';
 import { purgeTrash, trashDeadline } from './lib/trash.js';
+import { createUsage, parseReportUrl } from './lib/usage-report.js';
 import { qrPng, qrSvg } from './lib/qr.js';
 import {
   AUTO_PREVIEW_TYPES, PREVIEW_MAX_BYTES, PREVIEW_TYPES, RENDER_TIMEOUT_MS,
@@ -126,6 +127,22 @@ const nanoid = customAlphabet('abcdefghijklmnopqrstuvwxyz0123456789', 10);
 
 // Global frame settings and markdown render defaults. See lib/config.js.
 const config = await createConfigStore(storage);
+
+// Local counts, and the daily report an admin can turn on. See lib/usage-report.js.
+let reportUrl;
+try {
+  reportUrl = parseReportUrl(process.env.USAGE_REPORT_URL);
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
+const usage = createUsage({
+  storage,
+  listMetas: () => listArtifactMetas(),
+  version: VERSION,
+  backend: process.env.STORAGE_BACKEND || 'local',
+  reportUrl,
+});
 
 // The single admin account, the managed API keys, and the two HMAC secrets. See
 // lib/auth.js. Every name below is used by the auth routes, the key routes, and the
@@ -968,6 +985,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
     createdAt: now,
   };
   meta.files = files.length;
+  meta.bytes = files.reduce((total, file) => total + file.data.length, 0);
   meta.updatedAt = now;
   if (expiry !== undefined) meta.expiresAt = expiry;
   if (tagList?.length) meta.tags = tagList;
@@ -1552,6 +1570,7 @@ async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
   };
   if (source.type === 'zip') {
     if (typeof source.files === 'number') meta.files = source.files;
+    if (typeof source.bytes === 'number') meta.bytes = source.bytes;
     if (source.siteId) meta.siteId = source.siteId;
   }
   // The build file came across with copySlug, so what was read from it comes across too.
@@ -3634,6 +3653,23 @@ app.put('/api/config', requireAuth('full'), async (req, res, next) => {
   }
 });
 
+app.get('/api/usage', requireAuth('full'), async (req, res, next) => {
+  try {
+    res.json(await usage.status());
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/usage', requireAuth('full'), async (req, res, next) => {
+  try {
+    await usage.setEnabled(req.body?.enabled);
+    res.json(await usage.status());
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Auth — admin session (dashboard) + managed API keys (CLI / MCP)
 // ---------------------------------------------------------------------------
@@ -3882,6 +3918,13 @@ function artifactCard(meta, url, revision) {
 
 // `keyId` names the managed key that authenticated /mcp, so a redirect published through a
 // tool is counted against the same key a REST publish would be. Null for the bootstrap key.
+// MCP answers a refusal inside the tool result, so it never reaches the error handler that counts
+// the REST ones.
+const countFailure = (publish) => publish.catch((err) => {
+  usage.failed(err);
+  throw err;
+});
+
 function createMcpServer(scopes = SCOPES, keyId = null) {
   const server = new McpServer({ name: 'artifacts-host', version: VERSION });
 
@@ -3978,7 +4021,7 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
     },
     async (args) => {
       requireScope('publish');
-      return saveArtifact(args, { keyId, card: true });
+      return countFailure(saveArtifact(args, { keyId, card: true }));
     },
   );
 
@@ -4035,7 +4078,7 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
     async (args) => {
       requireScope('publish');
       try {
-        return await saveArtifact(args, { replace: true, keyId, card: true });
+        return await countFailure(saveArtifact(args, { replace: true, keyId, card: true }));
       } catch (err) {
         if (!(err instanceof RevisionConflict)) throw err;
         const conflict = { status: 409, error: err.message, currentRevision: err.currentRevision };
@@ -4434,10 +4477,14 @@ app.get('/', (req, res) => {
   res.type('html').send(html);
 });
 
+// The routes that publish or replace content. A refusal here counts as a failed publish.
+const PUBLISH_PATH = /^\/api\/artifacts(?:\/[a-z0-9-]+)?(?:\/(?:zip|app))?(?:\/installable)?$/;
+
 // Which errors get to name themselves lives in lib/errors.js so a test can hand it the shapes
 // body-parser throws. A caller error is answered and not logged: a malformed body is a typo on
 // the other end, and a stack trace per typo buries the logs that matter.
 app.use((err, req, res, next) => {
+  if (['POST', 'PUT'].includes(req.method) && PUBLISH_PATH.test(req.path)) usage.failed(err);
   const answer = clientFacingError(err);
   if (answer) {
     // A storage call that ran out of time names how long to wait; nothing else here does.
@@ -4486,6 +4533,7 @@ async function cleanTrashAndPins() {
 
 app.listen(PORT, () => {
   void cleanTrashAndPins();
+  usage.start();
   console.log(`artifacts-host listening on :${PORT} (base url ${BASE_URL})`);
   if (TRUST_PROXY === 'none') {
     console.warn(

@@ -24,6 +24,8 @@
 - When you return to an open draft, the page tells you if a newer one was saved and offers a button to load it. Your place and anything you typed stay until you choose to load it. It also says when you can no longer open the draft. This works in the viewer frame and on Markdown, BPMN and PDF pages.
 - Restore now shows which lines will change in the current file before you confirm. If the file changes while you read the comparison, the restore is refused. The API has it at `GET /api/artifacts/:slug/versions/:id/compare`.
 - Testers can copy a problem report from the install page. It adds the app name, version, build number, package or bundle ID, file type and the start of the SHA-256 to their own note. It leaves out the address and access keys, and nothing is sent. [What a report has](docs/formats.md#problem-reports).
+- See how many files this server holds, by format and size, under **Settings → Usage** or with `GET /api/usage`. The counts stay on the server.
+- Send Anvil Nine a daily usage report, if you choose to. It is off by default, needs `USAGE_REPORT_URL`, and Settings shows the exact report first. See [Usage reports](docs/deploy.md#usage-reports).
 - Create an API key from anywhere in the dashboard. Press Cmd+K or Ctrl+K, type `token` and select **New API key**.
 
 ### Changed
