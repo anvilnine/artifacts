@@ -37,6 +37,8 @@ import {
   DESKTOP_PLATFORMS,
   appDownloadName,
   appBuildId,
+  automaticTitle,
+  fileStem,
   appInfo,
   appMaxBytes,
   buildInstallManifest,
@@ -603,6 +605,12 @@ async function serveAppFile(req, res, meta) {
     res.set('Content-Disposition', `attachment; filename="${appDownloadName(meta)}"`);
     return serveObject(req, res, files.source);
   }
+  // The name holds the version, so a page left open or a saved link asks for a name that is gone.
+  // It gets the current build under its own name.
+  if (/^[\w.-]+$/.test(rel) && rel.endsWith(`.${meta.type}`) && rel !== 'universal.apk') {
+    res.set('Cache-Control', 'no-store');
+    return res.redirect(302, withInstallToken(appFilePath(meta), installTokenValid(req, meta) ? req.query.t : ''));
+  }
   return notFound(res);
 }
 
@@ -707,7 +715,12 @@ async function readStoredMeta(slug, { strict = false } = {}) {
     const meta = JSON.parse(buf.toString('utf8'));
     if (!strict || meta?.slug === slug) return meta;
   } catch {}
-  if (strict) throw new ApiError(409, 'cannot confirm the stored artifact');
+  if (strict) {
+    let named;
+    try { named = JSON.parse(buf.toString('utf8')); } catch {}
+    if (stoppedRename(named, slug)) throw unfinished(slug);
+    await refuseDamaged(slug);
+  }
   return null;
 }
 
@@ -868,6 +881,7 @@ async function saveZipArtifact(buffer, input, replace) {
     throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
   }
   const finalSlug = wanted || nanoid();
+  if (replace) await settleHere(finalSlug);
   return withMetaChain(finalSlug, () => storeZipArtifact(buffer, finalSlug, input, replace));
 }
 
@@ -886,7 +900,9 @@ async function refuseDamaged(slug) {
 async function noArtifact(slug) {
   const meta = await readStoredMeta(slug);
   if (!meta) await refuseDamaged(slug);
+  if (!meta && stoppedRenames.has(slug)) return unfinished(stoppedRenames.get(slug));
   if (!meta || trashDeadline(meta.trashedAt) <= Date.now()) return missingArtifact(slug);
+  if (stoppedRename(meta, slug)) return unfinished(slug);
   return new ApiError(404, `slug "${slug}" not found`, meta.trashedAt === undefined ? 'record_damaged' : 'artifact_in_trash');
 }
 
@@ -973,6 +989,7 @@ async function saveAppArtifact(buffer, input, { replace = false, mustInstall = f
   const expect = typeof input.type === 'string' && input.type ? input.type : undefined;
   const { type, app } = inspectAppBuild(buffer, { expect });
   const finalSlug = wanted || nanoid();
+  if (replace) await settleHere(finalSlug);
   return withMetaChain(finalSlug, () => storeAppArtifact(buffer, finalSlug, type, app, input, { replace, mustInstall }));
 }
 
@@ -1041,15 +1058,20 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
 
   // Older records kept no source filename. Even a title that looks like one may have been typed.
   const desktop = Object.hasOwn(DESKTOP_PLATFORMS, type);
-  const wasAutomatic = existing?.app?.autoTitle === true;
+  const wasAutomatic = automaticTitle(existing);
   const customTitle = title ?? (wasAutomatic ? undefined : existing?.title);
-  if (!customTitle && (desktop || wasAutomatic)) app.autoTitle = true;
+  // Kept beside a custom title too, so that history still knows the name of each file.
+  if (desktop && input.fileTitle) app.fileTitle = input.fileTitle;
+  // An older client sends no file name. The title then stays as it is and still counts as automatic.
+  const lastTitle = wasAutomatic && !restoring ? existing.title : undefined;
+  const newTitle = customTitle || (desktop ? input.fileTitle || lastTitle : app.name) || finalSlug;
+  if (!customTitle && (desktop || wasAutomatic)) app.autoTitle = newTitle;
   const now = nextUpdatedAt(existing);
   const meta = {
     ...existing,
     slug: finalSlug,
     type,
-    title: customTitle || (desktop ? input.fileTitle : app.name) || finalSlug,
+    title: newTitle,
     app,
     createdAt: existing?.createdAt || now,
     updatedAt: now,
@@ -1190,6 +1212,7 @@ async function saveArtifact(input, opts = {}) {
     throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
   }
   const finalSlug = wanted || nanoid();
+  if (opts?.replace) await settleHere(finalSlug);
   return withMetaChain(finalSlug, () => storeArtifact(finalSlug, input, opts));
 }
 
@@ -1398,6 +1421,7 @@ async function duplicateArtifact(sourceSlug, body = {}, { keyId = null } = {}) {
 
 async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
   const source = await readMeta(sourceSlug);
+  if (!source && !(await readStoredMeta(sourceSlug))) await refuseDamaged(sourceSlug);
   if (!source) throw new ApiError(404, `slug "${sourceSlug}" not found`);
   if (await claimSlug(targetSlug)) {
     throw new ApiError(409, `slug "${targetSlug}" already exists`);
@@ -1640,7 +1664,7 @@ async function patchArtifact(slug, patch, expected, createdAt) {
   if (renaming && !SLUG_RE.test(newSlug)) {
     throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
   }
-  if (renaming) await settleMark(slug);
+  await (renaming ? settleMark(slug) : settleHere(slug));
   return withMetaChains(renaming ? [slug, newSlug] : [slug], () => applyPatch(slug, patch, newSlug, expected, createdAt));
 }
 
@@ -1747,6 +1771,7 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
   const ttlMs = capLifetime(patch?.ttl);
   const meta = await readMeta(slug);
   if (!meta) {
+    if (!(await readStoredMeta(slug))) await refuseDamaged(slug);
     throw new ApiError(404, `slug "${slug}" not found`);
   }
 
@@ -1795,6 +1820,7 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
   const failed = async (err) => {
     const stored = await undo?.().catch((e) => {
       console.error('Could not undo a rename', slug, newSlug, e);
+      stoppedRenames.set(slug, newSlug);
       // Until it is settled the file can be at neither address. Do not wait for the hourly scan.
       setTimeout(() => withMetaChains([slug, newSlug], () => settleRename(newSlug))
         .catch((late) => console.error('Could not settle a rename', slug, newSlug, late)), 60 * 1000).unref();
@@ -1883,9 +1909,8 @@ async function deleteArtifact(slug, expected, createdAt) {
 async function removeArtifact(slug, expected, createdAt) {
   const meta = await readStoredMeta(slug);
   if (!meta) await refuseDamaged(slug);
+  if (!meta && stoppedRenames.has(slug)) throw unfinished(stoppedRenames.get(slug));
   if (!meta) throw missingArtifact(slug);
-  // The only copy of a file whose rename stopped. The scan gives it back its address.
-  if (stoppedRename(meta, slug)) throw new ApiError(409, 'A rename to this address has not finished. Try again in a moment.', 'rename_unfinished');
   checkUpdatedAt(meta, expected, createdAt);
   await checkSettled(slug, meta);
   if (await endForGood(slug, meta)) {
@@ -1941,15 +1966,22 @@ const stoppedRename = (meta, slug) => !!meta && meta.slug !== slug && meta.renam
 async function settleRename(slug) {
   const meta = await readStoredMeta(slug);
   if (!stoppedRename(meta, slug)) return;
+  const was = meta.slug;
   const from = await readStoredMeta(meta.slug);
   if (from?.slug === meta.slug && from.createdAt === meta.createdAt) {
-    // The original is still there, or Git restored it. This folder is what the move left.
-    const kept = new Set((await readFeedback(storage, from.slug).catch(() => [])).map((r) => r.id));
-    const extra = await readFeedback(storage, slug).then((list) => list.some((r) => !kept.has(r.id)), () => true);
-    if (from.updatedAt >= meta.updatedAt && !extra) {
+    // The original is still there. Its mark proves that this folder is what the move left. Git and
+    // a backup bring back an original without the mark, so then the contents decide. A read that
+    // fails leaves the decision to a later try.
+    let leftover = from.renamingTo === slug;
+    if (!leftover && from.updatedAt >= meta.updatedAt) {
+      const kept = new Set((await readFeedback(storage, from.slug)).map((r) => r.id));
+      leftover = (await readFeedback(storage, slug)).every((r) => kept.has(r.id));
+    }
+    if (leftover) {
       await storage.deleteSlug(`${slug}/versions`);
       await storage.deleteSlug(slug);
       await storage.flush?.();
+      stoppedRenames.delete(was);
       return;
     }
     // It holds something the original lacks, as after an older backup of the original came back.
@@ -1964,12 +1996,20 @@ async function settleRename(slug) {
   retirePins(meta);
   meta.updatedAt = nextUpdatedAt(meta);
   await commitPins(storage, meta);
+  stoppedRenames.delete(was);
 }
 
 // S3 copies a file before it deletes the original, so a rename that failed can leave a copy. The
 // original keeps its mark until that copy is gone. Deleting or renaming the original before that
 // would make the copy look like the file itself. Call before taking the lock.
+// A request at the address of a stopped rename finishes it first.
+async function settleHere(slug) {
+  const stored = await readStoredMeta(slug);
+  if (stoppedRename(stored, slug)) await withMetaChains([stored.slug, slug], () => settleRename(slug));
+}
+
 async function settleMark(slug) {
+  await settleHere(slug);
   const to = (await readStoredMeta(slug))?.renamingTo;
   if (typeof to !== 'string' || !SLUG_RE.test(to) || to === slug) return;
   await withMetaChains([slug, to], async () => {
@@ -1982,7 +2022,10 @@ async function settleMark(slug) {
 }
 
 // Under the lock, for a mark that appeared or could not be settled.
+const stoppedRenames = new Map(); // old slug -> new slug, for a file that waits at the new one
+const unfinished = (to) => new ApiError(409, `A rename to "${to}" has not finished. Try again at that address in a minute.`, 'rename_unfinished');
 async function checkSettled(slug, meta) {
+  if (stoppedRename(meta, slug)) throw unfinished(slug);
   if (meta.slug === slug && meta.renamingTo && stoppedRename(await readStoredMeta(meta.renamingTo), meta.renamingTo)) {
     throw new ApiError(409, 'An earlier rename of this file is still being cleaned up. Try again in a moment.');
   }
@@ -1996,10 +2039,12 @@ function trashItem({ slug, type, title, trashedAt }) {
 
 async function changeTrash(slug, action, expected, createdAt) {
   if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found');
-  if (action === 'delete') await settleMark(slug);
+  await (action === 'delete' ? settleMark(slug) : settleHere(slug));
   return withMetaChain(slug, async () => {
     const meta = await readStoredMeta(slug);
     const inTrash = meta?.trashedAt !== undefined;
+    if (!meta) await refuseDamaged(slug);
+    if (stoppedRename(meta, slug)) throw unfinished(slug);
     if (!meta || (action === 'trash' ? inTrash : !inTrash)) {
       throw new ApiError(404, 'artifact not found');
     }
@@ -2792,36 +2837,37 @@ function appQuery(query) {
   // Another server version could ignore this option and replace the build, so it is a route of its own.
   if (query.requireInstallable !== undefined) throw new ApiError(400, 'send a build that must install to the /app/installable route');
   const { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes } = query;
-  const fileTitle = typeof query.filename === 'string'
-    ? path.win32.parse(query.filename).name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 200)
-    : undefined;
+  const fileTitle = fileStem(query.filename);
   return { slug, type, title, fileTitle, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes };
 }
 
+const newBuild = (mustInstall) => async (req, res, next) => {
+  try {
+    if (!Buffer.isBuffer(req.body) || !req.body.length) {
+      throw new ApiError(400, 'raw build body required: send the app build file as the request body');
+    }
+    res.status(201).json(await saveAppArtifact(req.body, appQuery(req.query), { mustInstall }));
+  } catch (err) {
+    next(err);
+  }
+};
+
+const nextBuild = (mustInstall) => async (req, res, next) => {
+  try {
+    if (!Buffer.isBuffer(req.body) || !req.body.length) {
+      throw new ApiError(400, 'raw build body required: send the app build file as the request body');
+    }
+    res.json(await saveAppArtifact(req.body, { ...appQuery(req.query), slug: req.params.slug }, { replace: true, mustInstall }));
+  } catch (err) {
+    next(err);
+  }
+};
+
 // An older server answers 404 to the /installable routes and stores nothing.
-const mustInstall = (req) => req.path.endsWith('/installable');
-
-app.post(['/api/artifacts/app', '/api/artifacts/app/installable'], requireAuth('publish'), appBody, async (req, res, next) => {
-  try {
-    if (!Buffer.isBuffer(req.body) || !req.body.length) {
-      throw new ApiError(400, 'raw build body required: send the app build file as the request body');
-    }
-    res.status(201).json(await saveAppArtifact(req.body, appQuery(req.query), { mustInstall: mustInstall(req) }));
-  } catch (err) {
-    next(err);
-  }
-});
-
-app.put(['/api/artifacts/:slug/app', '/api/artifacts/:slug/app/installable'], requireAuth('publish'), appBody, async (req, res, next) => {
-  try {
-    if (!Buffer.isBuffer(req.body) || !req.body.length) {
-      throw new ApiError(400, 'raw build body required: send the app build file as the request body');
-    }
-    res.json(await saveAppArtifact(req.body, { ...appQuery(req.query), slug: req.params.slug }, { replace: true, mustInstall: mustInstall(req) }));
-  } catch (err) {
-    next(err);
-  }
-});
+app.post('/api/artifacts/app', requireAuth('publish'), appBody, newBuild(false));
+app.post('/api/artifacts/app/installable', requireAuth('publish'), appBody, newBuild(true));
+app.put('/api/artifacts/:slug/app', requireAuth('publish'), appBody, nextBuild(false));
+app.put('/api/artifacts/:slug/app/installable', requireAuth('publish'), appBody, nextBuild(true));
 
 app.put('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next) => {
   try {

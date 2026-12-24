@@ -415,9 +415,12 @@ the title changes to `Kiln-2.0` and the download becomes `Kiln-2.0.dmg`. Restore
 build and both names go back to 1.0. A title you set in the dashboard or with `--title`
 stays through updates and restores.
 
-With REST, send `filename` on each upload. Without it, an automatic title falls back to the
-slug. Older records have no source file name, so Dropkiln keeps their titles. To start using
+With REST, send `filename` on each upload. Without it, as with an older CLI, an automatic title
+stays as it is. Older records have no source file name, so Dropkiln keeps their titles. To start using
 file names on the next update, send `?title=&filename=Kiln-2.0.dmg` with the new build.
+
+A download address that names an older version leads to the current build under its own name. That
+keeps saved links working. A page left open during an update [says so](#problem-reports).
 
 The download page shows the title, target system, size and SHA-256. Dropkiln checks the container format. It does not run the installer or verify its signature.
 
@@ -493,6 +496,7 @@ An IPA that cannot install from a link shows the reason in place of the button:
 |---|---|
 | Signed for the App Store (no device list, not Enterprise) | Export again with an Ad Hoc, Development or Enterprise profile, or use TestFlight |
 | No provisioning profile | Export with one of those profiles |
+| Profile damaged | Export the build again |
 | Profile expired | Rebuild with a current profile |
 | `BASE_URL` is `http://` | Serve the host over HTTPS: iOS refuses a manifest or IPA over plain HTTP |
 
@@ -568,7 +572,7 @@ token, `?t=…`.
 ### A new build on the same link
 
 `PUT /api/artifacts/{slug}/app` swaps the build and keeps the slug, link, visibility, tags,
-project and custom title. The page shows the new version on the next
+project and title. The page shows the new version on the next
 view. From the CLI that is `artifacts update kiln-beta Kiln.ipa`, and the file's page in the dashboard
 has **Upload new build**.
 
@@ -584,7 +588,7 @@ store any build.
 
 | Build | Refused when |
 |---|---|
-| IPA | The profile is missing, damaged, expired or for the App Store, or `BASE_URL` is `http://`. These are the [cases above](#the-install-page). A server on plain HTTP refuses every IPA. |
+| IPA | The profile is missing, damaged, expired or for the App Store, or `BASE_URL` is `http://`. The install page [says the same](#the-install-page). A server on plain HTTP refuses every IPA. |
 | AAB | No APK came out of it: [conversion](deploy.md#universal-apk-conversion) is off, failed or timed out. |
 | APK, DMG, PKG, MSIX, DEB | Never. There is nothing to check beyond the file format, which every upload goes through. The response says `not_checked` and the CLI prints a warning. |
 

@@ -245,7 +245,8 @@ jobs:
 Jobs for one pull request run one at a time. GitHub keeps only one waiting job
 in the group, so a rerun can replace a newer push that waits. Each job therefore
 reads the current head and state first. Whichever job is left builds the newest
-commit, or removes the preview of a closed pull request. A rerun updates the same
+commit of the branch (without a merge into the base branch), or removes the preview of a closed
+pull request. A rerun updates the same
 bot comment. Leave the hidden first line of that comment in place, because the
 job finds it by that line.
 

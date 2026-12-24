@@ -180,6 +180,7 @@ test('app builds: upload, page, private install flow, replace and refusals', asy
   assert.equal(refused.status, 422);
   assert.equal((await refused.json()).reason, 'build_not_installable');
   assert.equal((await guarded('kiln-ipa', expired, 'app/installed')).status, 404);
+  assert.equal((await guarded('kiln-ipa', expired, 'app/installable/')).status, 422);
   assert.equal(await state(), kept);
   assert.equal((await (await guarded('kiln-ipa', makeIpa())).json()).installCheck, 'no_known_blocker');
   assert.equal((await (await guarded('kiln-ipa', fixture('sample.apk'))).json()).installCheck, 'not_checked');

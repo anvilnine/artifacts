@@ -24,14 +24,14 @@
 
 ### Fixed
 
-- The Android bundle commands use the name your browser saves. When you replace or restore a [desktop package](docs/formats.md#desktop-packages), its automatic title and download name follow the file. Custom titles stay in place.
+- The Android bundle commands use the name your browser saves. When you replace or restore a [desktop package](docs/formats.md#desktop-packages), its automatic title and download name follow the file. Custom titles stay in place, and so do the titles of files published before this version. The new CLI needs a server of this version for automatic titles. A download link with an older version in its name now leads to the current build.
 - The dashboard shows which files stayed public or missed another bulk change. Retry and Undo leave later edits alone. Undo covers confirmed moves and disables even if other files fail. A failed project rename names the files left behind. Trash now tries every selected file.
 - Connect copies CLI and Claude Code commands without shell prompts or comments. Claude Code stops before registration if the shell has no key. The CLI uses the displayed key only if it can publish. Otherwise it requires a key in the shell.
 - Connect clears the displayed key when you revoke it, leave the page or sign out. Manual copying preserves line breaks and returns focus to Copy. Codex accepts server URLs containing quotes.
 - An install page that was open while you uploaded another build no longer downloads that build under the old details. It says the link has a different build, and its buttons wait for a reload.
 - Copy buttons inside dialogs work when the dashboard runs over plain HTTP on another host name. They used to report success and copy nothing.
 - With Git storage, a write whose push failed now reaches the remote on the next try, also after a restart. The next try used to report success without pushing. A working copy that is behind the remote catches up when the server starts. If the two went separate ways, every write is refused until you [reconcile them](docs/storage-github.md#when-the-copies-disagree).
-- A failed rename leaves the file at its old address. If the server stopped halfway, the next start finishes the rename or undoes it. With Git storage, a stop just before the commit can leave the file at both addresses.
+- A failed rename leaves the file at its old address. If the server stopped halfway, the next start finishes the rename or undoes it. If a restored backup brought the old address back meanwhile, a copy with newer text or feedback waits in Trash. With Git storage, a stop just before the commit can leave the file at both addresses.
 - A file whose stored record is damaged can no longer be overwritten or deleted by a request to its address. The answer names the record to repair.
 - Details asks for a date when you enter only an expiry time.
 - Trash shows which file you are about to restore or delete when two have the same title. The buttons carry the title and slug for screen readers, and the question and the message after it show both. Questions in Details and the library do the same. Pins, versions and feedback show their ID, draft or date, projects show their full path, and API keys that share a name show their prefix.

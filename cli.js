@@ -209,7 +209,8 @@ async function api(method, apiPath, { body, contentType, auth = true, onHeaders,
       fail('this server is too old to check --require-installable. Nothing was uploaded. Update the server, or upload without the option.', 404);
     }
     const status = `${res.status} ${res.statusText}`;
-    const message = opts.json ? detail?.error || status : `${status}: ${text.trim()}`;
+    let message = opts.json ? detail?.error || status : `${status}: ${text.trim()}`;
+    if (detail?.reason === 'build_not_installable') message = message.replace('without that check', 'without --require-installable');
     fail(message, res.status, detail, missing ? 3 : 1);
   }
   onHeaders?.(res.headers);
@@ -220,7 +221,7 @@ async function api(method, apiPath, { body, contentType, auth = true, onHeaders,
 // message, because it can hold a private link.
 function confirmUpload(out, slug) {
   const valid = typeof out?.slug === 'string' && (slug === undefined || out.slug === slug)
-    && typeof out.url === 'string' && /^https?:\/\//.test(out.url)
+    && typeof out.url === 'string' && out.url.includes(`/a/${out.slug}`)
     && (out.visibility === undefined || ['public', 'private', 'password'].includes(out.visibility));
   if (!valid) fail('The server did not confirm the upload. Check the server URL, then check the file before you retry.', 200);
   stored = out;
@@ -419,6 +420,7 @@ switch (command) {
       response = await api('POST', '/api/artifacts/zip' + (params.size ? `?${params}` : ''), upload);
     }
     const out = confirmUpload(parse(response), opts.slug || undefined);
+    if (!out.visibility && !opts.json) console.log(out.url);
     if (!out.visibility) fail('The server did not say who can open the site. Update the server.', 200);
     result = out;
     if (opts.json) break;
