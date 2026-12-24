@@ -2452,6 +2452,23 @@ rm "$APP_DL"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-apk" -H "$AUTH" > /dev/null
 echo "ok: app build upload, install page, download and install check"
 
+# A desktop title follows the build until someone sets it, even to the same text.
+desktop="$BASE/api/artifacts/ci-desktop"
+dmg=$(mktemp)
+node -e 'const b = Buffer.alloc(1024); b.write("koly", 512); b.writeUInt32BE(512, 520); process.stdout.write(b)' > "$dmg"
+curl -sf "$BASE/api/artifacts/app?slug=ci-desktop&filename=Tool-1.dmg" -H "$AUTH" --data-binary "@$dmg" > /dev/null
+curl -sf -X PUT "$desktop/app?filename=Tool-2.dmg" -H "$AUTH" --data-binary "@$dmg" > /dev/null
+[ "$(list_field ci-desktop title)" = Tool-2 ] || fail "desktop replacement kept the old filename"
+first=$(curl -sf "$desktop/versions" -H "$AUTH" | node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(0)).versions[0].id)')
+curl -sf -X POST "$desktop/versions/$first/restore" -H "$AUTH" > /dev/null
+[ "$(list_field ci-desktop title)" = Tool-1 ] || fail "restore lost the desktop filename"
+curl -sf -X PATCH "$desktop" -H "$AUTH" -H "$JSON" -d '{"title":"Tool-1"}' > /dev/null
+curl -sf -X PUT "$desktop/app?filename=Tool-3.dmg" -H "$AUTH" --data-binary "@$dmg" > /dev/null
+[ "$(list_field ci-desktop title)" = Tool-1 ] || fail "desktop replacement overwrote a custom title"
+curl -sf -X DELETE "$desktop" -H "$AUTH" > /dev/null
+rm "$dmg"
+echo "ok: desktop titles on replacement and restore"
+
 # --- dashboard: the served shell parses and still lines up with its own markup ---
 # Nothing else in CI loads `/`, so a broken inline script in public/index.html used to
 # ship green. No browser here; see the header of dashboard-check.mjs for what that

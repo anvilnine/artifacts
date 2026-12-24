@@ -34,6 +34,7 @@ import {
 import { SOURCE_EXT, appBuildFiles, dropOrphanObjects, dropStaleObjects } from './lib/artifact-files.js';
 import {
   APP_MIME,
+  DESKTOP_PLATFORMS,
   appDownloadName,
   appInfo,
   appMaxBytes,
@@ -1030,14 +1031,18 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   if (blocker) throw notInstallable(blocker, replace);
   if (universal) app.universalApk = { size: universal.size, sha256: universal.sha256 };
   if (notes) app.releaseNotes = notes;
+
+  // Older records kept no source filename. Even a title that looks like one may have been typed.
+  const desktop = Object.hasOwn(DESKTOP_PLATFORMS, type);
+  const wasAutomatic = existing?.app?.autoTitle === true;
+  const customTitle = title ?? (wasAutomatic ? undefined : existing?.title);
+  if (!customTitle && (desktop || wasAutomatic)) app.autoTitle = true;
   const now = nextUpdatedAt(existing);
   const meta = {
     ...existing,
     slug: finalSlug,
     type,
-    // A new artifact is named after the app. A replace keeps the title it had unless one is sent:
-    // someone may have renamed it from the dashboard, and the next CI upload should not undo that.
-    title: title !== undefined ? (title || app.name || finalSlug) : (existing?.title || app.name || finalSlug),
+    title: customTitle || (desktop ? input.fileTitle : app.name) || finalSlug,
     app,
     createdAt: existing?.createdAt || now,
     updatedAt: now,
@@ -1495,7 +1500,10 @@ async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
     if (source.siteId) meta.siteId = source.siteId;
   }
   // The build file came across with copySlug, so what was read from it comes across too.
-  if (isAppType(source.type) && source.app && typeof source.app === 'object') meta.app = source.app;
+  if (isAppType(source.type) && source.app && typeof source.app === 'object') {
+    meta.app = { ...source.app };
+    if (body.title !== undefined) delete meta.app.autoTitle;
+  }
   if (source.type === 'redirect') {
     meta.target = copiedTarget;
     // The copy is a new hop and belongs to whoever made it, not to whoever published the
@@ -1806,7 +1814,10 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
     activeSlug = newSlug;
   }
 
-  if ('title' in changes) meta.title = changes.title;
+  if ('title' in changes) {
+    meta.title = changes.title;
+    if (meta.app) delete meta.app.autoTitle;
+  }
   if ('disabled' in changes) meta.disabled = changes.disabled;
   if ('frame' in changes) {
     if (changes.frame === null) delete meta.frame;
@@ -2771,7 +2782,10 @@ const appBody = express.raw({ type: () => true, limit: appMaxBytes() });
 function appQuery(query) {
   rejectUnsupportedRevision(query.expectedRevision);
   const { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes, requireInstallable } = query;
-  return { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes, requireInstallable };
+  const fileTitle = typeof query.filename === 'string'
+    ? path.win32.parse(query.filename).name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 200)
+    : undefined;
+  return { slug, type, title, fileTitle, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes, requireInstallable };
 }
 
 app.post('/api/artifacts/app', requireAuth('publish'), appBody, async (req, res, next) => {
@@ -2952,10 +2966,10 @@ function versionAction(action) {
         // Reuse normal publish validation and keep today's access rules, even after conversion.
         checkUpdatedAt(meta, req.body?.updatedAt);
         const expectedRevision = req.body?.expectedRevision;
-        const { type, bytes, releaseNotes } = await readVersion(storage, meta, id);
+        const { type, bytes, releaseNotes, fileTitle } = await readVersion(storage, meta, id);
         if (isAppType(type)) {
           const { app } = inspectAppBuild(bytes, { expect: type });
-          await storeAppArtifact(bytes, slug, type, app, { releaseNotes, expectedRevision }, { replace: true, restoring: true });
+          await storeAppArtifact(bytes, slug, type, app, { releaseNotes, fileTitle, expectedRevision }, { replace: true, restoring: true });
         } else {
           const content = bytes.toString(type === 'pdf' ? 'base64' : 'utf8');
           const { revision, updatedAt, previousUpdatedAt } = await storeArtifact(slug, { type, content, expectedRevision }, { replace: true });

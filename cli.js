@@ -78,6 +78,7 @@ async function sendAppBuild(method, apiPath, file, type, settings) {
   let releaseNotes;
   try { releaseNotes = parseReleaseNotes(opts.notes ?? ''); } catch (err) { fail(err.message.replace('releaseNotes', '--notes')); }
   const params = new URLSearchParams({ type });
+  if (Object.hasOwn(DESKTOP_PLATFORMS, type) && !settings.title) params.set('filename', path.basename(file));
   if (opts['require-installable']) {
     // An older server ignores the option and would replace the build, so ask before sending it.
     const { appBuilds } = await apiJson('GET', '/api/config');
@@ -337,7 +338,7 @@ switch (command) {
     if (isAppType(publishType)) {
       result = await sendAppBuild('POST', '/api/artifacts/app', args[0], publishType, {
         slug: opts.slug,
-        title: opts.title ?? (Object.hasOwn(DESKTOP_PLATFORMS, publishType) ? path.parse(args[0]).name : undefined),
+        title: opts.title,
         tags: opts.tags,
         project: opts.project,
         description: opts.description,

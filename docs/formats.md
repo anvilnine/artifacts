@@ -406,9 +406,18 @@ straight after: a password in a URL ends up in proxy and tunnel logs.
 | Debian or Ubuntu | `.deb` | ar archive with a debian-binary 2.0 header |
 
 ```bash
-artifacts publish Kiln.dmg --slug kiln-mac
-artifacts update kiln-mac Kiln.pkg
+artifacts publish Kiln-1.0.dmg --slug kiln-mac
+artifacts update kiln-mac Kiln-2.0.dmg
 ```
+
+The CLI and dashboard use the file name without its extension as the title. In this example,
+the title changes to `Kiln-2.0` and the download becomes `Kiln-2.0.dmg`. Restore the first
+build and both names go back to 1.0. A title you set in the dashboard or with `--title`
+stays through updates and restores.
+
+With REST, send `filename` on each upload. Without it, an automatic title falls back to the
+slug. Older records have no source file name, so Dropkiln keeps their titles. To start using
+file names on the next update, send `?title=&filename=Kiln-2.0.dmg` with the new build.
 
 The download page shows the title, target system, size and SHA-256. Dropkiln checks the container format. It does not run the installer or verify its signature.
 
@@ -473,8 +482,9 @@ desktop mode reports itself as a Mac.
   link for a password build, so the phone asks for the password.
 - **Any device, AAB**: the page offers a signed universal APK when
   [conversion is enabled](deploy.md#universal-apk-conversion). The original bundle stays available.
-  Bundle pages without an APK show the `bundletool` commands for local conversion. The universal
-  APK includes dynamic feature modules configured for fusing.
+  If there is no APK, download the bundle and run the page's `bundletool` commands in the folder
+  where you saved it. The commands use the download name. The universal APK includes dynamic
+  feature modules configured for fusing.
 
 An IPA that cannot install from a link shows the reason in place of the button:
 
@@ -526,8 +536,8 @@ token, `?t=…`.
 
 ### A new build on the same link
 
-`PUT /api/artifacts/{slug}/app` with the new file swaps the build and keeps everything else: the
-slug, the link, visibility, tags, project and title. The page shows the new version on the next
+`PUT /api/artifacts/{slug}/app` swaps the build and keeps the slug, link, visibility, tags,
+project and custom title. The page shows the new version on the next
 view. From the CLI that is `artifacts update kiln-beta Kiln.ipa`, and the file's page in the dashboard
 has **Upload new build**.
 

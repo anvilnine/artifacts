@@ -2901,6 +2901,7 @@
       const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), { title });
       if (!r.ok) { input.disabled = false; input.focus(); return toast(errText(r), { error: true }); }
       a.title = title;
+      if (a.app) delete a.app.autoTitle;
       a.updatedAt = r.data.updatedAt;
       if (isDesk(S.route)) {
         renderLibrary();
@@ -4282,13 +4283,14 @@
     if (type === 'zip' || APP_TYPES.has(type)) delete f.frame;
     // nameTitle: the title is only the file name, so a heading inside the file may replace it.
     const nameTitle = !f.title;
-    if (!f.title) f.title = prettyName(file.name);
+    if (!f.title && !Object.hasOwn(DESKTOP_TYPES, type)) f.title = prettyName(file.name);
     return { name: file.name, kind: type === 'zip' ? 'zip' : APP_TYPES.has(type) ? 'app' : 'inline', type, file, fields: f, slug: slugify(file.name), autoSlug: true, nameTitle };
   }
-  function queryOf(slug, fields, type) {
+  function queryOf(slug, fields, type, file) {
     const q = new URLSearchParams();
     if (slug) q.set('slug', slug);
     if (type) q.set('type', type);
+    if (Object.hasOwn(DESKTOP_TYPES, type) && !fields.title) q.set('filename', file.name);
     // Never the password: a URL lands in proxy and tunnel logs. See sendSpec.
     for (const k of ['title', 'project', 'visibility', 'expiresAt', 'description', 'ogImage']) if (fields[k]) q.set(k, fields[k]);
     if (fields.tags && fields.tags.length) q.set('tags', fields.tags.join(','));
@@ -4301,7 +4303,7 @@
     const fields = pw ? { ...spec.fields, visibility: 'private' } : spec.fields;
     const r = spec.kind === 'zip'
       ? await upload('POST', '/api/artifacts/zip?' + queryOf(slug, fields), spec.file, 'application/zip', onProgress)
-      : await upload('POST', '/api/artifacts/app?' + queryOf(slug, fields, spec.type), spec.file, 'application/octet-stream', onProgress);
+      : await upload('POST', '/api/artifacts/app?' + queryOf(slug, fields, spec.type, spec.file), spec.file, 'application/octet-stream', onProgress);
     if (r.ok && pw && r.data.slug) {
       const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(r.data.slug), { visibility: 'password', password: pw });
       if (!p.ok) r.warn = 'Published as Private: the password could not be set (' + errText(p) + '). Set it on the file’s page.';
@@ -4370,7 +4372,7 @@
     const changes = [vis && 'access (' + VIS[vis] + ')', 'project' in meta && 'project (' + pathLabel(meta.project) + ')', meta.title && 'title', meta.tags && 'tags', meta.expiresAt && 'expiry', 'frame' in meta && 'frame', (meta.description || meta.ogImage) && 'link preview'].filter(Boolean);
     const guard = installGuard(spec.type);
     const asked = ask({ node: guard, title: '“' + slug + '” is already on your desk', body: 'Publish this as a new version of it, or as a separate copy with its own link?', choices: [
-      { value: 'replace', label: 'Update “' + titleOf(a) + '”', desc: 'Same link, new content. ' + (changes.length ? 'Also applies the ' + changes.join(', ') + ' you set.' : 'Keeps its access (' + accessText(a) + '), project and title.') },
+      { value: 'replace', label: 'Update “' + titleOf(a) + '”', desc: 'Same link, new content. ' + (changes.length ? 'Also applies the ' + changes.join(', ') + ' you set.' : 'Keeps its access (' + accessText(a) + '), project and any custom title.') },
       { value: 'copy', label: 'Publish a copy', desc: 'A new file with a new link. The old one stays as it is.' },
     ], current: 'replace', okText: 'Continue' });
     // A copy replaces nothing, so the check goes with the other choice.
@@ -4380,7 +4382,7 @@
     if (v !== 'replace') return null;
     let r;
     if (spec.kind === 'app') {
-      const q = queryOf(null, { ...meta, visibility: vis === 'password' ? 'private' : vis }, spec.type);
+      const q = queryOf(null, { ...meta, visibility: vis === 'password' ? 'private' : vis }, spec.type, spec.file);
       if (meta.project === '') q.set('project', '');
       if (guard && qs('input', guard).checked) q.set('requireInstallable', 'true');
       r = nameGuard(await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + '/app?' + q, spec.file, 'application/octet-stream', onProgress));
@@ -5001,7 +5003,7 @@
               : a.type === 'zip' ? '' : `<button class="btn" type="button" data-act="replace">${ic('upload')}Replace content</button>`}
             <button class="btn" type="button" data-act="dup">${ic('dup')}Duplicate</button>
           </div>
-          ${a.type === 'zip' ? `<p class="hint" style="margin-top:10px">Keep existing links with <code>artifacts deploy ./dist --slug ${esc(a.slug)} --replace</code>.</p>` : `<p class="hint" style="margin-top:10px">Replacing keeps the link, the access and every setting above${APP_TYPES.has(a.type) ? ' except the release notes' : ''}.</p>`}
+          ${a.type === 'zip' ? `<p class="hint" style="margin-top:10px">Keep existing links with <code>artifacts deploy ./dist --slug ${esc(a.slug)} --replace</code>.</p>` : `<p class="hint" style="margin-top:10px">Replacing keeps the link, the access and every setting above${a.app?.autoTitle ? ' except the release notes and automatic title' : APP_TYPES.has(a.type) ? ' except the release notes' : ''}.</p>`}
         </div>
         ${a.type === 'zip' ? '' : `<section class="panel" aria-labelledby="versionHeading">
           <h2 id="versionHeading" tabindex="-1">Version history</h2><div id="versions">Loading…</div>
@@ -5339,7 +5341,9 @@
     const guarded = !!guard && qs('input', guard).checked;
     toast('Uploading ' + file.name + '…');
     let last = 0;
-    const r = nameGuard(await upload('PUT', '/api/artifacts/' + encodeURIComponent(a.slug) + '/app?type=' + type + (guarded ? '&requireInstallable=true' : ''), file, 'application/octet-stream', (f) => {
+    const q = queryOf(null, {}, type, file);
+    if (guarded) q.set('requireInstallable', 'true');
+    const r = nameGuard(await upload('PUT', '/api/artifacts/' + encodeURIComponent(a.slug) + '/app?' + q, file, 'application/octet-stream', (f) => {
       const pct = Math.floor(f * 100);
       if (pct - last >= 10) { last = pct; $('toastMsg').textContent = pct < 100 ? 'Uploading ' + file.name + ' · ' + pct + '%' : 'Reading the build…'; }
     }));

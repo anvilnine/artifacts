@@ -209,7 +209,8 @@ test('install page: an AAB says it cannot install and shows bundletool', () => {
   const app = inspectAppBuild(fixture('sample.aab')).app;
   const s = slots({ slug: 'kiln-aab', type: 'aab', app });
   for (const panel of [s.PANEL_IOS, s.PANEL_ANDROID, s.PANEL_DESKTOP]) {
-    assert.match(panel, /bundletool build-apks --bundle=kiln-aab\.aab/);
+    assert.match(panel, /bundletool build-apks --bundle='Kiln-Demo-2\.3\.1\.aab' --output='Kiln-Demo-2\.3\.1\.apks'/);
+    assert.match(panel, /bundletool install-apks --apks='Kiln-Demo-2\.3\.1\.apks'/);
     assert.doesNotMatch(panel, /id="install"/);
   }
   assert.equal(s.QR, '');
