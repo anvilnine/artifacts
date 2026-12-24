@@ -1512,11 +1512,28 @@
   function localAddress(hostname) {
     const host = hostname.replace(/\.$/, '');
     return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || host === '[::]' ||
-      host === '0.0.0.0' || /^127(?:\.\d+){3}$/.test(host);
+      host === '0.0.0.0' || /^127(?:\.\d+){3}$/.test(host) || /^\[::ffff:7f[0-9a-f]{2}:/.test(host);
   }
+  // Looks at the text itself, not at the address this page loaded: that one can be old or missing.
+  function onlyHere(text) {
+    if (localAddress(location.hostname)) return '';
+    for (const [link] of String(text).matchAll(/(?:https?:)?\/\/[^\s"'<>]+|(?<![\w.-])(?:localhost|127(?:\.\d+){3}):\d+(?=\/)/gi)) {
+      try {
+        const url = new URL(/^https?:/i.test(link) ? link : 'http://' + link.replace(/^\/\//, ''));
+        if (localAddress(url.hostname)) return url.host;
+      } catch {}
+    }
+    return '';
+  }
+  const reachText = (host) => 'It points to ' + host + ', so other devices cannot open it. Set BASE_URL to a reachable address and restart the server.';
   function baseNotice() {
     let base;
-    try { base = new URL(S.baseUrl); } catch { return ''; }
+    try { base = new URL(S.baseUrl); } catch {}
+    if (!base || !/^https?:$/.test(base.protocol)) {
+      return `<p class="base-notice" role="note">Shared links start with <code>${esc(S.baseUrl)}</code>, which is not a complete address.
+        Set one such as <code>BASE_URL=${esc(location.origin)}</code>, then restart the server.
+        <a href="https://github.com/anvilnine/artifacts/blob/main/docs/deploy.md#links-point-to-localhost" target="_blank" rel="noopener noreferrer">Deployment guide</a></p>`;
+    }
     if (!localAddress(base.hostname) || localAddress(location.hostname)) return '';
     return `<p class="base-notice" role="note">Shared links, QR codes and the MCP address use <code>${esc(base.origin)}</code> and won’t work on other devices.
       Set a reachable address such as <code>BASE_URL=${esc(location.origin)}</code>, then restart the server.
@@ -1692,6 +1709,11 @@
   function toast(msg, opts) {
     opts = opts || {};
     if (opts.action) return undoToast(msg, opts.action, opts);
+    if (unreachable) {
+      msg += ' ' + reachText(unreachable);
+      opts = { ...opts, error: true };
+      unreachable = '';
+    }
     placeToasts();
     const t = $('toast');
     $('toastMsg').textContent = msg;
@@ -1777,7 +1799,21 @@
   // still being minted) goes into a ClipboardItem, so the write starts inside the gesture and
   // Safari keeps the permission; browsers without one get the await-then-write path.
   let copyTurn = 0; // A refused write must not fall back to old text once a newer copy or a cleared key replaced it.
+  // Every copy goes through here, so the warning does too. The message that follows the copy carries
+  // it. A place that shows its result in the page gets a message of its own.
+  let unreachable = '';
   async function copyText(textOrPromise) {
+    const ok = await writeCopy(textOrPromise);
+    const host = ok ? onlyHere(await textOrPromise) : '';
+    if (host && !qs('dialog[open] .base-notice')) {
+      unreachable = host;
+      setTimeout(() => {
+        if (unreachable === host) toast('Copied.', { error: true });
+      }, 0);
+    }
+    return ok;
+  }
+  async function writeCopy(textOrPromise) {
     const turn = ++copyTurn;
     if (typeof textOrPromise === 'string') {
       try { await navigator.clipboard.writeText(textOrPromise); return true; } catch { return turn === copyTurn && fallbackCopy(textOrPromise); }
@@ -1795,7 +1831,7 @@
     const box = document.createElement('div');
     box.dataset.manualCopy = '';
     const many = url.includes('\n');
-    box.innerHTML = `${url.includes(S.baseUrl) ? baseNotice() : ''}<label class="field"><span>${esc(what || 'Link')}</span>${many ? '<textarea rows="6" readonly></textarea>' : '<input type="text" readonly>'}</label>`;
+    box.innerHTML = `${onlyHere(url) ? baseNotice() || `<p class="base-notice" role="note">${esc(reachText(onlyHere(url)))}</p>` : ''}<label class="field"><span>${esc(what || 'Link')}</span>${many ? '<textarea rows="6" readonly></textarea>' : '<input type="text" readonly>'}</label>`;
     const input = qs('input, textarea', box);
     input.value = url;
     ask({ title: 'Copy it by hand', body: 'This browser would not let the page write to the clipboard. The text is selected: press Ctrl+C or Cmd+C.', node: box, okText: 'Done', noCancel: true, focus: input }).then(() => box.remove());
@@ -1817,6 +1853,8 @@
   async function mintLink(a) {
     const r = await api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/link');
     if (!r.ok || !r.data.url) throw new Error(errText(r, 'Could not mint a link'));
+    // The server came back with another address. Public links and notices on this page follow it.
+    if (!r.data.url.startsWith(S.baseUrl + '/')) loadConfig();
     return r.data.url;
   }
   // The share link for a card. Password files share the bare address: a ?k= link would walk
@@ -1837,10 +1875,15 @@
       p.catch((err) => toast(err.message + '. Reload and try again.', { error: true }));
     });
   }
+  async function shareLink(title, url) {
+    const host = onlyHere(url);
+    if (host && !await confirmDlg('Share this link?', reachText(host), 'Share anyway')) return;
+    return navigator.share({ title, url });
+  }
   // The phone's own share sheet. Closing it is not a failure.
   function shareFile(a) {
     if (a.disabled || expired(a)) return toast('“' + titleOf(a) + '” is ' + (a.disabled ? 'disabled' : 'expired') + ' and cannot be shared.', { error: true });
-    const send = (url) => navigator.share({ title: titleOf(a), url });
+    const send = (url) => shareLink(titleOf(a), url);
     const p = a.visibility === 'private' ? mintLink(a).then(send) : send(canonicalLink(a));
     p.catch((err) => { if (err.name !== 'AbortError') toast('Could not share this file. Copy its link instead.', { error: true }); });
   }
@@ -2214,7 +2257,7 @@
   function loadErrorHtml() {
     return `<div class="empty-desk"><h2>Could not load your files</h2><p>${esc(S.loadError)}</p><button class="btn" type="button" data-reload>Try again</button></div>`;
   }
-  async function refresh() { if (await loadData() || !S.loaded) renderAll(); }
+  async function refresh() { loadConfig(); if (await loadData() || !S.loaded) renderAll(); }
   // The new page has a new button. Return to the one that asked, unless focus went elsewhere.
   async function refreshFrom(a, act) {
     await refresh();
@@ -4366,7 +4409,8 @@
     aab: 'Keeps the current build unless this server can make an APK from the bundle.',
   };
   const guardedFiles = new WeakSet();
-  const heldNotes = new Map(); // slug -> notes of a refused build, for the next try
+  const heldNotes = new Map(); // notes of a refused build, for the next try on the same file
+  const fileId = (a) => a.slug + ' ' + a.createdAt;
   function installGuard(type, on) {
     if (!GUARD_HINT[type]) return null;
     const node = document.createElement('label');
@@ -4376,7 +4420,7 @@
   }
   // A tab can outlive an update that put an older server back. That one has no such route.
   function guardResult(r) {
-    if (r.data && r.data.reason === 'build_not_installable') r.data.error = r.data.error.replace('Upload it without that check', 'Untick “' + GUARD_LABEL + '”');
+    if (r.data && r.data.reason === 'build_not_installable') r.data.error = r.data.error.replace('Send it to the /app route without /installable', 'Untick “' + GUARD_LABEL + '”');
     if (r.status === 404 && !(r.data && r.data.reason)) r.data = { error: 'This server cannot check builds. The current build stays. Reload the page.' };
     return r;
   }
@@ -4546,7 +4590,7 @@
       });
     });
     const sh = qs('[data-tshare]', t);
-    if (sh) sh.addEventListener('click', () => navigator.share({ title: titleOf(a), url }).catch(() => {}));
+    if (sh) sh.addEventListener('click', () => shareLink(titleOf(a), url).catch(() => {}));
     qs('[data-tpv]', t).addEventListener('click', () => pickPreview(a, () => {
       const o = qs('.pv-offer .hint', t);
       if (o) o.textContent = 'Preview image set.';
@@ -5231,8 +5275,8 @@
     const canonical = canonicalLink(a);
     const box = document.createElement('div');
     box.style.cssText = 'display:grid;justify-items:center;gap:12px';
-    box.innerHTML = `${baseNotice()}<img src="/api/artifacts/${encodeURIComponent(a.slug)}/qr?scale=8" alt="QR code for ${esc(canonical)}" style="width:232px;height:232px;background:#fff;border-radius:10px;padding:8px;box-shadow:inset 0 0 0 1.5px var(--hair)">
-      <code class="mono" style="font-size:12px;color:var(--muted);overflow-wrap:anywhere;text-align:center">${esc(canonical)}</code>
+    box.innerHTML = `${baseNotice()}<img src="/api/artifacts/${encodeURIComponent(a.slug)}/qr?scale=8" alt="QR code for ${esc(S.cfg ? canonical : titleOf(a))}" style="width:232px;height:232px;background:#fff;border-radius:10px;padding:8px;box-shadow:inset 0 0 0 1.5px var(--hair)">
+      <code class="mono" style="font-size:12px;color:var(--muted);overflow-wrap:anywhere;text-align:center">${S.cfg ? esc(canonical) : 'Could not read the server’s address. Scan the code to see where it leads before you share it.'}</code>
       <div class="acts-row"><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr?format=png&scale=12" download="${esc(a.slug)}.png">${ic('upload')}PNG</a><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr" download="${esc(a.slug)}.svg">${ic('upload')}SVG</a></div>`;
     qs('img', box).addEventListener('error', () => { box.innerHTML = '<p class="hint">The QR code could not be loaded. The file may have been deleted; reload the page.</p>'; });
     // The code points at the permanent link, so the three kinds of access read differently.
@@ -5377,7 +5421,7 @@
     const box = document.createElement('div');
     box.innerHTML = '<label class="field"><span>Release notes (optional)</span><textarea rows="5" maxlength="4000" placeholder="What changed in this build"></textarea></label>';
     const notes = qs('textarea', box);
-    const held = heldNotes.get(a.slug);
+    const held = heldNotes.get(fileId(a));
     if (refused) notes.value = refused.notes;
     else if (held !== undefined) notes.value = held;
     const guard = installGuard(type, !!refused || held !== undefined);
@@ -5395,8 +5439,8 @@
       if (pct - last >= 10) { last = pct; $('toastMsg').textContent = pct < 100 ? 'Uploading ' + file.name + ' · ' + pct + '%' : 'Reading the build…'; }
     });
     if (guarded) guardResult(r);
-    if (r.data.reason === 'build_not_installable') heldNotes.set(a.slug, releaseNotes);
-    else if (r.ok) heldNotes.delete(a.slug);
+    if (r.data.reason === 'build_not_installable') heldNotes.set(fileId(a), releaseNotes);
+    else if (r.ok) heldNotes.delete(fileId(a));
     // A dialog opened during the upload keeps its place, and so does somebody who is typing: their
     // next Space and Enter would land on the check and the Upload button. The toast says why instead.
     if (r.data.reason === 'build_not_installable' && !qs('dialog[open]') && !document.activeElement?.closest('input, textarea, select, [contenteditable]')) {

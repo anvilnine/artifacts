@@ -540,6 +540,12 @@ function appFilePath(meta) {
   return `/a/${meta.slug}/${appDownloadName(meta)}`;
 }
 
+const buildMark = (meta) => appInfo(meta).sha256?.slice(0, 16);
+function withBuild(url, meta) {
+  const mark = buildMark(meta);
+  return mark ? `${url}${url.includes('?') ? '&' : '?'}build=${mark}` : url;
+}
+
 function withInstallToken(urlPath, token) {
   return token ? `${urlPath}?t=${encodeURIComponent(token)}` : urlPath;
 }
@@ -557,7 +563,7 @@ function shareTtl(req, meta) {
 function buildAppHtml(meta, req) {
   const token = needsInstallToken(meta) ? signInstallToken(meta) : '';
   const { universalApk } = appBuildFiles(meta);
-  const manifestUrl = `${BASE_URL}${withInstallToken(`/a/${meta.slug}/manifest.plist`, token)}`;
+  const manifestUrl = `${BASE_URL}${withBuild(withInstallToken(`/a/${meta.slug}/manifest.plist`, token), meta)}`;
   // What the QR code opens on the phone and the Share button sends. A private build gets its capability link, which the
   // reader of this page already holds. A password build gets the bare link and asks the phone
   // for the password, so the code on the screen is not a way around it.
@@ -584,6 +590,9 @@ async function serveAppFile(req, res, meta) {
   res.set(ARTIFACT_HEADERS);
   // On a miss too: a new build often changes the file name an open page still links to.
   res.set('X-Artifact-Build', appBuildId(meta));
+  // iOS fetches the manifest and then the app, some time after the tap. Another build may be up by
+  // then. A miss makes iOS report a failed install, which beats installing what the page never showed.
+  if (req.query.build !== undefined && req.query.build !== buildMark(meta)) return notFound(res);
   if (meta.type === 'ipa' && rel === 'manifest.plist') {
     // The IPA URL inside carries a token when the build is gated: the one this request came
     // with if it had one, else a fresh one for a reader who opened the manifest with a cookie.
@@ -591,7 +600,7 @@ async function serveAppFile(req, res, meta) {
     if (needsInstallToken(meta)) token = installTokenValid(req, meta) ? req.query.t : signInstallToken(meta);
     res.set('Cache-Control', 'no-store');
     return res.type('application/xml; charset=utf-8').send(buildInstallManifest({
-      ipaUrl: `${BASE_URL}${withInstallToken(appFilePath(meta), token)}`,
+      ipaUrl: `${BASE_URL}${withBuild(withInstallToken(appFilePath(meta), token), meta)}`,
       info: appInfo(meta),
       title: meta.title,
     }));
@@ -713,7 +722,8 @@ async function readStoredMeta(slug, { strict = false } = {}) {
   if (!buf) return null;
   try {
     const meta = JSON.parse(buf.toString('utf8'));
-    if (!strict || meta?.slug === slug) return meta;
+    // Valid JSON of another shape is as damaged as a cut file.
+    if (meta && typeof meta === 'object' && !Array.isArray(meta) && (!strict || meta.slug === slug)) return meta;
   } catch {}
   if (strict) {
     let named;
@@ -1416,6 +1426,7 @@ async function duplicateArtifact(sourceSlug, body = {}, { keyId = null } = {}) {
   }
   // Both names: the target because the 409 below is a read-then-write, and the source because
   // copySlug walks its directory while a PATCH there may be renaming a scratch file into place.
+  await settleHere(sourceSlug);
   return withMetaChains([sourceSlug, targetSlug], () => copyArtifact(sourceSlug, targetSlug, body, keyId));
 }
 
@@ -1427,7 +1438,9 @@ async function copyArtifact(sourceSlug, targetSlug, body, keyId) {
     throw new ApiError(409, `slug "${targetSlug}" already exists`);
   }
 
-  const title = body.title !== undefined ? (body.title || targetSlug) : (source.title || targetSlug);
+  const title = body.title !== undefined ? (body.title || targetSlug)
+    // A title that only repeats the slug would give away the first file's address.
+    : (source.title && source.title !== sourceSlug ? source.title : targetSlug);
   const tagList = body.tags !== undefined ? parseTags(body.tags) : source.tags;
   const projectName = body.project !== undefined ? parseProject(body.project) : source.project;
   const expiry = body.expiresAt !== undefined ? parseExpiresAt(body.expiresAt) : source.expiresAt;
@@ -1830,7 +1843,8 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
   if (renaming) {
     await checkSettled(slug, meta);
     const record = (m) => storage.put(`${slug}/meta.json`, JSON.stringify(m, null, 2), { contentType: 'application/json' });
-    await record({ ...meta, renamingTo: newSlug });
+    // The ID tells this attempt from an earlier one to the same address, which a backup can bring back.
+    await record({ ...meta, renamingTo: newSlug, renameId: crypto.randomUUID() });
     undo = async () => {
       const there = await readStoredMeta(newSlug);
       // The last write was stored and only its answer was lost. The rename is done.
@@ -1844,6 +1858,7 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt) {
     await storage.move(slug, newSlug).catch(failed);
     meta.slug = newSlug;
     delete meta.renamingTo;
+    delete meta.renameId;
     activeSlug = newSlug;
   }
 
@@ -1972,7 +1987,7 @@ async function settleRename(slug) {
     // The original is still there. Its mark proves that this folder is what the move left. Git and
     // a backup bring back an original without the mark, so then the contents decide. A read that
     // fails leaves the decision to a later try.
-    let leftover = from.renamingTo === slug;
+    let leftover = from.renamingTo === slug && typeof from.renameId === 'string' && from.renameId === meta.renameId;
     if (!leftover && from.updatedAt >= meta.updatedAt) {
       const kept = new Set((await readFeedback(storage, from.slug)).map((r) => r.id));
       leftover = (await readFeedback(storage, slug)).every((r) => kept.has(r.id));
@@ -1993,6 +2008,7 @@ async function settleRename(slug) {
   }
   meta.slug = slug;
   delete meta.renamingTo;
+  delete meta.renameId;
   retirePins(meta);
   meta.updatedAt = nextUpdatedAt(meta);
   await commitPins(storage, meta);
@@ -2017,6 +2033,7 @@ async function settleMark(slug) {
     const meta = await readStoredMeta(slug);
     if (meta?.slug !== slug || meta.renamingTo !== to) return;
     delete meta.renamingTo;
+    delete meta.renameId;
     await commitPins(storage, meta);
   });
 }
@@ -2967,6 +2984,7 @@ async function recount(slug) {
 // touches updatedAt.
 async function manageFeedback(slug, remove) {
   if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found');
+  await settleHere(slug);
   return withMetaChain(slug, async () => {
     const meta = await readMeta(slug);
     if (!meta || meta.slug !== slug) throw new ApiError(404, 'artifact not found');

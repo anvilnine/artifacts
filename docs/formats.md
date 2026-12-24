@@ -419,7 +419,8 @@ With REST, send `filename` on each upload. Without it, as with an older CLI, an 
 stays as it is. Older records have no source file name, so Dropkiln keeps their titles. To start using
 file names on the next update, send `?title=&filename=Kiln-2.0.dmg` with the new build.
 
-A download address that names an older version leads to the current build under its own name. That
+A download address with another file name and the same type, such as one from an older version, leads
+to the current build under its own name. That
 keeps saved links working. A page left open during an update [says so](#problem-reports).
 
 The download page shows the title, target system, size and SHA-256. Dropkiln checks the container format. It does not run the installer or verify its signature.
@@ -520,7 +521,7 @@ SHA-256 (first 12): 5cd89515ca96
 
 The page sends nothing, and the tester pastes the report where they like. The build lines leave out
 the address, access keys and anything about the tester or their device. A detail the build does not
-have is skipped. So is a title that only repeats the slug, because the slug can be all it takes to
+have is skipped, and a link in the app's name is left out. So is a title that only repeats the slug, because the slug can be all it takes to
 open a public page. If the browser refuses the copy, the page shows the report selected in a field.
 
 An AAB with a universal APK reports `APK made from an AAB`, because that is the file a phone runs.
@@ -528,8 +529,9 @@ It lists both checksums: the APK's first, then the one of the AAB you uploaded.
 
 A report always describes the build on the page. When another build goes up while the page is open,
 the page says so when the tester returns to the tab or taps a button. It keeps the old details until
-a reload, and its buttons stop. Browsers start iOS installs and downloads over 200 MB on their own,
-so one tapped in the same moment may be the new build. The page says that too. It learns about the
+a reload, and its buttons stop. An install on iOS names its build: iOS gets that one or reports a
+failed install. A download on an iPhone or iPad starts on its own, so one
+tapped in the same moment may be the new build. The page says that too. It learns about the
 other build from the `X-Artifact-Build` header on the page and its files.
 
 There is no app icon on the page. iOS stores icons in a crushed PNG variant browsers cannot draw,
@@ -572,7 +574,7 @@ token, `?t=…`.
 ### A new build on the same link
 
 `PUT /api/artifacts/{slug}/app` swaps the build and keeps the slug, link, visibility, tags,
-project and title. The page shows the new version on the next
+project and title (an [automatic title](#desktop-packages) follows the file). The page shows the new version on the next
 view. From the CLI that is `artifacts update kiln-beta Kiln.ipa`, and the file's page in the dashboard
 has **Upload new build**.
 

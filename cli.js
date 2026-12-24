@@ -210,7 +210,7 @@ async function api(method, apiPath, { body, contentType, auth = true, onHeaders,
     }
     const status = `${res.status} ${res.statusText}`;
     let message = opts.json ? detail?.error || status : `${status}: ${text.trim()}`;
-    if (detail?.reason === 'build_not_installable') message = message.replace('without that check', 'without --require-installable');
+    if (detail?.reason === 'build_not_installable') message = message.replace('Send it to the /app route without /installable', 'Upload it without --require-installable');
     fail(message, res.status, detail, missing ? 3 : 1);
   }
   onHeaders?.(res.headers);

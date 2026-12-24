@@ -312,10 +312,11 @@
     <details class="card report" id="report">
       <summary>Report a problem</summary>
       <div>
-        <label>What went wrong? (optional)<textarea id="report-note" name="note-{{BUILD_SHA}}" rows="4"></textarea></label>
+        <label>What went wrong? (optional)<textarea id="report-note" name="note-{{BUILD_FILES}}" rows="4"></textarea></label>
         <p>Your report will include:</p>
-        <pre class="cmd" id="report-build">{{REPORT}}</pre>
-        <button class="btn btn-quiet" id="report-copy" type="button" aria-live="polite">Copy report</button>
+        <p id="report-last" hidden></p>
+        <pre class="cmd" id="report-build" translate="no">{{REPORT}}</pre>
+        <button class="btn btn-quiet" id="report-copy" type="button" aria-live="polite" hidden>Copy report</button>
         <label id="report-manual" hidden>This browser blocked the copy. The report is selected here, so you can copy it yourself.<textarea rows="8" readonly></textarea></label>
         <p>This page sends nothing. Paste the report into a message to the developer.</p>
       </div>
@@ -357,8 +358,11 @@
     }
 
     // navigator.clipboard is missing on plain HTTP, where a hidden field still copies.
-    async function copy(text) {
-      try { await navigator.clipboard.writeText(text); return true; } catch {}
+    // A clipboard that never answers counts as a refusal. `still` says whether to go on after a wait.
+    async function copy(text, still = () => true) {
+      const late = new Promise((resolve, reject) => setTimeout(reject, 1500));
+      try { await Promise.race([navigator.clipboard.writeText(text), late]); return true; } catch {}
+      if (!still()) return false;
       const field = document.createElement('textarea');
       field.value = text;
       field.readOnly = true;
@@ -384,12 +388,17 @@
     const problem = document.getElementById('report-note');
     const copyReport = document.getElementById('report-copy');
     const manual = document.getElementById('report-manual');
+    copyReport.hidden = false;
     copyReport.addEventListener('click', async () => {
+      const note = problem.value;
       const details = document.getElementById('report-build').textContent;
-      const text = problem.value.trim() ? problem.value + '\n\n' + details : details;
-      const ok = await copy(text);
+      const text = note.trim() ? note + '\n\n' + details : details;
+      // Somebody who types on keeps the keyboard. The report they asked for is out of date by then.
+      const still = () => problem.value === note;
+      const ok = await copy(text, still);
       copyReport.textContent = ok ? 'Copied' : 'Copy failed';
       setTimeout(() => { copyReport.textContent = 'Copy report'; }, 1500);
+      if (!still()) return;
       manual.hidden = ok;
       if (ok) return copyReport.focus();
       const field = manual.querySelector('textarea');
@@ -416,6 +425,11 @@
       newer.append(title, 'You last ' + (last.install ? 'requested ' : 'downloaded ') +
         (last.version || 'a build') + ' on ' + when + '.');
       newer.hidden = false;
+      const which = document.getElementById('report-last');
+      const apart = last.version && version && last.version !== version;
+      which.textContent = 'You last requested ' + (apart ? last.version : 'another build') + ' here. This report is about ' +
+        (apart ? version : 'the build on this page') + '. If the problem is in the other one, say so in your note.';
+      which.hidden = false;
     }
     function remember(install) {
       newer.hidden = true;
@@ -428,17 +442,32 @@
     const replaced = document.getElementById('replaced');
     const reload = replaced.querySelector('button');
     reload.addEventListener('click', () => location.reload());
-    function isReplaced(files) {
-      if (files) replaced.hidden = files === b.dataset.files;
-      return !replaced.hidden;
+    const [heading, advice] = replaced.querySelectorAll('strong, span');
+    const texts = [heading.textContent, advice.textContent];
+    let asked = 0, answered = 0, requested = '';
+    // `order` is when the question went out. An older answer cannot undo a newer one.
+    function judge(status, files, order) {
+      if (order < answered) return !replaced.hidden;
+      answered = order;
+      const gone = status === 403 || status === 404 || status === 410;
+      // A good answer without a build means that the link now shows something else.
+      const same = status === 200 && files === b.dataset.files;
+      if (!gone && status !== 200) return !replaced.hidden;
+      replaced.hidden = same;
+      if (same) { requested = ''; return false; }
+      heading.textContent = gone && !files ? 'This link no longer opens' : texts[0];
+      const about = { file: 'The file you requested may be that build. ', install: 'An install you just started may fail. ' }[requested] || '';
+      advice.textContent = about + texts[1];
+      if (requested) try { localStorage.removeItem(storeKey); } catch {}
+      return true;
     }
-    let asking = null;
     function check() {
-      asking = asking || fetch(location.pathname, { method: 'HEAD', cache: 'no-store' })
-        .then((res) => isReplaced(res.headers.get('X-Artifact-Build')), () => false)
-        .finally(() => { asking = null; });
-      return asking;
+      const order = ++asked;
+      return fetch(location.pathname, { method: 'HEAD', cache: 'no-store' })
+        .then((res) => judge(res.status, res.headers.get('X-Artifact-Build'), order), () => !replaced.hidden);
     }
+    // Never takes the keyboard from somebody who is writing a report.
+    function point(el) { if (!report.contains(document.activeElement)) el.focus(); }
     function returned() { if (!document.hidden) check(); }
     addEventListener('focus', returned);
     document.addEventListener('visibilitychange', returned);
@@ -452,6 +481,7 @@
       const install = link.protocol === 'itms-services:';
       const kind = install ? 'Install' : link.pathname.split('.').pop().toUpperCase();
       const bytes = Number(link.dataset.bytes);
+      let checked = false;
       link.setAttribute('aria-live', 'polite');
 
       function sent(message) {
@@ -470,7 +500,7 @@
       link.addEventListener('click', (event) => {
         if (!replaced.hidden) {
           event.preventDefault();
-          reload.focus();
+          point(reload);
           return;
         }
         if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -479,16 +509,26 @@
           return;
         }
         link.setAttribute('aria-disabled', 'true');
-        // Keep native navigation for iOS, large builds and retries after a browser blocks a save.
-        if (install || p === 'ios' || !bytes || bytes > 200 * 1024 * 1024 ||
-            !('download' in link) || !URL.createObjectURL || link.dataset.state === 'sent') {
-          sent(install ? 'Install requested' : kind + ' download requested');
-          // The browser is already fetching, so all this can do is say what it may have fetched.
+        const big = !bytes || bytes > 200 * 1024 * 1024 || !('download' in link) || !URL.createObjectURL || link.dataset.state === 'sent';
+        // The browser saves these itself, so make sure first that it will save this build.
+        if (big && !install && p !== 'ios' && !checked) {
+          event.preventDefault();
           check().then((other) => {
-            if (!other) return;
-            replaced.querySelector('span').textContent = 'The file you requested may be that build. This page and its report still describe the build you opened.';
-            try { localStorage.removeItem(storeKey); } catch {}
+            link.removeAttribute('aria-disabled');
+            if (other) return point(reload);
+            checked = true;
+            link.click();
+            checked = false;
           });
+          return;
+        }
+        // Keep native navigation for iOS, large builds and retries after a browser blocks a save.
+        if (install || p === 'ios' || big) {
+          sent(install ? 'Install requested' : kind + ' download requested');
+          // The browser is already fetching, so all this can do is say what it may have fetched. An
+          // install names its build, so iOS gets that one or an error.
+          requested = install ? 'install' : p === 'ios' ? 'file' : '';
+          check();
           return;
         }
 
@@ -506,10 +546,11 @@
         request.onloadend = () => cancel.remove();
         request.open('GET', link.href);
         request.responseType = 'blob';
+        const order = ++asked;
         request.onreadystatechange = () => {
-          if (request.readyState !== 2 || !isReplaced(request.getResponseHeader('X-Artifact-Build'))) return;
+          if (request.readyState !== 2 || !judge(request.status, request.getResponseHeader('X-Artifact-Build'), order)) return;
           request.abort();
-          reload.focus();
+          point(reload);
         };
         let lastPercent = -1;
         request.onprogress = (e) => {
@@ -530,11 +571,12 @@
           link.removeAttribute('aria-disabled');
           delete link.dataset.state;
           link.innerHTML = label;
-          link.focus();
+          point(link);
         };
         request.onload = () => {
           const name = /filename="([^"]+)"/i.exec(request.getResponseHeader('Content-Disposition') || '');
-          if (request.status !== 200 || !name || !request.response?.size) return failed();
+          // The size also gives away a build that was being swapped while this one came in.
+          if (request.status !== 200 || !name || request.response?.size !== bytes) { check(); return failed(); }
           const save = document.createElement('a');
           save.href = URL.createObjectURL(request.response);
           save.download = name[1];
