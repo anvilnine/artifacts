@@ -50,7 +50,7 @@
 - Trash shows which file you are about to restore or delete when two have the same title. The buttons carry the title and slug for screen readers, and the question and the message after it show both. Questions in Details and the library do the same. Pins, versions and feedback show their ID, draft or date, projects show their full path, and API keys that share a name show their prefix.
 - With `CONTENT_URL` set, the artifact address no longer accepts your dashboard sign-in. If both addresses used one host name with two ports, an uploaded page could read your private files.
 - With `CONTENT_URL` set and plain HTTP, an uploaded page could make your browser unlock a private file for it. The dashboard now asks for a key itself. [What changes for a typed address](docs/deploy.md#a-separate-address-for-artifacts).
-- A cookie planted by a page on a sibling host name no longer locks you out of the dashboard.
+- A false sign-in cookie planted by a page on a sibling host name no longer locks you out of the dashboard.
 - With `CONTENT_URL` set and `BASE_URL` on `127.0.0.1`, the dashboard address no longer serves artifacts.
 - The hourly clean-up on local storage could delete the live files of a zip site, if a hand-made copy of its folder named an older upload that was still there. It now looks only at records that name their own folder.
 - A storage limit now counts everything an upload, copy or restore adds, such as empty files, the stored record and both files of an HTML page. Uploads could go over it.

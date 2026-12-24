@@ -360,7 +360,8 @@ origin as the page you are signed in to. Set `CONTENT_URL` to give artifacts ano
 
 1. Point a second hostname at this server. Use a different domain from the dashboard, for example
    `artifacts.example.com` and `artifacts.example.net`. Two names under one domain still share cookies
-   set for that domain.
+   set for that domain, and a page can set so many that the dashboard stops answering (error 431) until
+   you clear them.
 2. Set `CONTENT_URL` to it and restart. Your proxy must pass the original `Host` header.
 
 Artifacts share the new address with each other. A page you publish can still read another private
@@ -409,7 +410,7 @@ Automatic preview images count toward storage but are never refused. A `closed` 
 | Disabled or expired files | after you enable them or clear the date | same | same |
 | Files in Trash | after you restore them | same | same |
 | Reviewer feedback | yes | yes | yes |
-| Earlier versions | restore one, then download it | first 4,096 bytes of a text file and the lines that changed, nothing of a PDF or build | same as `no_uploads` |
+| Earlier versions | restore one, then download it | first 4,096 bytes of a text file and the changed lines that Compare shows, nothing of a PDF or build | same as `no_uploads` |
 | Pinned copies | open the pin link | open the pin link | no |
 
 To get the rest, set `SERVICE_MODE=active` and restart, or copy the storage.

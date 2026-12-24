@@ -1943,11 +1943,12 @@
   }
 
   // A plain link to a gated file leads the owner to the door. A click or a middle click on it asks
-  // for a key first.
+  // for a key first. On this page's own address the sign-in opens it, and a key would leave access
+  // behind after signing out.
   function openWithKey(link, a, raw) {
     if (!gated(a)) return;
     const go = (e) => {
-      if (e.type === 'auxclick' && e.button !== 1) return;
+      if (link.origin === location.origin || (e.type === 'auxclick' && e.button !== 1)) return;
       e.preventDefault();
       openFile(a, raw);
     };
