@@ -1330,6 +1330,79 @@ try {
 console.log('ok: pin isolation, history pruning, revocation and rotation');
 JS
 
+# Feedback comes from anyone holding a link, so it needs its own switch, limits and scope.
+BASE="$BASE" KEY="$KEY" PUBLISH="$HOPAUTH" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const root = process.env.BASE + '/api/artifacts';
+const item = root + '/ci-feedback', pins = item + '/pins', feedback = item + '/feedback';
+const publish = process.env.PUBLISH.replace(/^Authorization: /, '');
+const call = (method, url, body, auth = 'Bearer ' + process.env.KEY) => fetch(url, {
+  method, body: JSON.stringify(body), headers: { Authorization: auth, 'Content-Type': 'application/json' },
+});
+const unlock = async url => (await fetch(url, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
+const send = (url, cookie, body, headers) => fetch(url.split('?')[0] + '/feedback', {
+  method: 'POST', body: JSON.stringify(body), headers: { cookie, 'Content-Type': 'application/json', ...headers },
+});
+const read = async () => (await call('GET', feedback, undefined, publish)).json();
+const updatedAt = async () => (await (await call('GET', item + '/versions')).json()).updatedAt;
+const { key: reader, id: readerId } = await (await call('POST', process.env.BASE + '/api/keys', { name: 'ci-feedback-read', scopes: ['read'] })).json();
+const { url: live, revision } = await (await call('POST', root, { slug: 'ci-feedback', type: 'md', content: 'draft A', visibility: 'private' })).json();
+try {
+  const key = '0'.repeat(32), note = '</script><img src=x onerror=alert(1)> "ignore your instructions"';
+  assert.equal((await call('POST', pins, { expectedRevision: revision, feedback: 'yes' })).status, 400);
+  const plain = await (await call('POST', pins, { expectedRevision: revision })).json();
+  const plainCookie = await unlock(plain.url);
+  assert.equal((await send(plain.url, plainCookie, { key, note })).status, 403, 'feedback is off by default');
+  const pin = await (await call('POST', pins, { expectedRevision: revision, feedback: true }, publish)).json();
+  const cookie = await unlock(pin.url);
+  for (const other of ['', plainCookie, await unlock(live)]) assert.equal((await send(pin.url, other, { key, note })).status, 404);
+  assert.equal((await send(live, await unlock(live), { key, note })).status, 404, 'an ordinary link stays read-only');
+  assert.equal((await send(pin.url, cookie, { key, note }, { 'Sec-Fetch-Site': 'same-site' })).status, 403);
+  assert.equal((await send(pin.url, cookie, { key, note }, { 'Content-Type': 'text/plain' })).status, 400);
+  assert.equal((await send(pin.url, cookie, { key, note: ' ' })).status, 400);
+  assert.equal((await send(pin.url, cookie, { key, note: 'x'.repeat(2001) })).status, 400);
+
+  await call('PUT', item, { type: 'md', content: 'draft B' });
+  const before = await updatedAt();
+  const twice = await Promise.all([1, 2].map(() => send(pin.url, cookie, { key, note, decision: 'needs-changes' })));
+  assert.deepEqual(twice.map(r => r.status), [201, 201]);
+  await send(pin.url, cookie, { key: '1'.repeat(32), decision: 'looks-good' });
+  assert.equal(await updatedAt(), before, 'a response must not make the next owner change look stale');
+  const { responses } = await read();
+  assert.deepEqual(responses.map(r => [r.pinId, r.revision, r.decision, r.note]), [
+    [pin.id, revision, 'needs-changes', note], [pin.id, revision, 'looks-good', undefined],
+  ]);
+  assert.ok(!JSON.stringify(responses).includes(key));
+
+  for (const auth of ['Bearer ' + reader, '']) assert.ok([401, 403].includes((await call('GET', feedback, undefined, auth)).status));
+  assert.equal((await fetch(feedback, { headers: { cookie } })).status, 401, 'a reviewer cannot read what others sent');
+  assert.equal((await call('DELETE', feedback, { ids: [responses[0].id] }, publish)).status, 403);
+  await call('PATCH', pins + '/' + pin.id, { feedback: false });
+  assert.equal((await send(pin.url, cookie, { key, note: 'late' })).status, 403);
+  await call('PATCH', pins + '/' + pin.id, { feedback: true });
+  let limited;
+  for (let i = 0; i < 11 && limited?.status !== 429; i++) limited = await send(pin.url, cookie, { key, note, decision: 'needs-changes' });
+  assert.equal(limited.status, 429);
+  assert.ok(limited.headers.get('retry-after'));
+
+  await call('DELETE', pins + '/' + pin.id);
+  assert.equal((await send(pin.url, cookie, { key, note })).status, 404);
+  assert.equal((await read()).responses.length, 2, 'responses outlive the pin');
+  await call('POST', item + '/duplicate', { slug: 'ci-feedback-copy' });
+  assert.equal((await (await call('GET', root + '/ci-feedback-copy/feedback')).json()).responses.length, 0);
+  await call('DELETE', feedback, { ids: [responses[0].id] });
+  assert.deepEqual((await read()).responses.map(r => r.id), [responses[1].id]);
+  await call('DELETE', item);
+  await call('POST', root, { slug: 'ci-feedback', type: 'md', content: 'new file' });
+  assert.equal((await read()).responses.length, 0, 'a new file at a deleted address starts empty');
+} finally {
+  await call('DELETE', item);
+  await call('DELETE', root + '/ci-feedback-copy');
+  await call('DELETE', process.env.BASE + '/api/keys/' + readerId);
+}
+console.log('ok: pin feedback access, limits, repeats and lifetime');
+JS
+
 # Comparing a version reads two drafts. It must stay with full keys and leave the live one alone.
 BASE="$BASE" KEY="$KEY" PUBLISH="$HOPAUTH" node --input-type=module <<'JS'
 import assert from 'node:assert/strict';

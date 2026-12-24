@@ -5,6 +5,7 @@
 ### Added
 
 - Pin a current or earlier HTML, JSX, TSX, Markdown, BPMN or PDF version from Details. Each private link keeps that version until it expires or you revoke it. The REST API and `pin_artifact` MCP tool can create pins too.
+- A pin can accept feedback. Reviewers send a note, "Looks good" or "Needs changes" from the pinned page, and it stays with that draft after you save the next one. Read and delete responses in Details, over REST, or read them with the `get_artifact_feedback` MCP tool. It is off until you turn it on for a pin. A response shows that somebody had the link, never who.
 - Source reads now include a revision. Send it with an API, MCP or CLI update to catch edits made since you read the file. The dashboard checks it when you replace a file, repoint a redirect or restore a version over a single file, and offers to reload the file when its content changed somewhere else.
 - When you return to an open draft, the page tells you if a newer one was saved and offers a button to load it. Your place and anything you typed stay until you choose to load it. It also says when you can no longer open the draft. This works in the viewer frame and on Markdown, BPMN and PDF pages.
 - Restore now shows which lines will change in the current file before you confirm. If the file changes while you read the comparison, the restore is refused. The API has it at `GET /api/artifacts/:slug/versions/:id/compare`.

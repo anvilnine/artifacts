@@ -11,6 +11,18 @@
         const message = document.createElement('main');
         message.textContent = 'This fixed copy is no longer available.';
         message.style.cssText = 'margin:auto;padding:2rem;line-height:1.5;text-align:center';
+        const typed = document.querySelector('#feedback textarea')?.value.trim();
+        if (typed) {
+          const kept = document.createElement('textarea');
+          kept.readOnly = true;
+          kept.value = typed;
+          kept.rows = 8;
+          kept.style.cssText = 'display:block;width:min(560px,100%);margin:.5rem auto 0;padding:.5rem;font:inherit';
+          const label = document.createElement('label');
+          label.append('This note was still in the form. Copy it if you need it.', kept);
+          label.style.cssText = 'display:block;margin-top:1.5rem';
+          message.append(label);
+        }
         document.body.replaceChildren(message);
         clearInterval(timer);
       }

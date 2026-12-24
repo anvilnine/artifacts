@@ -45,8 +45,8 @@ instance that already has one.
 | Scope | Grants |
 |---|---|
 | `read` | list artifacts, read config, mint a share link, fetch an artifact's QR code, MCP `list_artifacts` |
-| `publish` | create / replace / patch artifacts, pin the current file, MCP publishing tools (implies `read`) |
-| `full` | delete, write config, pin an earlier version, list or manage [pins](api.md#private-pins), MCP `delete_artifact` (implies `publish`) |
+| `publish` | create / replace / patch artifacts, pin the current file, read [reviewer feedback](api.md#reviewer-feedback), MCP publishing tools (implies `read`) |
+| `full` | delete, write config, pin an earlier version, list or manage [pins](api.md#private-pins), delete feedback, MCP `delete_artifact` (implies `publish`) |
 
 A key carries one or more scopes; its effective level is the highest. Minting, listing, and revoking keys is **not** a scope — it requires the admin session or the bootstrap key. A managed key, even a `full` one, cannot manage keys.
 

@@ -531,6 +531,7 @@
   .panel { background: var(--paper); border-radius: 14px; padding: 20px; box-shadow: inset 0 0 0 1.5px var(--hair), inset 0 1.5px 0 var(--rim); margin-bottom: 18px; min-width: 0; }
   [data-pins] h3 { margin: 22px 0 0; font-size: 15px; }
   .version-row, .retention { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .feedback-note { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .version-row { border-top: 1.5px solid var(--hair); padding-top: 12px; margin-top: 12px; }
   .version-row > div, .version-row > b, .retention label { flex: 1 1 150px; }
   .retention select { width: auto; }
@@ -4448,7 +4449,8 @@
 
   async function loadPins(a, box) {
     const base = '/api/artifacts/' + encodeURIComponent(a.slug) + '/pins';
-    const result = await api('GET', base);
+    const feedbackUrl = '/api/artifacts/' + encodeURIComponent(a.slug) + '/feedback';
+    const [result, feedback] = await Promise.all([api('GET', base), api('GET', feedbackUrl)]);
     if (!box.isConnected) return;
     const list = qs('[data-pins]', box);
     if (!result.ok) { list.textContent = errText(result); return; }
@@ -4459,7 +4461,11 @@
       const date = new Date(pin ? pin.expiresAt : defaultExpiry);
       date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
       const expectedRevision = a.revision;
+      const node = document.createElement('label');
+      node.className = 'radio-card';
+      node.innerHTML = '<input type="checkbox"><div><b>Accept feedback</b><span>Anyone with the link can send a note and a decision.</span></div>';
       const done = await ask({
+        node: pin ? undefined : node,
         title: pin ? 'Change pin expiry' : 'Pin this version?',
         body: pin ? 'The same link will use the new expiry.' : 'Anyone with this private link can open a fixed copy until the link or file expires.',
         input: { type: 'datetime-local', label: 'Expires in your local time', value: date.toISOString().slice(0, 16) },
@@ -4468,7 +4474,7 @@
           if (!(Date.parse(value) > Date.now())) return 'Choose a future date and time.';
           const expiresAt = new Date(value).toISOString();
           const r = pin ? await api('PATCH', base + '/' + pin.id, { expiresAt })
-            : await api('POST', base, { expiresAt, expectedRevision, versionId });
+            : await api('POST', base, { expiresAt, expectedRevision, versionId, feedback: qs('input', node).checked });
           if (r.data.currentRevision) return 'The file changed. Reload before pinning a version.';
           if (!r.ok) return errText(r);
         },
@@ -4487,15 +4493,23 @@
       const row = document.createElement('div');
       row.className = 'version-row';
       row.innerHTML = `<div><b>Pin ${esc(pin.id.slice(0, 8))}</b>
-        <div class="hint">${esc(pin.type)} · Revision ${esc(pin.revision.slice(0, 8))}<br>Pinned ${esc(fmtFull(pin.createdAt))}<br>Expires ${esc(fmtFull(pin.expiresAt))}</div></div>
+        <div class="hint">${esc(pin.type)} · Revision ${esc(pin.revision.slice(0, 8))}<br>Pinned ${esc(fmtFull(pin.createdAt))}<br>Expires ${esc(fmtFull(pin.expiresAt))}${pin.feedback ? '<br>Accepts feedback' : ''}</div></div>
         <button type="button" class="btn sm" data-pin-copy>Copy link</button>
         <button type="button" class="btn sm" data-pin-edit>Change expiry</button>
+        <button type="button" class="btn sm" data-pin-feedback>${pin.feedback ? 'Stop feedback' : 'Accept feedback'}</button>
         <button type="button" class="btn sm btn-danger" data-pin-revoke>Revoke</button>`;
       qs('[data-pin-copy]', row).onclick = async () => {
         if (await copyText(pin.url)) toast('Private link copied.');
         else copyByHand(pin.url, 'Private link');
       };
       qs('[data-pin-edit]', row).onclick = () => change(pin);
+      qs('[data-pin-feedback]', row).onclick = async () => {
+        const r = await api('PATCH', base + '/' + pin.id, { feedback: !pin.feedback });
+        if (!r.ok) return toast(errText(r), { error: true });
+        await refresh();
+        qs('#versionHeading', $('vFile'))?.focus({ preventScroll: true });
+        toast(pin.feedback ? 'This pin no longer accepts feedback.' : 'This pin accepts feedback.');
+      };
       qs('[data-pin-revoke]', row).onclick = async () => {
         if (!await confirmDlg('Revoke this pin?', 'This link will stop working, including in open tabs.', 'Revoke', true)) return;
         const r = await api('DELETE', base + '/' + pin.id);
@@ -4506,6 +4520,39 @@
       };
       list.append(row);
     }
+
+    const responses = feedback.data.responses || [];
+    if (feedback.ok && !responses.length) return;
+    const section = document.createElement('div');
+    section.innerHTML = `<h3>Feedback</h3><p class="hint">${feedback.ok ? 'Anyone with a pin link could have sent this. It does not show who they are, and it is not an approval.' : esc(errText(feedback))}</p>`;
+    const remove = (ids, title) => async () => {
+      if (!await confirmDlg(title, 'You cannot undo this.', 'Delete', true)) return;
+      const r = await api('DELETE', feedbackUrl, { ids });
+      if (!r.ok) return toast(errText(r), { error: true });
+      await loadPins(a, box);
+      qs('#versionHeading', $('vFile'))?.focus({ preventScroll: true });
+      toast('Feedback deleted.');
+    };
+    for (const r of [...responses].reverse()) {
+      const row = document.createElement('div');
+      row.className = 'version-row';
+      const title = { 'looks-good': 'Looks good', 'needs-changes': 'Needs changes' }[r.decision] || 'Note';
+      row.innerHTML = `<div><b>${title}</b>${r.note ? `<p class="feedback-note" dir="auto">${esc(r.note)}</p>` : ''}
+        <div class="hint">On ${r.revision === a.revision ? 'the current draft' : 'an earlier draft'}, pin ${esc(r.pinId.slice(0, 8))} · Revision ${esc(r.revision.slice(0, 8))}<br>Pinned ${esc(fmtFull(r.pinnedAt))}<br>Sent ${esc(fmtFull(r.createdAt))}</div></div>
+        <button type="button" class="btn sm btn-danger">Delete</button>`;
+      qs('button', row).onclick = remove([r.id], 'Delete this feedback?');
+      section.append(row);
+    }
+    if (responses.length > 1) {
+      const all = document.createElement('button');
+      all.type = 'button';
+      all.className = 'btn sm btn-danger';
+      all.textContent = 'Delete all feedback';
+      all.style.marginTop = '12px';
+      all.onclick = remove(responses.map(r => r.id), 'Delete all ' + responses.length + ' responses?');
+      section.append(all);
+    }
+    list.append(section);
   }
 
   async function loadVersions(a, box) {

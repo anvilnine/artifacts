@@ -1,0 +1,76 @@
+<details id="feedback">
+  <summary>Give feedback</summary>
+  <form method="post">
+    <fieldset>
+      <legend>Decision</legend>
+      <label><input type="radio" name="decision" value="" checked> None</label>
+      <label><input type="radio" name="decision" value="looks-good"> Looks good</label>
+      <label><input type="radio" name="decision" value="needs-changes"> Needs changes</label>
+    </fieldset>
+    <label for="feedbackNote">Note</label>
+    <textarea id="feedbackNote" name="note" rows="3" aria-describedby="feedbackHint"></textarea>
+    <p id="feedbackHint">Anyone who can edit this file can read your feedback. Leave out passwords and other secrets. You cannot change it after sending.</p>
+    <button type="submit">Send feedback</button>
+    <p role="status"></p>
+  </form>
+</details>
+<style>
+  #feedback { flex: 0 0 auto; max-height: 65vh; overflow: auto; background: var(--bar-bg); color: var(--bar-fg); border-bottom: 1px solid var(--bar-border); font-size: 14px; line-height: 1.45; }
+  #feedback summary { padding: 9px 12px; text-align: center; font-weight: 500; cursor: pointer; }
+  #feedback form { max-width: 560px; margin: 0 auto; padding: 4px 12px 14px; }
+  #feedback fieldset { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 10px; padding: 0; border: 0; }
+  #feedback legend, #feedback > form > label { padding: 0; margin-bottom: 4px; font-weight: 500; }
+  #feedback fieldset label { padding: 4px 0; }
+  #feedback textarea { display: block; width: 100%; margin-top: 4px; padding: 8px; resize: vertical; border: 1px solid var(--bar-muted); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 16px; }
+  #feedback p { margin: 8px 0; color: var(--bar-muted); }
+  #feedback p[role=status] { margin-bottom: 0; color: var(--bar-fg); }
+  #feedback p[role=status]:empty { display: none; }
+  #feedback button { min-height: 36px; padding: 6px 14px; border: 1px solid var(--bar-muted); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-weight: 500; cursor: pointer; }
+  #feedback button[aria-disabled] { opacity: .6; }
+</style>
+<script>
+(() => {
+  const form = document.querySelector('#feedback form');
+  const status = form.querySelector('[role=status]');
+  const button = form.querySelector('button');
+  // Random, for this browser only. The server uses it to store a repeated send once.
+  let key = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  const browserKey = () => {
+    try {
+      const saved = localStorage.getItem('artifactFeedbackKey');
+      if (/^[a-f0-9]{32}$/.test(saved)) key = saved;
+      else localStorage.setItem('artifactFeedbackKey', key);
+    } catch { /* Storage is blocked. This tab keeps its own key. */ }
+    return key;
+  };
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (button.hasAttribute('aria-disabled')) return;
+    const { note, decision } = Object.fromEntries(new FormData(form));
+    button.setAttribute('aria-disabled', 'true');
+    status.textContent = 'Sending…';
+    try {
+      const r = await fetch(location.pathname + '/feedback', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: browserKey(), note, decision }),
+      });
+      if (r.status >= 500) throw new Error('unknown result');
+      if (r.ok) {
+        const now = Object.fromEntries(new FormData(form));
+        if (now.note === note && now.decision === decision) form.reset();
+        status.textContent = 'Feedback sent.';
+      } else if (r.status === 404) {
+        status.textContent = 'Not sent. This link has ended.';
+        dispatchEvent(new Event('focus')); // The access check closes the copy and keeps the note.
+      } else {
+        const { error } = await r.json().catch(() => ({}));
+        status.textContent = 'Not sent. ' + (error || 'Try again.');
+      }
+    } catch {
+      status.textContent = 'The server did not confirm it. Send it again. If it already arrived, it will not be stored twice.';
+    } finally {
+      button.removeAttribute('aria-disabled');
+    }
+  });
+})();
+</script>

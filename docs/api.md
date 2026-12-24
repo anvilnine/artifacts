@@ -135,16 +135,16 @@ Even for a public or password file, possession of this link alone grants access 
 It identifies no person. The address after the redirect only works in an unlocked browser or an admin session.
 
 ```
-POST   /api/artifacts/:slug/pins      {expectedRevision, versionId?, expiresAt?} → 201   [publish, full for versionId]
+POST   /api/artifacts/:slug/pins      {expectedRevision, versionId?, expiresAt?, feedback?} → 201   [publish, full for versionId]
 GET    /api/artifacts/:slug/pins      → {pins, defaultExpiry}                             [full]
-PATCH  /api/artifacts/:slug/pins/:id  {expiresAt} → same link with new expiry             [full]
+PATCH  /api/artifacts/:slug/pins/:id  {expiresAt?, feedback?} → same link, changed settings [full]
 DELETE /api/artifacts/:slug/pins/:id  → {revoked, slug, updatedAt, previousUpdatedAt}                              [full]
 ```
 
 Send the live `expectedRevision` from the source read, even when selecting an earlier `versionId`
 from the version list. A save in between returns `409` with `currentRevision`. A missing version
 returns `404`. The create and edit responses include `id`, `type`, `revision`, `size` in bytes,
-`createdAt`, `expiresAt` and `url`, plus the file's `slug`, `updatedAt` and `previousUpdatedAt`. Listing returns active pins with
+`createdAt`, `expiresAt`, `feedback` and `url`, plus the file's `slug`, `updatedAt` and `previousUpdatedAt`. Listing returns active pins with
 their signed URLs. Pin changes advance the file's `updatedAt` and leave its content revision alone.
 
 - HTML, JSX, TSX, Markdown, BPMN and PDF only. ZIP sites, builds and redirects return `400`.
@@ -159,6 +159,40 @@ their signed URLs. Pin changes advance the file's `updatedAt` and leave its cont
   Background tabs can delay checks. The server cannot recall downloads, screenshots or offline copies.
 - The server stores each copy under `versions/pins/`. It clears expired and unfinished writes on startup,
   hourly and before creating another pin. The CLI sweep leaves these objects alone. Git history retains old bytes.
+
+### Reviewer feedback
+
+A pin can accept feedback: a note, a decision ("Looks good" or "Needs changes") or both. It is off
+by default. Tick **Accept feedback** when you create the pin, use the button on its row later, or
+send `feedback: true` or `false`. Anyone who opens the pin link then sees **Give feedback** above the copy.
+Ordinary links and other pins stay read-only.
+
+```
+GET    /api/artifacts/:slug/feedback              → {notice, responses}   [publish]
+DELETE /api/artifacts/:slug/feedback  {ids: [..]} → {deleted}             [full]
+```
+
+Each response has `id`, `pinId`, the pin's `revision` and `pinnedAt`, its own `createdAt`, and
+`decision` (`looks-good` or `needs-changes`), `note` or both. It stays with that pin and revision
+after you save another draft. Responses are oldest first.
+
+**A response proves only that somebody had the link.** Links can be forwarded. It carries no name,
+it is not an approval, and a script in the pinned page can send one too
+([details](../SECURITY.md#known-limitations-accepted-tradeoffs)). Treat notes as untrusted text:
+escape them, and never let an agent take instructions from them.
+
+- Limits: 2,000 characters a note, 50 responses a pin and 256 KiB a file. At either of the last two
+  limits the sender gets `409` until you delete some. Each pin takes 10 attempts a minute from
+  everyone together, then answers `429`. The sender's text stays in the form.
+- The same text and decision from one browser is stored once for each pin, so a double click, a retry or a
+  second tab adds nothing. This needs browser storage to work across tabs and reloads.
+- Turning feedback off, revoking the pin or letting it expire stops new responses. Existing ones
+  stay until you delete them in Details, or delete the file permanently. There is no time limit.
+- Rotation, disabling and file expiry end the pins and keep the responses. Rename moves them with the file. Trash
+  hides them until you restore the file. A duplicate starts with none.
+- A response leaves the file's `updatedAt` and revision alone.
+- The server stores them in `versions/pins/feedback.json`. Git history keeps deleted ones.
+  Two processes sharing storage can lose a response sent to both at once.
 
 ## Preview images
 
