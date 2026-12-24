@@ -4,6 +4,8 @@
 
 ### Added
 
+- See how many files this server holds, by format and size, under **Settings → Usage** or with `GET /api/usage`. Nothing leaves the server.
+- Send Anvil Nine a daily usage report, if you choose to. It is off by default, needs `USAGE_REPORT_URL`, and Settings shows the exact report first. See [Usage reports](docs/deploy.md#usage-reports).
 - Create an API key from anywhere in the dashboard. Press Cmd+K or Ctrl+K, type `token` and select **New API key**.
 
 ### Changed

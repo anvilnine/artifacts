@@ -129,6 +129,7 @@ What to know before turning it on:
 | `TRUST_PROXY` | no | `none` | Client-IP source for rate limiting: `none` (socket address), `cloudflare` (`CF-Connecting-IP`), or `xff` (last hop of `X-Forwarded-For`). See the security note below. |
 | `DEFAULT_VISIBILITY` | no | `private` | Visibility for a new artifact when the caller gives none: `private` or `public`. Ships `private` (opt in to public). |
 | `APP_MAX_MB` | no | `200` | Largest app build (`.apk`, `.aab`, `.ipa`) the upload routes accept, in MB. The file is held in memory while it is checked. A value that is not a number from 1 to 4096 uses 200. See [app builds](formats.md#app-builds-apk-aab-ipa). |
+| `USAGE_REPORT_URL` | no | none | Where the optional daily [usage report](#usage-reports) goes. An `https` address. Nothing is sent until an admin also turns reports on. |
 | `CAP_TOKEN_TTL_DAYS` | no | `30` | Default lifetime of a capability share link (`?k=` token) for `private`/`password` artifacts. A value that is not a positive number (a typo, `0`, a negative) logs a warning and uses 30. |
 | `CAP_TOKEN_MAX_TTL_DAYS` | no | `365` | Maximum days for new links, including the default and requests for `never`. Set to `never` to permit unlimited links. Invalid values fall back to 365. Artifact expiry still applies. |
 
@@ -142,6 +143,41 @@ The two secrets are separate on purpose, and neither is written at boot:
 Keeping them apart is what lets a password change sign out every admin session without breaking share links that are already out there.
 
 `auth.json` holds both secrets, the admin password hash and salt, and a sha256 of every managed key, so treat it as a secret file. On the `local` backend it is `${DATA_DIR}/artifacts/auth.json`, written mode `0644`; `chmod 600` it and give it to the user the server runs as. The server does not tighten the mode for you.
+
+### Usage reports
+
+**Settings → Usage** counts what this server holds: files by format, sizes and how many were added in
+the last day. The counts stay on the server.
+
+An admin can also send Anvil Nine one report a day, which helps decide what to support next. Reports
+are off by default. Two things turn them on: `USAGE_REPORT_URL` on the server, and the switch in
+**Settings → Usage**. The same page shows the exact report before you turn it on.
+
+A report looks like this, and holds no other field:
+
+```json
+{
+  "schema": 1,
+  "installation": "0b8f6c1e-7a52-4c1d-9e0a-3f6d2b9c4e11",
+  "version": "1.9.0",
+  "storage": "local",
+  "artifacts": 42,
+  "publishedLast24h": 3,
+  "types": { "html": 30, "md": 12 },
+  "bytes": 1830400,
+  "unmeasured": 0,
+  "sizes": { "under100KB": 40, "under1MB": 2 },
+  "failures": { "tooLarge": 1 }
+}
+```
+
+- `installation` is a random ID made when you turn reports on. Turning them off deletes it.
+- `failures` counts refused publishes in the last 24 hours by kind: `invalid`, `tooLarge`, `conflict`,
+  `storage` or `server`. A restart sets it back to zero.
+- `unmeasured` counts files with no known size. Zip sites published before this version have none
+  until you replace them.
+- A report never holds titles, slugs, links, project names, content, keys or names of people. The
+  receiving server sees your server's IP address, as any web server does.
 
 ### Running multiple replicas
 
