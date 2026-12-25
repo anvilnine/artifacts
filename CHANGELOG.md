@@ -21,6 +21,7 @@
 
 - **Connect is three steps.** Pick your tool, make a key named after it, and paste one finished command or file with your address and key in it.
 - Connect watches for the first page from the new key and says when it arrives.
+- When uploads are paused or the account is closed, Connect says that a key works again once uploads do.
 - Keys say what they may do and when they were last used. Removing one that was not used this week can be undone.
 - A new key has no end date unless you give it one.
 - Toolbar and Markdown settings save by themselves. Name and logo have one Save button that appears when something changed.

@@ -385,7 +385,8 @@ function renderWait() {
   const box = $('conWait');
   const w = CON.wait && CON.wait.toolId === CON.tool ? CON.wait : null;
   const tool = curTool();
-  const sig = w ? [w.phase, w.failed, w.keyId].join('|') : '';
+  const blocked = !!w && !!publishBlock();
+  const sig = w ? [w.phase, w.failed, w.keyId, blocked].join('|') : '';
   const arrived = !!w && w.phase === 'arrived';
   $('stepUse').classList.toggle('done', arrived);
   // One filled button on a screen: "Open it" takes it over from the copy button.
@@ -403,8 +404,9 @@ function renderWait() {
   const words = el('div', 'wait-words');
   row.append(w.phase === 'arrived' ? svgIcon('check') : el('span', 'wait-dot'), words);
   const say = (head, sub) => { words.append(el('p', 'wait-h', head)); if (sub) words.append(el('p', 'wait-s', sub)); };
-  if (w.phase === 'waiting') say('Waiting for the first page from ' + tool.from, w.failed ? 'Cannot check right now. Trying again.' : 'This line changes by itself. Keep this page open.');
-  else if (w.phase === 'connected') say(tool.from.replace(/^./, (ch) => ch.toUpperCase()) + ' is connected', w.failed ? 'Cannot check right now. Trying again.' : 'Waiting for its first page.');
+  const sub = (usual) => (w.failed ? 'Cannot check right now. Trying again.' : blocked ? 'No page can arrive until uploads work again.' : usual);
+  if (w.phase === 'waiting') say('Waiting for the first page from ' + tool.from, sub('This line changes by itself. Keep this page open.'));
+  else if (w.phase === 'connected') say(tool.from.replace(/^./, (ch) => ch.toUpperCase()) + ' is connected', sub('Waiting for its first page.'));
   else if (w.phase === 'stopped') {
     say('Stopped checking after 10 minutes', 'Your key still works.');
     const b = el('button', 'btn sm', 'Check again');
@@ -507,6 +509,10 @@ function madeBox(made, { again, done, show }) {
 }
 
 function renderStepKey() {
+  // Paused, closed or full: a key can still be made, and publishes again when new files can.
+  const blocked = publishBlock();
+  $('conPaused').hidden = !blocked;
+  $('conPaused').textContent = blocked ? blocked + ' A key works again once uploads do.' : '';
   const made = CON.made.get(CON.tool);
   const problem = unreachable(curTool());
   $('keyNeedless').hidden = !problem;
@@ -714,6 +720,8 @@ $('conTools').addEventListener('change', (e) => {
   renderConnect();
 });
 onPhone.addEventListener('change', () => { if (S.route.name === 'connect') renderConnect(); });
+// The room used is counted after the screen is drawn.
+new MutationObserver(() => { if (S.route.name === 'connect') renderConnect(); }).observe(document.body, { attributes: true, attributeFilter: ['data-nopublish'] });
 $('conShow').addEventListener('click', () => { CON.stepsOnPhone = true; renderConnect(); $('toolTitle').focus(); });
 $('conSend').addEventListener('click', () => {
   const url = location.origin + '/#connect';
