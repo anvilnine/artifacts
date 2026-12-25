@@ -338,8 +338,9 @@ function grantEpoch(meta) {
   return meta.visibilityId ? `${meta.visibilityId}:${epoch}` : epoch;
 }
 
-// The URL to hand out: public is the bare link; private/password carry a token so the
-// private default costs the operator nothing — what they copy is immediately viewable.
+// The URL to hand out: public and password files get the bare link, and a password file's link
+// asks for the password. Private carries a token so the private default costs the operator
+// nothing — what they copy is immediately viewable.
 // The permanent URL of an artifact: no token, and the trailing slash a zip site needs so its
 // relative assets resolve. Both the share link and the QR code start here, so the slash rule
 // lives in one place.
@@ -348,9 +349,19 @@ function canonicalUrl(meta) {
 }
 
 function tokenedUrl(meta, ttlMs, now) {
-  const base = canonicalUrl(meta);
-  if (!artifactGated(meta)) return base;
-  return `${base}?k=${signCapToken(meta.slug, grantEpoch(meta), ttlMs, {}, now)}`;
+  return meta.visibility === 'private' ? keyUrl(meta, ttlMs, now) : canonicalUrl(meta);
+}
+
+// Opens a gated file at once. For a password file that goes past the password.
+function keyUrl(meta, ttlMs, now) {
+  return `${canonicalUrl(meta)}?k=${signCapToken(meta.slug, grantEpoch(meta), ttlMs, {}, now)}`;
+}
+
+// Only for a caller that asked for this link. Nothing for a file without a password.
+function withoutPasswordFields(meta, mint = () => keyUrl(meta)) {
+  return meta.visibility === 'password'
+    ? { url_without_password: mint(), url_without_password_note: 'Anyone with this link opens the file without typing the password.' }
+    : {};
 }
 
 function projectCookieName(project) {
@@ -476,6 +487,8 @@ async function artifactUnlocked(req, meta) {
 // publishable here and stay invisible to the type-change cleanup there.
 const TYPES = Object.keys(SOURCE_EXT);
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
+// The dashboard says the same for this fault.
+const SLUG_MESSAGE = 'Use 3 to 64 lowercase letters, digits and dashes, starting with a letter or digit.';
 const TAG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const MAX_TAGS = 10;
 // A project is one grouping label per artifact, optionally a path of up to four segments
@@ -1053,7 +1066,7 @@ function extractSiteFiles(zip) {
   }
 
   if (!files.some((f) => f.relPath === 'index.html')) {
-    throw new ApiError(400, 'zip must contain index.html at its root');
+    throw new ApiError(400, 'This zip has no index.html at the top. Zip the files, not the folder around them.');
   }
 
   // Decompress here, before anything is written, and count the bytes that come out rather than
@@ -1076,7 +1089,7 @@ const ZIP_TOO_BIG = `zip uncompressed size exceeds ${ZIP_MAX_UNCOMPRESSED / (102
 async function saveZipArtifact(buffer, input, replace) {
   const wanted = wantedSlug(input.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) {
-    throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
+    throw new ApiError(400, SLUG_MESSAGE);
   }
   const finalSlug = wanted || nanoid();
   if (replace) await settleHere(finalSlug);
@@ -1194,7 +1207,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
 async function saveAppArtifact(buffer, input, { replace = false, mustInstall = false } = {}) {
   const wanted = wantedSlug(input.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) {
-    throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
+    throw new ApiError(400, SLUG_MESSAGE);
   }
   const expect = typeof input.type === 'string' && input.type ? input.type : undefined;
   const { type, app } = inspectAppBuild(buffer, { expect });
@@ -1426,7 +1439,7 @@ function wantedSlug(value) {
 async function saveArtifact(input, opts = {}) {
   const wanted = wantedSlug(input.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) {
-    throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
+    throw new ApiError(400, SLUG_MESSAGE);
   }
   const finalSlug = wanted || nanoid();
   if (opts?.replace) await settleHere(finalSlug);
@@ -1653,7 +1666,7 @@ async function duplicateArtifact(sourceSlug, body = {}, { keyId = null } = {}) {
   // means "pick one", where the same value on a publish is a 400.
   const targetSlug = wantedSlug(body.slug) || nanoid();
   if (!SLUG_RE.test(targetSlug)) {
-    throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
+    throw new ApiError(400, SLUG_MESSAGE);
   }
   // Both names: the target because the 409 below is a read-then-write, and the source because
   // copySlug walks its directory while a PATCH there may be renaming a scratch file into place.
@@ -1931,7 +1944,7 @@ async function patchArtifact(slug, patch, expected, createdAt, { card = false } 
   const newSlug = wantedSlug(patch?.slug);
   const renaming = newSlug !== undefined && newSlug !== slug;
   if (renaming && !SLUG_RE.test(newSlug)) {
-    throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
+    throw new ApiError(400, SLUG_MESSAGE);
   }
   await (renaming ? settleMark(slug) : settleHere(slug));
   const apply = () => applyPatch(slug, patch, newSlug, expected, createdAt, card);
@@ -2161,8 +2174,12 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt, card) {
   const nowVisible = !meta.disabled && !isExpired(meta);
   if ((renaming || (wasHidden && nowVisible)) && wantsAutoPreview(meta)) queueAutoPreview(meta.slug, meta);
   const url = tokenedUrl(meta, ttlMs);
-  if (card) return artifactCard(meta, url);
-  return { slug: meta.slug, updatedAt: meta.updatedAt, previousUpdatedAt, url, visibility: meta.visibility || 'public' };
+  // The plain address of a password file looks the same after a rotation, so say what ended.
+  const note = changes.rotateToken && meta.visibility === 'password'
+    ? 'Earlier links, and browsers that typed the password, no longer open this file. The address and the password stay.'
+    : undefined;
+  if (card) return artifactCard(meta, url, { note });
+  return { slug: meta.slug, updatedAt: meta.updatedAt, previousUpdatedAt, url, visibility: meta.visibility || 'public', ...(note && { note }) };
 }
 
 // Chained too. A delete running beside a patch emptied the namespace between the patch's read
@@ -3746,8 +3763,9 @@ app.delete('/api/artifacts/:slug', requireAuth('full'), async (req, res, next) =
 });
 
 // Mint a fresh shareable link without mutating the artifact. The dashboard calls this to
-// copy a private/password link on demand, so tokens are never embedded in list rows (which
-// would write them into logs on every dashboard load).
+// copy a private link on demand, so tokens are never embedded in list rows (which would write
+// them into logs on every dashboard load). For a password file this call is also how a caller
+// asks for the link that goes past the password, as url_without_password.
 app.get('/api/artifacts/:slug/link', requireAuth('read'), async (req, res, next) => {
   try {
     const meta = SLUG_RE.test(req.params.slug) ? await readMeta(req.params.slug) : null;
@@ -3760,9 +3778,12 @@ app.get('/api/artifacts/:slug/link', requireAuth('read'), async (req, res, next)
     // minutes. The browser that used it stays in as long as with an ordinary link.
     if (req.query.open === '1' && ['private', 'password'].includes(meta.visibility)) {
       const token = signCapToken(meta.slug, grantEpoch(meta), OWNER_OPEN_TTL_MS, { until: Date.now() + Math.min(capLifetime(), UNLOCK_TTL_MS) });
-      return res.json({ url: `${canonicalUrl(meta)}?k=${encodeURIComponent(token)}`, visibility: meta.visibility });
+      const key = `${canonicalUrl(meta)}?k=${encodeURIComponent(token)}`;
+      const url = meta.visibility === 'private' ? key : canonicalUrl(meta);
+      return res.json({ url, visibility: meta.visibility, ...withoutPasswordFields(meta, () => key) });
     }
-    res.json({ url: tokenedUrl(meta, capLifetime(req.query.ttl)), visibility: meta.visibility || 'public' });
+    const ttlMs = capLifetime(req.query.ttl);
+    res.json({ url: tokenedUrl(meta, ttlMs), visibility: meta.visibility || 'public', ...withoutPasswordFields(meta, () => keyUrl(meta, ttlMs)) });
   } catch (err) {
     next(err);
   }
@@ -4630,13 +4651,17 @@ app.delete('/api/keys/:id', requireAdmin, async (req, res, next) => {
 // MCP (streamable HTTP, stateless)
 // ---------------------------------------------------------------------------
 
-function artifactCard(meta, url, { revision, warnings } = {}) {
+function artifactCard(meta, url, { revision, warnings, note } = {}) {
   const { slug, title, type, project, expiresAt, updatedAt } = meta;
   // Some clients, Claude Code among them, hand the model only the card, so the link is in it too.
   const card = { url, slug, title, type, project, expiresAt, updatedAt, visibility: meta.visibility || 'public' };
   if (revision) card.revision = revision;
   if (meta.disabled || isExpired(meta)) card.unavailable = true;
   const result = { content: [{ type: 'text', text: url }], structuredContent: card };
+  if (note) {
+    card.note = note;
+    result.content.push({ type: 'text', text: note });
+  }
   if (warnings?.length) {
     card.warnings = warnings;
     result.content.push(...warnings.map((text) => ({ type: 'text', text })));
@@ -4666,7 +4691,8 @@ const MCP_INSTRUCTIONS = `Dropkiln turns HTML, React, Markdown, BPMN diagrams an
 
 - Publish only when asked, with visibility "private" unless the person wants other access.
 - To change a draft, take its slug from this conversation or find it with list_artifacts. If several fit, ask which one. Read it with get_artifact_source and send that revision to update_artifact as expectedRevision. Never publish a second copy instead.
-- Give the person the complete link from the result, including everything after ?k=. Anyone holding it can open the file.
+- Give the person the complete link from the result, including everything after ?k=. Anyone holding a private or public link can open the file.
+- A password file has a plain link that asks for the password. Give the person that link and tell them to send the password separately. Ask for url_without_password only when the person wants a link that skips the password.
 - On a conflict, somebody else saved first. Read the source again, keep their changes, add yours and send the new revision.
 - A refused call says what to do in next_step. If it is about the key, stop and tell the person.
 - Send PDFs, ZIP sites and app builds with the artifacts CLI.`;
@@ -4746,16 +4772,27 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
     'get_artifact_card',
     {
       title: 'Open artifact card',
-      description: 'Get the share link and card of an artifact by slug, with a QR code for app builds. Anyone with the link can open it.',
+      description: 'Get the share link and card of an artifact by slug, with a QR code for app builds. Anyone with a public or private link can open it. The link of a password file asks for the password.',
       annotations: reads(),
       _meta: CARD_META,
-      inputSchema: { slug: z.string() },
+      inputSchema: {
+        slug: z.string(),
+        withoutPassword: z
+          .boolean()
+          .optional()
+          .describe('For a password file: also return url_without_password, which opens it without the password. Set it only when the person asks for such a link'),
+      },
     },
-    async ({ slug }) => {
+    async ({ slug, withoutPassword }) => {
       requireScope('read');
       const meta = await openFile(slug);
       if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
       const result = artifactCard(meta, tokenedUrl(meta));
+      const extra = withoutPassword ? withoutPasswordFields(meta) : {};
+      if (extra.url_without_password) {
+        Object.assign(result.structuredContent, extra);
+        result.content.push({ type: 'text', text: `url_without_password: ${extra.url_without_password}\n${extra.url_without_password_note}` });
+      }
       const preview = cleanPreview(meta.preview);
       if (preview && !isAppType(meta.type) && preview.size <= 256 * 1024) {
         const bytes = await storage.getBuffer(previewKey(slug, preview.type)).catch(() => null);
@@ -4773,7 +4810,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
       _meta: CARD_META,
       title: 'Publish artifact',
       description:
-        'Publish HTML, JSX/TSX (a single React file that exports or mounts a component), Markdown or BPMN 2.0. Returns the share link (bare for public, with ?k= for private and password) and any JSX/TSX source warnings. Omit slug for a random one. "redirect" makes a short link that answers 301. "pdf" takes base64, which fills your context, so prefer the artifacts CLI. For "bpmn", leave out the BPMNDiagram section and the server draws the layout.',
+        'Publish HTML, JSX/TSX (a single React file that exports or mounts a component), Markdown or BPMN 2.0. Returns the share link (bare for public and password, with ?k= for private) and any JSX/TSX source warnings. A password link asks for the password: give the person the link and send the password separately. Omit slug for a random one. "redirect" makes a short link that answers 301. "pdf" takes base64, which fills your context, so prefer the artifacts CLI. For "bpmn", leave out the BPMNDiagram section and the server draws the layout.',
       annotations: writes({ destructive: false, idempotent: false, openWorld: true }),
       inputSchema: {
         content: z.string().describe('Full source, the target URL for "redirect", or base64 bytes for "pdf"'),
@@ -4811,7 +4848,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
         visibility: z
           .enum(['public', 'private', 'password'])
           .optional()
-          .describe('private (the default: anyone holding the returned ?k= link), public (anyone with the bare link), or password (the bare link asks for it, the ?k= link does not)'),
+          .describe('private (the default: anyone holding the returned ?k= link), public (anyone with the bare link), or password (the returned link asks for it; send the password separately)'),
         password: z
           .string()
           .optional()
@@ -4883,7 +4920,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
     'pin_artifact',
     {
       title: 'Pin a draft',
-      description: 'Create a private fixed copy of the current single file. Send the revision you read. The link expires in seven days by default, subject to the server limit. Set feedback to true to let anyone with the link send a note and a decision.',
+      description: 'Create a private fixed copy of the current single file. Send the revision you read. The link opens without the password of a password file. It expires in seven days by default, subject to the server limit. Set feedback to true to let anyone with the link send a note and a decision.',
       annotations: writes({ destructive: false, idempotent: false, openWorld: true }),
       inputSchema: { slug: z.string(), expectedRevision: z.string(), expiresAt: z.string().optional(), feedback: z.boolean().optional() },
     },
@@ -4997,7 +5034,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
     {
       title: 'Set artifact visibility',
       description:
-        'Set an artifact to public (anyone with the bare link), private (anyone holding its ?k= link) or password (the bare link asks for it, the ?k= link does not). Returns the share link to hand out now. Links from before the change may stop working.',
+        'Set an artifact to public (anyone with the bare link), private (anyone holding its ?k= link) or password (the bare link asks for it; send the password separately). Returns the share link to hand out now. Links from before the change may stop working.',
       annotations: writes({ destructive: true, idempotent: true, openWorld: true }),
       inputSchema: {
         slug: z.string(),
@@ -5018,7 +5055,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
     'rotate_artifact_link',
     {
       title: 'Replace artifact link',
-      description: 'End every link handed out for a private or password artifact, its open browser sessions and its private pins. Returns the new link.',
+      description: 'End every link handed out for a private or password artifact, its open browser sessions and its private pins. Returns the link to hand out now. A password file keeps its plain address and password.',
       annotations: writes({ destructive: true, idempotent: false, openWorld: false }),
       inputSchema: { slug: z.string() },
     },
