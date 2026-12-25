@@ -236,7 +236,7 @@ function rebuildText(live, hunks) {
 // what somebody has typed but not saved is carried over.
 // ---------------------------------------------------------------------------------------------
 const SOUGHT = { slug: '', at: 0, busy: false };
-const FILE = { slug: '', key: '', versions: null, pins: null, pinList: null, notes: null, fresh: '', again: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set() };
+const FILE = { slug: '', key: '', versions: null, pins: null, pinList: null, notes: null, fresh: '', again: '', after: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set() };
 const fileApi = (a, tail = '') => '/api/artifacts/' + encodeURIComponent(a.slug) + tail;
 const current = () => bySlug(FILE.slug);
 const linkShut = (a) => a.disabled || expired(a) || S.limits.mode === 'closed';
@@ -717,7 +717,7 @@ function leftBehind(slug, pins, revision) {
   const again = older.length === 1 ? reader(older[0]) : '';
   if (older.length > 2) return { again, says: older.length + ' pinned links still show older versions.' };
   const names = older.map((p) => linkOf(reader(p), p.name, p.createdAt)).join(' and ');
-  return { again, says: startOfSentence(names) + (older.length === 1 ? ' still shows the old one.' : ' still show older versions.') };
+  return { again, after: again ? older[0].name : '', says: startOfSentence(names) + (older.length === 1 ? ' still shows the old one.' : ' still show older versions.') };
 }
 // The answer that was pressed first, then what the other links still wait for: changes asked about
 // the version on the screen, unless the same link has said "Looks good" since.
@@ -767,7 +767,7 @@ function renderDetail(slug) {
     return;
   }
   if (FILE.slug !== slug || !qs('.detail', v)) {
-    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinList: null, notes: null, fresh: '', again: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set(), fullTitle: false, password: '', justOff: null });
+    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinList: null, notes: null, fresh: '', again: '', after: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set(), fullTitle: false, password: '', justOff: null });
     S.detailDirty = false;
     const part = (...names) => names.map((n) => `<div data-part="${n}"></div>`).join('');
     v.innerHTML = `${part('crumbs')}<div class="detail"><div class="lift"><div class="lift-in">${part('status', 'head', 'link', 'fresh', 'shot')}</div></div>
@@ -1208,21 +1208,21 @@ async function published(slug, message, warn, answer, asked) {
   const live = bySlug(slug);
   if (live && S.previewsAuto) pollPreviews([slug], 0);
   // A pinned link never moves, so what those links show is said instead of "same link".
-  let revised = null, again = '';
+  let revised = null, again = '', after = '';
   if (message && live && PINNABLE.has(live.type)) {
     const r = await api('GET', fileApi(live, '/pins'));
     const pins = r.ok ? r.data.pins : null;
     const revision = answer?.revision ?? (await api('GET', fileApi(live, '/versions'))).data.revision;
     if (asked && FILE.slug === slug) {
       message = 'Published. ' + answeredLinkSays(asked, pins, 'still shows', revision);
-      revised = { revision, link: null };
+      revised = { revision, link: null, after: asked.pinName };
     } else {
       const behind = pins && leftBehind(slug, pins, revision);
-      if (behind) { message = message.replace(/,? at the same link\.$/, '.') + ' ' + behind.says; again = behind.again; }
+      if (behind) { message = message.replace(/,? at the same link\.$/, '.') + ' ' + behind.says; ({ again, after } = behind); }
     }
   }
   FILE.key = '';
-  if (FILE.slug === slug) { FILE.fresh = message; FILE.again = again; FILE.revised = revised; FILE.pins = null; }
+  if (FILE.slug === slug) { FILE.fresh = message; FILE.again = again; FILE.after = after; FILE.revised = revised; FILE.pins = null; }
   renderAll();
   // On the file's own page the green line says it, so a message would say it twice.
   if (FILE.slug !== slug) toast([message, warn].filter(Boolean).join(' '), warn ? { error: true } : undefined);
@@ -1359,16 +1359,29 @@ async function linkDialog(a, pin, { title, copied, had } = {}) {
   if (another) askForAnswer(a, null, true);
 }
 
+// The next round of a link keeps the name that says whose it is: "Acme, June, round 2". A link with
+// no name of its own gets the server's "Round 2".
+function nextRound(name, pins) {
+  if (!name || /^Round \d+$/.test(name)) return '';
+  const [, base = name, was = '1'] = /^(.*), round (\d+)$/i.exec(name) || [];
+  const taken = new Set(pins.map((p) => p.name));
+  for (let n = Number(was) + 1; ; n++) {
+    const tail = ', round ' + n;
+    // A name has room for 40 characters.
+    const next = [...base].slice(0, 40 - tail.length).join('').trimEnd() + tail;
+    if (!taken.has(next)) return next;
+  }
+}
 // The link that asks about the version there now. One already made for it is handed out again,
 // unless another is wanted. `expected` is a version the file must still be.
-async function reviewLink(a, { another, expected } = {}) {
+async function reviewLink(a, { another, expected, after } = {}) {
   const [list, versions] = await Promise.all([api('GET', fileApi(a, '/pins')), api('GET', fileApi(a, '/versions'))]);
   if (!list.ok || !versions.ok) throw new Error(pinWhy(list.ok ? versions : list));
   const revision = expected || versions.data.revision;
   if (revision !== versions.data.revision) throw new Error('This file was changed somewhere else. Nothing was made. Look at it, then press again.');
   const open = !another && list.data.pins.filter((p) => p.feedback && p.revision === revision).pop();
   if (open) return { pin: open, had: true };
-  const r = await api('POST', fileApi(a, '/pins'), { expectedRevision: revision, feedback: true, name: list.data.suggestedName, expiresAt: aWeek(list.data.latestExpiry) });
+  const r = await api('POST', fileApi(a, '/pins'), { expectedRevision: revision, feedback: true, name: nextRound(after, list.data.pins) || list.data.suggestedName, expiresAt: aWeek(list.data.latestExpiry) });
   if (!r.ok) throw new Error(pinWhy(r));
   return { pin: r.data, had: false };
 }
@@ -1386,8 +1399,8 @@ async function copyReviewLink(a, button, options) {
   if (problem) { toast(problem, { error: true }); return null; }
   return { ...made, copied: await wrote };
 }
-async function askForAnswer(a, button, another) {
-  const made = await copyReviewLink(a, button, { another });
+async function askForAnswer(a, button, another, after) {
+  const made = await copyReviewLink(a, button, { another, after });
   if (!made) return;
   await refreshPins(a);
   await linkDialog(a, made.pin, { copied: made.copied, had: made.had, title: made.had ? 'You already have a link for this version' : '' });
@@ -1398,7 +1411,7 @@ async function sendRevision(a, button, kind) {
   const revised = FILE.revised;
   let url = '', said = '';
   if (kind === 'review') {
-    const made = await copyReviewLink(a, button, { expected: revised.revision });
+    const made = await copyReviewLink(a, button, { expected: revised.revision, after: revised.after });
     if (!made) return;
     url = made.pin.url;
     const here = onlyHere(url);
@@ -1612,7 +1625,7 @@ $('vFile').addEventListener('click', async (e) => {
   if (!b || !a || b.getAttribute('aria-disabled') === 'true') return;
   const act = b.dataset.act, id = b.dataset.id;
   if (act === 'copy') copyLink(a);
-  else if (act === 'ask') askForAnswer(a, b);
+  else if (act === 'ask') askForAnswer(a, b, false, FILE.after);
   else if (act === 'open') openFile(a);
   else if (act === 'share') shareFile(a);
   else if (act === 'qr') openQr(a);
