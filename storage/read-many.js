@@ -17,13 +17,15 @@ export async function readMany(items, read, width = 16) {
   return results;
 }
 
-// An ordinary list can still show the other files. A limit needs every record.
-export async function readRecords(items, read, strict, width) {
+// An ordinary list can still show the other files. A limit needs every record. A caller that passes
+// `unreadable` is told the name of each record that could not be read.
+export async function readRecords(items, read, strict, width, unreadable) {
   const rows = await readMany(items, async item => {
     try {
       return await read(item);
     } catch (err) {
-      if (strict) throw err;
+      if (unreadable) unreadable(item);
+      else if (strict) throw err;
       return null;
     }
   }, width);

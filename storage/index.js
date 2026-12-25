@@ -13,7 +13,7 @@
 //     get(key, { range, ifMatch }) -> { stream, size, fingerprint } | { changed: true } | null
 //     head(key, { fingerprint })  -> { size, mtime?, fingerprint? } | null
 //     put(key, data, { contentType, onlyIf })                    // MUST await a durable, whole-object write
-//     listMetas({strict, previous}) -> [{ slug, buffer }]            // every artifact's meta.json
+//     listMetas({strict, previous, unreadable}) -> [{ slug, buffer }] // every artifact's meta.json
 //     move?(oldSlug, newSlug, record?) -> true | undefined       // rename a whole namespace in one step. true: record is stored as its meta.json too
 //     copySlug(srcSlug, dstSlug)                                 // copy a namespace's content objects (skip meta.json and versions/)
 //     listKeys(folder)          -> [key]                         // every object under a slug or a folder in it
@@ -22,7 +22,10 @@
 //     flush?()                  // optional: durably commit a completed write (git)
 //   }
 //
-// A strict listing must throw if it cannot read every record. With limits enabled,
+// A strict listing must throw if it cannot read every record. With `unreadable`, it calls that with
+// the slug of a record it cannot read, and throws only when the list of slugs itself is incomplete.
+// A store that reads all records in one query throws either way. `paged` on the result says that the
+// listing took several calls, so a rename meanwhile can hide a file. With limits enabled,
 // previous maps slugs to the last complete listing. Reusing a row also reuses its
 // measured bytes. Only do that after checking the record and object sizes.
 //

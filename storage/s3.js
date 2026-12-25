@@ -252,7 +252,8 @@ export async function create() {
       const next = truncated === 'true' ? decodeXml(xml.match(/<NextContinuationToken>(.*?)<\/NextContinuationToken>/s)?.[1] ?? '') : undefined;
       if (strict && (!truncated || !/<ListBucketResult[ >]/.test(xml) || !/<\/ListBucketResult>\s*$/.test(xml) ||
           (truncated === 'true' && (!next || next === token)))) throw new Error('Incomplete storage listing');
-      if (strict) {
+      // A folder listing counts its folders too, so only a listing of objects can be checked this far.
+      if (strict && !delimiter) {
         const entries = (xml.match(/<Contents>/g) || []).length;
         const count = xml.match(/<KeyCount>(\d+)<\/KeyCount>/)?.[1];
         if (entries !== (xml.match(/<\/Contents>/g) || []).length || xml.includes('<CommonPrefixes>') ||
@@ -264,9 +265,9 @@ export async function create() {
   }
 
   // Top-level artifact namespaces (slugs), via delimiter grouping.
-  async function listSlugs() {
+  async function listSlugs(strict = false) {
     const slugs = [];
-    for await (const xml of listPages(prefix, '/')) {
+    for await (const xml of listPages(prefix, '/', strict)) {
       for (const block of xml.matchAll(/<CommonPrefixes>(.*?)<\/CommonPrefixes>/gs)) {
         const p = block[1].match(/<Prefix>(.*?)<\/Prefix>/s)?.[1];
         if (p == null) continue;
@@ -416,21 +417,23 @@ export async function create() {
       if (onlyIf && guards) return res.headers.get('etag') || true;
     },
 
-    async listMetas({ strict = false, previous, width } = {}) {
+    async listMetas({ strict = false, previous, width, unreadable } = {}) {
       // Keep the original one-round list without limits. For an asset-heavy
       // store, a normal list can also skip walking every site directory.
       if (!previous || (!strict && (!previous.size || manyAssets))) {
-        const slugs = await listSlugs();
+        const slugs = await listSlugs(strict);
         return readRecords(slugs, async slug => {
           const buffer = await this.getBuffer(`${slug}/meta.json`);
           return buffer && { slug, buffer };
-        }, strict, width ?? (previous ? 128 : slugs.length));
+        }, strict, width ?? (previous ? 128 : slugs.length), unreadable);
       }
       // One paged LIST supplies both record validators and content lengths.
       // Keep only the keys needed for counting, even on a site with many assets.
       const rows = new Map();
       let assets = 0;
+      let pages = 0;
       for await (const xml of listPages(prefix, undefined, true)) {
+        pages++;
         for (const [, block] of xml.matchAll(/<Contents>(.*?)<\/Contents>/gs)) {
           const key = decodeXml(block.match(/<Key>(.*?)<\/Key>/s)?.[1] ?? '');
           if (!key || !key.startsWith(prefix)) throw new Error('Missing storage key');
@@ -465,13 +468,14 @@ export async function create() {
       }
       manyAssets = assets > 1000;
       for (const slug of stamps.keys()) if (!rows.has(slug)) stamps.delete(slug);
-      return readRecords([...rows.values()].filter(row => row.size !== undefined), async row => {
+      const records = await readRecords([...rows.values()].filter(row => row.size !== undefined), async row => {
         const cached = reuseRecord(row, previous.get(row.slug));
         if (cached.buffer) return cached;
         row.buffer = await this.getBuffer(`${row.slug}/meta.json`);
         const fresh = checkRecord(row, row.size);
         return fresh.changing ? fresh : reuseRecord(fresh, previous.get(row.slug));
-      }, strict, width ?? 128);
+      }, strict, width ?? 128, unreadable);
+      return Object.assign(records, { paged: pages > 1 });
     },
 
     listKeys,

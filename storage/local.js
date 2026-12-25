@@ -252,7 +252,7 @@ export async function createAt(root) {
       }
     },
 
-    async listMetas({ strict = false, previous, final } = {}) {
+    async listMetas({ strict = false, previous, final, unreadable } = {}) {
       let entries;
       try {
         entries = await fs.readdir(root, { withFileTypes: true });
@@ -297,7 +297,7 @@ export async function createAt(root) {
         }
         const buffer = await this.getBuffer(key);
         return checkRecord({ slug, buffer, stamp, sizes: new Map() }, Number(st.size));
-      }, strict);
+      }, strict, undefined, unreadable);
     },
 
     async listKeys(folder, { strict = false } = {}) {

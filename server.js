@@ -4169,30 +4169,46 @@ app.get('/api/trash/:slug/source', downloadAuth('full'), async (req, res, next) 
 // Every record for a download of everything, and the ones that cannot be read, so none goes missing
 // without a word.
 async function exportRecords() {
-  const metas = [];
-  const skipped = [];
-  const records = (await storage.listMetas()).map(({ slug, buffer }) => {
-    let meta = null;
-    try {
-      meta = JSON.parse(buffer.toString('utf8'));
-    } catch {
-      // reported below
-    }
-    return { slug, meta };
-  });
+  // Strict: an incomplete list ends the download. A record that cannot be read is named below.
+  const read = async () => {
+    const unread = new Set();
+    const records = (await storage.listMetas({ strict: true, unreadable: (slug) => unread.add(slug) })).map(({ slug, buffer }) => {
+      let meta = null;
+      try {
+        meta = JSON.parse(buffer.toString('utf8'));
+      } catch {
+        // reported below
+      }
+      return { slug, meta };
+    });
+    return { records, unread };
+  };
+  const live = ({ slug, meta }, records) => meta?.slug === slug && SLUG_RE.test(slug) && !goneForGood(meta)
+    && !(meta.renamingTo && records.some((there) => there.slug === meta.renamingTo && cameFrom(meta, there.meta)));
+  // A file that is renamed while a listing runs can be missing from it, so there are two. What only the
+  // first one has is packed if it is still there, and named if not.
+  const first = await read();
+  const { records, unread } = await read();
+  const metas = records.filter((row) => live(row, records)).map(({ meta }) => meta);
+  const here = new Set(metas.map(({ slug }) => slug));
+  const moved = new Set(metas.map((meta) => `${meta.createdAt} ${meta.type}`));
+  for (const row of first.records) {
+    if (here.has(row.slug) || !live(row, first.records) || moved.has(`${row.meta.createdAt} ${row.meta.type}`)) continue;
+    here.add(row.slug);
+    metas.push(row.meta);
+  }
   // A download only reads. A copy that a rename is making, or left, needs no word while the original is
   // here. Without it, as after a crash on a local disk, that folder holds the file. It is named, and the
   // scan settles it.
   const whole = new Set(records.filter(({ slug, meta }) => meta?.slug === slug).map(({ slug }) => slug));
+  const skipped = [];
   for (const { slug, meta } of records) {
-    if (meta?.slug === slug && SLUG_RE.test(slug)) {
-      const moved = meta.renamingTo && records.some((there) => there.slug === meta.renamingTo && cameFrom(meta, there.meta));
-      if (!moved && !goneForGood(meta)) metas.push(meta);
-    } else if (stoppedRename(meta, slug)) {
+    if (meta?.slug === slug && SLUG_RE.test(slug)) continue;
+    if (stoppedRename(meta, slug)) {
       if (!whole.has(meta.slug)) skipped.push({ slug, reason: 'a rename has not finished' });
-    }
-    else skipped.push({ slug, reason: meta ? 'its record names another file' : 'its record is damaged' });
+    } else skipped.push({ slug, reason: meta ? 'its record names another file' : 'its record is damaged' });
   }
+  for (const slug of unread) if (SLUG_RE.test(slug) && !here.has(slug)) skipped.push({ slug, reason: 'its record could not be read' });
   return { metas, skipped };
 }
 
