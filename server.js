@@ -1,16 +1,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { pipeline, Readable } from 'node:stream';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import AdmZip from 'adm-zip';
+// Every start is someone waiting, so what most requests never touch is loaded on first use: zip
+// reading, the markdown renderer and MCP. scripts/measure-start.mjs shows what an import costs.
 import express from 'express';
-import { marked } from 'marked';
 import { customAlphabet } from 'nanoid';
-import { z } from 'zod';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 
 import { createStorage, UnsafeKeyError } from './storage/index.js';
 import { createRateLimiter } from './ratelimit.js';
@@ -105,6 +103,9 @@ import {
 import { atOrUnder, createProjectRegistry, createProjects, parseProject, rewritePrefix } from './lib/projects.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+// Loaded on first use but looked up now, so a server with one missing never reports itself healthy.
+for (const name of ['adm-zip', 'marked', 'bpmn-moddle', 'zod', '@modelcontextprotocol/sdk/server/mcp.js']) import.meta.resolve(name);
 
 // package.json is the single source of truth for the version we report over MCP.
 // The old hardcoded '1.0.0' sat here while package.json was already at 1.3.1.
@@ -149,9 +150,6 @@ const readStart = createStartStore(storage);
 
 const nanoid = customAlphabet('abcdefghijklmnopqrstuvwxyz0123456789', 10);
 
-// Global frame settings and markdown render defaults. See lib/config.js.
-const config = await createConfigStore(storage);
-
 // Local counts, and the daily report an admin can turn on. See lib/usage-report.js.
 let reportUrl;
 try {
@@ -188,10 +186,12 @@ const LOGIN_TICKET_URL = /^https?:\/\//.test(process.env.LOGIN_TICKET_URL || '')
 const ticketsSince = Date.now();
 const usedTickets = new Map();
 
-// The single admin account, the managed API keys, and the two HMAC secrets. See
+// Read at the same time, so a network store costs one round trip and not two.
+// config: global frame settings and markdown render defaults. See lib/config.js.
+// The rest is the single admin account, the managed API keys, and the two HMAC secrets. See
 // lib/auth.js. Every name below is used by the auth routes, the key routes, and the
 // serve-path visibility gate further down this file.
-const {
+const [config, {
   auth,
   DECOY_ADMIN,
   update,
@@ -207,14 +207,17 @@ const {
   capLifetime,
   signCapToken,
   verifyCapToken,
-} = await createAuthStore(storage, { apiKey: API_KEY, baseUrl: BASE_URL, tickets: Boolean(ticketKey), noSession: origins.isContentHost }).catch((err) => {
-  // An unreadable auth.json or a rejected admin seed is an operator problem with a recovery
-  // path, so print the line and stop. Everything else (a storage backend that is down, a bug)
-  // keeps its stack.
-  if (!(err instanceof AuthFileError) && !(err instanceof AdminSeedError)) throw err;
-  console.error(err.message);
-  process.exit(1);
-});
+}] = await Promise.all([
+  createConfigStore(storage),
+  createAuthStore(storage, { apiKey: API_KEY, baseUrl: BASE_URL, tickets: Boolean(ticketKey), noSession: origins.isContentHost }).catch((err) => {
+    // An unreadable auth.json or a rejected admin seed is an operator problem with a recovery
+    // path, so print the line and stop. Everything else (a storage backend that is down, a bug)
+    // keeps its stack.
+    if (!(err instanceof AuthFileError) && !(err instanceof AdminSeedError)) throw err;
+    console.error(err.message);
+    process.exit(1);
+  }),
+]);
 
 // Rate-limit bucket for this request. Under cloudflared every request arrives from
 // loopback, so the real client is only in CF-Connecting-IP; trusting that header is
@@ -493,6 +496,7 @@ function pageSocial(meta, branding = config.current.branding) {
 }
 
 function buildMdHtml(source, meta, mdCfg = config.current.md, branding = config.current.branding) {
+  const { marked } = require('marked');
   return fillShell(MD_SHELL, {
     ...mdBrandSlots(branding),
     TITLE: escapeHtml(meta.title || meta.slug),
@@ -1007,6 +1011,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
     throw new ApiError(400, 'password is required when visibility is "password"');
   }
 
+  const AdmZip = require('adm-zip');
   let zip;
   try {
     zip = new AdmZip(buffer);
@@ -3779,7 +3784,7 @@ const countFailure = (publish) => publish.catch((err) => {
   throw err;
 });
 
-function createMcpServer(scopes = SCOPES, keyId = null) {
+function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
   const server = new McpServer({ name: 'artifacts-host', version: VERSION });
 
   // Per-tool scope gate — the key that authenticated /mcp carries a scope; a
@@ -4170,7 +4175,12 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
 
 app.post('/mcp', requireApiKey('read'), async (req, res) => {
   try {
-    const server = createMcpServer(req.principal.scopes, req.principal.keyId);
+    const [{ McpServer }, { StreamableHTTPServerTransport }, { z }] = await Promise.all([
+      import('@modelcontextprotocol/sdk/server/mcp.js'),
+      import('@modelcontextprotocol/sdk/server/streamableHttp.js'),
+      import('zod'),
+    ]);
+    const server = createMcpServer({ McpServer, z }, req.principal.scopes, req.principal.keyId);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on('close', () => {
       transport.close();
@@ -4342,7 +4352,8 @@ async function cleanTrash() {
 }
 
 app.listen(PORT, () => {
-  void cleanTrash();
+  // It reads every record, so it lets whoever woke the server be answered first.
+  setTimeout(cleanTrash, 2000).unref();
   usage.start();
   console.log(`artifacts-host listening on :${PORT} (base url ${BASE_URL})`);
   if (!auth.admin && !ticketKey) console.log(`Open ${BASE_URL} to create your account.`);

@@ -22,6 +22,7 @@
 - Repeat visits to shared files and the dashboard file list can reuse an unchanged copy. Access is checked on every visit, and large text files are sent with gzip to browsers that accept it. Set `PRIVATE_NO_STORE=1` to keep browsers from storing private files.
 - The signed-in owner and a `full` key can now download a file that is turned off or expired, with `GET /api/artifacts/:slug/source`. Visitors and `read` or `publish` keys see no change.
 - A full library and a taken address are now different errors. The answer has a `code`: `no_room_files`, `no_room_storage` or `name_taken`. The status codes are the same as before.
+- The server starts faster, so a sleeping copy answers sooner. The Docker image prepares Node's compiled code while it is built, and MCP and the zip, markdown and BPMN readers load on first use.
 
 ### Fixed
 
