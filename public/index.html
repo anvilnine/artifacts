@@ -613,17 +613,15 @@
   <div class="dlg-f" id="doneFoot"></div>
 </div></dialog>
 
-<dialog id="dCommands" aria-label="Search or run"><div class="dlg">
-  <div id="commandSearch">
+<dialog id="dCommands" class="pal" aria-label="Search or run" data-script="/dashboard/palette.js" data-style="/dashboard/palette.css"><div class="dlg">
+  <div id="commandSearch" class="pal-main">
     <div class="command-bar">
       <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
-      <input id="commandQuery" type="text" role="combobox" aria-label="Search or run" aria-controls="commandList" aria-expanded="true" aria-autocomplete="list" placeholder="Search files, projects or actions" autocomplete="off" spellcheck="false" autofocus>
+      <input id="commandQuery" type="text" role="combobox" aria-label="Search or run" aria-controls="commandList" aria-expanded="true" aria-autocomplete="list" placeholder="Search, run or paste a link" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" autofocus>
       <button class="btn btn-ghost sm ib" type="button" data-close aria-label="Close"><kbd>Esc</kbd><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>
-    <div id="commandList" class="command-list" role="listbox" aria-label="Results"></div>
-    <p id="commandEmpty" role="status" hidden>No matches</p>
-    <p id="commandMore" class="hint" role="status" hidden>More match. Keep typing to narrow the list.</p>
-    <div class="command-foot" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> Navigate <kbd>↵</kbd> Select</div>
+    <div id="commandList" class="command-list" role="listbox" aria-label="Results" tabindex="-1"></div>
+    <p class="pal-wait" role="status" hidden></p>
   </div>
   <div id="commandKey" hidden>
     <div class="dlg-h">
