@@ -4215,10 +4215,11 @@ app.get('/api/start', requireSession, startStatus);
 app.put('/api/start', requireSession, jsonCredential, startStatus);
 
 // `limits` is null on a server without them, which then does not measure old versions and Trash.
-async function usageStatus({ partly = false } = {}) {
-  const status = await usage.status({ partly });
-  const room = limits.limited ? limits.usage({ detail: true }).catch((err) => { if (partly) return null; throw err; }) : null;
-  return { ...status, limits: await room };
+// A store that cannot list its files leaves `report` and `limits` null. The setting still answers.
+async function usageStatus() {
+  const status = await usage.status({ partly: true });
+  const room = limits.limited ? await limits.usage({ detail: true }).catch((err) => { console.error('Could not count the files', err); return null; }) : null;
+  return { ...status, limits: room };
 }
 
 app.get('/api/usage', requireAuth('full'), async (req, res, next) => {
@@ -4234,7 +4235,7 @@ app.put('/api/usage', requireAdmin, async (req, res, next) => {
   try {
     await usage.setEnabled(req.body?.enabled);
     // The setting is saved. A store that cannot list its files must not make this look like a failure.
-    res.json(await usageStatus({ partly: true }));
+    res.json(await usageStatus());
   } catch (err) {
     next(err);
   }

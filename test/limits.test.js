@@ -1,7 +1,7 @@
 // Optional limits: how much one install holds, what it accepts, and the two paused modes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { chmod, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
@@ -98,12 +98,20 @@ test('a replaced site still on disk counts until it is gone', async () => {
 test('pins, feedback and a file with a damaged record take up room', async () => {
   const held = shelf();
   const limits = createLimits({ env: { STORAGE_LIMIT_MB: '1' }, ...held });
-  const room = async () => (await limits.usage()).bytes;
+  const room = async () => {
+    const { bytes, parts } = await limits.usage();
+    assert.equal(Object.values(parts).reduce((total, n) => total + n, 0), bytes, 'the parts add up');
+    return bytes;
+  };
   held.add('draft', 10);
   const bare = await room();
   held.add('draft', 10, { pins: [{ size: 300 * KB }], feedbackCount: 1 });
   held.sizes.set('draft/versions/pins/feedback.json', 100 * KB);
   assert.ok(await room() >= bare + 400 * KB);
+  const { parts, history } = await limits.usage({ detail: true });
+  // Under versions, the owner would be told to keep fewer of them, which frees none of this.
+  assert.ok(parts.pins >= 400 * KB);
+  assert.deepEqual([parts.versions, history], [0, null]);
   held.sizes.set('broken/source.md', 200 * KB).set('broken/versions/a', 200 * KB);
   const all = await held.listMetas();
   const damaged = createLimits({ env: { STORAGE_LIMIT_MB: '1' }, ...held, listMetas: async () => [...all, { slug: 'broken', record: '{', damaged: true }] });
@@ -358,4 +366,18 @@ test('paused uploads keep links up, and a closed server keeps only sign-in and d
   const closed = await startServer({ SERVICE_MODE: 'closed', DATA_DIR: open.dataDir });
   t.after(() => closed.stop());
   assert.equal((await closed.api('POST', '/api/auth/login', { username: 'operator', password: 'correct-horse' }, { Authorization: '' })).status, 200);
+});
+
+test('usage still answers when the files cannot be counted', async (t) => {
+  const server = await startServer({ MAX_LIVE_FILES: '5' });
+  const folder = path.join(server.dataDir, 'artifacts');
+  await chmod(folder, 0o300); // a file in it opens, the list of them does not
+  t.after(async () => {
+    await chmod(folder, 0o755);
+    await server.stop();
+  });
+  const res = await server.api('GET', '/api/usage');
+  assert.equal(res.status, 200);
+  const { report, limits, reporting } = await res.json();
+  assert.deepEqual([report, limits, reporting.enabled], [null, null, false]);
 });
