@@ -270,11 +270,23 @@ dialog:has(> #toasts .toast.on) .dlg { max-height: calc(100dvh - 2 * var(--msg-h
 /* ---- dialogs: one primitive, native modal; a bottom sheet on phones ---- */
 dialog { border: 0; padding: 0; background: transparent; color: var(--ink); max-width: calc(100vw - var(--s7)); max-height: calc(100dvh - var(--s7)); overflow: visible; border-radius: var(--r-sheet); box-shadow: var(--lift-dialog); }
 dialog::backdrop { background: var(--scrim); }
-.dlg { --ear: var(--s6); --pad: var(--s6); scroll-padding-bottom: calc(var(--s8) * 2); position: relative; width: var(--dlg); max-width: 100%; max-height: calc(100dvh - var(--s8)); overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-sheet); padding: var(--pad); clip-path: polygon(0 0, calc(100% - var(--ear)) 0, 100% var(--ear), 100% 100%, 0 100%); }
+.dlg { --ear: var(--s6); --pad: var(--s6); --pad-top: var(--pad); scroll-padding-block: calc(var(--s8) * 2); position: relative; width: var(--dlg); max-width: 100%; max-height: calc(100dvh - var(--s8)); overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-sheet); padding: var(--pad); clip-path: polygon(0 0, calc(100% - var(--ear)) 0, 100% var(--ear), 100% 100%, 0 100%); }
 .dlg.narrow { width: var(--dlg-narrow); }
 .dlg::after { content: ''; position: absolute; top: 0; right: 0; width: var(--ear); height: var(--ear); background: linear-gradient(to top right, var(--fold) calc(50% - .75px), var(--hair) calc(50% - .75px) 50%, transparent 50%); border-bottom-left-radius: var(--r-file); }
-.dlg-h { display: flex; align-items: flex-start; gap: var(--s3); margin-bottom: var(--s4); }
+/* The head stays in reach too, edge to edge, and carries the fold so the corner keeps it. */
+.dlg-h { position: sticky; top: calc(var(--pad-top) * -1); z-index: 3; display: flex; align-items: flex-start; gap: var(--s3); margin: calc(var(--pad-top) * -1) calc(var(--pad) * -1) var(--s2); padding: var(--pad-top) var(--pad) var(--s2); background: var(--paper); }
+.dlg-h::before { content: ''; position: absolute; top: 0; right: 0; width: var(--ear); height: var(--ear); background: linear-gradient(to top right, var(--fold) calc(50% - .75px), var(--hair) calc(50% - .75px) 50%, transparent 50%); border-bottom-left-radius: var(--r-file); pointer-events: none; }
+/* The line under it, drawn only while something is under it. A browser that cannot tell keeps it. */
+.dlg-h::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 1px; background: var(--line); pointer-events: none; }
+@supports (animation-timeline: scroll()) {
+  /* Follows the scroll, not the clock, so it stays with reduced motion. */
+  .dlg-h::after { opacity: 0; animation-name: shown !important; animation-timing-function: linear !important; animation-fill-mode: both !important; animation-timeline: scroll(nearest) !important; animation-range: 0 var(--s2) !important; }
+}
+@keyframes shown { to { opacity: 1; } }
 .dlg-h h2 { flex: 1; min-width: 0; font: var(--t-dialog); font-stretch: 88%; letter-spacing: -.02em; overflow-wrap: anywhere; padding-top: var(--s1); }
+/* With large text or a short screen a long title scrolls in itself, by whole lines, and leaves room. */
+.large-text .dlg-h h2 { max-height: calc(var(--s1) + 4lh); overflow-y: auto; }
+@media (max-height: 640px) { .dlg-h h2 { max-height: calc(var(--s1) + 3lh); overflow-y: auto; } }
 .dlg-b { color: var(--muted); margin: calc(var(--s2) * -1) 0 var(--s4); overflow-wrap: anywhere; }
 /* The buttons stay in reach while the dialog scrolls. */
 .dlg-f { position: sticky; bottom: calc(var(--pad) * -1); z-index: 3; display: flex; gap: var(--s2); justify-content: flex-end; flex-wrap: wrap; margin: var(--s2) calc(var(--pad) * -1) calc(var(--pad) * -1); padding: var(--s3) var(--pad) var(--pad); background: var(--paper); }
@@ -401,7 +413,7 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
   body.has-bulk .toasts:not(.top) { bottom: calc(var(--bnav) + var(--s5) + var(--bulk-h, 160px) + env(safe-area-inset-bottom)); }
   /* --kb is the on-screen keyboard where the browser overlays it (iOS); see visualViewport */
   dialog { max-width: 100vw; width: 100vw; margin: auto 0 var(--kb, 0px); max-height: 100dvh; border-radius: var(--r-sheet) var(--r-sheet) 0 0; }
-  .dlg, .dlg.narrow { --pad: var(--s4); --ear: 0px; width: 100%; border-radius: var(--r-sheet) var(--r-sheet) 0 0; max-height: min(92dvh, calc(var(--vvh, 100dvh) - var(--s2))); padding: var(--s5) var(--pad) var(--pad); }
+  .dlg, .dlg.narrow { --pad: var(--s4); --pad-top: var(--s5); --ear: 0px; width: 100%; border-radius: var(--r-sheet) var(--r-sheet) 0 0; max-height: min(92dvh, calc(var(--vvh, 100dvh) - var(--s2))); padding: var(--pad-top) var(--pad) var(--pad); }
   .dlg::after { display: none; }
   body:has(> #menu:not([hidden])) > #toasts { top: var(--s2); bottom: auto; }
   body:has(#toasts .toast.on) > .menu { max-height: calc(100dvh - var(--msg-h, var(--s8)) - var(--s6)); }

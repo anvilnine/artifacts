@@ -753,8 +753,9 @@ qsa('dialog').forEach((d) => {
 // with its message when it has a mistake.
 function showInSheet(el) {
   const sheet = el.closest?.('.dlg'), foot = sheet && qs('.dlg-f', sheet);
-  if (!foot || foot.contains(el)) return;
+  if (!foot || foot.contains(el) || el.closest('.dlg-h')) return;
   requestAnimationFrame(() => {
+    sheet.style.scrollPaddingTop = (qs('.dlg-h', sheet)?.offsetHeight || 0) + 'px';
     sheet.style.scrollPaddingBottom = foot.offsetHeight + 'px';
     (el.getAttribute('aria-invalid') ? el.closest('.field') || el : el).scrollIntoView({ block: 'nearest' });
   });
