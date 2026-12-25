@@ -51,7 +51,7 @@ import {
 import { appPageSlots, guessPlatform } from './lib/app-page.js';
 import { DOWNLOAD_TICKET_MS, issueDownloadTicket, takeDownloadTicket } from './lib/download-ticket.js';
 import { buildUniversalApk } from './lib/universal-apk.js';
-import { UPLOAD_ID_HEADER, uploadOf } from './lib/uploads.js';
+import { forgetsUploads, UPLOAD_ID_HEADER, uploadOf, uploadState, wrote } from './lib/uploads.js';
 import { prepareBpmn } from './lib/bpmn.js';
 import { createZipSites, siteRoot } from './lib/zip-site.js';
 import { readZipEntry } from './lib/zip-entry.js';
@@ -1181,8 +1181,8 @@ async function saveZipArtifact(buffer, input, replace, { handsOut = false, uploa
   }
   const finalSlug = wanted || upload?.address || nanoid();
   if (replace) await settleMark(finalSlug);
-  const mark = replace ? undefined : upload?.mark(finalSlug);
-  return withMetaChain(finalSlug, () => onePress(finalSlug, mark, input.ttl, () => storeZipArtifact(buffer, finalSlug, input, replace, { handsOut, mark })));
+  const mark = replace ? upload?.versionMark(finalSlug) : upload?.mark(finalSlug);
+  return withMetaChain(finalSlug, () => onePress(finalSlug, mark, input.ttl, () => storeZipArtifact(buffer, finalSlug, input, replace, { handsOut, mark }), replace));
 }
 
 function missingArtifact(slug) {
@@ -1277,13 +1277,20 @@ async function storeZipArtifact(buffer, finalSlug, input, replace, { handsOut = 
     meta.visibility = 'private';
   }
   if (!existing) seedTokenEpoch(meta);
-  if (mark) meta.upload = { mark, at: now };
+  wrote(meta, mark && { mark, at: now, ...(replace && { version: true, previous: existing.updatedAt }) });
   if (meta.visibility === 'private' || meta.visibility === 'password') await ensureSessionSecret();
   const stalePreview = settleAutoPreview(meta);
   if (handsOut) handOut(meta, ttlMs);
   const address = existing ? null : newAddress(finalSlug, 'zip', mark);
-  const save = !sharedStore ? undefined : address ? address.save : (record) => swapMeta(finalSlug, existing, record);
-  const store = () => zipSites.publish(existing, meta, files, save);
+  // The site is stored beside the old one and the record says which is live, so a write that stopped left
+  // nothing to see.
+  const writing = existing && mark ? beingWritten(existing, mark) : undefined;
+  let was = existing;
+  const save = !sharedStore ? undefined : address ? address.save : (record) => swapMeta(finalSlug, was, record);
+  const store = async () => {
+    if (writing) was = await writing.begin();
+    await zipSites.publish(existing, meta, files, save);
+  };
   const id = crypto.randomUUID(); // publish() gives the site one of the same length
   const record = recordSize({ ...meta, siteId: id, bytesOf: id }) - recordSize(existing);
   await limits.write({ bytes: meta.bytes, files: files.length + (existing ? 0 : 1), record, isNew: !existing }, () => (address ? address.take(store) : store()));
@@ -1312,8 +1319,8 @@ async function saveAppArtifact(buffer, input, { replace = false, mustInstall = f
   const { type, app } = inspectAppBuild(buffer, { expect });
   const finalSlug = wanted || upload?.address || nanoid();
   if (replace) await settleMark(finalSlug);
-  const mark = replace ? undefined : upload?.mark(finalSlug);
-  return withMetaChain(finalSlug, () => onePress(finalSlug, mark, input.ttl, () => storeAppArtifact(buffer, finalSlug, type, app, input, { replace, mustInstall, handsOut, mark })));
+  const mark = replace ? upload?.versionMark(finalSlug) : upload?.mark(finalSlug);
+  return withMetaChain(finalSlug, () => onePress(finalSlug, mark, input.ttl, () => storeAppArtifact(buffer, finalSlug, type, app, input, { replace, mustInstall, handsOut, mark }), replace));
 }
 
 // What the server already knows would stop this build from installing off its page, or null. Only an
@@ -1425,7 +1432,8 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   seedTokenEpoch(meta, existing?.visibility);
   // Never "passed": devices, the signature and the OS version are not checked for any type.
   const installCheck = mustInstall ? (type === 'ipa' || type === 'aab' ? 'no_known_blocker' : 'not_checked') : undefined;
-  if (mark) meta.upload = { mark, at: now, ...(installCheck && { installCheck }) };
+  wrote(meta, mark && { mark, at: now, ...(replace && { version: true, previous: existing.updatedAt }), ...(installCheck && { installCheck }) });
+  const writing = existing && mark ? beingWritten(existing, mark, { revision: contentRevision(type, buffer), meta }) : undefined;
   const files = appBuildFiles(meta);
   const stalePreview = settleAutoPreview(meta);
   if (existing) keepPinsOnReplace(existing, meta);
@@ -1435,7 +1443,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   await writeContent(storage, existing, meta, async () => {
     if (universal) await storage.put(files.universalApk, universal.bytes, { contentType: APP_MIME.apk });
     await storage.put(files.source, buffer, { contentType: APP_MIME[type] });
-  }, input.expectedRevision, roomFor(stored, address), address?.save);
+  }, input.expectedRevision, roomFor(stored, address), address?.save, writing);
   if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   await dropStaleObjects(storage, finalSlug, existing?.type, type, { oldApp: existing?.app, newApp: app });
   await storage.flush?.();
@@ -1567,6 +1575,44 @@ function newAddress(slug, type, mark) {
   };
 }
 
+// A new version with an upload id says in the record that it is being written, so that a second try on
+// another server waits for it, and one after a stop knows what may have landed. See lib/uploads.js.
+function beingWritten(existing, mark, next) {
+  const { slug, updatedAt } = existing;
+  const half = existing.writing?.mark === mark ? existing.writing : undefined;
+  return {
+    // The stopped write got as far as the content.
+    async resume() {
+      if (!half?.revision || next?.revision !== half.revision) return undefined;
+      // An app build has no text to read back, so this reads the object itself.
+      const key = sourceKey(next.meta);
+      const stored = key && await storage.getBuffer(key);
+      return stored && contentRevision(next.meta.type, stored) === half.revision ? half : undefined;
+    },
+    async begin(kept) {
+      const was = await readStoredMeta(slug, { strict: true });
+      // Changed since it was read, also by another try of this upload that began in between.
+      if (was?.updatedAt !== updatedAt || (was.writing?.mark === mark && was.writing.at !== half?.at)) throw changedElsewhere();
+      const record = { ...was, writing: { mark, at: new Date().toISOString(), ...(next && { revision: next.revision }), ...(kept && { kept }) } };
+      leftBehind.mine(record);
+      if (sharedStore) await swapMeta(slug, was, record);
+      else await putMeta(slug, record);
+      return record;
+    },
+  };
+}
+
+// Whether a version whose server stopped may have changed what the file shows. A site is stored beside
+// the old one, and these types show one object, so only for them can the answer be no.
+async function mayHaveLanded(meta) {
+  const { type, writing } = meta;
+  if (type === 'zip') return false;
+  if (!['md', 'pdf', 'bpmn', 'redirect', 'html'].includes(type)) return true;
+  const was = [await readStored(storage, meta)];
+  if (type === 'html') was.push(await storage.getBuffer(`${meta.slug}/index.html`));
+  return was.some((bytes) => !bytes || contentRevision(type, bytes) === writing.revision);
+}
+
 // Writes to one slug run one at a time, and one chained write gets WRITE_CEILING_MS to come
 // back before the caller is told to retry. That is the whole-handler ceiling, not the per-call
 // storage deadline the s3 backend uses; why they are two numbers is in lib/write-queue.js.
@@ -1633,8 +1679,8 @@ async function saveArtifact(input, opts = {}) {
   }
   const finalSlug = wanted || opts.upload?.address || nanoid();
   if (opts?.replace) await settleMark(finalSlug);
-  const mark = opts.replace ? undefined : opts.upload?.mark(finalSlug);
-  return withMetaChain(finalSlug, () => onePress(finalSlug, mark, input.ttl, () => storeArtifact(finalSlug, input, { ...opts, mark })));
+  const mark = opts.replace ? opts.upload?.versionMark(finalSlug) : opts.upload?.mark(finalSlug);
+  return withMetaChain(finalSlug, () => onePress(finalSlug, mark, input.ttl, () => storeArtifact(finalSlug, input, { ...opts, mark }), opts.replace));
 }
 
 // For writeContent: adds the new content to what it reports, and checks that all of it fits.
@@ -1824,11 +1870,14 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   const stalePreview = settleAutoPreview(meta);
   if (existing) keepPinsOnReplace(existing, meta);
   if (handsOut) handOut(meta, ttlMs);
-  if (mark) {
-    const said = { ...(warnings?.length && { warnings }), ...(loads?.length && { loads }) };
+  const said = { ...(warnings?.length && { warnings }), ...(loads?.length && { loads }) };
+  const revision = mark && contentRevision(type, body);
+  wrote(meta, mark && {
+    mark, at: meta.updatedAt, revision, ...(replace && { version: true, previous: existing.updatedAt }),
     // They quote names of any length from the source, and every list reads every record.
-    meta.upload = { mark, at: meta.updatedAt, revision: contentRevision(type, body), ...(JSON.stringify(said).length <= 4000 && said) };
-  }
+    ...(JSON.stringify(said).length <= 4000 && said),
+  });
+  const writing = existing && mark ? beingWritten(existing, mark, { revision, meta }) : undefined;
   const stored = { bytes: Buffer.byteLength(body) + (html === undefined ? 0 : Buffer.byteLength(html)), files: html === undefined ? 1 : 2, page: html !== undefined };
   const address = existing ? null : newAddress(finalSlug, type, mark);
   await writeContent(storage, existing, meta, async () => {
@@ -1838,7 +1887,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     await storage.put(`${finalSlug}/source.${SOURCE_EXT[type]}`, body, {
       contentType: type === 'pdf' ? 'application/pdf' : 'text/plain; charset=utf-8',
     });
-  }, input.expectedRevision, roomFor(stored, address), address?.save);
+  }, input.expectedRevision, roomFor(stored, address), address?.save, writing);
   // The old type's objects are unreachable now that meta names the new one, so drop them. After
   // the meta write and before flush; the ordering and the swallowed failure are explained in
   // lib/artifact-files.js.
@@ -2646,20 +2695,21 @@ const uploading = new Set();
 
 const appAnswer = (app) => ({ name: app.name, id: app.id, version: app.version, build: app.build, size: app.size, universalApk: app.universalApk });
 
-// What the first try of an upload answered, or null when its file is not at `slug`. A file of another
-// upload is null too, so an id that somebody made up learns nothing from this.
+// What the first try of an upload answered, or null when the file at `slug` says nothing about it. A
+// file of another upload is null too, so an id that somebody made up learns nothing from this.
 // `anywhere` also finds it under the name it was given since. That reads the whole list, so a new
 // upload does not ask for it.
 async function firstAnswer(slug, mark, ttl, { anywhere = false } = {}) {
   let meta = await readStoredMeta(slug);
-  if (meta?.slug !== slug || meta.upload?.mark !== mark || await movedTo(meta)) {
+  if (meta?.slug !== slug || !uploadState(meta, mark) || await movedTo(meta)) {
     if (!anywhere) return null;
-    meta = (await listArtifactMetas({ trash: null })).find((there) => there.slug !== slug && there.upload?.mark === mark);
+    meta = (await listArtifactMetas({ trash: null })).find((there) => there.slug !== slug && uploadState(there, mark));
     if (!meta || await movedTo(meta)) return null;
     slug = meta.slug;
   }
-  // The address is only held. Unless that upload stopped, it may still finish.
-  if (meta.upload.running) {
+  const state = uploadState(meta, mark);
+  // The address is only held, or a version is half written. Unless that upload stopped, it may still finish.
+  if (state === 'running' || state === 'writing') {
     if (leftBehind.stopped(slug, meta)) return null;
     throw new ApiError(409, 'This upload is still being stored. Look again in a few minutes.', 'upload_running');
   }
@@ -2668,28 +2718,30 @@ async function firstAnswer(slug, mark, ttl, { anywhere = false } = {}) {
   if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
   const url = tokenedUrl(meta, capLifetime(ttl));
   const visibility = meta.visibility || 'public';
-  const { revision, warnings, loads, installCheck } = meta.upload;
+  // What the record keeps of an upload is about its content, so of one that was written over only the
+  // link is said.
+  if (state === 'newer') return { slug, url, visibility, ...hiddenState(meta), newer: true };
+  const { revision, warnings, loads, installCheck, version, previous } = meta.upload;
   if (meta.type === 'zip') return { slug, url, files: meta.files, visibility, ...hiddenState(meta) };
   if (isAppType(meta.type)) {
     return { slug, url, type: meta.type, visibility, ...hiddenState(meta), app: appAnswer(meta.app || {}), ...(installCheck && { installCheck }) };
   }
-  // What was said about the content is only true while that content is there.
-  const same = contentUpdatedAt(meta) === meta.upload.at;
   const problem = contentProblem(meta);
   return {
     slug, url, visibility, ...hiddenState(meta),
     ...(meta.target !== undefined && { target: meta.target }),
-    ...(same && warnings && { warnings }),
+    ...(warnings && { warnings }),
     ...(problem && { shows: false, problem }),
-    ...(same && loads && { loads }),
-    ...(same && { revision }),
+    ...(loads && { loads }),
+    ...(revision && { revision }),
     updatedAt: meta.updatedAt,
+    ...(version && { previousUpdatedAt: previous }),
   };
 }
 
-// Runs a new upload under the lock of its address. A second try of one that is there answers as the
-// first did and writes nothing, so it also works on a full server.
-async function onePress(slug, mark, ttl, publish) {
+// Runs an upload under the lock of its address. A second try of one that arrived answers as the first
+// did and writes nothing, so it also works on a full server.
+async function onePress(slug, mark, ttl, publish, replace = false) {
   if (!mark) return publish();
   const first = await firstAnswer(slug, mark, ttl);
   if (first) return first;
@@ -2697,8 +2749,10 @@ async function onePress(slug, mark, ttl, publish) {
   try {
     return await publish();
   } catch (err) {
-    // Another server can have taken the address between the look and the write, for this upload.
-    const late = err.code === 'name_taken' && await firstAnswer(slug, mark, ttl, { anywhere: true });
+    // Another server can have written between the look and the write, for this upload. A new version
+    // can also find its file renamed.
+    const look = replace ? err instanceof ApiError : err.code === 'name_taken';
+    const late = look && await firstAnswer(slug, mark, ttl, { anywhere: true });
     if (late) return late;
     throw err;
   } finally {
@@ -3963,11 +4017,19 @@ app.get('/api/uploads', requireAuth('publish'), async (req, res) => {
   const wanted = wantedSlug(req.query.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) throw slugError(wanted);
   const slug = wanted ?? upload.address;
-  const mark = upload.mark(slug);
+  // A new file and a new version are asked for apart.
+  const version = req.query.of === 'version';
+  if (req.query.of !== undefined && !version) throw new ApiError(400, 'of must be "version"');
+  if (version && wanted === undefined) throw new ApiError(400, 'slug is required with of=version');
+  const mark = version ? upload.versionMark(slug) : upload.mark(slug);
   if (uploading.has(mark)) return res.json({ state: 'running' });
   try {
     const first = await firstAnswer(slug, mark, undefined, { anywhere: true });
-    res.json(first ? { state: 'published', ...first } : { state: 'absent' });
+    if (first) return res.json({ state: first.newer ? 'newer' : 'published', ...first });
+    // Never a guess: "absent" is said only while the record can tell.
+    const meta = version ? await readStoredMeta(slug) : null;
+    const unknown = meta && ((meta.writing?.mark === mark && await mayHaveLanded(meta)) || forgetsUploads(meta));
+    res.json({ state: unknown ? 'unknown' : 'absent' });
   } catch (err) {
     if (err.code === 'upload_running') return res.json({ state: 'running' });
     if (err.code === 'artifact_in_trash') return res.json({ state: 'trash', slug: err.slug });
@@ -4008,7 +4070,7 @@ async function uploadZip(req, res, next) {
     }
     const replace = req.method === 'PUT';
     const input = replace ? { slug: req.params.slug, ttl: req.query.ttl, filename: req.query.filename } : req.query;
-    res.status(replace ? 200 : 201).json(await saveZipArtifact(req.body, input, replace, { handsOut: byKey(req), upload: replace ? undefined : uploadFrom(req) }));
+    res.status(replace ? 200 : 201).json(await saveZipArtifact(req.body, input, replace, { handsOut: byKey(req), upload: uploadFrom(req) }));
   } catch (err) {
     next(err);
   }
@@ -4046,7 +4108,7 @@ const nextBuild = (mustInstall) => async (req, res, next) => {
       const name = fileName(req.query.filename) || req.params.slug;
       throw new ApiError(400, `${name} is empty. Send the app build file as the request body.`);
     }
-    res.json(await saveAppArtifact(req.body, { ...appQuery(req.query), slug: req.params.slug }, { replace: true, mustInstall, handsOut: byKey(req) }));
+    res.json(await saveAppArtifact(req.body, { ...appQuery(req.query), slug: req.params.slug }, { replace: true, mustInstall, handsOut: byKey(req), upload: uploadFrom(req) }));
   } catch (err) {
     next(err);
   }
@@ -4061,7 +4123,7 @@ app.put('/api/artifacts/:slug/app/installable', requireAuth('publish'), accepts(
 app.put('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next) => {
   try {
     const filename = req.body?.filename ?? req.query.filename;
-    res.json(await saveArtifact({ ...req.body, filename, slug: req.params.slug }, { replace: true, keyId: req.principal.keyId, handsOut: byKey(req) }));
+    res.json(await saveArtifact({ ...req.body, filename, slug: req.params.slug }, { replace: true, keyId: req.principal.keyId, handsOut: byKey(req), upload: uploadFrom(req) }));
   } catch (err) {
     next(err);
   }

@@ -9,7 +9,7 @@ test('an upload is sent again under another name only when its name is taken', a
   async function slugsSent(refusal) {
     const sent = [];
     const sendSpec = async (spec, slug) => (sent.push(slug), sent.length > 1 ? { ok: true, status: 201, data: {} } : { ok: false, status: 409, data: refusal });
-    const publishSpec = new Function('sendSpec', 'bySlug', 'PUBLISHED_NOW', 'replaceInstead', `${code}; return publishSpec;`)(sendSpec, () => undefined, new Set(), assert.fail);
+    const publishSpec = new Function('sendSpec', 'bySlug', 'PUBLISHED_NOW', 'replaceInstead', 'loadData', `${code}; return publishSpec;`)(sendSpec, () => undefined, new Set(), assert.fail, async () => true);
     await publishSpec({ slug: 'plan', autoSlug: true });
     return sent;
   }

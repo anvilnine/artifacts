@@ -346,7 +346,7 @@ async function drainRun(fromForm) {
       arrived(job, r);
       const bar = qs('.prog i', job.el);
       if (bar) bar.style.width = '100%';
-    } else if (fromForm && RUN.jobs.length === 1 && !r.unsure && r.status !== 401) {
+    } else if (fromForm && RUN.jobs.length === 1 && !r.unsure && !r.conflict && !r.changed && r.status !== 401) {
       // The form still holds everything that was typed; it says what went wrong.
       RUN.busy = false;
       RUN.jobs = [];
@@ -375,6 +375,14 @@ function publishWhy(r) {
 // What went wrong, in words, and what to do about it.
 function problemOf(r, spec) {
   const text = errText(r, 'Publish failed');
+  // A live file has the name. Nothing was sent, and the person says what happens.
+  if (r.conflict) {
+    const { slug, same, links } = r.conflict;
+    if (same) return { text: 'This file is already in your library.', actions: [{ label: 'Open file', hash: '#a/' + encodeURIComponent(slug) }, { label: 'Publish a separate copy', choose: 'copy' }] };
+    const there = bySlug(slug);
+    return { text: 'A live file has this name' + (there ? ': ' + nameOf(there) + '.' : '.'), actions: [{ label: links ? 'Update the live file' : 'Update it, same link', choose: 'update' }, { label: 'Publish as a new file', choose: 'copy' }] };
+  }
+  if (r.changed) return { text: r.unsent ? 'This file was changed somewhere else. Nothing was sent.' : LIVE_CHANGED, actions: [{ label: 'Compare versions', compare: r.data.slug }] };
   const account = hosted() && S.cfg.accountUrl ? [{ label: 'See plans', href: S.cfg.accountUrl }] : [];
   const retry = { label: 'Try again', retry: true };
   const look = { label: 'Check the library', check: true };
@@ -402,9 +410,10 @@ function problemOf(r, spec) {
 }
 function showFailure(job, r) {
   const problem = problemOf(r, job.spec);
-  Object.assign(job, { unsure: !!r.unsure, signedOut: r.status === 401, absent: !!r.absent, trash: !!r.trash });
+  Object.assign(job, { unsure: !!r.unsure, signedOut: r.status === 401, absent: !!r.absent, trash: !!r.trash, waits: r.conflict ? (r.conflict.same ? 'same' : 'name') : '', changed: !!r.changed });
   job.problem = problem.text;
-  job.el.className = 'slip err';
+  // A question about a name is not a mistake, so it is not drawn as one.
+  job.el.className = r.conflict ? 'slip' : 'slip err';
   job.el.innerHTML = `<p class="fname">${esc(job.spec.name)}</p><p class="slip-why" role="alert">${esc(problem.text)}</p><div class="slip-acts"></div>`;
   const acts = qs('.slip-acts', job.el);
   for (const action of problem.actions) {
@@ -419,6 +428,8 @@ function showFailure(job, r) {
       if (action.hash) { $('dDone').close(); go(action.hash); }
       if (action.report) { $('dDone').close(); reportError(); }
       if (action.retry) retryJob(job);
+      if (action.choose) { job.spec.choice = action.choose; retryJob(job); }
+      if (action.compare) compareJob(job, action.compare);
       if (action.check) checkUpload(job, el);
       if (action.cancel) dropJob(job);
     });
@@ -441,6 +452,20 @@ async function checkUpload(job, button) {
   await finishRun();
   if (!r || !r.ok) qs('.slip-acts .btn', job.el)?.focus({ preventScroll: true });
 }
+// Their version beside the live one, with what was chosen still in hand until it is sent or let go.
+async function compareJob(job, slug) {
+  await loadData(true);
+  const a = bySlug(slug);
+  if (!a) return toast('The file is no longer at this address.', { error: true });
+  $('dDone').close();
+  if (a.type === 'redirect') return go('#a/' + encodeURIComponent(slug));
+  const draft = job.spec.file || new File([job.spec.content], slug + '.' + job.spec.type);
+  if (await newVersion(a, draft, '', null, true)) {
+    UNSURE.delete(job.spec.key);
+    job.el.remove();
+    RUN.jobs.splice(RUN.jobs.indexOf(job), 1);
+  } else if (document.body.dataset.state === 'app') openDlg($('dDone'), $('dDoneT'));
+}
 function dropJob(job) {
   job.el.remove();
   RUN.jobs.splice(RUN.jobs.indexOf(job), 1);
@@ -450,7 +475,7 @@ function dropJob(job) {
 // After a sign-in. The chosen files stayed in memory, for the same account only.
 function resumeRun() {
   if (RUN.owner && RUN.owner !== S.user) return forgetUploads();
-  if (!RUN.jobs.some((j) => (j.state === 'err' && j.signedOut) || (j.state === 'done' && !j.filled))) return;
+  if (!RUN.jobs.some((j) => (j.state === 'err' && (j.signedOut || j.unsure)) || (j.state === 'done' && !j.filled))) return;
   openDlg($('dDone'), $('dDoneT'));
   finishRun();
 }
@@ -458,6 +483,7 @@ function forgetUploads() {
   Object.assign(RUN, { jobs: [], landing: [], owner: '' });
   $('tickets').innerHTML = '';
   UNSURE.clear();
+  UNSURE_VERSIONS.clear();
   NEW.draft = false;
 }
 function retryJob(job) {
@@ -489,6 +515,10 @@ async function finishRun() {
     if (done.some((j) => j.replaced) && START.info) START.info.steps.versioned = true;
     renderAll();
   }
+  // Links that were sent for an earlier version do not move, so a new version says what they show.
+  for (const job of done) {
+    if (!job.filled && job.replaced && !job.problem) job.stays = await staysBehind(bySlug(job.slug));
+  }
   // Another file may have joined while the list loaded.
   if (locked() || RUN.busy || RUN.jobs.some((j) => j.state === 'wait' || j.state === 'up')) return;
   // A page that cannot be shown gets no "live" and no flame.
@@ -500,26 +530,28 @@ async function finishRun() {
     const a = bySlug(job.slug) || { slug: job.slug, type: job.spec.type, title: job.spec.fields.title, visibility: job.spec.fields.visibility };
     const alone = RUN.jobs.length === 1;
     if (job.problem) fillBroken(job.el, a, job.url, job.problem, alone);
-    else if (alone) fillTicket(job.el, a, job.url, job.replaced, { source: job.spec.content, moment: first ? 'first' : 'done', password: job.warn ? '' : job.spec.fields.password });
-    else fillRow(job.el, a, job.url, job.replaced);
+    else if (alone) fillTicket(job.el, a, job.url, job.replaced, { source: job.spec.content, moment: first ? 'first' : 'done', password: job.warn ? '' : job.spec.fields.password, stays: job.stays });
+    else fillRow(job.el, a, job.url, job.replaced, job.stays);
     const loads = !job.problem && loadsLine(job.loads);
     if (loads) job.el.insertAdjacentHTML('beforeend', `<p class="result-loads">${esc(loads)}</p>`);
     if (job.warn) job.el.insertAdjacentHTML('beforeend', `<p class="err" role="alert">${esc(job.warn)}</p>`);
   }
   const every = (key) => failed.every((j) => j[key]);
   const waiting = failed.filter((j) => j.signedOut && !j.unsure).length;
-  const refusedCount = failed.length - unsure.length - waiting;
-  const others = (refusedCount ? ', ' + refusedCount + ' didn’t' : '') + (waiting ? ', ' + waiting + ' not uploaded' : '') + (unsure.length ? ', ' + unsure.length + ' not confirmed' : '');
-  const title = !done.length ? (unsure.length ? 'Not confirmed yet' : every('signedOut') ? 'Not uploaded' : every('absent') ? (failed.every((j) => j.spec.sent?.replacing) ? 'Not updated' : 'Not in your library') : every('trash') ? 'In Trash' : 'Nothing was published')
+  const chooses = failed.filter((j) => j.waits).length;
+  const refusedCount = failed.length - unsure.length - waiting - chooses;
+  const others = (chooses ? ', ' + chooses + ' waiting for you' : '') + (refusedCount ? ', ' + refusedCount + ' didn’t' : '') + (waiting ? ', ' + waiting + ' not uploaded' : '') + (unsure.length ? ', ' + unsure.length + ' not confirmed' : '');
+  const title = !done.length ? (unsure.length ? 'Not confirmed yet' : every('signedOut') ? 'Not uploaded' : every('absent') ? (failed.every((j) => j.spec.sent?.replacing) ? 'Not updated' : 'Not in your library') : every('trash') ? 'In Trash'
+    : chooses === failed.length ? (failed.every((j) => j.waits === 'same') ? 'Nothing new to publish' : 'Choose what to do') : every('changed') ? 'Not confirmed' : 'Nothing was published')
     : broken.length && done.length === 1 && !failed.length ? 'Published, but it cannot be shown yet'
       : broken.length ? done.length + ' published, ' + broken.length + ' cannot be shown yet' + others
         : failed.length ? done.length + ' published' + others
           : done.length > 1 ? done.length + ' files are live'
-            : done[0].found ? 'It is in your library'
-              : done[0].replaced ? 'Updated. Same link.'
+            : done[0].found ? (done[0].replaced ? 'Your version is live.' : 'It is in your library')
+              : done[0].replaced ? (done[0].stays ? 'Updated the live file.' : 'Updated. Same link.')
                 : first ? 'Your first ' + nounOf(done[0].spec.type) + ' is live' : 'Your ' + nounOf(done[0].spec.type) + ' is live';
   runTitle(title);
-  if (done.length === 1 && !done[0].replaced && !broken.length) $('dDoneT').insertAdjacentHTML('afterbegin', flameSvg);
+  if (done.length === 1 && !done[0].replaced && !broken.length && !failed.length) $('dDoneT').insertAdjacentHTML('afterbegin', flameSvg);
   setFoot(done.length - broken.length > 1 ? `<button class="btn btn-blue" type="button" data-copyall>${ic('copy')}${copyAllWords()}</button>` : '');
   if (done.length) {
     RUN.landing.push(...done.map((j) => j.slug));
@@ -530,7 +562,7 @@ async function finishRun() {
   if (open()) {
     if (first && !reduced()) $('dDone').classList.add('flare');
     // After the dialog has placed its own first focus, which a quick publish can still be waiting for.
-    const copy = qs('[data-tfix], [data-tcopy], [data-check]', $('tickets'));
+    const copy = qs('[data-tfix], [data-act=send-review], [data-tcopy], [data-check]', $('tickets'));
     if (copy) setTimeout(() => { if ($('dDone').contains(document.activeElement)) copy.focus({ preventScroll: true }); }, 60);
     return;
   }
@@ -538,6 +570,7 @@ async function finishRun() {
   land();
   if (failed.length) {
     const said = unsure.length ? (failed.length === 1 ? 'We could not confirm the upload of ' + failed[0].spec.name + '.' : 'We could not confirm every upload.')
+      : chooses === failed.length ? (chooses === 1 ? failed[0].spec.name + ' is waiting for your choice.' : chooses + ' files are waiting for your choice.')
       : failed.length === 1 ? failed[0].spec.name + ' was not published.' : failed.length + ' files were not published.';
     return readyToast(said, 'Show', () => openDlg($('dDone'), $('dDoneT')), true);
   }
@@ -667,20 +700,22 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
   const here = onlyHere(url), ask = canAsk(a);
   const moment = reduced() ? '' : opts.moment || '';
   el.className = 'result' + (moment ? ' moment-' + moment : '');
+  // The dialog's title already says that the link is the same. Links left behind say what to send instead.
   el.innerHTML = `<div class="stage"><div class="page"><div class="pv" aria-hidden="true">${miniature(a)}</div></div>${moment === 'first' ? `<div class="stage-kiln">${kilnSvg('fed')}</div>` : ''}</div>
-    <div class="result-name"><p class="result-title" dir="auto">${esc(titleOf(a))}</p><p class="result-file">${esc(fileName(a))}${replaced ? ' · new version, same link' : ''}</p></div>
-    <div class="result-acts">
+    <div class="result-name"><p class="result-title" dir="auto">${esc(titleOf(a))}</p><p class="result-file">${esc(fileName(a))}</p></div>
+    ${opts.stays ? '' : `<div class="result-acts">
       <button class="btn btn-blue" type="button" data-tcopy>${ic('copy')}${copyWords(url)}</button>
       ${ask ? `<button class="btn" type="button" data-tanswer>${ic('note')}Ask for an answer</button>` : ''}
       ${navigator.share && TOUCH ? `<button class="btn" type="button" data-tshare>${ic('share')}Share</button>` : ''}
       ${opts.password && a.visibility === 'password' ? `<button class="btn result-both" type="button" data-tboth>${ic('key')}Copy link and password</button>` : ''}
     </div>
-    ${ask ? `<p class="result-ask">${ASK_SAYS}</p>` : ''}
+    ${ask ? `<p class="result-ask">${ASK_SAYS}</p>` : ''}`}
     <p class="result-who">${esc(whoLine(a, url))}</p>
     <p class="result-change"><a data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open</a><span aria-hidden="true"> · </span><a href="#a/${encodeURIComponent(a.slug)}" data-close>Change who can open it</a></p>
     ${here ? reachNote(here) : ''}`;
   const copy = qs('[data-tcopy]', el);
-  copy.addEventListener('click', () => { ready.then(noteCopied); copyInto(copy, ready, copyWords(url), () => copyMessage(a, url)).then((ok) => { if (ok) offerSender(); }); });
+  if (copy) copy.addEventListener('click', () => { ready.then(noteCopied); copyInto(copy, ready, copyWords(url), () => copyMessage(a, url)).then((ok) => { if (ok) offerSender(); }); });
+  if (opts.stays) qs('.result-name', el).after(leftLinks(a, opts.stays));
   ready.then(() => { if (el.isConnected) qs('.result-who', el).textContent = whoLine(a, url); });
   const answer = qs('[data-tanswer]', el);
   if (answer) answer.addEventListener('click', () => askForAnswer(bySlug(a.slug) || a, answer));
@@ -689,20 +724,21 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
   if (both) both.addEventListener('click', () => copyInto(both, linkAndPassword(url, opts.password), 'Copy link and password', 'Link and password copied, on two lines.'));
   const share = qs('[data-tshare]', el);
   if (share) share.addEventListener('click', () => navigator.share({ title: titleOf(a), url }).then(() => { noteCopied(url); offerSender(); }, () => {}));
-  if (replaced) qs('.result-acts', el).insertAdjacentHTML('beforeend', `<button class="btn" type="button" data-tmessage>${ic('note')}Copy a message</button>`);
+  if (replaced && !opts.stays) qs('.result-acts', el).insertAdjacentHTML('beforeend', `<button class="btn" type="button" data-tmessage>${ic('note')}Copy a message</button>`);
   qs('[data-tmessage]', el)?.addEventListener('click', () => copyMessageFor(bySlug(a.slug) || a));
   paintPage(qs('.page', el), a, opts.source);
 }
-function fillRow(el, a, mintedUrl, replaced) {
+function fillRow(el, a, mintedUrl, replaced, stays) {
   let url = shareUrlFor(a, mintedUrl);
   const ready = lasting(a, url).then((u) => (el.dataset.url = url = u));
   el.className = 'slip done';
   el.innerHTML = `<p class="result-title" dir="auto">${esc(titleOf(a))}</p><p class="fname">${esc(fileName(a))}${replaced ? ' · new version, same link' : ''}</p>
     <p class="result-who">${esc(whoLine(a, url))}</p>
-    <div class="slip-acts"><button class="btn sm" type="button" data-tcopy>${copyWords(url)}</button>${canAsk(a) ? '<button class="btn sm btn-ghost" type="button" data-tanswer>Ask for an answer</button>' : ''}<a class="btn sm btn-ghost" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open</a></div>`;
+    <div class="slip-acts">${stays ? '' : `<button class="btn sm" type="button" data-tcopy>${copyWords(url)}</button>${canAsk(a) ? '<button class="btn sm btn-ghost" type="button" data-tanswer>Ask for an answer</button>' : ''}`}<a class="btn sm btn-ghost" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open</a></div>`;
   el.dataset.url = url;
+  if (stays) qs('.slip-acts', el).before(leftLinks(a, stays));
   const copy = qs('[data-tcopy]', el);
-  copy.addEventListener('click', () => { ready.then(noteCopied); copyInto(copy, ready, copyWords(url), () => copyMessage(a, url)).then((ok) => { if (ok) offerSender(); }); });
+  if (copy) copy.addEventListener('click', () => { ready.then(noteCopied); copyInto(copy, ready, copyWords(url), () => copyMessage(a, url)).then((ok) => { if (ok) offerSender(); }); });
   const answer = qs('[data-tanswer]', el);
   if (answer) answer.addEventListener('click', () => askForAnswer(bySlug(a.slug) || a, answer));
   openWithKey(qs('[data-topen]', el), a);

@@ -468,8 +468,9 @@ async function sendRaw(spec, slug, onProgress) {
   const r = spec.kind === 'zip'
     ? await upload('POST', '/api/artifacts/zip?' + queryOf(slug, fields), spec.file, 'application/zip', onProgress, headers)
     : await upload('POST', '/api/artifacts/app?' + queryOf(slug, fields, spec.type), spec.file, 'application/octet-stream', onProgress, headers);
-  if (r.ok) await after(r);
-  return heard(r);
+  const said = heard(r);
+  if (said.ok) await after(said);
+  return said;
 }
 // Release notes follow the build in a body: long ones do not fit in a URL.
 async function sendNotes(r, slug, releaseNotes) {
@@ -479,60 +480,121 @@ async function sendNotes(r, slug, releaseNotes) {
 }
 const sendJson = (method, url, body, onProgress, headers) => upload(method, url, JSON.stringify(body), 'application/json', onProgress, headers);
 
-// One press is one file. Each upload has an id of its own and every retry sends it again, so the
-// server answers with the file it already has. getRandomValues also works over plain HTTP.
+// One press is one file, or one new version. Each upload has an id of its own and every retry sends it
+// again, so the server answers with what it already has. getRandomValues also works over plain HTTP.
 const newUploadId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 function sending(spec, slug, rest) {
   spec.sent = { id: spec.sent?.id || newUploadId(), slug, ...rest };
   return { 'X-Upload-Id': spec.sent.id };
 }
-// No answer, or a server on the way that failed: the file may be there.
-const heard = (r) => Object.assign(r, { unsure: r.data.code === 'answer_lost' || r.status >= 500 });
+const LIVE_CHANGED = 'The live file changed. We couldn’t confirm your version.';
+// The file holds something that this press cannot be told to have sent, so no link to it is offered.
+// `unsent` says that nothing went out: somebody else was there first.
+const liveChanged = (slug, unsent) => ({ ok: false, status: 409, changed: true, unsent, data: { code: 'live_changed', slug } });
+// An upload that arrived and was written over is not live. No answer, or a server on the way that
+// failed: the file may be there.
+const heard = (r) => (r.ok && r.data.newer ? liveChanged(r.data.slug) : Object.assign(r, { unsure: r.data.code === 'answer_lost' || r.status >= 500 }));
 // The uploads that got no answer, by what was sent: the same file chosen again is the same upload.
 const UNSURE = new Map();
 const uploadKey = (spec) => JSON.stringify([spec.kind, spec.type, spec.file ? [spec.file.name, spec.file.size, spec.file.lastModified] : spec.content, spec.slug, spec.fields]);
-// Asks whether an upload that got no answer arrived. Answers as a publish does, or null when it is not there.
+// The new versions from a dialog that got no answer, by file.
+const UNSURE_VERSIONS = new Map();
+// Whether the file still holds what it held when a version was sent.
+const untouched = (live, was) => live.contentUpdatedAt === was.was && live.createdAt === was.createdAt;
+// Asks what became of an upload that got no answer. Answers as a publish does, or null when it is
+// not there, so that sending it again is safe.
 async function lookForUpload(spec) {
   const { id, slug, replacing, after } = spec.sent;
   const unreachable = { ok: false, status: 0, unsure: true, unreachable: true, data: { code: 'answer_lost' } };
-  let found;
-  if (replacing) {
-    // A new version has no id on the server. The file says whether its content moved.
+  const query = new URLSearchParams({ ...(slug && { slug }), ...(replacing && { of: 'version' }) });
+  const r = await api('GET', '/api/uploads?' + query, undefined, { headers: { 'X-Upload-Id': id } });
+  if (r.status === 401) return r;
+  if (!r.ok) return unreachable;
+  const { state } = r.data;
+  if (state === 'running') return { ok: false, status: 409, unsure: true, data: { code: 'upload_running' } };
+  if (state === 'trash') return { ok: false, status: 409, trash: true, data: { code: 'artifact_in_trash' } };
+  if (state === 'newer' || state === 'unknown') return liveChanged(r.data.slug || slug);
+  if (state !== 'published') {
+    if (!replacing) return null;
+    // Only a file that nothing touched is known to hold the old version still.
     if (!await loadData(true)) return unreachable;
     const live = bySlug(slug);
-    if (!live || live.contentUpdatedAt === replacing.was) return null;
-    // The private link needs its key, which only the server can make.
-    const url = live.visibility === 'private' ? await mintLink(live).catch(() => undefined) : canonicalLink(live);
-    found = { ok: true, status: 200, replaced: true, data: { slug, url } };
-  } else {
-    const r = await api('GET', '/api/uploads' + (slug ? '?slug=' + encodeURIComponent(slug) : ''), undefined, { headers: { 'X-Upload-Id': id } });
-    if (r.status === 401) return r;
-    if (!r.ok) return unreachable;
-    if (r.data.state === 'running') return { ok: false, status: 409, unsure: true, data: { code: 'upload_running' } };
-    if (r.data.state === 'trash') return { ok: false, status: 409, trash: true, data: { code: 'artifact_in_trash' } };
-    if (r.data.state !== 'published') return null;
-    found = { ok: true, status: 201, data: r.data };
+    return live && untouched(live, replacing) ? null : liveChanged(slug);
   }
-  found.found = true;
+  const found = { ok: true, status: replacing ? 200 : 201, data: r.data, replaced: !!replacing, found: true };
   await after?.(found);
   return found;
 }
 async function sendSpec(spec, slug, onProgress) {
   if (spec.kind === 'zip' || spec.kind === 'app') return sendRaw(spec, slug, onProgress);
-  let content = spec.content;
-  if (content === undefined) content = spec.type === 'pdf' ? await readDataUrl(spec.file) : await spec.file.text();
-  spec.content = content;
+  const content = await contentOf(spec);
   const body = { content, type: spec.type, ...spec.fields };
   if (slug) body.slug = slug;
   return heard(await sendJson('POST', '/api/artifacts', body, onProgress, sending(spec, slug)));
 }
-// Same name as a file already on the desk: offer to update it in place (same link) or copy.
+// The text of a spec, read from its file once. A PDF travels as a data URL.
+async function contentOf(spec) {
+  if (spec.content === undefined) spec.content = spec.type === 'pdf' ? await readDataUrl(spec.file) : await spec.file.text();
+  return spec.content;
+}
+
+// ---- A name that a live file has ----
+// The files of a zip, by the name, size and checksum that its own directory gives.
+function zipList(buffer) {
+  const view = new DataView(buffer), files = [];
+  let end = buffer.byteLength - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) return null;
+  let at = view.getUint32(end + 16, true);
+  for (let i = view.getUint16(end + 10, true); i; i--) {
+    const long = view.getUint16(at + 28, true);
+    const name = new TextDecoder().decode(new Uint8Array(buffer, at + 46, long));
+    files.push([name, view.getUint32(at + 16, true), view.getUint32(at + 24, true)]);
+    at += 46 + long + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+  }
+  // The server keeps neither folders nor what a computer adds, and drops one folder around all of it.
+  const kept = files.filter(([name]) => !name.endsWith('/') && !name.startsWith('__MACOSX/') && !/(^|\/)(\.DS_Store|Thumbs\.db)$/.test(name));
+  const top = kept[0]?.[0].split('/')[0] + '/';
+  const cut = kept.every(([name]) => name.startsWith(top)) ? top.length : 0;
+  return JSON.stringify(kept.map(([name, ...rest]) => [name.slice(cut), ...rest]).sort());
+}
+const sameBytes = (x, y) => { const a = new Uint8Array(x), b = new Uint8Array(y); return a.length === b.length && a.every((v, i) => v === b[i]); };
+// Whether the live file holds what this upload would send. Not knowing counts as different.
+async function sameContent(spec, a) {
+  if (a.type !== spec.type) return false;
+  try {
+    if (a.type === 'redirect') return new URL(spec.content).href === a.target;
+    if (APP_TYPES.has(a.type)) {
+      if (a.app?.size !== spec.file.size) return false;
+      if (crypto.subtle && a.app.sha256) {
+        const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', await spec.file.arrayBuffer()));
+        return [...hash].map((b) => b.toString(16).padStart(2, '0')).join('') === a.app.sha256;
+      }
+    }
+    const res = await fetch('/api/artifacts/' + encodeURIComponent(a.slug) + '/source', { headers: csrfHeader(), credentials: 'same-origin' });
+    if (!res.ok) return false;
+    if (a.type === 'zip') { const list = zipList(await spec.file.arrayBuffer()); return !!list && zipList(await res.arrayBuffer()) === list; }
+    if (a.type === 'pdf' || APP_TYPES.has(a.type)) return sameBytes(await res.arrayBuffer(), await spec.file.arrayBuffer());
+    return (await res.text()) === (await contentOf(spec));
+  } catch {
+    return false;
+  }
+}
+// A file of one kind cannot be the next version of another: a site, an app build, or a single page.
+const canFollow = (spec, a) => (a.type === 'zip') === (spec.kind === 'zip') && APP_TYPES.has(spec.type) === APP_TYPES.has(a.type);
+// The links that were sent for one version of a file. They do not move to the next one.
+async function sentLinks(a) {
+  if (!PINNABLE.has(a.type) || a.disabled || expired(a)) return 0;
+  const r = await api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/pins');
+  return (r.ok && r.data.pins?.length) || 0;
+}
+// Same name as a live file: offer to update it in place (same link) or copy.
 // An update takes the new content plus whatever the person chose in the form (access, project,
 // title, and any tags, expiry, frame or link preview they filled in); the rest stays as it was.
+// Answers null for "as a new file".
 async function replaceInstead(spec, slug, onProgress) {
   const a = bySlug(slug);
-  if (!a || (a.type === 'zip') !== (spec.kind === 'zip')) return null;
-  if (APP_TYPES.has(spec.type) !== APP_TYPES.has(a.type)) return null;
+  if (!a || !canFollow(spec, a)) return null;
   const ex = spec.explicit || {};
   const f = spec.fields;
   const meta = {};
@@ -545,29 +607,38 @@ async function replaceInstead(spec, slug, onProgress) {
   if (f.ogImage) meta.ogImage = f.ogImage;
   const vis = ex.visibility ? f.visibility : '';
   const changes = [vis && 'access (' + VIS[vis] + ')', 'project' in meta && 'project (' + pathLabel(meta.project) + ')', meta.title && 'title', meta.tags && 'tags', meta.expiresAt && 'end date', 'frame' in meta && 'toolbar', (meta.description || meta.ogImage) && 'link preview'].filter(Boolean);
-  // The version on the page when the question is asked. A newer one made meanwhile is not overwritten.
-  let revision;
-  if (spec.kind === 'inline') {
-    const now = await api('GET', '/api/artifacts/' + encodeURIComponent(slug) + '/versions');
-    if (!now.ok) return now;
-    revision = now.data.revision;
+  // Asked once: a second try of the same update goes on as chosen, against the same version.
+  let asked = spec.update?.slug === slug ? spec.update : null;
+  if (!asked) {
+    // The version on the page when the question is asked. A newer one made meanwhile is not overwritten.
+    let revision;
+    if (spec.kind === 'inline') {
+      const now = await api('GET', '/api/artifacts/' + encodeURIComponent(slug) + '/versions');
+      if (!now.ok) return now;
+      revision = now.data.revision;
+    }
+    asked = { slug, was: a.contentUpdatedAt, createdAt: a.createdAt, revision };
+    // Chosen in the list, with nothing more to say about it, is chosen.
+    const chosen = spec.choice === 'update' && spec.kind === 'inline' && !changes.length && spec.seen === a.contentUpdatedAt;
+    const guard = spec.kind === 'app' ? guardBox(spec.type, false) : null;
+    let way = 'first';
+    if (!chosen) {
+      const box = await liveFile(a);
+      const note = document.createElement('p');
+      note.className = 'hint';
+      note.textContent = changes.length ? 'Updating also applies the ' + changes.join(', ') + ' you set.' : 'Updating keeps who can open it, the project and the title.';
+      const moved = 'project' in meta ? widens([{ ...a, ...(vis && { visibility: vis }) }], meta.project) : '';
+      if (moved) note.textContent += ' ' + moved;
+      box.append(note);
+      if (a.type === 'zip') box.append(notKeptBox(a));
+      if (guard && !guard.el.hidden) box.append(guard.el);
+      way = await askTwo({ title: 'A live file has this name', body: 'Is “' + spec.name + '” a newer ' + nameOf(a) + ', or something else?', node: box, first: +box.dataset.links ? 'Update the live file' : 'Update it, same link', second: 'Publish as a new file' });
+    }
+    if (way === null) return { cancelled: true };
+    if (way !== 'first') return null;
+    asked.installable = !!guard?.on();
+    spec.update = asked;
   }
-  const createdAt = a.createdAt;
-  const guard = spec.kind === 'app' ? guardBox(spec.type, false) : null;
-  const box = await liveFile(a);
-  const note = document.createElement('p');
-  note.className = 'hint';
-  note.textContent = changes.length ? 'Updating also applies the ' + changes.join(', ') + ' you set.' : 'Updating keeps who can open it, the project and the title.';
-  const moved = 'project' in meta ? widens([{ ...a, ...(vis && { visibility: vis }) }], meta.project) : '';
-  if (moved) note.textContent += ' ' + moved;
-  box.append(note);
-  if (a.type === 'zip') box.append(notKeptBox(a));
-  if (guard && !guard.el.hidden) box.append(guard.el);
-  // Asked once: a second try of the same update goes on as chosen.
-  const way = spec.update === slug ? 'first' : await askTwo({ title: 'A live file has this name', body: 'Is “' + spec.name + '” a newer ' + nameOf(a) + ', or something else?', node: box, first: 'Update it, same link', second: 'Publish as a new file' });
-  if (way === null) return { cancelled: true };
-  if (way !== 'first') return null;
-  spec.update = slug;
   const after = async (r) => {
     if (spec.kind !== 'inline' && vis === 'password') {
       const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), { visibility: 'password', password: f.password });
@@ -575,40 +646,39 @@ async function replaceInstead(spec, slug, onProgress) {
     }
     if (spec.kind === 'app') await sendNotes(r, slug, f.releaseNotes);
   };
-  // Read just before it goes, so that a change seen later is this one.
   await loadData(true);
-  sending(spec, slug, { replacing: { was: (bySlug(slug) || a).contentUpdatedAt }, after });
+  const live = bySlug(slug);
+  if (live && !untouched(live, asked)) return liveChanged(slug, !spec.tried);
+  const again = spec.tried;
+  spec.tried = true;
+  const headers = sending(spec, slug, { replacing: { was: asked.was, createdAt: asked.createdAt }, after });
   let r;
   if (spec.kind !== 'inline') {
     const q = queryOf(null, { ...meta, visibility: vis === 'password' ? 'private' : vis, ...(f.filename && { filename: f.filename }) }, spec.kind === 'app' ? spec.type : '');
     if (meta.project === '') q.set('project', '');
-    if (createdAt) q.set('createdAt', createdAt);
-    const route = spec.kind === 'zip' ? '/zip' : '/app' + (guard && guard.on() ? '/installable' : '');
-    r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + route + '?' + q, spec.file, spec.kind === 'zip' ? 'application/zip' : 'application/octet-stream', onProgress);
-    if (!r.ok && guard && guardProblem(r)) r.data = { ...r.data, error: guardProblem(r) };
+    if (asked.createdAt) q.set('createdAt', asked.createdAt);
+    const route = spec.kind === 'zip' ? '/zip' : '/app' + (asked.installable ? '/installable' : '');
+    r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + route + '?' + q, spec.file, spec.kind === 'zip' ? 'application/zip' : 'application/octet-stream', onProgress, headers);
+    if (!r.ok && asked.installable && guardProblem(r)) r.data = { ...r.data, error: guardProblem(r) };
   } else {
-    if (spec.content === undefined) spec.content = spec.type === 'pdf' ? await readDataUrl(spec.file) : await spec.file.text();
-    const body = { content: spec.content, type: spec.type, ...meta };
-    if (revision !== undefined) body.expectedRevision = revision;
+    const body = { content: await contentOf(spec), type: spec.type, ...meta };
+    if (asked.revision !== undefined) body.expectedRevision = asked.revision;
     if (vis) { body.visibility = vis; if (vis === 'password') body.password = f.password; }
-    r = await sendJson('PUT', '/api/artifacts/' + encodeURIComponent(slug), body, onProgress);
-    if (r.data.code === 'content_changed') {
-      await loadData();
-      renderAll();
-      r.data = { ...r.data, error: 'This file was changed somewhere else. Check it, then publish again.' };
-    }
+    r = await sendJson('PUT', '/api/artifacts/' + encodeURIComponent(slug), body, onProgress, headers);
+    if (r.data.code === 'content_changed') return liveChanged(slug, !again);
   }
-  if (r.ok) { await after(r); r.replaced = true; if (!r.data.slug) r.data.slug = slug; }
-  return heard(r);
+  const said = heard(r);
+  if (said.ok) { await after(said); said.replaced = true; if (!said.data.slug) said.data.slug = slug; }
+  return said;
 }
 // The live file as the owner knows it: its picture, where it is, who has it and when it changed.
 async function liveFile(a) {
-  const pins = PINNABLE.has(a.type) && !a.disabled && !expired(a) ? await api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/pins') : null;
-  const copies = (pins && pins.ok && pins.data.pins?.length) || 0;
+  const copies = await sentLinks(a);
   const who = a.disabled ? 'Nobody, it is turned off' : expired(a) ? 'Nobody, it has ended'
     : a.visibility === 'private' ? 'Everyone you sent a private link' : a.visibility === 'password' ? 'Everyone with the address and the password' : 'Everyone with the address';
   const box = document.createElement('div');
   box.className = 'live-file';
+  box.dataset.links = copies;
   box.innerHTML = `<div class="shot">${pagePicture(a, 'Picture of ' + titleOf(a))}</div>
     <dl><dt>Project</dt><dd>${esc(a.project ? pathLabel(a.project) : 'No project')}</dd>
     <dt>Who has it</dt><dd>${esc(who + (copies ? ', and ' + plural(copies, 'pinned copy', 'pinned copies') : ''))}</dd>
@@ -642,10 +712,23 @@ async function publishSpec(spec, onProgress, single) {
   let r = taken ? { ok: false, status: 409, data: { code: 'name_taken' } } : await sendSpec(spec, slug, onProgress);
   // Another name helps only when the name is the trouble.
   if (r.data.code === 'name_taken' && spec.autoSlug) {
-    if (single) {
-      const rep = await replaceInstead(spec, slug, onProgress);
-      if (rep && rep.cancelled) return { ok: false, status: 0, data: { error: 'Not published: you cancelled.' }, cancelled: true };
-      if (rep) return rep;
+    // Two files of one run that have one name are both new.
+    if (spec.choice !== 'copy' && !PUBLISHED_NOW.has(slug)) {
+      // The list on screen can be old: another tab, a tool or an agent may have made the file.
+      if (!await loadData(true)) return { ok: false, status: document.body.dataset.state === 'app' ? 0 : 401, data: {} };
+      const there = bySlug(slug);
+      if (there && canFollow(spec, there)) {
+        const chosen = spec.update?.slug === slug;
+        if (!chosen && await sameContent(spec, there)) return { ok: false, status: 409, conflict: { slug, same: true }, data: { code: 'name_taken' } };
+        // Many at once: this one waits in the list, and the others go on.
+        if (!chosen && !single && spec.choice !== 'update') {
+          spec.seen = there.contentUpdatedAt;
+          return { ok: false, status: 409, conflict: { slug, links: await sentLinks(there) }, data: { code: 'name_taken' } };
+        }
+        const rep = await replaceInstead(spec, slug, onProgress);
+        if (rep && rep.cancelled) return { ok: false, status: 0, data: { error: 'Not published: you cancelled.' }, cancelled: true };
+        if (rep) return rep;
+      }
     }
     slug = slug.slice(0, 59).replace(/-+$/, '') + '-' + Math.random().toString(36).slice(2, 6);
     r = await sendSpec(spec, slug, onProgress);

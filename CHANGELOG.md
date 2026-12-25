@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **One press is one version.** A new version whose answer got lost is checked by its own id: "Your version is live." only when it is, "Compare versions" when somebody else wrote, and no second version on another try. Sending a file whose name is taken asks first, also when the file is new to this tab, and the same content says it is already in your library. Replacing a file with review links from the library says what they still show and copies a new one.
+
 - **A revision reaches the client who asked for it.** "Publish a revision" under an answer shows what was asked, says what their pinned link still shows, and copies a new review link or the live one. Send stays in view on a small phone. Undo after making a private file public brings the sent links back.
 
 ### Before you upgrade
