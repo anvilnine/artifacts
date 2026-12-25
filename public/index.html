@@ -1768,8 +1768,8 @@
     if (a.visibility === 'password') return 'Link copied. It asks for the password, so send that separately.';
     return 'Public link copied.';
   }
-  async function mintLink(a) {
-    const r = await api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/link');
+  async function mintLink(a, open) {
+    const r = await api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/link' + (open ? '?open=1' : ''));
     if (!r.ok || !r.data.url) throw new Error(errText(r, 'Could not mint a link'));
     return r.data.url;
   }
@@ -1798,20 +1798,37 @@
     const p = a.visibility === 'private' ? mintLink(a).then(send) : send(canonicalLink(a));
     p.catch((err) => { if (err.name !== 'AbortError') toast('Could not share this file. Copy its link instead.', { error: true }); });
   }
-  // Open in a new tab. Gated files open through a fresh key link, so the owner lands on the page
+  // On this page's own address the sign-in opens a gated file, and a key would leave access behind
+  // after signing out. On another address, or one this page has not heard yet, the owner needs a key.
+  const needsKey = (a) => gated(a) && (!S.artifactUrl || new URL(S.artifactUrl).origin !== location.origin);
+  // Open in a new tab. A file that needs a key gets a fresh one, so the owner lands on the page
   // rather than the door. The tab is reserved during the click, before anything is awaited.
-  async function openFile(a) {
+  async function openFile(a, raw) {
     if (a.disabled || expired(a)) return toast('You cannot open expired or disabled files.', { error: true });
     const tab = window.open('about:blank', '_blank');
     if (!tab) return toast('Your browser blocked the popup. Allow popups and retry.', { error: true });
     tab.opener = null;
     try {
-      const url = gated(a) ? await mintLink(a) : canonicalLink(a);
-      if (!tab.closed) { tab.location.replace(url); remember(a.slug); }
+      const url = new URL(needsKey(a) ? await mintLink(a, true) : canonicalLink(a));
+      if (raw) url.searchParams.set('raw', '1');
+      if (!tab.closed) { tab.location.replace(url.href); remember(a.slug); }
     } catch {
       tab.close();
       toast('Could not open this file. Reload and try again.', { error: true });
     }
+  }
+
+  // A plain link to such a file leads the owner to the door. A click or a middle click on it asks
+  // for a key first.
+  function openWithKey(link, a, raw) {
+    if (!needsKey(a)) return;
+    const go = (e) => {
+      if (e.type === 'auxclick' && e.button !== 1) return;
+      e.preventDefault();
+      openFile(a, raw);
+    };
+    link.addEventListener('click', go);
+    link.addEventListener('auxclick', go);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -4193,7 +4210,7 @@
     const url = shareUrlFor(a, mintedUrl);
     t.classList.remove('err');
     t.innerHTML = `<p class="fname">${esc(fileName(a))}</p><div class="tt">${esc(titleOf(a))}${replaced ? ' <span class="badge ok">new version</span>' : ''}</div>
-      <div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button" data-tcopy>${ic('copy')}Copy</button>${navigator.share ? `<button class="btn sm" type="button" data-tshare>${ic('share')}Share</button>` : ''}<a class="btn btn-ghost sm ib" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="Open in a new tab">${ic('open')}</a></div>
+      <div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button" data-tcopy>${ic('copy')}Copy</button>${navigator.share ? `<button class="btn sm" type="button" data-tshare>${ic('share')}Share</button>` : ''}<a class="btn btn-ghost sm ib" href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer" aria-label="Open in a new tab">${ic('open')}</a></div>
       <p class="hint" style="display:flex;gap:6px;align-items:flex-start">${accessLine(a, url)}</p>
       <p class="cstate" role="status"></p>
       <div class="pv-offer">${ic('image')}<span class="hint">${a.preview ? 'Has a preview image.' : S.previewsAuto && AUTO_PREVIEW_TYPES.has(a.type) ? 'A preview is being drawn for the desk. You can pick your own image instead.' : 'Add a preview image so this is easy to spot on the desk.'}</span><button class="btn sm" type="button" data-tpv>${a.preview ? 'Replace image' : 'Choose image'}</button></div>`;
@@ -4205,6 +4222,7 @@
         if (!ok) copyByHand(url);
       });
     });
+    openWithKey(qs('a[target]', t), a);
     const sh = qs('[data-tshare]', t);
     if (sh) sh.addEventListener('click', () => navigator.share({ title: titleOf(a), url }).catch(() => {}));
     qs('[data-tpv]', t).addEventListener('click', () => pickPreview(a, () => {
@@ -4693,6 +4711,7 @@
     ta.value = snippet;
     ta.addEventListener('focus', () => ta.select());
     qs('[data-o]', box).href = src;
+    openWithKey(qs('[data-o]', box), a, true);
     qs('[data-c]', box).addEventListener('click', () => copyText(snippet).then((ok) => {
       const st = qs('.cstate', box);
       st.className = 'cstate ' + (ok ? 'ok' : 'bad');

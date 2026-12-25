@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.9.2
+
+This version fixes security and data-loss problems found in 1.9.0. Update if you use `CONTENT_URL`, keep zip sites on local storage or set a storage limit. Older versions have some of these problems too.
+
+### Fixed
+
+- **Private files, with `CONTENT_URL` on the dashboard's host name and another port.** The artifact address accepted your dashboard sign-in, so an uploaded page could read your private files when you opened it. It now accepts only the file's own key or password.
+- **Private files, with `CONTENT_URL` over plain HTTP and both names under one domain.** An uploaded page could make your browser unlock a private file for it. The server gives no key any more when the browser does not say who asked. The dashboard asks for one itself. A typed dashboard address no longer opens a private file over plain HTTP. See [A separate address for artifacts](docs/deploy.md#a-separate-address-for-artifacts).
+- **Zip sites on local storage.** The hourly clean-up could delete the live files of a site for good. That needed a copy of its folder, made by hand inside `artifacts/`, that named an older upload which was still on disk. The clean-up now skips a record that names another folder.
+- **Files with a damaged record.** Publishing, copying or renaming to the address of such a file could overwrite it. The server now answers 409 and names the record to repair.
+- **Shared computers.** On a server with one address, opening a private or password file from the dashboard left that file open in the browser after you signed out. Your sign-in alone now opens it.
+- With both names under one domain, an uploaded page could plant a false sign-in cookie and lock you out of the dashboard. The real one now counts.
+- With `CONTENT_URL` set and `BASE_URL` on `127.0.0.1`, the dashboard's address served artifacts, so an uploaded page could read private files there. It now sends them to the artifact address.
+- With `STORAGE_LIMIT_MB` set, uploads and copies could go over the limit. Empty files, the stored record and the second file of an HTML page were not counted in full. A server that is almost full may refuse an upload that 1.9.1 accepted.
+- With `SERVICE_MODE=closed`, refreshing a preview replaced it with a picture of the "unavailable" page. A closed server now draws no previews.
+- `artifacts source` saved a page as the download if a zip site had one at `/source`. With a read key you now get the ZIP. Without a key it saves nothing and says why.
+- With `CONTENT_URL` set, **Open what it loads** and the link after an upload led you to the 404 page or the password form of your own file. They now open it.
+
 ## 1.9.1
 
 ### Fixed

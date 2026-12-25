@@ -246,7 +246,8 @@ origin as the page you are signed in to. Set `CONTENT_URL` to give artifacts ano
 
 1. Point a second hostname at this server. Use a different domain from the dashboard, for example
    `artifacts.example.com` and `artifacts.example.net`. Two names under one domain still share cookies
-   set for that domain.
+   set for that domain, and a page can set so many that the dashboard stops answering (error 431) until
+   you clear them.
 2. Set `CONTENT_URL` to it and restart. Your proxy must pass the original `Host` header.
 
 Artifacts share the new address with each other. A page you publish can still read another private
@@ -254,8 +255,13 @@ artifact that the same visitor has already unlocked, so do not publish pages you
 private ones.
 
 New links use that address. Links you already shared on the dashboard's address redirect to it and keep
-their key. The dashboard, the API and MCP stop answering on the artifact address. Leave `CONTENT_URL`
-unset to keep one address for everything.
+their key. The dashboard, the API and MCP stop answering on the artifact address, and your sign-in
+counts for nothing there. Leave `CONTENT_URL` unset to keep one address for everything.
+
+Open private and password files from the dashboard, which asks for a key first. If you type a file's
+dashboard address instead, you also get in over HTTPS. Over plain HTTP the browser does not say who
+opened the link, so the server gives no key: a private file answers 404 and a password file asks for its
+password.
 
 ### Limits
 
@@ -275,7 +281,11 @@ too big or does not fit. A value the server cannot read stops it at start. **Set
 what is used and what is left. With `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` set, uploads are written one
 at a time. These limits cover one process, so replicas sharing a store can go over them together.
 
-Automatic preview images count toward storage but are never refused.
+An upload may ask for a few KB more than it ends up using, and a replacement needs room for the new file
+before the old one goes. Changes to details, such as a longer title or a move to Trash, count but are never
+refused.
+
+Automatic preview images count toward storage but are never refused. A `closed` server draws none.
 
 ## Storage backends
 

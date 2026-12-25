@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createZipSites, siteRoot } from '../lib/zip-site.js';
-import { readFile } from 'node:fs/promises';
+import fs, { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import AdmZip from 'adm-zip';
 import { startServer } from './helpers/server.js';
 
@@ -141,4 +142,34 @@ test('a site folder a crash left behind is removed once it is old, and a live on
   assert.deepEqual(gone, [], 'a record that names a missing folder deletes nothing');
   await sites.sweep([{ slug: 'album', type: 'zip', siteId: id(1) }], { now: 10 * hour });
   assert.deepEqual(gone, [`album/site-${id(2)}`]);
+});
+
+test('at start the sweep takes only folders nothing needs', async (t) => {
+  const first = await startServer();
+  t.after(() => first.stop());
+  const root = path.join(first.dataDir, 'artifacts');
+  const at = (...parts) => path.join(root, ...parts);
+  const read = async (slug) => JSON.parse(await fs.readFile(at(slug, 'meta.json'), 'utf8'));
+  for (const slug of ['album', 'broken', 'done']) {
+    await first.api('POST', `/api/artifacts/zip?slug=${slug}`, zip({ 'index.html': 'live' }), { 'Content-Type': 'application/zip' });
+    await fs.cp(at(slug, `site-${(await read(slug)).siteId}`), at(slug, 'site'), { recursive: true });
+  }
+  const live = `site-${(await read('album')).siteId}`;
+  // A folder copied by hand names the album and an older site of it. That says nothing about the album.
+  await fs.mkdir(at('a-copy'));
+  await fs.writeFile(at('a-copy', 'meta.json'), JSON.stringify({ ...(await read('album')), siteId: undefined }));
+  await fs.writeFile(at('broken', 'meta.json'), '{"slug":"bro');
+  const old = new Date(Date.now() - 5 * 3_600_000);
+  for (const file of await fs.readdir(root, { recursive: true })) await fs.utimes(at(file), old, old);
+  const kept = async () => (await fs.readdir(root, { recursive: true })).filter((file) => !/^(album|done)\/site(\/|$)/.test(file)).sort();
+  const before = await kept();
+
+  const server = await startServer({ DATA_DIR: first.dataDir });
+  t.after(() => server.stop());
+  // Records are swept in the order the folders are listed, so ask until both left-over sites are gone.
+  const gone = async (slug) => fs.stat(at(slug, 'site')).then(() => false, () => true);
+  for (let n = 0; n < 100 && !((await gone('album')) && (await gone('done'))); n++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual([await gone('album'), await gone('done')], [true, true]);
+  assert.deepEqual(await kept(), before);
+  assert.equal(await fs.readFile(at('album', live, 'index.html'), 'utf8'), 'live');
 });
