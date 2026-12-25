@@ -56,6 +56,7 @@ import { createZipSites, siteRoot } from './lib/zip-site.js';
 import { readZipEntry } from './lib/zip-entry.js';
 import { libraryEntries } from './lib/export.js';
 import { zipOut } from './lib/zip-out.js';
+import { agentDocsOn, agentPages, BUILT_IN, describedServer, robotsTxt } from './lib/agent-docs.js';
 import { createConfigStore } from './lib/config.js';
 import { createConnectRoutes } from './lib/connect-routes.js';
 import { createFeedback, httpUrl } from './lib/feedback.js';
@@ -85,6 +86,7 @@ import {
   renderScreenshot, renderWithFallback, shellCanRender, sniffImageType, sweepRenderDirs,
 } from './lib/preview.js';
 import {
+  PDF_MAX_BYTES,
   parsePdfContent,
   parsePdfSettings,
   pdfSettings,
@@ -142,9 +144,9 @@ try {
   process.exit(1);
 }
 const ARTIFACT_URL = origins.artifactBase;
-const LOCAL_ONLY = /^(?:(?:.+\.)?localhost\.?|127(?:\.\d+){3}|\[::1\])$/i.test(
-  URL.canParse(ARTIFACT_URL) ? new URL(ARTIFACT_URL).hostname : '',
-);
+const LOCAL_NAME = /^(?:(?:.+\.)?localhost\.?|127(?:\.\d+){3}|\[::1\])$/i;
+const hostOf = (address) => (URL.canParse(address) ? new URL(address).hostname : '');
+const LOCAL_ONLY = LOCAL_NAME.test(hostOf(ARTIFACT_URL));
 const HOSTED = process.env.HOSTED === '1';
 const ACCOUNT_URL = httpUrl(process.env.ACCOUNT_URL);
 const HELP_URL = httpUrl(process.env.HELP_URL);
@@ -154,6 +156,14 @@ if (process.env.FEEDBACK_URL?.trim() && !FEEDBACK_URL) {
   process.exit(1);
 }
 const sendFeedback = createFeedback(FEEDBACK_URL);
+// /llms.txt and /openapi.json tell a stranger how to use this server. On unless turned off.
+let AGENT_DOCS_ON;
+try {
+  AGENT_DOCS_ON = agentDocsOn(process.env);
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
 const OWNER_OPEN_TTL_MS = 5 * 60 * 1000;
 const TRUST_PROXY = (process.env.TRUST_PROXY || 'none').toLowerCase(); // none | cloudflare | xff
 
@@ -1070,7 +1080,7 @@ const ZIP_ALLOWED_EXT = new Set([
 // Files permitted by exact basename — covers extensionless/dotfile build
 // artifacts (Flutter's `NOTICES` license bundle and `.last_build_id` marker).
 const ZIP_ALLOWED_NAMES = new Set(['NOTICES', '.last_build_id']);
-const { files: ZIP_MAX_FILES, bytes: ZIP_MAX_UNCOMPRESSED } = limits.zipMax(2000, 100 * 1024 * 1024);
+const { files: ZIP_MAX_FILES, bytes: ZIP_MAX_UNCOMPRESSED } = limits.zipMax(BUILT_IN.zipFiles, BUILT_IN.zipUnpackedBytes);
 
 // Validates the archive is a hostable static site and returns {relPath, entry}
 // pairs, with a single shared top-level folder stripped if present.
@@ -1615,7 +1625,7 @@ const roomFor = (content, address) => ({ files, record }, work) =>
 // Both addresses, because a link on the dashboard's address is sent on to the artifact address.
 const loops = (target, slug) => [ARTIFACT_URL, BASE_URL].some((base) => pointsAtOwnSlug(target, slug, base));
 
-const JSON_MAX_BYTES = 10 * 1024 * 1024;
+const JSON_MAX_BYTES = BUILT_IN.jsonBytes;
 
 async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false, handsOut = false } = {}) {
   const ttlMs = capLifetime(input.ttl);
@@ -1709,7 +1719,11 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // is the decoded Buffer, so the bytes a reader downloads are the bytes that were uploaded.
   let body = content;
   if (type === 'redirect') body = parseRedirectTarget(content, { publishing: true });
-  else if (type === 'pdf') body = parsePdfContent(content, name);
+  else if (type === 'pdf') {
+    body = parsePdfContent(content, name);
+    // The request may be twice the upload limit, so the decoded file is checked against the limit itself.
+    limits.acceptSize(body.length, PDF_MAX_BYTES, name);
+  }
   // bpmn is checked here and, when the file has no diagram layout, laid out: what is stored is
   // the drawn file, so /source opens in a modeller as a diagram. See lib/bpmn.js.
   else if (type === 'bpmn') body = (await prepareBpmn(content)).xml;
@@ -3796,7 +3810,7 @@ app.post('/api/artifacts', requireAuth('publish'), async (req, res, next) => {
 
 const zipBody = express.raw({
   type: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'],
-  limit: limits.uploadMax(50 * 1024 * 1024),
+  limit: limits.uploadMax(BUILT_IN.zipBytes),
 });
 
 // Runs before the body is read, so a format this server refuses is named as the reason even when
@@ -5816,8 +5830,27 @@ app.get('/favicon.ico', (req, res) => {
 });
 
 app.get('/robots.txt', (req, res) => {
-  res.type('text/plain').send('User-agent: *\nDisallow: /\n');
+  res.type('text/plain').send(robotsTxt(AGENT_DOCS_ON && !origins.isContentHost(req)));
 });
+
+// With CONTENT_URL set these answer on the dashboard's address only, as servedOnContentHost leaves
+// them out. They read nothing but the settings, so they say the same while uploads are paused.
+if (AGENT_DOCS_ON) {
+  const described = describedServer({ env: process.env, limits, baseUrl: BASE_URL });
+  // A BASE_URL on localhost, which is also what an unset one says, is right for a reader on this
+  // computer only. Anyone else is told that no address is set, and never to look on their own.
+  const localBase = LOCAL_NAME.test(hostOf(BASE_URL));
+  const elsewhere = (req) => !LOCAL_NAME.test(hostOf(`http://${req.headers.host}`)) ||
+    ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'cf-connecting-ip'].some((name) => req.headers[name] !== undefined);
+  const own = agentPages(described);
+  const others = localBase ? agentPages({ ...described, baseUrl: null }) : own;
+  const answer = (name, type) => (req, res) => {
+    res.set({ 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'Content-Type': type });
+    res.send(localBase && elsewhere(req) ? others[name] : own[name]);
+  };
+  app.get('/llms.txt', answer('llms.txt', 'text/plain; charset=utf-8'));
+  app.get('/openapi.json', answer('openapi.json', 'application/json; charset=utf-8'));
+}
 
 app.get('/healthz', (req, res) => {
   res.type('text/plain').send('ok');

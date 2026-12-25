@@ -4,6 +4,17 @@ Full HTTP reference, including zip-site deploys. ([← back to README](../README
 
 The `/api/artifacts*` and `/api/config` routes accept **either** an `Authorization: Bearer <key>` (a scoped [managed key](auth.md) or the bootstrap `ARTIFACTS_API_KEY`) **or** a valid admin session cookie plus its `X-Artifacts-Csrf` token (how the dashboard calls them; see [auth](auth.md)). `/mcp` is bearer-only. Each write route enforces a minimum scope (below). Reads under `/a/` are public unless the artifact's [visibility](#visibility) is set.
 
+## What a server says about itself
+
+Two addresses answer anyone, without a key, so an agent that has only your address can set itself up:
+
+- `GET /llms.txt` is a short Markdown page: how to connect, what an agent should and should not do, and what this server accepts.
+- `GET /openapi.json` is an OpenAPI 3.1 description of the routes a key can call, with the scope of each, the [error codes](#errors) and this server's limits.
+
+Both hold the address from `BASE_URL`, the accepted formats (`ALLOWED_TYPES`) and the upload limits, and nothing else about your server. They never show a user name, password, path or query of `BASE_URL`. With a path in it they name no address at all. With `BASE_URL` unset or on localhost, a reader on another computer is told that no public address is set. They name no file, project or account, no count, storage or version, and they do not change while uploads are paused. Admin, sign-in and dashboard routes are left out. With [`CONTENT_URL`](deploy.md#a-separate-address-for-artifacts) set they answer on the dashboard's address only. Set `AGENT_DOCS=off` to turn both off.
+
+## Routes
+
 ```
 POST   /api/artifacts        {ttl?, content, type: html|jsx|tsx|md|bpmn|pdf|redirect, slug?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → 201 {slug, url, visibility, revision}   [publish]
 POST   /api/artifacts/zip    raw zip body (?ttl=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=) → 201 {slug, url, files, visibility}   [publish]

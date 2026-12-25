@@ -245,6 +245,7 @@ What to know before turning it on:
 | `HOSTED` | no | unset | Set to `1` if a service runs this server for the owner. |
 | `ACCOUNT_URL` | no | unset | The owner's plan and billing link. Use a full HTTP or HTTPS address. |
 | `HELP_URL` | no | unset | A link to help for the owner. Use a full HTTP or HTTPS address. |
+| `AGENT_DOCS` | no | `on` | `/llms.txt` and `/openapi.json` tell anyone how to use this server: its address, formats and upload limits. Set to `off` to serve neither. See [what a server says about itself](api.md#what-a-server-says-about-itself). |
 | `FEEDBACK_URL` | no | unset | Where to send feedback submitted by the owner. Use a full HTTP or HTTPS address without a username or password. With no address, the dashboard can direct feedback to GitHub. |
 | `BASE_URL` | recommended | `http://localhost:3000` | Public origin in returned URLs, with `http://` or `https://` in front; an `https://` value marks the session cookie `Secure` |
 | `CONTENT_URL` | no | unset | Serve artifacts from an address of their own, such as `https://files.example.net`. See [A separate address for artifacts](#a-separate-address-for-artifacts) |
@@ -425,6 +426,10 @@ file asks for its password.
 
 Signing out does not close files or pins you already opened in that browser. They can stay open there for up to
 7 days. Rotate a file's link to end that sooner.
+
+### The agent pages as files
+
+Something that answers for a server while it sleeps needs `/llms.txt`, `/openapi.json` and `/robots.txt` as files. From a checkout or the Docker image, run `BASE_URL=https://desk.example.org node scripts/agent-docs.mjs <folder>`, with the same settings as the server (`ALLOWED_TYPES`, `UPLOAD_MAX_MB`, `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB`, `APP_MAX_MB`, `AGENT_DOCS`). The files are what that server answers, byte for byte, when `BASE_URL` is not localhost. It starts no server and opens no storage. The address stands in the files only as you gave it, so one run with a stand-in address serves many servers if each request puts its own address in its place. Give `scheme://host` or `scheme://host:port` in lower case, without a path or a default port. Write the files again after an upgrade or a change of those settings.
 
 ### Limits
 
