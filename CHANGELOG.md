@@ -141,6 +141,7 @@
 
 ### Fixed
 
+- **A link past its date says it ended.** A client who opens a private or pinned link after its end reads "This link has ended" instead of "This link does not work". Any other link answers as before.
 - **The first file an agent publishes shows up.** An empty library that is open shows it as soon as it sees it and says it is there, instead of keeping it behind a button nobody could see.
 - **A yes says who and to what.** The message, the page title and search name a file as its card does, so two files with one title stay apart, and they name the client when the client typed a name.
 - **One press is one file, and you see whose file you copy.** An upload that gets no answer is never called nothing: "Check the library" says whether it is there, and a second try makes no second file. Files with the same title show their project on every screen, a React page called `App` takes its file name, and Trash can be emptied in one step.
