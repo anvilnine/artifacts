@@ -219,7 +219,7 @@ function rebuildText(live, hunks) {
 // The page. It is painted part by part: a part is rewritten only when what it says changes, and
 // what somebody has typed but not saved is carried over.
 // ---------------------------------------------------------------------------------------------
-const FILE = { slug: '', key: '', versions: null, pins: null, pinEnd: '', notes: null, fresh: '', msg: {}, titling: false, pending: '' };
+const FILE = { slug: '', key: '', versions: null, pins: null, pinEnd: '', notes: null, fresh: '', msg: {}, titling: false, pending: '', unseen: new Set() };
 const fileApi = (a, tail = '') => '/api/artifacts/' + encodeURIComponent(a.slug) + tail;
 const current = () => bySlug(FILE.slug);
 const linkShut = (a) => a.disabled || expired(a) || S.limits.mode === 'closed';
@@ -366,13 +366,15 @@ function linkHtml(a) {
     </div>
     <p class="who-can">${esc(whoSentence(a))}</p>
     ${here ? `<p class="local">${esc(reachText(here))}</p>` : ''}
-    ${notes ? `<p class="waiting"><button class="linkbtn" type="button" data-act="notes">${plural(notes, 'review note')}</button> from your pinned links.</p>` : ''}
+    ${linkEnding(a) ? `<p class="local">A link you sent ends ${esc(dayWords(ts(a.linkEndsAt)))}. Copy link gives a new one.</p>` : ''}
+    ${notes ? `<p class="waiting"><button class="linkbtn" type="button" data-act="notes">${plural(notes, 'answer')}</button> from your pinned links.</p>` : ''}
   </div>`;
 }
 function freshHtml(a) {
   if (!FILE.fresh) return '';
   const pin = canPinNow(a) ? `<button class="btn sm" type="button" data-act="pin-new" data-id="">${ic('pin')}Keep a copy of this version for review</button>` : '';
-  return `<div class="fresh" role="status"><p>${ic('check')}<b>${esc(FILE.fresh)}</b></p><div class="acts-row">${pin}<button class="btn btn-ghost sm ib" type="button" data-act="fresh-close" aria-label="Dismiss">${ic('x')}</button></div></div>`;
+  const message = a.type === 'redirect' || linkShut(a) ? '' : `<button class="btn sm" type="button" data-act="message">${ic('note')}Copy a message</button>`;
+  return `<div class="fresh" role="status"><p>${ic('check')}<b>${esc(FILE.fresh)}</b></p><div class="acts-row">${message}${pin}<button class="btn btn-ghost sm ib" type="button" data-act="fresh-close" aria-label="Dismiss">${ic('x')}</button></div></div>`;
 }
 function shotHtml(a) {
   // A code or a frame for a link that does not open would be a dead one.
@@ -413,15 +415,15 @@ function accessHtmlOf(a) {
   </section>`;
 }
 function notesHtml() {
-  if (FILE.notes && FILE.notes.error) return `<section class="panel"><h2 id="notesHead" tabindex="-1">Review notes</h2><p class="err">${esc(FILE.notes.error)}</p><button class="btn sm" type="button" data-act="reload">Try again</button></section>`;
+  if (FILE.notes && FILE.notes.error) return `<section class="panel"><h2 id="notesHead" tabindex="-1">Answers</h2><p class="err">${esc(FILE.notes.error)}</p><button class="btn sm" type="button" data-act="reload">Try again</button></section>`;
   if (!FILE.notes || !FILE.notes.length) return '';
   const rows = [...FILE.notes].reverse().map((n) => `<li>
-    <p class="row-top"><b class="${n.decision || ''}">${DECISIONS[n.decision] || 'Note'}</b><span>${timeHtml(n.createdAt)}</span></p>
+    <p class="row-top"><b class="${n.decision || ''}">${DECISIONS[n.decision] || 'Answer'}</b>${FILE.unseen.has(n.id) ? '<span class="new">New</span>' : ''}<span>${timeHtml(n.createdAt)}</span></p>
     ${n.note ? `<p class="note" dir="auto">${esc(n.note)}</p>` : ''}
     <p class="hint">About ${esc(versionWords(n.revision, n.savedAt))} ${shortId(n.revision)} · sent ${esc(fmtFull(n.createdAt))}</p>
     <button class="btn btn-ghost sm" type="button" data-act="note-del" data-id="${esc(n.id)}" aria-label="Delete the note sent ${esc(fmtFull(n.createdAt))}">${ic('trash')}Delete</button></li>`).join('');
-  return `<section class="panel" aria-labelledby="notesHead"><h2 id="notesHead" tabindex="-1">Review notes</h2>
-    <p class="hint">Nobody checked who sent these. Anyone with a pinned link could have written them, and none of them is an approval. A note cannot be changed after it is sent.</p>
+  return `<section class="panel" aria-labelledby="notesHead"><h2 id="notesHead" tabindex="-1">Answers</h2>
+    <p class="hint">Nobody checked who sent these. Anyone with a pinned link could have written them, and none of them is an approval. An answer cannot be changed after it is sent.</p>
     <ul class="rows">${rows}</ul>
     ${FILE.notes.length > 1 ? `<button class="btn btn-ghost sm" type="button" data-act="note-del-all">Delete all ${FILE.notes.length}</button>` : ''}
   </section>`;
@@ -588,15 +590,44 @@ async function loadFile(a) {
   else FILE.pins = null;
   jobs.push(api('GET', fileApi(a, '/feedback')).then((r) => {
     if (!still()) return;
+    const wasOpen = Array.isArray(FILE.notes);
     // With no notes on record there is nothing to say about a list that did not arrive.
-    FILE.notes = r.ok ? r.data.responses : !a.feedbackCount ? [] : { error: errText(r, 'Could not read the review notes') };
+    FILE.notes = r.ok ? r.data.responses : !a.feedbackCount ? [] : { error: errText(r, 'Could not read the answers') };
     if (r.ok) a.feedbackCount = r.data.responses.length;
     FILE.key = fileKey(a);
     repaint();
+    if (r.ok) openedAnswers(a, r.data, wasOpen);
   }));
   await Promise.all(jobs);
 }
 const fileKey = (a) => [a.createdAt, a.updatedAt, a.feedbackCount || 0].join(' ');
+// The answers are on the screen, so the owner has read them, on every device. A tab nobody is
+// looking at has read nothing: coming back to it loads the file again.
+function openedAnswers(a, { responses, unread }, wasOpen) {
+  if (!unread || document.hidden) return;
+  const fresh = responses.slice(-unread);
+  // Arrived while the page was open, maybe far below where the owner is. A yes has its flame.
+  if (wasOpen && fresh.some((n) => !FILE.unseen.has(n.id) && n.decision !== 'looks-good')) toast('A new answer is here, under Answers.');
+  for (const n of fresh) FILE.unseen.add(n.id);
+  repaint();
+  const at = responses[responses.length - 1].createdAt;
+  api('POST', fileApi(a, '/feedback/seen'), { read: at, cheered: at }).then((r) => {
+    if (!r.ok) return;
+    const live = bySlug(a.slug);
+    if (live && !r.data.unread) delete live.answers;
+    syncAnswers();
+  });
+}
+// After "Needs changes", the client's words about the version on the screen, newest first.
+function wantedChanges(a, revision) {
+  if (FILE.slug !== a.slug || !Array.isArray(FILE.notes)) return '';
+  const about = FILE.notes.filter((n) => n.revision === revision && n.decision !== 'looks-good');
+  if (!about.some((n) => n.decision === 'needs-changes')) return '';
+  const words = about.filter((n) => n.note).reverse().slice(0, 3);
+  return `<aside class="nv-words" aria-label="What your client wrote"><h3>Your client asked for changes</h3>
+    ${words.map((n) => `<blockquote dir="auto">${esc(n.note)}</blockquote>`).join('') || '<p>They did not write what to change.</p>'}
+    <p class="hint">From someone with the pinned link. Names are not checked.</p></aside>`;
+}
 async function reloadFile() {
   await loadData();
   FILE.key = '';
@@ -615,7 +646,7 @@ function renderDetail(slug) {
     return;
   }
   if (FILE.slug !== slug || !qs('.detail', v)) {
-    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinEnd: '', notes: null, fresh: '', msg: {}, titling: false, pending: '' });
+    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinEnd: '', notes: null, fresh: '', msg: {}, titling: false, pending: '', unseen: new Set() });
     S.detailDirty = false;
     const part = (...names) => names.map((n) => `<div data-part="${n}"></div>`).join('');
     v.innerHTML = `${part('crumbs')}<div class="detail"><div class="lift"><div class="lift-in">${part('status', 'head', 'link', 'fresh', 'shot')}</div></div>
@@ -827,11 +858,20 @@ async function newVersion(a, dropped) {
     <p class="hint kept">The link and who can open it stay as they are.${zip ? '' : ' The version there now is kept under Versions.'}</p>
     <p class="hint progress" role="status"></p>
     <div class="conflict" role="alert" hidden><p><b>This file was changed somewhere else.</b> Nothing was sent. What you chose is still here.</p><button class="btn sm" type="button">See the other version</button><div class="theirs"></div></div>`;
+  const wanted = text || a.type === 'pdf' ? wantedChanges(a, revision) : '';
+  if (wanted) {
+    const mine = document.createElement('div');
+    mine.className = 'nv-mine';
+    mine.append(...box.childNodes);
+    box.innerHTML = wanted;
+    box.append(mine);
+    box.className = 'nv-split';
+  }
   const input = qs('input[type=file]', box), picked = qs('.picked', box), drop = qs('.drop', box);
   const paste = qs('.paste textarea', box), notes = app ? qs('textarea', box) : null;
   const conflict = qs('.conflict', box), progress = qs('.progress', box);
   const guard = app ? guardBox('', false) : null;
-  if (guard) box.insertBefore(guard.el, qs('.kept', box));
+  if (guard) qs('.kept', box).before(guard.el);
   let file = null;
   const take = (next) => {
     file = next || null;
@@ -1175,6 +1215,7 @@ $('vFile').addEventListener('click', async (e) => {
     repaint();
     qs('#vFile [data-act=title]').focus();
   } else if (act === 'notes') focusPart('notesHead');
+  else if (act === 'message') copyMessageFor(a);
   else if (act === 'fresh-close') { FILE.fresh = ''; repaint(); qs('#dTitle')?.focus(); }
   else if (act === 'reload') reloadFile();
   else if (act === 'set-password') setPassword(a);

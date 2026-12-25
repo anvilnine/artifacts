@@ -115,6 +115,7 @@ const whoIcon = (a) => (shut(a) ? 'off' : a.visibility === 'private' ? 'lock' : 
 function markOf(a) {
   if (expired(a)) return { tone: 'bad', icon: 'hourglass', text: 'Ended', title: 'Ended ' + fmtDate(a.expiresAt) };
   if (a.disabled) return { tone: 'bad', icon: 'off', text: 'Turned off', title: 'Turned off. Its link shows nothing.' };
+  if (linkEnding(a)) return { tone: 'warn', icon: 'hourglass', text: 'Link ends ' + shortDay(ts(a.linkEndsAt)), title: 'A link you sent ends ' + fmtDate(a.linkEndsAt) };
   if (expiring(a)) return { tone: 'warn', icon: 'hourglass', text: 'Ends in ' + timeLeft(a.expiresAt), title: 'Ends ' + fmtDate(a.expiresAt) };
   if (a.visibility === 'password') return { tone: '', icon: 'key', text: 'Password', title: 'It asks for a password.' };
   return null;
@@ -342,7 +343,7 @@ const filtering = () => !!(S.q.trim() || S.chips.length);
 function inScope(a) {
   const r = S.route;
   if (r.name === 'project') return under(a.project, r.path);
-  if (views.has(r.name)) return views.get(r.name).has(a);
+  if (views.has(r.name)) return views.get(r.name).has(a) && (r.name !== 'expiring' || !SOON.week || endsThisWeek(a));
   return true;
 }
 // With no filter a project shows only its own files; its sub-projects show as folders.
@@ -597,7 +598,14 @@ function subLine(a) {
   return fileName(a);
 }
 const noteCount = (a) => a.feedbackCount || 0;
-const notesLink = (a) => noteCount(a) ? `<a class="notes" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${plural(noteCount(a), 'review note')} on ${esc(nameOf(a))}">${ic('note')}${noteCount(a)}<span class="word">${noteCount(a) === 1 ? 'note' : 'notes'}</span></a>` : '';
+// Unread ones are said in words, and a yes on its own says so.
+function notesLink(a) {
+  const all = noteCount(a), unread = unreadOf(a);
+  if (!all) return '';
+  const yes = unread === 1 && a.answers.yes === 1;
+  const words = !unread ? plural(all, 'answer') : yes ? 'Looks good' : plural(unread, 'new answer');
+  return `<a class="notes${unread ? ' unread' : ''}${yes ? ' yes' : ''}" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${esc((yes ? 'New answer: looks good' : words) + ' on ' + nameOf(a))}">${ic(yes ? 'check' : 'note')}${unread ? '' : all}<span class="word">${unread ? words : all === 1 ? 'answer' : 'answers'}</span></a>`;
+}
 // The file page moves focus to its list of notes.
 addEventListener('click', (e) => { const link = e.target.closest?.('[data-notes]'); if (link) S.showFeedback = link.dataset.notes; });
 // New since the last visit, or arrived while this page was open, and not opened here yet.
@@ -787,7 +795,8 @@ const VIEW_EMPTY = {
   recent: ['Nothing opened here yet', 'Files you open in this browser show up here.'],
   starred: ['No starred files', 'Choose Star in a file’s menu to keep it here.'],
   unfiled: ['Every file is in a project', 'A file with no project shows here.'],
-  expiring: ['No link ends soon', 'Files that end within 30 days show here.'],
+  answers: ['No answers yet', 'Keep a copy of a file for review and send its link. What your client says shows here.'],
+  expiring: ['Nothing ends soon', 'Files that end within 30 days, and sent links that end this week, show here.'],
   disabled: ['Nothing is turned off', 'A file you turn off shows here, so you can turn it on again.'],
 };
 function headText(r) {
@@ -798,7 +807,7 @@ function headText(r) {
     const deeper = info.descendants - info.count;
     return plural(info.count, 'file') + (deeper ? ', ' + deeper + ' more inside' : '');
   }
-  return plural(views.has(r.name) ? S.items.filter(views.get(r.name).has).length : S.items.length, 'file');
+  return plural(views.has(r.name) ? S.items.filter(inScope).length : S.items.length, 'file');
 }
 // Links that point at this computer only, seen from another address: said once, above the files.
 // A hosted copy has nothing its owner could set.
@@ -834,6 +843,7 @@ function renderLibrary() {
   deskFiles = [];
   renderHead();
   syncArrivals();
+  renderSoonPick();
   const searchScope = r.name === 'project' ? leafOf(r.path) + ' and below' : views.get(r.name)?.label || 'all files';
   $('search').placeholder = 'Search ' + searchScope;
   $('search').setAttribute('aria-label', 'Search ' + searchScope);
@@ -858,7 +868,7 @@ function renderLibrary() {
     syncBulk();
     return;
   }
-  deskFiles = scope.sort(r.name === 'recent' ? (a, b) => recent.indexOf(a.slug) - recent.indexOf(b.slug) : byRank);
+  deskFiles = scope.sort(r.name === 'recent' ? (a, b) => recent.indexOf(a.slug) - recent.indexOf(b.slug) : deskOrder(r));
   const folders = r.name === 'project' ? childrenOf(r.path) : [];
   let html = '';
   if (S.view === 'grid') {
@@ -1001,8 +1011,23 @@ function offline(text) {
   el.hidden = !text;
   if (text) qs('span', el).textContent = text;
 }
+// A hosted Dropkiln sleeps when nobody needs it, and every look keeps it awake. There an open page
+// looks only while somebody uses it, and once when they come back.
+const AWAY = 5 * 60000;
+let lastUse = Date.now();
+const unattended = () => !!(S.cfg && S.cfg.hosted) && (document.hidden || Date.now() - lastUse > AWAY);
+for (const event of ['pointermove', 'pointerdown', 'keydown', 'scroll']) {
+  addEventListener(event, () => {
+    const back = unattended() && !document.hidden;
+    lastUse = Date.now();
+    if (back) lookAgain();
+  }, { passive: true, capture: true });
+}
 async function lookAgain(asked) {
-  if (FRESH.busy || document.hidden || document.body.dataset.state !== 'app' || !S.loaded || !isDesk(S.route)) return;
+  if (FRESH.busy || document.body.dataset.state !== 'app' || !S.loaded) return;
+  if (!asked && unattended()) return;
+  // A hidden tab looks too, less often: its title is where an answer shows.
+  if (document.hidden && Date.now() - FRESH.at < 55000) return;
   if (!asked && (Date.now() - FRESH.at < 5000 || changeQueue || qs('dialog[open]') || !$('menu').hidden || qs('.inline-title'))) return;
   FRESH.busy = true;
   let res = null, rows = null, registry = null;
@@ -1030,12 +1055,14 @@ async function lookAgain(asked) {
 function mergeRows(rows) {
   const incoming = new Map(rows.filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug)).map((a) => [a.slug, a]));
   const desk = isDesk(S.route) && $('items').dataset.built === deskKey();
-  let gone = 0;
+  let gone = 0, answered = false, onPage = false;
   for (const a of S.items) {
     const next = incoming.get(a.slug);
     if (!next) { gone++; continue; }
     incoming.delete(a.slug);
     if (JSON.stringify(a) === JSON.stringify(next)) continue;
+    if (unreadOf(a) !== unreadOf(next)) answered = true;
+    if (S.route.name === 'file' && S.route.slug === a.slug) onPage = true;
     for (const key of Object.keys(a)) if (!(key in next)) delete a[key];
     Object.assign(a, next);
     if (desk) redraw(a);
@@ -1064,7 +1091,11 @@ function mergeRows(rows) {
   syncArrivals();
   syncBulk();
   // Nothing on screen to keep still: the whole page can say what is true now.
-  if (!S.items.length || (gone && !S.shown?.length)) renderAll();
+  if (!S.items.length || (gone && !S.shown?.length) || onPage) return renderAll();
+  // A new answer moves its file to the front, unless someone is pointing at the files.
+  if (answered && desk && !held()) renderLibrary();
+  syncAnswers();
+  renderStart();
 }
 function redraw(a) {
   const el = fileElements.get(a.slug);
@@ -1111,9 +1142,9 @@ $('offlineRetry').addEventListener('click', async (e) => {
   done();
 });
 setInterval(() => lookAgain(), EVERY);
-addEventListener('focus', () => lookAgain());
+addEventListener('focus', () => { lastUse = Date.now(); lookAgain(); });
 addEventListener('online', () => lookAgain());
-document.addEventListener('visibilitychange', () => lookAgain());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) lastUse = Date.now(); lookAgain(); });
 
 // ---------------------------------------------------------------------------------------------
 // Selection and the bulk bar
