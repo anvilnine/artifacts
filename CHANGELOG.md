@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-- **One press is one version.** A new version whose answer got lost is checked by its own id: "Your version is live." only when it is, "Compare versions" when somebody else wrote, and no second version on another try. Sending a file whose name is taken asks first, also when the file is new to this tab, and the same content says it is already in your library. Replacing a file with review links from the library says what they still show and copies a new one.
-
-- **A revision reaches the client who asked for it.** "Publish a revision" under an answer shows what was asked, says what their pinned link still shows, and copies a new review link or the live one. Send stays in view on a small phone. Undo after making a private file public brings the sent links back.
-
 ### Before you upgrade
 
 - Update the server before the CLI and your scripts. The new CLI stops when an older server cannot do what an option asks.
@@ -20,6 +16,8 @@
 
 ### Added
 
+- **One press is one version.** A new version whose answer got lost is checked by its own id: "Your version is live." only when it is, "Compare versions" when somebody else wrote, and no second version on another try. Sending a file whose name is taken asks first, also when the file is new to this tab, and the same content says it is already in your library. Replacing a file with review links from the library says what they still show and copies a new one.
+- **A revision reaches the client who asked for it.** "Publish a revision" under an answer shows what was asked, says what their pinned link still shows, and copies a new review link or the live one. Send stays in view on a small phone. Undo after making a private file public brings the sent links back.
 - **Answers you cannot miss.** New answers from clients show in the sidebar, the tab title and the greeting, a "Looks good" arrives once with the flame, and a sent link that is about to end is named with a button that copies a new one.
 - **The command palette.** Cmd+K or Ctrl+K now searches with filters and plain sentences, previews the file you point at, and offers its actions: share, rename, move, tag, access, end date, versions and Trash, for one file or several. It manages projects and keys, restores from Trash, makes short links, publishes what you paste or drop, and walks through connecting a tool. On a phone it is a sheet from the bottom. [What it can do](docs/command-palette.md).
 - **Every server explains itself.** `/llms.txt` tells an agent how to connect and what the server accepts, and `/openapi.json` describes the routes a key can call. Both answer without a key and show only the address, the formats and the upload limits. `AGENT_DOCS=off` turns both off. `node scripts/agent-docs.mjs <folder>` writes the same answers as files, for something that answers in the server's place. `robots.txt` lets a reader fetch those two. See [what a server says about itself](docs/api.md#what-a-server-says-about-itself).
