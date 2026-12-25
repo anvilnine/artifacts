@@ -95,7 +95,8 @@ import {
   countRedirectsByKey,
 } from './lib/redirect.js';
 import { fillShell } from './lib/shells.js';
-import { reactPageImports, scriptJson } from './lib/react-page.js';
+import { getReactPage, reactPageImports, scriptJson } from './lib/react-page.js';
+import { loadViewerAssets } from './lib/viewer-assets.js';
 import { loadDashboard } from './lib/dashboard-assets.js';
 import {
   wantsHtmlPage,
@@ -283,7 +284,7 @@ const CARD_MIME = 'text/html;profile=mcp-app';
 const CARD_HTML = await fs.readFile(path.join(__dirname, 'shells', 'artifacts.html'), 'utf8');
 const CARD_META = { ui: { resourceUri: CARD_URI }, 'ui/resourceUri': CARD_URI };
 const JSX_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'jsx.html'), 'utf8');
-const JSX_RUNTIME = await fs.readFile(path.join(__dirname, 'shells', 'jsx-runtime.js'), 'utf8');
+const viewerAssets = await loadViewerAssets();
 const MD_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'md.html'), 'utf8');
 const FRAME_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'frame.html'), 'utf8');
 const PDF_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'pdf.html'), 'utf8');
@@ -484,17 +485,19 @@ const MAX_TAGS = 10;
 // A project is one grouping label per artifact, optionally a path of up to four segments
 // (`Acme/Website/Q4`). The rule and the registry of empty projects live in lib/projects.js.
 
-async function buildJsxHtml(source, title) {
-  const { imports, warnings } = await reactPageImports(source);
+function buildJsxHtml(page, title) {
+  const { map, warnings } = reactPageImports(page, viewerAssets.reactImports, ARTIFACT_URL);
+  const program = scriptJson(page);
   return {
     html: fillShell(JSX_SHELL, {
       ...jsxBrandSlots(config.current.branding),
       TITLE: escapeHtml(title),
-      IMPORT_MAP: scriptJson({ imports }),
-      SOURCE: scriptJson(source),
-      RUNTIME: JSX_RUNTIME,
+      IMPORT_MAP: scriptJson(map),
+      PROGRAM: program,
+      RUNTIME: viewerAssets.jsxRuntime,
+      TAILWIND: viewerAssets.tailwind,
     }),
-    warnings,
+    warnings, program,
   };
 }
 
@@ -620,6 +623,9 @@ function buildBpmnHtml(meta, xml, revision) {
     ...frameBrandSlots(config.current.branding),
     TITLE: escapeHtml(meta.title || meta.slug),
     SOCIAL: pageSocial(meta),
+    DIAGRAM_CSS: viewerAssets.diagramStyles,
+    BPMN_CSS: viewerAssets.bpmnStyles,
+    BPMN_RUNTIME: viewerAssets.diagram,
     SOURCE: JSON.stringify(xml).replace(/</g, '\\u003c'),
     // Lands inside a script, so JSON-quoted. The slug matches SLUG_RE on every write, but meta
     // can be hand-edited, the same reason pdfDownloadName re-checks it.
@@ -736,7 +742,7 @@ async function serveAppFile(req, res, meta) {
 // so without a cache any reader can stall the whole process once per request.
 //
 // Keyed on the revision, the content and the render settings, so a render can never stand in for a
-// newer source. React pages share the cache, because reading their imports parses the whole file.
+// newer source.
 // Writers also drop their slug's entries so old renders do not occupy space until the cache fills.
 // Bounded by rendered bytes, not entry count, because the entries worth caching are the large ones.
 const MD_CACHE_MAX_BYTES = 48 * 1024 * 1024;
@@ -769,9 +775,30 @@ async function cachedRender(name, parts, source, build) {
 const renderMd = (meta, source, revision, name = meta.slug, { md, branding } = config.current) =>
   cachedRender(name, [publicMeta(meta), revision, md, branding], source, () => buildMdHtml(source.toString('utf8'), revision, meta, md, branding));
 
-const renderJsx = (meta, source, name = meta.slug) =>
-  cachedRender(name, [meta.type, meta.title, config.current.branding], source,
-    async () => (await buildJsxHtml(source.toString('utf8'), meta.title || meta.slug)).html);
+const reactProgramHash = (revision, program) => entityTag(['react-program-v1', revision], program);
+
+async function renderJsx(meta, source, revision = contentRevision(meta.type, source)) {
+  let page;
+  try {
+    page = await getReactPage(source, revision, async () => {
+      if (!meta.reactProgramHash) return;
+      const stored = await storage.getBuffer(`${meta.slug}/index.html`);
+      const open = '<script type="application/json" id="__page">';
+      const start = stored?.indexOf(open) ?? -1;
+      if (start < 0) return;
+      const end = stored.indexOf('</script>', start + open.length);
+      if (end < 0) return;
+      const program = stored.toString('utf8', start + open.length, end);
+      // index.html can change before the source does. Only reuse the program that belongs to
+      // these exact source bytes, even if index.html now holds user-authored HTML.
+      if (reactProgramHash(revision, program) === meta.reactProgramHash) return JSON.parse(program);
+    });
+  } catch (err) {
+    if (err.code !== 'react_compiler_limit' && err.code !== 'too_many_requests') throw err;
+    page = { error: { message: err.message } };
+  }
+  return buildJsxHtml(page, meta.title || meta.slug).html;
+}
 
 // Any write to a slug (replace, rename, duplicate target, delete) invalidates its renders.
 function dropMdRender(slug) {
@@ -1523,9 +1550,14 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   const finalTitle = title === undefined
     ? (existing?.title || guessArtifactTitle(type, content, input.filename) || finalSlug)
     : (title || finalSlug);
-  let html, warnings;
+  let html, warnings, programHash;
   if (type === 'html') html = content;
-  else if (type === 'jsx' || type === 'tsx') ({ html, warnings } = await buildJsxHtml(content, finalTitle));
+  else if (type === 'jsx' || type === 'tsx') {
+    const revision = contentRevision(type, content);
+    const page = buildJsxHtml(await getReactPage(content, revision), finalTitle);
+    ({ html, warnings } = page);
+    programHash = reactProgramHash(revision, page.program);
+  }
   // md renders at serve time from source.md; nothing baked here.
   // redirect stores the normalized target and nothing else; the serve path reads it back.
   // pdf is the one type whose body is not text: `content` carries base64 and what gets stored
@@ -1554,6 +1586,8 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     createdAt: existing?.createdAt || new Date().toISOString(),
     updatedAt: nextUpdatedAt(existing),
   };
+  if (programHash) meta.reactProgramHash = programHash;
+  else delete meta.reactProgramHash;
   // The target lives in source.url, which the list API never reads, so a redirect also
   // carries it in meta for the dashboard row. Cleared on any other type, or an artifact
   // converted away from redirect would keep claiming a destination it no longer has.
@@ -1763,6 +1797,7 @@ async function copyArtifact(source, sourceSlug, targetSlug, body, keyId) {
     createdAt: new Date().toISOString(),
     updatedAt: nextUpdatedAt(),
   };
+  if (source.reactProgramHash) meta.reactProgramHash = source.reactProgramHash;
   if (source.type === 'zip') {
     if (typeof source.files === 'number') meta.files = source.files;
     if (typeof source.bytes === 'number') meta.bytes = source.bytes;
@@ -2812,7 +2847,7 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
       });
     }
     if (exchange) return res.redirect(302, path);
-    const view = { ...pin, slug, visibility: 'private', pinned: true }; // never stored by a browser, see setArtifactCache
+    const view = { ...pin, slug, visibility: 'private', pinned: true, reactProgramHash: meta.reactProgramHash };
     if (!part) {
       // Another uploaded page must not keep a handle on this one and read the feedback form.
       res.set({ 'Content-Security-Policy': FRAME_CSP, 'Cross-Origin-Opener-Policy': 'same-origin' });
@@ -2847,7 +2882,7 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
       case 'bpmn': return res.send(buildBpmnHtml(view, text, null));
       case 'html': return res.send(withStorageShim(text));
       case 'jsx':
-      case 'tsx': return res.send(withStorageShim(await renderJsx(view, source, path)));
+      case 'tsx': return res.send(withStorageShim(await renderJsx(view, source)));
       default: return notFound(res);
     }
   } catch (err) { next(err); }
@@ -3042,7 +3077,8 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
   if (frameActive(meta)) res.vary('Sec-Fetch-Dest').vary('Sec-Fetch-Site');
   const wanted = askedRevision(req);
   const inFrame = frameActive(meta) && req.get('sec-fetch-dest') === 'iframe' && req.get('sec-fetch-site') === 'same-origin';
-  const buf = wanted || inFrame || ['md', 'bpmn', 'pdf'].includes(meta.type)
+  const isReact = meta.type === 'jsx' || meta.type === 'tsx';
+  const buf = wanted || inFrame || isReact || ['md', 'bpmn', 'pdf'].includes(meta.type)
     ? await readSource(storage, meta).catch(() => null)
     : null;
   const revision = buf && contentRevision(meta.type, buf);
@@ -3066,11 +3102,13 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
     if (!buf) return notFound(res);
     return sendArtifactPage(req, res, meta, buildPdfHtml(meta, revision));
   }
+  if (isReact) {
+    if (!buf) return notFound(res);
+    return sendArtifactPage(req, res, meta, await renderJsx(meta, buf, revision));
+  }
   // A labelled page is made from the bytes that were hashed. index.html is stored before the
   // source, so reading it here could show one draft under another draft's label.
-  if (wanted && buf) {
-    return sendArtifactPage(req, res, meta, meta.type === 'html' ? buf : await renderJsx(meta, buf));
-  }
+  if (wanted && buf) return sendArtifactPage(req, res, meta, buf);
   return serveObject(req, res, `${slug}/index.html`, meta);
 });
 
@@ -5246,6 +5284,16 @@ app.get('/fonts/:file', (req, res, next) => {
   // Any origin may use them: a page previewed in a sandbox has none of its own.
   res.set({ 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Origin': '*' });
   res.type('font/woff2').send(font);
+});
+
+app.get('/viewer-assets/:file', (req, res, next) => {
+  const asset = viewerAssets.assets.get(req.params.file);
+  if (!asset) return next();
+  const type = mimeForKey(req.params.file);
+  const gzip = asset.gzip && responseEncoding(req, res, type, asset.bytes.length);
+  res.set({ 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Origin': '*' });
+  if (gzip) res.set('Content-Encoding', 'gzip');
+  res.type(type).send(gzip ? asset.gzip : asset.bytes);
 });
 
 // The dashboard's own code, the same for everyone: no session value goes into it. A name carries
