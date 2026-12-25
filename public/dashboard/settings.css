@@ -90,6 +90,7 @@ body[data-nopublish] .dragmask { display: none; }
 .stack i { flex-basis: 0; min-width: var(--s1); }
 .part-current { background: var(--acc); }
 .part-versions { background: var(--flame); }
+.part-pins { background: var(--muted); }
 .part-previews { background: var(--ok); }
 .part-trash { background: var(--edge); }
 .parts, .biggest, .inzip { list-style: none; margin: 0; padding: 0; display: grid; }

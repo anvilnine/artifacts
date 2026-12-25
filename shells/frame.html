@@ -2,100 +2,100 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex, nofollow">
 <title>{{TITLE}}</title>{{FAVICON}}
 {{SOCIAL}}
+<script>
+  // Before anything is drawn: the chosen colors, and no key left in the address.
+  (function () {
+    try {
+      var choice = localStorage.getItem('artifactTheme');
+      var theme = choice === 'light' || choice === 'dark' ? choice : !choice && '{{DOC_THEME}}' !== 'auto' ? '{{DOC_THEME}}' : '';
+      if (theme) document.documentElement.setAttribute('data-theme', theme);
+    } catch (e) {}
+    var url = new URL(location.href);
+    if (url.searchParams.has('k')) {
+      url.searchParams.delete('k');
+      history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+    }
+  })();
+</script>
 <style>
 {{PAGE_CSS}}
+{{CONTROLS_CSS}}
   html, body { margin: 0; height: 100%; }
   body {
-    display: flex; flex-direction: column; height: 100dvh;
-    background: var(--wall); color: var(--ink); font: 400 14px/1.4 var(--sans);
+    display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden;
+    background: var(--wall); color: var(--ink); font: 400 .875rem/1.4 var(--sans);
     -webkit-font-smoothing: antialiased;
   }
 
-  /* Phone first: logo, then the sender's name over the title, then two buttons. */
+  /* Phone first: one slim row. The logo, the sender's name over the title, a few quiet buttons. */
   #bar {
     flex: 0 0 auto; position: relative; z-index: 2;
     display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto;
-    align-content: center; column-gap: var(--s3); min-height: 57px; padding: var(--s1) var(--s2) var(--s1) var(--s3);
+    align-content: center; column-gap: var(--s3); min-height: 52px; padding: var(--s1) var(--s1) var(--s1) var(--s3);
+    padding-top: max(var(--s1), env(safe-area-inset-top));
     background: var(--paper); border-bottom: 1px solid var(--hair);
   }
   #brand { display: contents; }
-  #brand img { grid-area: 1 / 1 / span 2 / 2; align-self: center; height: 28px; width: auto; max-width: 56px; object-fit: contain; border-radius: 7px; }
-  #sender { grid-area: 1 / 2 / 2 / 3; min-width: 0; font: 600 11px/15px var(--sans); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #brand img { grid-area: 1 / 1 / span 2 / 2; align-self: center; height: 28px; width: auto; min-width: 28px; max-width: 72px; object-fit: contain; border-radius: 7px; }
+  #sender { grid-area: 1 / 2 / 2 / 3; min-width: 0; font: 600 .75rem/1.25 var(--sans); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
   #title {
     grid-area: 2 / 2 / 3 / 3; min-width: 0; margin: 0;
-    font: 600 15px/19px var(--sans);
+    font: 600 .9375rem/1.3 var(--sans); text-align: left;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  #actions { grid-area: 1 / 3 / span 2 / 4; display: flex; align-items: center; gap: var(--s1); }
-
-  /* No sender name to share the bar with: the title may take two lines. */
-  #bar.solo #title { grid-row: 1 / span 2; align-self: center; white-space: normal; font-size: 14px; line-height: 18px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
-  .act {
-    flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
-    min-width: 44px; min-height: 44px; margin: 0; padding: 0 var(--s3);
-    border: 0; border-radius: 10px; background: transparent; color: var(--ink);
-    font: 600 14px/1.2 var(--sans); text-decoration: none; white-space: nowrap; cursor: pointer;
-    list-style: none; transition: background-color .15s;
+  #actions { grid-area: 1 / 3 / span 2 / 4; display: flex; align-items: center; }
+  /* No sender name to share the row with: the title may take two short lines. */
+  #bar.solo #title { grid-row: 1 / span 2; align-self: center; white-space: normal; font-size: .875rem; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+  #actions .act { color: var(--muted); padding: 0; }
+  #actions .act:hover { color: var(--ink); }
+  #actions #download { padding: 0 var(--s3); }
+  #theme .sun, #theme[aria-pressed="true"] .moon { display: none; }
+  #theme[aria-pressed="true"] .sun { display: block; }
+  @media (max-width: 699px) {
+    #actions #download { padding: 0; }
+    #download .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   }
-  .act::-webkit-details-marker { display: none; }
-  .act:hover { background: var(--hover); }
-  .act svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-  #download { background: var(--btn); color: var(--on-btn); }
-  #download:hover { filter: brightness(1.12); }
-  @media (max-width: 559px) { #download .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 
-  /* The rest of the actions live in a sheet that drops from the bar. */
+  /* The rest drops from the bar as a small sheet. */
   #menu:popover-open {
     display: flex; flex-direction: column; align-items: stretch; gap: 2px;
-    position: fixed; inset: 61px var(--s2) auto auto; margin: 0;
-    width: min(320px, calc(100vw - 16px)); max-height: calc(100dvh - 69px); overflow: auto;
-    padding: var(--s2); border: 1.5px solid var(--hair); border-radius: 14px;
+    position: fixed; inset: 56px var(--s2) auto auto; margin: 0;
+    width: min(20rem, calc(100vw - 16px)); max-height: calc(100dvh - 72px); overflow: auto;
+    padding: var(--s2); border: 1.5px solid var(--hair); border-radius: 16px;
     background: var(--paper); color: var(--ink); box-shadow: 0 16px 40px rgb(10 6 50 / .28);
   }
-  #menu .act { justify-content: flex-start; width: 100%; min-height: 48px; }
+  #menu .act { justify-content: flex-start; width: 100%; min-height: 48px; text-align: left; }
   .menu-head { margin: 0 0 var(--s1); padding: var(--s2) var(--s3) var(--s3); border-bottom: 1px solid var(--hair); font-weight: 600; overflow-wrap: anywhere; }
-  .menu-head small { display: block; margin-top: var(--s1); font: 400 13px/1.4 var(--sans); color: var(--muted); }
-  label.act { justify-content: space-between !important; }
-  label.act:hover { background: transparent; }
-  /* Drawn here: Safari ignores a height on its own select, which leaves too small a target. */
-  select {
-    -webkit-appearance: none; appearance: none;
-    height: 44px; min-width: 148px; padding: 0 var(--s6) 0 var(--s3); border: 1.5px solid var(--edge); border-radius: 10px;
-    background-color: var(--paper);
-    background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
-    background-position: right 17px center, right 12px center; background-size: 5px 5px; background-repeat: no-repeat;
-    color: var(--ink); font: 400 14px var(--sans); cursor: pointer;
-  }
-  #private p { margin: 0; padding: var(--s2) var(--s3) var(--s3); font-size: 13px; line-height: 1.5; color: var(--muted); white-space: normal; }
+  .menu-head bdi { display: block; }
+  .menu-head small { display: block; margin-top: var(--s1); font: 400 .8125rem/1.4 var(--sans); color: var(--muted); }
+  .menu-note { display: flex; gap: var(--s2); padding: var(--s2) var(--s3) var(--s2); color: var(--muted); font-size: .8125rem; line-height: 1.5; }
+  .menu-note svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .menu-note p { margin: 0; }
+  .menu-note strong { display: block; color: var(--ink); }
   @media (prefers-reduced-motion: no-preference) {
-    #menu { transition: opacity .16s var(--ease), translate .16s var(--ease); }
+    #menu { transition: opacity .12s var(--ease), translate .2s var(--ease); }
     #menu:popover-open { @starting-style { opacity: 0; translate: 0 -6px; } }
   }
 
-  /* Wide enough for everything in one row. */
-  @media (min-width: 1024px) {
-    #bar { display: flex; align-items: center; gap: var(--s3); padding: var(--s1) var(--s3) var(--s1) var(--s4); }
-    #brand img { max-width: 120px; }
-    #sender { flex: 0 1 auto; max-width: 240px; font: 700 15px/1.3 var(--disp); color: var(--ink); padding-right: var(--s4); border-right: 1px solid var(--hair); line-height: 28px; }
-    #title, #bar.solo #title { flex: 1 1 auto; display: block; white-space: nowrap; font-size: 14px; line-height: 20px; }
-    #more { display: none; }
-    #menu, #menu:popover-open {
-      display: flex; flex-direction: row; align-items: center; gap: var(--s1);
-      position: static; inset: auto; width: auto; max-height: none; margin: 0; padding: 0; overflow: visible;
-      border: 0; background: transparent; box-shadow: none; opacity: 1; translate: none;
-    }
-    #menu .act { width: auto; min-height: 44px; justify-content: center; }
-    .menu-head { display: none; }
-    #private { position: relative; }
-    #private p { position: absolute; top: 52px; right: 0; width: 280px; padding: var(--s3) var(--s4); border: 1.5px solid var(--hair); border-radius: 12px; background: var(--paper); box-shadow: 0 16px 40px rgb(10 6 50 / .28); }
+  /* Wide enough for the sender and the title side by side. */
+  @media (min-width: 700px) {
+    #bar { display: flex; align-items: center; gap: var(--s3); padding-left: var(--s4); padding-right: var(--s3); }
+    #brand img { max-width: 140px; }
+    #sender { flex: 0 1 auto; max-width: 16rem; font: 700 .9375rem/28px var(--disp); color: var(--ink); padding-right: var(--s4); border-right: 1px solid var(--hair); }
+    #title, #bar.solo #title { flex: 1 1 auto; display: block; white-space: nowrap; font-size: .875rem; line-height: 1.45; }
+    #actions { gap: var(--s1); }
   }
 
-  #stage { flex: 1 1 auto; position: relative; min-height: 0; }
+  /* The work, and beside it (or under it, on a phone) the answer sheet of a pinned copy. Neither
+     ever lies on top of the other. */
+  #workspace { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+  #stage { flex: 1 1 auto; position: relative; min-height: 0; min-width: 0; }
+  @media (min-width: 900px), (orientation: landscape) and (min-width: 700px) { #workspace { flex-direction: row; } }
   /* The browser's own page color, so a file that sets none looks as it would on its own. */
   #frame { display: block; width: 100%; height: 100%; border: 0; background: Canvas; }
   #loading { transition: opacity .2s, visibility .2s; }
@@ -104,61 +104,65 @@
   #slow.on { visibility: visible; }
 
   /* Hidden, the toolbar leaves one slim row behind. It takes its own space, so it never sits on
-     top of the file. */
+     top of the file, and the file can never reach the place where the toolbar was. */
   #reveal {
     display: none; flex: 0 0 auto; align-items: center; justify-content: center; gap: var(--s2);
-    width: 100%; height: 28px; margin: 0; padding: 0;
+    width: 100%; min-height: 28px; margin: 0; padding: env(safe-area-inset-top) 0 0;
     border: 0; border-bottom: 1px solid var(--hair); background: var(--paper); color: var(--muted);
-    font: 600 13px/1 var(--sans); cursor: pointer;
+    font: 600 .8125rem/1 var(--sans); cursor: pointer;
   }
   #reveal:hover { color: var(--ink); background: var(--hover); }
   #reveal:focus-visible { outline-offset: -3px; }
   #reveal svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  @media (pointer: coarse) { #reveal { height: 44px; } }
+  @media (pointer: coarse) { #reveal { min-height: 36px; } }
   body.frame-hidden #bar { display: none; }
   body.frame-hidden #reveal { display: flex; }
-  @media (prefers-reduced-motion: reduce) { .act, #loading { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { #loading { transition: none; } }
 </style>
 <!-- Without JavaScript only what works stays: Download, and the menu, which the browser opens itself. -->
-<noscript><style>#loading, #hide, #theme-row, #copy { display: none !important; }</style></noscript>
+<noscript><style>#loading, #hide, #theme, #copy { display: none !important; }</style></noscript>
 {{DRAFT_NOTICE}}</head>
 <body>
+  <script>
+    try { if (localStorage.getItem('artifactFrameHidden') === '1') document.body.classList.add('frame-hidden'); } catch (e) {}
+  </script>
   <header id="bar">
     {{BRAND}}
-    <h1 id="title" title="{{TITLE}}">{{TITLE}}</h1>
+    <h1 id="title" dir="auto" title="{{TITLE}}">{{TITLE}}</h1>
     <div id="actions">
-      {{DOWNLOAD}}
+      {{BAR_DOWNLOAD}}{{THEME_BTN}}
+      <button class="act" id="hide" type="button" aria-label="Hide toolbar" title="Hide toolbar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14l5-5 5 5"/></svg></button>
       <button class="act" id="more" type="button" popovertarget="menu" aria-label="More options" title="More options"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
       <div id="menu" popover>
-        <p class="menu-head">{{TITLE}}{{FROM}}</p>
-        {{PRIVATE}}{{COPY_BTN}}
-        {{THEME_BTN}}
-        <button class="act" id="hide" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14M7 15l5-5 5 5M12 10v10"/></svg>Hide toolbar</button>
+        <p class="menu-head"><bdi>{{TITLE}}</bdi>{{FROM}}</p>
+        {{MENU_DOWNLOAD}}{{COPY_BTN}}{{PRIVATE}}
       </div>
     </div>
   </header>{{FIXED}}
 
-  <button id="reveal" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9l5 5 5-5"/></svg>Show toolbar</button>
+  <button id="reveal" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>Show toolbar</button>
 
-  <main id="stage">
-    <div class="dk-loading" id="loading" role="status">
-      <span class="leaf" aria-hidden="true"></span>
-      <p>Opening</p>
-      <span class="track" aria-hidden="true"></span>
-      <p id="slow">A large file can take a while.</p>
-    </div>
-    <!-- allow="fullscreen" so the PDF shell's Full screen button does not depend on the default
-         Permissions Policy for fullscreen still being "self". -->
-    <iframe id="frame" src="{{RAW_URL}}" title="{{TITLE}}" allow="fullscreen"></iframe>
-  </main>
+  <div id="workspace">
+    <main id="stage">
+      <div class="dk-loading" id="loading" role="status">
+        <span class="leaf" aria-hidden="true"></span>
+        <p>Opening</p>
+        <span class="track" aria-hidden="true"></span>
+        <p id="slow">A large file can take a while.</p>
+      </div>
+      <iframe id="frame" src="{{RAW_URL}}" title="{{TITLE}}"{{FRAME_ATTRS}}></iframe>
+    </main>{{ANSWER}}
+  </div>
 
   <script>
+    (function () {
     var STORE_KEY = 'artifactFrameHidden';
     var THEME_KEY = 'artifactTheme';
+    // The colors the sender set for a Markdown file, until the reader chooses their own.
+    var DOC_THEME = '{{DOC_THEME}}';
     var bar = document.getElementById('bar');
     var frame = document.getElementById('frame');
     var menu = document.getElementById('menu');
-    var more = document.getElementById('more');
     var reveal = document.getElementById('reveal');
     var hide = document.getElementById('hide');
 
@@ -167,8 +171,11 @@
     function closeMenu() {
       try { menu.hidePopover(); } catch (e) {}
     }
-    // A tap inside the file never reaches this document; the focus moving into the frame does. Only
-    // that: a phone's own picker for Appearance also takes focus from the window.
+    // The bar grows with the reader's text size, so the menu is placed under wherever it ends.
+    menu.addEventListener('beforetoggle', function (e) {
+      if (e.newState === 'open') menu.style.top = Math.round(bar.getBoundingClientRect().bottom + 4) + 'px';
+    });
+    // A tap inside the file never reaches this document; the focus moving into the frame does.
     window.addEventListener('blur', function () {
       setTimeout(function () { if (document.activeElement === frame) closeMenu(); });
     });
@@ -179,16 +186,8 @@
       document.body.classList.toggle('frame-hidden', hidden);
       try { localStorage.setItem(STORE_KEY, hidden ? '1' : '0'); } catch (e) {}
     }
-
-    try {
-      if (localStorage.getItem(STORE_KEY) === '1') document.body.classList.add('frame-hidden');
-    } catch (e) {}
-
     hide.addEventListener('click', function () { setHidden(true); reveal.focus(); });
-    reveal.addEventListener('click', function () {
-      setHidden(false);
-      (more.offsetParent ? more : hide).focus();
-    });
+    reveal.addEventListener('click', function () { setHidden(false); hide.focus(); });
 
     // Cover the empty frame until the file has something to show.
     (function () {
@@ -218,49 +217,79 @@
       });
     }
 
-    document.getElementById('copy')?.addEventListener('click', function () {
+    var copyBtn = document.getElementById('copy');
+    if (copyBtn) copyBtn.addEventListener('click', function () {
       var url = location.origin + location.pathname; // canonical URL, no ?raw=1
       var label = this.querySelector('.label');
       function done(ok) {
         label.textContent = ok ? 'Copied' : 'Copy failed';
         setTimeout(function () { label.textContent = 'Copy link'; }, 1600);
       }
+      // Plain HTTP has no clipboard object, where a hidden field still copies.
+      function byField() {
+        var field = document.createElement('textarea');
+        field.value = url;
+        field.readOnly = true;
+        field.style.cssText = 'position:fixed;opacity:0';
+        menu.append(field);
+        field.select();
+        var ok = document.execCommand('copy');
+        field.remove();
+        copyBtn.focus();
+        done(ok);
+      }
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(url).then(() => done(true), () => done(false));
+        navigator.clipboard.writeText(url).then(function () { done(true); }, byField);
       } else {
-        done(false);
+        byField();
       }
     });
 
-    // Keep the bar in step with the file's theme: dark and light force it,
-    // auto (or unset) follows the device via prefers-color-scheme.
-    function applyBarTheme(t) {
-      var root = document.documentElement;
-      if (t === 'dark' || t === 'light') root.setAttribute('data-theme', t);
-      else root.removeAttribute('data-theme');
+    // Light and dark in one press. Choosing what the device already does goes back to following it.
+    var themeBtn = document.getElementById('theme');
+    var device = matchMedia('(prefers-color-scheme: dark)');
+    var picked = null;
+    function choice() {
+      try { return localStorage.getItem(THEME_KEY); } catch (e) { return picked; }
     }
-    try { applyBarTheme(localStorage.getItem(THEME_KEY)); } catch (e) {}
-    window.addEventListener('storage', function (e) {
-      if (e.key === THEME_KEY) applyBarTheme(e.newValue);
+    function forced() {
+      var c = choice();
+      if (c === 'light' || c === 'dark') return c;
+      return !c && DOC_THEME !== 'auto' ? DOC_THEME : '';
+    }
+    function showing() {
+      return forced() || (device.matches ? 'dark' : 'light');
+    }
+    function paint() {
+      var theme = forced();
+      if (theme) document.documentElement.setAttribute('data-theme', theme);
+      else document.documentElement.removeAttribute('data-theme');
+      if (!themeBtn) return;
+      var dark = showing() === 'dark';
+      themeBtn.setAttribute('aria-pressed', String(dark));
+      themeBtn.title = dark ? 'Switch to light' : 'Switch to dark';
+    }
+    // A pinned copy runs apart from this page, so it has no address to send to but "any". The
+    // message holds a color name and nothing else.
+    function push() {
+      var c = choice();
+      if (themeBtn && c && frame.contentWindow) frame.contentWindow.postMessage({ artifactTheme: c }, frame.sandbox.length ? '*' : location.origin);
+    }
+    if (themeBtn) themeBtn.addEventListener('click', function () {
+      var next = showing() === 'dark' ? 'light' : 'dark';
+      picked = DOC_THEME === 'auto' && next === (device.matches ? 'dark' : 'light') ? 'auto' : next;
+      try { localStorage.setItem(THEME_KEY, picked); } catch (e) {}
+      paint();
+      push();
     });
-
-    var themeSelect = document.getElementById('theme');
-    if (themeSelect) {
-      var cur;
-      try { cur = localStorage.getItem(THEME_KEY) || 'auto'; } catch (e) { cur = 'auto'; }
-      if (cur !== 'light' && cur !== 'dark') cur = 'auto';
-      themeSelect.value = cur;
-
-      var pushTheme = function () {
-        cur = themeSelect.value;
-        try { localStorage.setItem(THEME_KEY, cur); } catch (e) {}
-        applyBarTheme(cur);
-        if (frame.contentWindow) frame.contentWindow.postMessage({ artifactTheme: cur }, location.origin);
-      };
-      themeSelect.addEventListener('change', pushTheme);
-      // Re-send once the iframe finishes loading, in case it loaded before the first push.
-      frame.addEventListener('load', pushTheme);
-    }
+    // Sent again once the frame has loaded, in case it loaded before the first push.
+    frame.addEventListener('load', push);
+    device.addEventListener('change', paint);
+    window.addEventListener('storage', function (e) {
+      if (e.key === THEME_KEY) { paint(); push(); }
+    });
+    paint();
+    })();
   </script>
 </body>
 </html>

@@ -53,6 +53,8 @@
     background: var(--bg);
   }
   h1, h2, h3, h4 { font-family: 'Bricolage', var(--md-font); letter-spacing: -0.01em; }
+  /* Each block reads in the direction of its own first letter, so right-to-left text sits right. */
+  h1, h2, h3, h4, p, li, blockquote, td, th { unicode-bidi: plaintext; }
   a { color: var(--link); text-underline-offset: 3px; }
   pre { background: var(--codebg); border: 1px solid var(--border); padding: 16px; border-radius: 6px; overflow-x: auto; }
   code { color: var(--code); background: var(--codebg); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.9em; line-height: 1.5; font-family: 'JB Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-ligatures: none; }
