@@ -106,7 +106,8 @@
 .quick .btn.copied { color: var(--ok); }
 /* Copy, Open and Select: on hover and focus with a mouse, always in reach by touch and keyboard. */
 @media (hover: hover) {
-  .card:not(:hover):not(:focus-within) :is(.quick, .thumb > .peek), .card:not(:hover):not(:focus-within):not(.sel) .pick { opacity: 0; }
+  /* .here is the card holding the focus (library.js): :focus-within makes WebKit restyle every card on each move. */
+  .card:not(:hover):not(.here) :is(.quick, .thumb > .peek), .card:not(:hover):not(.here):not(.sel) .pick { opacity: 0; }
   body.has-bulk .card .pick { opacity: 1; }
 }
 @media (hover: none) {
@@ -115,7 +116,7 @@
   .thumb .draw { padding: var(--s1) var(--ctl-touch) var(--s1) var(--s1); gap: var(--s-row); }
   .thumb .draw svg.i { width: var(--s6); height: var(--s6); }
   .card.off .quick { display: none; }
-  body:not(.has-bulk) .card:not(:focus-within) .pick { opacity: 0; pointer-events: none; }
+  body:not(.has-bulk) .card:not(.here) .pick { opacity: 0; pointer-events: none; }
 }
 
 .name { display: flex; align-items: center; gap: var(--s1); min-height: var(--ctl-in); min-width: 0; }

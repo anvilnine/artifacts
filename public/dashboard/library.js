@@ -741,10 +741,19 @@ function syncStop(slug) {
   for (const link of qsa('#items [data-stop][tabindex="0"]')) if (link !== now) link.tabIndex = -1;
   if (now) now.tabIndex = 0;
 }
+let here = null;
+const markHere = (row) => {
+  if (row === here) return;
+  here?.classList.remove('here');
+  row?.classList.add('here');
+  here = row;
+};
 $('items').addEventListener('focusin', (e) => {
   const row = e.target.closest('[data-s]');
+  markHere(row);
   if (row && row.dataset.s !== stopSlug) syncStop(row.dataset.s);
 });
+$('items').addEventListener('focusout', (e) => { if (!here?.contains(e.relatedTarget)) markHere(null); });
 // The file one row up or down: the nearest across, in the next line of cards.
 function rowAway(shown, at, step) {
   const here = fileElements.get(shown[at]);
