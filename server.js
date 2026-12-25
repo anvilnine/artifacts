@@ -55,6 +55,7 @@ import { createZipSites, siteRoot } from './lib/zip-site.js';
 import { readZipEntry } from './lib/zip-entry.js';
 import { libraryEntries } from './lib/export.js';
 import { zipOut } from './lib/zip-out.js';
+import { llmsTxt, openApi } from './lib/agent-docs.js';
 import { createConfigStore } from './lib/config.js';
 import { createConnectRoutes } from './lib/connect-routes.js';
 import { createFeedback, httpUrl } from './lib/feedback.js';
@@ -81,6 +82,7 @@ import {
   renderScreenshot, renderWithFallback, shellCanRender, sniffImageType, sweepRenderDirs,
 } from './lib/preview.js';
 import {
+  PDF_MAX_BYTES,
   parsePdfContent,
   parsePdfSettings,
   pdfSettings,
@@ -147,6 +149,13 @@ if (process.env.FEEDBACK_URL?.trim() && !FEEDBACK_URL) {
   process.exit(1);
 }
 const sendFeedback = createFeedback(FEEDBACK_URL);
+// /llms.txt and /openapi.json tell a stranger how to use this server. On unless turned off.
+const AGENT_DOCS = (process.env.AGENT_DOCS || 'on').trim().toLowerCase();
+if (!['on', '1', 'true', 'off', '0', 'false'].includes(AGENT_DOCS)) {
+  console.error('AGENT_DOCS must be on or off.');
+  process.exit(1);
+}
+const AGENT_DOCS_ON = ['on', '1', 'true'].includes(AGENT_DOCS);
 const OWNER_OPEN_TTL_MS = 5 * 60 * 1000;
 const TRUST_PROXY = (process.env.TRUST_PROXY || 'none').toLowerCase(); // none | cloudflare | xff
 
@@ -3254,9 +3263,10 @@ app.post('/api/artifacts', requireAuth('publish'), async (req, res, next) => {
   }
 });
 
+const ZIP_UPLOAD_BYTES = 50 * 1024 * 1024;
 const zipBody = express.raw({
   type: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'],
-  limit: limits.uploadMax(50 * 1024 * 1024),
+  limit: limits.uploadMax(ZIP_UPLOAD_BYTES),
 });
 
 // Runs before the body is read, so a format this server refuses is named as the reason even when
@@ -5170,8 +5180,34 @@ app.get('/favicon.ico', (req, res) => {
 });
 
 app.get('/robots.txt', (req, res) => {
-  res.type('text/plain').send('User-agent: *\nDisallow: /\n');
+  // An agent's page reader may obey this file, and it has to reach the two descriptions.
+  const open = AGENT_DOCS_ON && !origins.isContentHost(req) ? 'Allow: /llms.txt\nAllow: /openapi.json\n' : '';
+  res.type('text/plain').send(`User-agent: *\n${open}Disallow: /\n`);
 });
+
+// With CONTENT_URL set these answer on the dashboard's address only, as servedOnContentHost leaves
+// them out. They read nothing but the settings, so they say the same while uploads are paused.
+if (AGENT_DOCS_ON) {
+  const described = {
+    baseUrl: BASE_URL,
+    types: limits.settings.types ?? [...TYPES, 'zip'],
+    limits: {
+      text: limits.uploadMax(JSON_MAX_BYTES),
+      pdf: limits.uploadMax(PDF_MAX_BYTES),
+      zip: limits.uploadMax(ZIP_UPLOAD_BYTES),
+      zipFiles: ZIP_MAX_FILES,
+      zipUnpacked: ZIP_MAX_UNCOMPRESSED,
+      app: limits.uploadMax(appMaxBytes()),
+      preview: limits.uploadMax(PREVIEW_MAX_BYTES),
+    },
+  };
+  const answer = (type, body) => (req, res) => {
+    res.set({ 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'Content-Type': type });
+    res.send(body);
+  };
+  app.get('/llms.txt', answer('text/plain; charset=utf-8', llmsTxt(described)));
+  app.get('/openapi.json', answer('application/json; charset=utf-8', JSON.stringify(openApi(described))));
+}
 
 app.get('/healthz', (req, res) => {
   res.type('text/plain').send('ok');
