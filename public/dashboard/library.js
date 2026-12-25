@@ -1218,11 +1218,11 @@ function offline(text) {
   el.hidden = !text;
   if (text) qs('span', el).textContent = text;
 }
-// A hosted Dropkiln sleeps when nobody needs it, and every look keeps it awake. There an open page
-// looks only while somebody uses it, and once when they come back.
+// An open page asks only while somebody uses it, and once when they come back. A hosted Dropkiln
+// sleeps when nobody needs it, and every look keeps it awake, so there a hidden tab asks nothing.
 const AWAY = 5 * 60000;
 let lastUse = Date.now();
-const unattended = () => !!(S.cfg && S.cfg.hosted) && (document.hidden || Date.now() - lastUse > AWAY);
+const unattended = () => Date.now() - lastUse > AWAY || (document.hidden && !!(S.cfg && S.cfg.hosted));
 for (const event of ['pointermove', 'pointerdown', 'keydown', 'scroll']) {
   addEventListener(event, () => {
     const back = unattended() && !document.hidden;

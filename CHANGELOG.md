@@ -143,6 +143,7 @@
 
 - **A password says what it does not cover before you set it.** With pinned links on a file, the form says they keep opening without the password, and shows them.
 - Times in the sentences about a reviewer's link are written like every other time on the page.
+- A dashboard nobody has used for five minutes stops asking your server for the list, and catches up as soon as you return.
 - Move, Turn off and Move to Trash from a file's menu leave the keyboard on that file, or the next one when it left the list.
 - A client reads who can see their answer, and that it cannot be changed, above the choices. On a small phone the send button used to cover it.
 - With large text, the labels at the bottom of a phone grow too and take two lines.
