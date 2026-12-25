@@ -8,9 +8,10 @@
 // defaults it opened with. Updating a file that already exists applies only those.
 const NEW = { files: [], typeTouched: false, touched: new Set(), tags: makeTagInput($('tags'), [], 'tagsLbl') };
 const VIS_HELP = {
-  private: 'Only people you send the link to. The link carries a key that stops working after 30 days, or when you rotate it.',
-  password: 'Anyone with the address and the password. Send the password separately; the address alone asks for it.',
-  public: 'Anyone with the address. Never listed, and search engines are told not to index it.',
+  private: () => 'Anyone with the link can open it, including people it gets forwarded to. A copied link works for '
+    + plural(Math.round((S.cfg && S.cfg.linkDays) || 30), 'day') + '. To limit who opens it, use a password.',
+  password: () => 'Anyone with the address and the password. Send the password separately.',
+  public: () => 'Anyone with the address. Never listed, and search engines are told not to index it.',
 };
 function projectOptions(sel, current, withNew) {
   sel.innerHTML = '<option value="">No project</option>' + allPaths().map((p) => `<option value="${esc(p)}">${esc(pathLabel(p))}</option>`).join('')
@@ -59,8 +60,8 @@ const srcNow = () => (qs('input[name=src]:checked') || {}).value || 'file';
 function syncVis() {
   const v = (qs('input[name=vis]:checked') || {}).value || 'private';
   $('visHelp').textContent = v === 'private' && srcNow() === 'link'
-    ? 'A private shortlink carries a key that stops working after 30 days, so a printed link or QR code would stop working too. Pick Public for anything printed.'
-    : VIS_HELP[v];
+    ? 'A private link stops working after a while, so a printed link or QR code would stop too. Pick Public for anything printed.'
+    : VIS_HELP[v]();
   $('passwordWrap').hidden = v !== 'password';
 }
 function syncNewFields() {
@@ -75,7 +76,7 @@ function syncNewFields() {
   $('slug').disabled = multi;
   $('title').disabled = multi;
   $('slugHint').hidden = !multi;
-  $('slugHint').textContent = multi ? 'Each file gets its own slug and title from its name.' : '';
+  $('slugHint').textContent = multi ? 'Each file gets its own address and title from its name.' : '';
 }
 qsa('input[name=src]').forEach((r) => r.addEventListener('change', () => setSrc(r.value)));
 qsa('input[name=vis]').forEach((r) => r.addEventListener('change', () => { NEW.touched.add('vis'); syncVis(); }));
@@ -95,17 +96,60 @@ function offerTypes() {
 }
 function setPicked(files) {
   NEW.files = [...files];
+  fieldError('fileErr', '');
   const p = $('picked');
   p.hidden = !NEW.files.length;
   p.innerHTML = NEW.files.map((f) => esc(f.name) + ' · ' + (f.size > 1048576 ? (f.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1024)) + ' KB')).join('<br>');
   $('pickHint').textContent = NEW.files.length ? 'Drop or choose again to change.' : 'Drag files here, or';
   syncNewFields();
 }
-$('fileIn').addEventListener('change', () => { setPicked($('fileIn').files); $('newErr').textContent = ''; });
+$('fileIn').addEventListener('change', () => { setPicked($('fileIn').files); $('newErr').textContent = ''; checkFiles(); });
 const nd = $('newDrop');
 ['dragenter', 'dragover'].forEach((ev) => nd.addEventListener(ev, (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.stopPropagation(); nd.classList.add('over'); }));
 nd.addEventListener('dragleave', () => nd.classList.remove('over'));
-nd.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.stopPropagation(); nd.classList.remove('over'); setPicked(e.dataTransfer.files); });
+nd.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.stopPropagation(); nd.classList.remove('over'); setPicked(e.dataTransfer.files); checkFiles(); });
+
+// A mistake shows under its field once the field is left, and goes while it is being fixed.
+// Each check answers '' when there is nothing wrong.
+const CHECKS = {
+  target: () => ($('target').value.trim() ? badTarget($('target').value.trim()) : ''),
+  slug: () => {
+    const v = $('slug').value.trim();
+    if (!v || $('slug').disabled || SLUG_RE.test(v)) return '';
+    return 'Use 3 to 64 lowercase letters, digits and dashes, for example “' + slugify(v) + '”.';
+  },
+  projectNew: () => ($('project').value === '__new__' && $('projectNew').value.trim() ? pathError(normPath($('projectNew').value)) || '' : ''),
+  expires: () => ($('expires').value && Date.parse(endOfDay($('expires').value, $('expiresTime').value)) <= Date.now() ? 'That has already passed. Pick a later day or time.'
+    : !$('expires').value && $('expiresTime').value ? 'Choose a date for this time, or press Never.' : ''),
+  ogImage: () => badCardImage($('ogImage').value.trim()),
+};
+const ERR_OF = { projectNew: 'projectErr' };
+function fieldError(id, text) {
+  const el = $(id);
+  el.textContent = text;
+  const field = $(id.replace(/Err$/, ''));
+  if (field && field.matches('input, textarea')) text ? field.setAttribute('aria-invalid', 'true') : field.removeAttribute('aria-invalid');
+}
+const errOf = (id) => ERR_OF[id] || id + 'Err';
+function checkField(id) {
+  const why = CHECKS[id]();
+  fieldError(errOf(id), why);
+  return why;
+}
+function checkFiles() {
+  const bad = NEW.files.map((f) => fileSpec(f, {}).error).filter(Boolean);
+  fieldError('fileErr', bad.join(' '));
+  return bad[0] || '';
+}
+for (const id of Object.keys(CHECKS)) {
+  $(id).addEventListener('blur', () => checkField(id));
+  $(id).addEventListener('input', () => fieldError(errOf(id), ''));
+}
+$('expiresTime').addEventListener('input', () => fieldError('expiresErr', ''));
+$('expiresTime').addEventListener('blur', () => checkField('expires'));
+$('content').addEventListener('input', () => fieldError('contentErr', ''));
+$('password').addEventListener('input', () => fieldError('passwordErr', ''));
+$('slug').addEventListener('input', () => { $('slug').removeAttribute('aria-invalid'); });
 
 function detectType(text) {
   const s = text.trim();
@@ -143,28 +187,44 @@ qsa('[data-preset-for]').forEach((box) => box.addEventListener('click', (e) => {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }));
 
-function openNew(opts) {
-  const blocked = publishBlock();
-  if (blocked) return toast(blocked, { error: true });
-  opts = opts || {};
+function resetNew(project) {
   $('newForm').reset();
   NEW.typeTouched = false;
+  NEW.draft = false;
   NEW.touched.clear();
   NEW.tags.set([]);
   $('fileIn').accept = acceptList();
   $('newErr').textContent = '';
   $('detected').textContent = '';
   $('moreOpts').open = false;
-  $('slug').removeAttribute('aria-invalid');
+  for (const id of ['fileErr', 'contentErr', 'targetErr', 'slugErr', 'passwordErr', 'projectErr', 'expiresErr', 'ogImageErr']) fieldError(id, '');
   $('expires').min = isoDay(0);
-  projectOptions($('project'), opts.project !== undefined ? opts.project : currentProject(), true);
+  projectOptions($('project'), project !== undefined ? project : currentProject(), true);
   syncNewProject();
-  setPicked(opts.files || []);
-  setSrc(opts.text ? 'paste' : 'file');
-  if (opts.text) { $('content').value = opts.text; $('content').dispatchEvent(new Event('input')); }
+  setPicked([]);
+  setSrc('file');
+  $('newClear').hidden = true;
+}
+// Whether the person has put anything into the form that closing it should not throw away.
+const typedSomething = () => NEW.files.length > 0 || NEW.tags.get().length > 0
+  || ['content', 'target', 'title', 'slug', 'password', 'description', 'ogImage', 'releaseNotes', 'expires'].some((id) => $(id).value.trim());
+function openNew(opts) {
+  const blocked = publishBlock();
+  if (blocked) return toast(blocked, { error: true });
+  opts = opts || {};
+  // What was typed and not published is still there, unless this opens with something new.
+  if (!NEW.draft || opts.files || opts.text) {
+    resetNew(opts.project);
+    setPicked(opts.files || []);
+    setSrc(opts.text ? 'paste' : 'file');
+    if (opts.text) { $('content').value = opts.text; $('content').dispatchEvent(new Event('input')); }
+  }
   syncVis();
+  $('newClear').hidden = !NEW.draft;
   openDlg($('dNew'), opts.text ? $('content') : null);
 }
+$('dNew').addEventListener('closed', () => { NEW.draft = !NEW.sending && typedSomething(); });
+$('newClear').addEventListener('click', () => { resetNew(); $('fileIn').focus(); });
 document.addEventListener('click', (e) => { if (e.target.closest('[data-new]')) openNew({}); });
 
 function commonFields() {
@@ -183,59 +243,61 @@ function commonFields() {
 }
 $('newForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const err = (msg, el) => { $('newErr').textContent = msg; if (el) el.focus(); };
   const src = srcNow();
   const fields = commonFields();
-  if (fields.visibility === 'password' && !fields.password) return err('Set a password, or pick Private.', $('password'));
-  if ($('project').value === '__new__') {
-    const bad = pathError(fields.project);
-    if (bad) return err(bad, $('projectNew'));
+  $('newErr').textContent = '';
+  // Every field says its own mistake, and the first one takes the focus.
+  const wrong = [];
+  const mark = (el, id, why) => { fieldError(id, why); if (why) wrong.push(el); };
+  if (src === 'file') mark($('fileIn').closest('label'), 'fileErr', NEW.files.length ? checkFiles() : 'Choose a file first, or switch to Paste.');
+  else if (src === 'paste') {
+    const type = $('type').value;
+    mark($('content'), 'contentErr', !$('content').value.trim() ? 'Paste some HTML, Markdown or a component first.'
+      : type === 'pdf' || APP_TYPES.has(type) || type === 'redirect' ? 'That type is not pasted. Switch to ' + (type === 'redirect' ? 'Short link' : 'Upload') + '.' : '');
+  } else mark($('target'), 'targetErr', badTarget($('target').value.trim()));
+  if (fields.visibility === 'password') mark($('password'), 'passwordErr', fields.password ? '' : 'Set a password, or pick Private.');
+  for (const id of ['slug', 'projectNew', 'expires', 'ogImage']) if (CHECKS[id]()) { checkField(id); wrong.push($(id)); }
+  if ($('project').value === '__new__' && !$('projectNew').value.trim()) mark($('projectNew'), 'projectErr', 'Name the project, or pick one.');
+  if (wrong.length) {
+    if (wrong[0].closest('#moreOpts')) $('moreOpts').open = true;
+    wrong[0].focus();
+    return;
   }
-  if (fields.expiresAt && Date.parse(fields.expiresAt) <= Date.now()) { $('moreOpts').open = true; return err('That expiry has already passed. Pick a later day or time.', $('expires')); }
-  const cardErr = badCardImage(fields.ogImage);
-  if (cardErr) { $('moreOpts').open = true; return err(cardErr, $('ogImage')); }
   // Which of the form's choices were the person's own: an update in place applies only those.
   const explicit = { visibility: NEW.touched.has('vis'), project: NEW.touched.has('project'), title: NEW.touched.has('title') && !!$('title').value.trim() };
-  $('slug').removeAttribute('aria-invalid');
-  let slug = $('slug').value.trim();
-  if (slug && !$('slug').disabled) {
-    const s = slugify(slug);
-    if (!SLUG_RE.test(slug)) { $('slug').value = s; $('slug').setAttribute('aria-invalid', 'true'); return err('Slugs are 3 to 64 lowercase letters, digits and dashes. Try “' + s + '”, filled in for you.', $('slug')); }
-  }
+  const slug = $('slug').disabled ? '' : $('slug').value.trim();
   const title = $('title').disabled ? '' : $('title').value.trim();
   const specs = [];
   if (src === 'file') {
-    if (!NEW.files.length) return err('Choose a file first, or switch to Paste.', $('fileIn').closest('label'));
     for (const f of NEW.files) {
       const spec = fileSpec(f, fields);
-      if (spec.error) return err(spec.error);
       spec.explicit = explicit;
       if (NEW.files.length === 1) { if (title) { spec.fields.title = title; spec.nameTitle = false; } if (slug) { spec.slug = slug; spec.autoSlug = false; } }
       specs.push(spec);
     }
   } else if (src === 'paste') {
-    const content = $('content').value;
-    if (!content.trim()) return err('Paste some HTML, Markdown or a component first.', $('content'));
-    const type = $('type').value;
-    if (type === 'pdf' || APP_TYPES.has(type) || type === 'redirect') return err('That type is not pasted. Switch to ' + (type === 'redirect' ? 'Shortlink' : 'Upload') + '.');
+    const content = $('content').value, type = $('type').value;
     // No title typed: take the one the content already has (a heading, <title>, the component).
     const guessed = title || guessTitle(type, content);
     specs.push({ name: guessed || 'pasted ' + (TYPES[type] || type), kind: 'inline', type, content, fields: { ...fields, ...(guessed ? { title: guessed } : {}) }, slug: slug || (guessed ? slugify(guessed) : undefined), autoSlug: !slug && !!guessed, explicit });
   } else {
-    const target = $('target').value.trim();
-    const why = badTarget(target);
-    if (why) return err(why, $('target'));
-    // A titled shortlink gets a slug from its title, like a paste does.
-    specs.push({ name: title || 'shortlink', kind: 'inline', type: 'redirect', content: target, fields: { ...fields, ...(title ? { title } : {}) }, slug: slug || (title ? slugify(title) : undefined), autoSlug: !slug && !!title, explicit });
+    // A titled short link gets an address from its title, like a paste does.
+    specs.push({ name: title || 'short link', kind: 'inline', type: 'redirect', content: $('target').value.trim(), fields: { ...fields, ...(title ? { title } : {}) }, slug: slug || (title ? slugify(title) : undefined), autoSlug: !slug && !!title, explicit });
   }
+  NEW.sending = true;
   $('dNew').close();
-  const failure = await runPublishes(specs, true);
-  if (!failure || !$('dDone').open || document.body.dataset.state !== 'app') return;
+  let failure;
+  try { failure = await runPublishes(specs, true); } finally { NEW.sending = false; }
+  if (!failure) { NEW.draft = false; return; }
+  // Nothing was published: the form comes back as it was.
+  NEW.draft = true;
+  if (!$('dDone').open || document.body.dataset.state !== 'app') return;
   $('dDone').close();
-  $('newErr').textContent = errText(failure, 'Publish failed');
-  const conflict = failure.data.code === 'name_taken' && !!slug;
-  if (conflict) $('slug').setAttribute('aria-invalid', 'true');
-  openDlg($('dNew'), conflict ? $('slug') : $('newErr'));
+  const code = failure.data.code;
+  const taken = { name_taken: 'Another file has that address. Choose another.', artifact_in_trash: 'A file in Trash holds that address. Choose another, or restore it.', rename_unfinished: 'A change of this address has not finished. Try again in a minute.', record_damaged: 'The record at this address is damaged and has to be repaired in storage.' }[code];
+  if (taken && !$('slug').disabled) fieldError('slugErr', taken);
+  else $('newErr').textContent = errText(failure, 'Publish failed');
+  openDlg($('dNew'), taken && !$('slug').disabled ? $('slug') : $('newErr'));
 });
 
 function guessTitle(type, text) {
@@ -255,7 +317,9 @@ function fileSpec(file, fields) {
   if (type === 'zip' || APP_TYPES.has(type)) delete f.frame;
   // nameTitle: the title is only the file name, so a heading inside the file may replace it.
   const nameTitle = !f.title;
-  if (!f.title) f.title = prettyName(file.name);
+  // A desktop package gets its title from the server, which then moves it on with each version.
+  if (Object.hasOwn(DESKTOP_TYPES, type)) f.filename = file.name;
+  else if (!f.title) f.title = prettyName(file.name);
   return { name: file.name, kind: type === 'zip' ? 'zip' : APP_TYPES.has(type) ? 'app' : 'inline', type, file, fields: f, slug: slugify(file.name), autoSlug: true, nameTitle };
 }
 function queryOf(slug, fields, type) {
@@ -263,7 +327,7 @@ function queryOf(slug, fields, type) {
   if (slug) q.set('slug', slug);
   if (type) q.set('type', type);
   // Never the password: a URL lands in proxy and tunnel logs. See sendSpec.
-  for (const k of ['title', 'project', 'visibility', 'expiresAt', 'description', 'ogImage']) if (fields[k]) q.set(k, fields[k]);
+  for (const k of ['title', 'project', 'visibility', 'expiresAt', 'description', 'ogImage', 'filename']) if (fields[k]) q.set(k, fields[k]);
   if (fields.tags && fields.tags.length) q.set('tags', fields.tags.join(','));
   return q;
 }
@@ -303,7 +367,7 @@ async function sendSpec(spec, slug, onProgress) {
 // title, and any tags, expiry, frame or link preview they filled in); the rest stays as it was.
 async function replaceInstead(spec, slug, onProgress) {
   const a = bySlug(slug);
-  if (!a || a.type === 'zip' || spec.kind === 'zip') return null;
+  if (!a || (a.type === 'zip') !== (spec.kind === 'zip')) return null;
   if (APP_TYPES.has(spec.type) !== APP_TYPES.has(a.type)) return null;
   const ex = spec.explicit || {};
   const f = spec.fields;
@@ -316,25 +380,43 @@ async function replaceInstead(spec, slug, onProgress) {
   if (f.description) meta.description = f.description;
   if (f.ogImage) meta.ogImage = f.ogImage;
   const vis = ex.visibility ? f.visibility : '';
-  const changes = [vis && 'access (' + VIS[vis] + ')', 'project' in meta && 'project (' + pathLabel(meta.project) + ')', meta.title && 'title', meta.tags && 'tags', meta.expiresAt && 'expiry', 'frame' in meta && 'frame', (meta.description || meta.ogImage) && 'link preview'].filter(Boolean);
-  const v = await ask({ title: '“' + slug + '” is already on your desk', body: 'Publish this as a new version of it, or as a separate copy with its own link?', choices: [
-    { value: 'replace', label: 'Update “' + titleOf(a) + '”', desc: 'Same link, new content. ' + (changes.length ? 'Also applies the ' + changes.join(', ') + ' you set.' : 'Keeps its access (' + accessText(a) + '), project and title.') },
+  const changes = [vis && 'access (' + VIS[vis] + ')', 'project' in meta && 'project (' + pathLabel(meta.project) + ')', meta.title && 'title', meta.tags && 'tags', meta.expiresAt && 'end date', 'frame' in meta && 'toolbar', (meta.description || meta.ogImage) && 'link preview'].filter(Boolean);
+  // The version on the page when the question is asked. A newer one made meanwhile is not overwritten.
+  let revision;
+  if (spec.kind === 'inline') {
+    const now = await api('GET', '/api/artifacts/' + encodeURIComponent(slug) + '/versions');
+    if (!now.ok) return now;
+    revision = now.data.revision;
+  }
+  const createdAt = a.createdAt;
+  const guard = spec.kind === 'app' ? guardBox(spec.type, false) : null;
+  const v = await ask({ title: nameOf(a) + ' is already in your library', body: 'Publish this as a new version of it, or as a separate copy with its own link?', node: guard && !guard.el.hidden ? guard.el : undefined, choices: [
+    { value: 'replace', label: 'New version of “' + titleOf(a) + '”', desc: 'Same link, new content. ' + (changes.length ? 'Also applies the ' + changes.join(', ') + ' you set.' : 'Keeps who can open it, the project and the title.') },
     { value: 'copy', label: 'Publish a copy', desc: 'A new file with a new link. The old one stays as it is.' },
   ], current: 'replace', okText: 'Continue' });
   if (v === null) return { cancelled: true };
   if (v !== 'replace') return null;
   let r;
-  if (spec.kind === 'app') {
-    const q = queryOf(null, { ...meta, visibility: vis === 'password' ? 'private' : vis }, spec.type);
+  if (spec.kind !== 'inline') {
+    const q = queryOf(null, { ...meta, visibility: vis === 'password' ? 'private' : vis, ...(f.filename && { filename: f.filename }) }, spec.kind === 'app' ? spec.type : '');
     if (meta.project === '') q.set('project', '');
-    r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + '/app?' + q, spec.file, 'application/octet-stream', onProgress);
+    if (createdAt) q.set('createdAt', createdAt);
+    const route = spec.kind === 'zip' ? '/zip' : '/app' + (guard && guard.on() ? '/installable' : '');
+    r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + route + '?' + q, spec.file, spec.kind === 'zip' ? 'application/zip' : 'application/octet-stream', onProgress);
+    if (!r.ok && guard && guardProblem(r)) r.data = { ...r.data, error: guardProblem(r) };
   } else {
     if (spec.content === undefined) spec.content = spec.type === 'pdf' ? await readDataUrl(spec.file) : await spec.file.text();
     const body = { content: spec.content, type: spec.type, ...meta };
+    if (revision !== undefined) body.expectedRevision = revision;
     if (vis) { body.visibility = vis; if (vis === 'password') body.password = f.password; }
     r = await sendJson('PUT', '/api/artifacts/' + encodeURIComponent(slug), body, onProgress);
+    if (r.data.code === 'content_changed') {
+      await loadData();
+      renderAll();
+      r.data = { ...r.data, error: 'This file was changed somewhere else. Check it, then publish again.' };
+    }
   }
-  if (r.ok && spec.kind === 'app' && vis === 'password') {
+  if (r.ok && spec.kind !== 'inline' && vis === 'password') {
     const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), { visibility: 'password', password: f.password });
     if (!p.ok) r.warn = 'Updated, but the password could not be set (' + errText(p) + '). Set it on the file’s page.';
   }
@@ -349,7 +431,7 @@ async function publishSpec(spec, onProgress, single) {
   // A name already on the desk is known here, so ask before sending rather than after a 409.
   const taken = spec.autoSlug && (!!bySlug(slug) || PUBLISHED_NOW.has(slug));
   let r = taken ? { ok: false, status: 409, data: { code: 'name_taken' } } : await sendSpec(spec, slug, onProgress);
-  // Other refusals answer 409 too, and another name would not help or would leave a second copy.
+  // Another name helps only when the name is the trouble.
   if (r.data.code === 'name_taken' && spec.autoSlug) {
     if (single) {
       const rep = await replaceInstead(spec, slug, onProgress);

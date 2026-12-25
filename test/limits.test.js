@@ -214,10 +214,12 @@ test('a pin is complete before its room is given back', async () => {
 // Opens a pin link and returns what a reviewer's browser keeps.
 async function openPin(url) {
   const res = await fetch(url, { redirect: 'manual' });
-  return { page: url.split('?')[0], cookie: (res.headers.get('set-cookie') || '').split(';')[0] };
+  const page = url.split('?')[0], cookie = (res.headers.get('set-cookie') || '').split(';')[0];
+  const token = /data-token="([^"]+)"/.exec(await (await fetch(page, { headers: { cookie } })).text())?.[1] ?? '';
+  return { page, cookie, token };
 }
-const respond = ({ page, cookie }, note) => fetch(`${page}/feedback`, {
-  method: 'POST', headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ note }),
+const respond = ({ page, cookie, token }, note) => fetch(`${page}/feedback`, {
+  method: 'POST', headers: { cookie, 'Content-Type': 'application/json', 'X-Answer-Token': token }, body: JSON.stringify({ note }),
 });
 
 test('at the storage limit every way in is refused and leaves the file, its history and its pins alone', async (t) => {

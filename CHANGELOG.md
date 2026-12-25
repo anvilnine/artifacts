@@ -13,8 +13,17 @@
 
 - **Every server explains itself.** `/llms.txt` tells an agent how to connect and what the server accepts, and `/openapi.json` describes the routes a key can call. Both answer without a key and show only the address, the formats and the upload limits. `AGENT_DOCS=off` turns both off. `robots.txt` lets a reader fetch those two. See [what a server says about itself](docs/api.md#what-a-server-says-about-itself).
 - **`artifacts connect <address>`** sets up Claude Code, Codex and OpenCode on macOS and Linux. You allow it once in the browser and never copy a key. `artifacts disconnect <address>` removes the entries and the key. See [Connect your agents](docs/cli.md#connect-your-agents).
+- **A file's page is about its link.** Title you can edit in place, the link with Copy link, one sentence on who can open it and until when, and the page itself. Rare actions sit closed at the bottom.
+- **The real page, not a drawing.** HTML and Markdown files show themselves on their page, on cards and after a publish, in a sandboxed frame that runs no scripts and loads nothing.
+- **New version** from a button or by dropping a file on the file's page, zipped sites too. If the file changed elsewhere, what you chose is kept and you can look at the other version first.
+- Compare any earlier version line by line, see it, or bring it back.
+- **Keep a copy for review** in one step, and read or delete the review notes readers send, on the file's page.
+- App builds: the dashboard can keep the current build when a new one cannot be installed.
+- Changes on a file's page save themselves. A change made somewhere else is reported instead of overwritten.
+- The New file form keeps what you typed, says each mistake under its field and keeps Publish in view. Publishing a zipped site over the same name offers to update it.
+- `GET /api/artifacts/:slug/page` gives the signed-in owner the finished page of a Markdown file.
 - `node scripts/preview.mjs` starts a throwaway server with made-up files, for working on the design. It can also take screenshots of every screen.
-- **Download everything.** `GET /api/export` sends one zip with the original of every file: projects and zipped sites as folders, Trash in its own folder, and `files.json` that lists what each path is. It works with every storage backend and on a `closed` server. See [Getting your files back](docs/api.md#getting-your-files-back).
+- **Download everything.** `GET /api/export` sends one zip with the original of every file: projects and zipped sites as folders, Trash in its own folder, review notes and pinned copies beside their file, and `files.json` that lists what each path is. It works with every storage backend and on a `closed` server. One runs at a time, and a download you leave or lose does not block the next one. See [Getting your files back](docs/api.md#getting-your-files-back).
 - `GET /api/trash/:slug/source` downloads a file that is in Trash.
 - `?download=1` on `/a/:slug/source` sends the source as an attachment.
 - `GET /api/usage` says how the used room divides: current files, earlier versions, previews, pinned copies with their feedback, and Trash. It still answers when the files cannot be counted.
@@ -40,17 +49,35 @@
 - Publish the Playwright HTML report of a pull request with a [ready-made GitHub Actions workflow](docs/ci-preview.md#pattern-c-playwright-report-per-pull-request). Each push updates the report at the same link, also when tests fail, and it closes 14 days after the last run. The workflow keeps traces, the author's email address and the diff out of it, unless your Playwright config turns Git capture on. A [sample project](examples/playwright-report/README.md) with one failing test lets you try it first.
 - Search drafts by title, slug, project or tag over the REST API, MCP or CLI. Exact titles and slugs come first. MCP and CLI searches return up to 20 matches by default and can include nested projects.
 - Pin a current or earlier HTML, JSX, TSX, Markdown, BPMN or PDF version with the REST API, or the current one with the `pin_artifact` MCP tool. Each private link keeps that version until it expires or you revoke it. See [Private pins](docs/api.md#private-pins).
-- A pin can accept feedback. Reviewers send a note, "Looks good" or "Needs changes" from the pinned page, and it stays with that draft after you save the next one. Read and delete responses over REST, or read them with the `get_artifact_feedback` MCP tool. It is off until you turn it on for a pin. A response shows that somebody had the link, never who. Pins and feedback count toward a [storage limit](docs/deploy.md#limits).
+- A pin can accept feedback. Reviewers press **Give your answer** on the pinned page and send a note, "Looks good" or "Needs changes", and it stays with that draft after you save the next one. Read and delete responses over REST, or read them with the `get_artifact_feedback` MCP tool. It is off until you turn it on for a pin. A response shows that somebody had the link, never who. Pins and feedback count toward a [storage limit](docs/deploy.md#limits).
 - Source reads now include a revision. Send it with an API, MCP or CLI update to catch edits made since you read the file.
 - **Every refusal says what it is and what to do next.** REST, MCP and the CLI give the same `code`, a `next_step` for an agent and, where they help, `docs_url` and `retry_after`. A missing, unknown or ended key and a missing scope each have their own code. [All codes](docs/api.md#errors).
 - **Agents know how to use the server.** The MCP server sends short instructions when a client connects, and every tool has a title and labels that say if it only reads, can end something, is safe to repeat or can open a file to more people. [What an agent is told](docs/mcp.md#what-an-agent-is-told).
 - `rotate_artifact_link`, an MCP tool that replaces the link of a private or password file.
 - The MCP guide covers OpenCode, and Claude Code and Codex without saving the key in their settings. The [publishing skill](docs/mcp.md#publishing-skill) works in every client and says what to do when a key stops working.
-- When you return to an open draft, the page tells you if a newer one was saved and offers a button to load it. Your place and anything you typed stay until you choose to load it. It also says when you can no longer open the draft. This works in the viewer frame and on Markdown, BPMN and PDF pages.
+- When you return to an open draft, one line says that a newer version exists and offers to show it. Your place and anything you typed stay until you choose to load it. It also says when you can no longer open the draft. This works in the viewer frame and on Markdown, BPMN and PDF pages.
 - `GET /api/artifacts/:slug/versions/:id/compare` shows which lines a restore would change in the current file. Send its `revision` with the restore, and the server refuses it if the file changed meanwhile.
 
 ### Changed
 
+- **The work comes first on a shared page.** The toolbar is one slim row with your name and the title. Download for a page or a document moved into its menu.
+- **A pinned copy says what it is** in plain words, with the day its version is from. It looks calm, and Download there never gives the live file.
+- **Answering takes seconds.** The answer sheet sits beside the work on a computer and under it on a phone, keeps a note through errors and reloads, and hands it back if the link ends.
+- A pinned HTML, React or Markdown copy now runs apart from the page around it. Its browser storage lasts until the page closes, and it cannot go full screen. [Private pins](docs/api.md#private-pins).
+- **App install pages** say when the link got a different build, and have **Report a problem**, which copies the build details for a tester to send you.
+- **Room left** counts pinned copies and notes, and says when a damaged record takes a place under the file limit.
+- The usage report switch shows where reports would go before you turn it on, and says when no address is set.
+- A new key leaves the screen when you leave Connect or sign out. Removing one of two keys with the same name asks first and says which.
+- The library card an agent shows has the same look as the rest, and says when more files match.
+- **A library you can read at a glance.** A card shows the picture, the title, the file name, who can open the file and when it changed. A mark appears only for a password, a file that is off, or one that ends.
+- A file with no preview picture shows a drawing of its type, not a made-up chart.
+- **The list has rows of one height** that fit from a tablet up, and a list of its own on a phone.
+- **One View control:** Cards, Small or List. On a phone, sort, view and filters sit behind one button.
+- **The list stays current** when you come back to the tab and while you look. A file that arrived waits behind "1 new file", and files new since your last visit are marked.
+- **Move to Trash is immediate,** with Undo. Restore no longer asks. Delete permanently names the file first. Links to private files stay off after a restore.
+- **A change to many files says what happened.** It offers Undo where the change can be undone, or names each file that did not change, how it is now and why.
+- Search puts the exact name first, in the library and in Search or run.
+- "Disabled" is now "Turned off", and "Expiring soon" is now "Ends soon".
 - **Calmer dashboard colours.** White paper in the light theme, clearer outlines and grey text in both, and a brighter primary button in the dark theme.
 - **One look across the dashboard.** Buttons, fields, checkboxes, menus, messages and dialogs share one set of sizes and spacing. A dialog's buttons stay in view while it scrolls.
 - **The sidebar shows what you have.** Recent, Starred and the other views appear once they hold something, and Help has its own entry. "Unfiled" is now "No project".
@@ -71,7 +98,7 @@
 - The password, not-found, Markdown, PDF, BPMN, app install and toolbar pages use the fonts your server already serves. They no longer load anything from Google Fonts, so their lettering looks a little different. Pages you upload can still load Google Fonts.
 - **The pages a recipient sees.** The password, not-found, expired and app install pages and the viewer toolbar share one new look, with your name and logo on them, on a phone too. With neither set they show a small Dropkiln mark. The headings use everyday words, and no page shows a status number.
 - **Password page.** It has Show password, keeps what was typed after a mistake, and says what went wrong under the field.
-- **Toolbar.** Download for HTML, Markdown and PDF files (not for a PDF with downloads off), Hide toolbar and Show toolbar in place of Hide and Frame, and an Appearance control in place of Auto. It never sits on top of the file.
+- **Toolbar.** Download for HTML, Markdown and PDF files (not for a PDF with downloads off), Hide toolbar and Show toolbar in place of Hide and Frame, and a light and dark button in place of Auto. It never sits on top of the file.
 - **Private links.** A browser that opened one before and returns without its key is told to reopen the original message.
 - **Link previews.** PDF, diagram and app pages name the sender too. With a product name set, a file with no description gets "From" and the name.
 - **App install pages.** They say who published the build, and warn that removing an app can delete its data.
@@ -89,6 +116,7 @@
 ### Fixed
 
 - The CLI no longer prints control characters from a server's answer, and replaces your key with `[key]` when a server or proxy repeats it. This includes `--json`. Files you write or pipe stay as they are.
+- A `read` or `publish` key can no longer fetch the preview image of a turned off or expired file. It gets the answer `/source` gives it. The signed-in owner and a `full` key still see it.
 - **Videos and sound can jump back and forth behind Cloudflare or another cache.** The cache dropped the part of the request that lets a player jump. In Chrome a video could not go back, and Safari did not play it. Files you already published work too, with no new upload.
 - Claude Code gets the link back after it publishes or updates a file. It reads only the structured part of a result, and that part had no link in it since 1.8.0.
 - React files can use standard imports, named exports and TypeScript hook types. Failed pages show the missing import or source error, with a line number when available.
