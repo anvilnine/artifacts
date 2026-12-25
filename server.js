@@ -1068,7 +1068,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
   // Only a free address can authorize a create. claimSlug finishes an expired delete on POST.
   const existing = replace && trashDeadline(stored?.trashedAt) <= Date.now() ? null : stored;
   if (replace && existing?.trashedAt !== undefined) {
-    throw new ApiError(409, 'This address is in Trash. Restore it or choose another slug.', 'artifact_in_trash');
+    throw new ApiError(409, 'This address is in Trash. Restore it first.', 'artifact_in_trash');
   }
   if (replace && existing && !zipSites.visible(finalSlug, existing)) throw new ApiError(409, 'invalid site record', 'record_damaged');
   if (replace && existing && existing.type !== 'zip') throw new ApiError(400, 'only a zip site can be replaced with a zip', 'wrong_type');
@@ -4070,7 +4070,7 @@ app.post('/api/artifacts/:slug/preview/refresh', requireAuth('publish'), async (
     } catch (err) {
       console.warn(`preview: automatic preview of ${slug} failed: ${err.message}`);
       await dropStaleAutoPreview(slug);
-      return refuse(res, { status: 502, message: `the preview could not be rendered: ${err.message}`, code: 'preview_failed' });
+      return refuse(res, { status: 502, message: 'the preview could not be rendered. The server log has the reason.', code: 'preview_failed' });
     }
     if (!preview) {
       await dropStaleAutoPreview(slug);
