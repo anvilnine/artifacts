@@ -335,13 +335,16 @@ address in the artifact share URL.
 visit times. Both times are UTC. `previousVisitAt` stays the same for the rest of the hour
 and is `null` until a second visit counts. `PUT /api/start` takes `{"hidden":true}` or
 `{"hidden":false}` and returns the same shape. It saves a change to the visibility of the
-steps as soon as the owner makes it.
+steps as soon as the owner makes it. It also takes `{"seen":"door"}`, `{"seen":"first"}` or
+`{"seen":"tried"}`, which the dashboard sends so that a first-run moment plays only once. `seen`
+lists the marks saved so far.
 
 ```json
 {
   "hidden": false,
   "lastVisitAt": "2026-12-25T00:00:00.000Z",
   "previousVisitAt": null,
+  "seen": ["door"],
   "steps": { "published": true, "versioned": false, "keyUsed": false }
 }
 ```
