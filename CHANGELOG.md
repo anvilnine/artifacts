@@ -130,6 +130,7 @@
 
 ### Fixed
 
+- When storage did not answer while somebody opened a link, the whole server stopped. That request answers `500` now, and the server stays up.
 - **Slow, broken or full, the dashboard now says so.** It draws at once on a slow line and never takes a lost answer for being signed out or for an empty library. A React page that cannot be shown is not called live, and answers carry `shows: false` with the reason. "Make room" frees a place at the file limit. A failed change says what did not happen, a replaced zipped site warns that the old one is not kept, a closed server hands out no links, and a client whose viewer does not load can try again or take the file.
 - `artifacts connect` and `disconnect` accept `localhost:3000` without `http://`. `connect` names a private certificate authority as the reason when that is why it cannot finish. `disconnect --local-only` finishes also when an agent is not installed any more.
 - A PDF can no longer pass `UPLOAD_MAX_MB`. Such a server took a PDF up to about half again as large as the limit.

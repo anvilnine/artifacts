@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { customAlphabet } from 'nanoid';
 
-import { createStorage, UnsafeKeyError } from './storage/index.js';
+import { assertSafeKey, createStorage, UnsafeKeyError } from './storage/index.js';
 import { createRateLimiter } from './ratelimit.js';
 import {
   createAuthStore,
@@ -1111,9 +1111,8 @@ function extractSiteFiles(zip) {
   let totalSize = 0;
   for (const e of entries) {
     const name = e.entryName;
-    if (name.includes('\\') || name.startsWith('/') || name.split('/').includes('..')) {
-      throw new ApiError(400, `unsafe path in zip: ${name}`);
-    }
+    // The rule of the storage, asked before anything is unpacked.
+    try { assertSafeKey(name); } catch { throw new ApiError(400, `unsafe path in zip: ${name}`); }
     if (((e.attr >>> 16) & 0xf000) === 0xa000) {
       throw new ApiError(400, `symlinks not allowed in zip: ${name}`);
     }
@@ -2860,6 +2859,20 @@ app.disable('x-powered-by');
 // a lowercase prefix skipped it. A real artifact was published that way, past the body-size
 // gate below. One slug, one path, one case.
 app.set('case sensitive routing', true);
+
+// Express 4 does not wait for an async handler, so an error in one that has no `try` ended the whole
+// process. Every async handler hands its error on, to the answer at the end of this file.
+const caught = (handler) => (typeof handler === 'function' && handler.constructor.name === 'AsyncFunction' && handler.length < 4
+  ? (req, res, next) => handler(req, res, next).catch(next)
+  : handler);
+for (const method of ['use', 'get', 'post', 'put', 'patch', 'delete']) {
+  const add = app[method].bind(app);
+  app[method] = (...args) => add(...args.map(caught));
+}
+
+// A request can name a whole address in place of a path. One that is no address is refused before
+// anything reads it.
+app.use((req, res, next) => (URL.canParse(req.originalUrl, 'http://x') ? next() : res.status(400).type('text/plain').send('bad request')));
 
 // A publish body may be 10 MB, and body parsing runs before routing, so the server buffered one
 // before requireAuth ever saw the request. Measured on a fresh process: 40 concurrent 9.33 MB
@@ -5983,6 +5996,7 @@ app.use('/api', (req, res) => refuse(res, { status: 404, message: 'not found', c
 // body-parser throws. A caller error is answered and not logged: a malformed body is a typo on
 // the other end, and a stack trace per typo buries the logs that matter.
 app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err); // Express ends the connection, so half an answer looks like one
   const publishing = ['POST', 'PUT'].includes(req.method) && PUBLISH_PATH.test(req.path);
   if (publishing && hasScope(identify(req)?.scopes ?? [], 'publish')) usage.failed(err);
   const answer = clientFacingError(err);
