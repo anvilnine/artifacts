@@ -1,4 +1,5 @@
-// Connect: pick the tool, make a key for it, paste one finished thing, watch the first page arrive.
+// Connect: pick the tool, then run one command or make a key and paste one finished thing, and
+// watch the first page arrive.
 'use strict';
 
 // ---------------------------------------------------------------------------------------------
@@ -49,6 +50,20 @@ const TOOLS = {
       ['It says the approval failed or was cancelled', 'Codex asks before it publishes. Use the normal Codex window and allow it. <code>codex exec</code> cannot ask.'],
       ['At start it says the server is unavailable', 'The key was removed, turned off or has ended. Make a new key and paste the command again.'],
       ['Codex stops with “duplicate key”', 'The server is in <code>~/.codex/config.toml</code> twice. Delete one of the two blocks.'],
+    ],
+  },
+  // https://opencode.ai/docs/mcp-servers/
+  opencode: {
+    name: 'OpenCode', from: 'OpenCode', then: 'Start a new OpenCode session, then ask', head: 'Save this file for OpenCode',
+    parts: (c) => [
+      { kind: 'code', label: '~/.config/opencode/opencode.json', copy: 'Copy file', main: true,
+        text: json({ $schema: 'https://opencode.ai/config.json', mcp: { [c.server]: { type: 'remote', url: c.mcp, oauth: false, headers: { Authorization: `Bearer ${c.key}` } } } }) },
+      { kind: 'note', text: `If you already have settings there, add only the “${c.server}” part inside “mcp”.` },
+    ],
+    help: () => [
+      ['<code>opencode mcp list</code> does not show it', 'Check the folder and the name of the file, and that it is complete.'],
+      ['It asks you to sign in', 'Keep the line <code>"oauth": false</code>, then start OpenCode again.'],
+      ['It is refused with 401', 'The key was removed, turned off or has ended. Make a new key and save the file again.'],
     ],
   },
   // https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md
@@ -175,7 +190,8 @@ const CON = {
   keys: null, keysError: '', listSig: '',
   removing: new Set(),  // key ids on their way out, with an Undo still open
   wait: null,
-  useSig: '',
+  useSig: '', runSig: '',
+  byHand: false,        // the owner asked for the key steps where one command would do
   typed: false,         // the name field holds the owner's own words
   stepsOnPhone: false,
 };
@@ -212,6 +228,24 @@ function unreachable(tool) {
   return `${who} cannot reach ${S.baseUrl}. It connects from the internet, so this needs a public ${tool.reach === 'https' ? 'https ' : ''}address.`
     + (S.cfg && S.cfg.hosted === false ? ' Set BASE_URL to that address.' : '');
 }
+
+// ---------------------------------------------------------------------------------------------
+// One command instead of a key to copy: `artifacts connect` (docs/cli.md) sets up these tools.
+// ---------------------------------------------------------------------------------------------
+const CONNECTS = new Set(['claude-code', 'codex', 'opencode']);
+const ON_WINDOWS = /^win/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '');
+// What `npm i -g` and `artifacts connect` accept: https, or plain http for this computer only.
+function noCommandWhy() {
+  if (!CONNECTS.has(CON.tool)) return '';
+  if (ON_WINDOWS) return 'On Windows, connect by hand with these steps.';
+  let url;
+  try { url = new URL(S.baseUrl); } catch { return ''; }
+  if (url.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname)) return 'The one command needs an https address. These steps work without it.';
+  return '';
+}
+// A server that takes nothing new refuses to connect, and says why in the key steps.
+const commandFits = () => CONNECTS.has(CON.tool) && !noCommandWhy() && (S.limits.mode || 'active') === 'active';
+const oneCommand = () => commandFits() && !CON.byHand;
 
 // ---------------------------------------------------------------------------------------------
 // Copy. The button answers in place; a clipboard that refuses leaves the text to copy by hand.
@@ -313,17 +347,53 @@ function renderUse() {
   }
 }
 
+function renderRun() {
+  const tool = curTool();
+  const address = new URL(S.baseUrl).origin;
+  const sig = [CON.tool, address].join('|');
+  if (sig === CON.runSig) return;
+  CON.runSig = sig;
+  const block = drawPart({ kind: 'code', label: 'Terminal, on macOS or Linux', copy: 'Copy command', main: true,
+    text: `npm i -g github:anvilnine/artifacts && artifacts connect ${address}` }, tool);
+  const next = el('ol', 'con-next');
+  next.setAttribute('role', 'list'); // Safari drops the list without its bullets otherwise.
+  next.append(el('li', '', 'A short code appears, and your browser opens.'), el('li', '', 'Check the code matches, then press “Allow publishing”.'));
+  const last = el('li');
+  const words = el('span', '', `Start a new ${tool.name} session and ask: `);
+  words.append(el('b', '', trySentence()));
+  last.append(words, copyButton('Copy', trySentence(), { aria: 'Copy the sentence' }));
+  next.append(last);
+  $('conRun').replaceChildren(block, next, el('p', 'con-note', 'Needs Node 22 or newer and Git. You never see or copy a key.'));
+  $('runHelpList').innerHTML = [
+    ['npm says “permission denied”', 'It may not write its global folder. Install Node with a version manager, or connect by hand.'],
+    ['The terminal says the code ran out', 'A code works for five minutes. Run the command again.'],
+    ['It says the name “dropkiln” is taken', 'The tool already has another entry by that name. The terminal says how to free it.'],
+    ['The terminal is on another computer, over SSH', 'Open the address it prints in any browser, then type the code.'],
+    ['You want to undo it', `Run <code>artifacts disconnect ${esc(address)}</code> there.`],
+  ].map(([what, fix]) => `<div><dt>${what}</dt><dd>${fix}</dd></div>`).join('');
+}
+
 // ---------------------------------------------------------------------------------------------
 // Waiting for the first page. Asks at most every 3 seconds, stops after 10 minutes, and asks
 // nothing while the tab is hidden or another screen is open, so a sleeping server can sleep.
 // ---------------------------------------------------------------------------------------------
+const fileTime = (a) => Math.max(ts(a.createdAt), ts(a.updatedAt));
+const usedKeys = () => CON.keys && new Map(CON.keys.map((k) => [k.id, k.lastUsedAt]));
 function startWait(tool) {
+  if (TOOLS[CON.tool] !== tool) return;
+  const cmd = oneCommand();
   const made = CON.made.get(CON.tool);
-  if (!made || TOOLS[CON.tool] !== tool) return;
+  if (!cmd && !made) return;
   const w = CON.wait;
-  if (w && w.keyId === made.id && w.phase !== 'stopped') return;
+  if (w && w.toolId === CON.tool && w.cmd === cmd && w.phase !== 'stopped' && (cmd || w.keyId === made.id)) return;
   if (w) clearTimeout(w.timer);
-  CON.wait = { toolId: CON.tool, keyId: made.id, since: Date.parse(made.createdAt) || 0, until: Date.now() + WAIT_FOR, phase: 'waiting', file: null, failed: false, busy: false, last: Date.now(), timer: 0 };
+  // With the command the key is made by the terminal, so the wait watches for it: one that is new,
+  // or a connected one that is used again. A page counts when it is newer than all there are now.
+  CON.wait = {
+    toolId: CON.tool, cmd, keyId: cmd ? null : made.id, known: cmd ? usedKeys() : null, computer: '',
+    since: cmd ? Math.max(0, ...S.items.map(fileTime)) + 1 : Date.parse(made.createdAt) || 0,
+    until: Date.now() + WAIT_FOR, phase: 'waiting', file: null, failed: false, busy: false, last: Date.now(), timer: 0,
+  };
   renderWait();
   nextCheck(CON.wait);
 }
@@ -347,17 +417,22 @@ async function check(w) {
     w.failed = !r.ok;
     if (r.ok) {
       takeKeys(r.data);
-      const key = CON.keys.find((k) => k.id === w.keyId);
-      // Removed somewhere else: what was to be pasted no longer works.
-      if (!key) { CON.made.delete(w.toolId); dropWait(); return renderConnect(); }
-      if (key.lastUsedAt && w.phase === 'waiting') w.phase = 'connected';
+      if (w.cmd && !w.keyId) {
+        if (!w.known) w.known = usedKeys();
+        const key = CON.keys.find((k) => k.connectedFrom !== undefined && (!w.known.has(k.id) || k.lastUsedAt !== w.known.get(k.id)));
+        if (key) Object.assign(w, { keyId: key.id, computer: key.connectedFrom, phase: 'connected' });
+      } else {
+        const key = CON.keys.find((k) => k.id === w.keyId);
+        // Removed somewhere else: what was to be pasted no longer works.
+        if (!key) { CON.made.delete(w.toolId); dropWait(); return renderConnect(); }
+        if (key.lastUsedAt && w.phase === 'waiting') w.phase = 'connected';
+      }
     }
     if (w.phase === 'connected') {
       const list = await api('GET', '/api/artifacts');
       if (CON.wait !== w) return;
       w.failed = !list.ok;
-      const at = (a) => Math.max(ts(a.createdAt), ts(a.updatedAt));
-      const fresh = list.ok && Array.isArray(list.data) ? list.data.filter((a) => a && a.slug && at(a) >= w.since).sort((a, b) => at(b) - at(a))[0] : null;
+      const fresh = list.ok && Array.isArray(list.data) ? list.data.filter((a) => a && a.slug && fileTime(a) >= w.since).sort((a, b) => fileTime(b) - fileTime(a))[0] : null;
       if (fresh) { w.phase = 'arrived'; w.file = fresh; refresh(); }
     }
   } finally {
@@ -379,14 +454,20 @@ document.addEventListener('visibilitychange', () => {
 
 function renderWait() {
   const box = $('conWait');
-  const w = CON.wait && CON.wait.toolId === CON.tool ? CON.wait : null;
+  const cmd = oneCommand();
+  const w = CON.wait && CON.wait.toolId === CON.tool && CON.wait.cmd === cmd ? CON.wait : null;
   const tool = curTool();
+  // One line that lives in the step on screen.
+  const home = cmd ? $('runWait') : $('conUse');
+  if (cmd && box.parentNode !== home) home.append(box);
+  if (!cmd && box.previousElementSibling !== home) home.after(box);
   const blocked = !!w && !!publishBlock();
-  const sig = w ? [w.phase, w.failed, w.keyId, blocked].join('|') : '';
+  const sig = w ? [w.phase, w.failed, w.keyId, w.cmd, blocked].join('|') : '';
   const arrived = !!w && w.phase === 'arrived';
   $('stepUse').classList.toggle('done', arrived);
+  $('stepRun').classList.toggle('done', arrived);
   // One filled button on a screen: "Open it" takes it over from the copy button.
-  if (arrived) qsa('.con-copy.btn-blue', $('conUse')).forEach((n) => n.classList.remove('btn-blue'));
+  if (arrived) qsa('.con-copy.btn-blue', $('conSteps')).forEach((n) => n.classList.remove('btn-blue'));
   if (box.dataset.sig === sig) {
     // Nothing new: the dot blinks once, so each check is seen.
     const dot = qs('.wait-dot', box);
@@ -402,9 +483,9 @@ function renderWait() {
   const say = (head, sub) => { words.append(el('p', 'wait-h', head)); if (sub) words.append(el('p', 'wait-s', sub)); };
   const sub = (usual) => (w.failed ? 'Cannot check right now. Trying again.' : blocked ? 'No page can arrive until uploads work again.' : usual);
   if (w.phase === 'waiting') say('Waiting for the first page from ' + tool.from, sub('This line changes by itself. Keep this page open.'));
-  else if (w.phase === 'connected') say(tool.from.replace(/^./, (ch) => ch.toUpperCase()) + ' is connected', sub('Waiting for its first page.'));
+  else if (w.phase === 'connected') say(w.cmd ? '“' + w.computer + '” is connected' : tool.from.replace(/^./, (ch) => ch.toUpperCase()) + ' is connected', sub(w.cmd ? 'Waiting for its first page. Ask ' + tool.from + ' for one.' : 'Waiting for its first page.'));
   else if (w.phase === 'stopped') {
-    say('Stopped checking after 10 minutes', 'Your key still works.');
+    say('Stopped checking after 10 minutes', w.cmd ? 'Nothing is lost. Check again when you have run it.' : 'Your key still works.');
     const b = el('button', 'btn sm', 'Check again');
     b.type = 'button';
     b.addEventListener('click', () => { Object.assign(w, { phase: 'waiting', until: Date.now() + WAIT_FOR, last: 0 }); renderWait(); nextCheck(w); });
@@ -603,7 +684,7 @@ const keyLabel = (k) => '“' + k.name + '”' + (hasTwin(k) && k.prefix ? ' (' 
 function keyRow(k) {
   const ended = keyEnded(k);
   const tag = k.broken ? '<span class="badge bad">Broken</span>' : ended ? '<span class="badge bad">Ended</span>' : k.disabled ? '<span class="badge">Turned off</span>' : '';
-  const meta = [usedWords(k.lastUsedAt), endWords(k.expiresAt), k.prefix ? k.prefix + '…' : '', k.redirects ? 'made ' + plural(k.redirects, 'short link') : ''].filter(Boolean);
+  const meta = [k.connectedFrom !== undefined ? 'Made by artifacts connect' : '', usedWords(k.lastUsedAt), endWords(k.expiresAt), k.prefix ? k.prefix + '…' : '', k.redirects ? 'made ' + plural(k.redirects, 'short link') : ''].filter(Boolean);
   const who = esc(k.name);
   const which = esc(hasTwin(k) && k.prefix ? k.name + ', starting ' + k.prefix : k.name);
   return `<li data-id="${esc(k.id)}" class="${k.disabled || k.broken || ended ? 'off' : ''}">
@@ -717,7 +798,7 @@ function renderConnect() {
     // A new sign-in: nothing from the last one stays.
     CON.made.clear();
     CON.removing.clear();
-    Object.assign(CON, { keys: null, listSig: '', useSig: '', typed: false });
+    Object.assign(CON, { keys: null, listSig: '', useSig: '', runSig: '', byHand: false, typed: false });
     dropWait();
     resetConnectKey();
     loadKeys();
@@ -726,6 +807,14 @@ function renderConnect() {
   const away = onPhone.matches && !CON.stepsOnPhone;
   $('conPhone').hidden = !away;
   $('conSteps').hidden = away;
+  const cmd = oneCommand();
+  const why = noCommandWhy();
+  $('conWhy').hidden = !why;
+  $('conWhy').textContent = why;
+  $('stepRun').hidden = !cmd;
+  $('stepKey').hidden = $('stepUse').hidden = cmd;
+  $('conOneCommand').hidden = !(commandFits() && CON.byHand);
+  if (cmd) renderRun();
   renderStepKey();
   renderUse();
   renderWait();
@@ -737,6 +826,9 @@ $('conTools').addEventListener('change', (e) => {
   CON.typed = false;
   renderConnect();
 });
+// The button that was pressed goes away with its step, so the focus moves to what took its place.
+$('conByHand').addEventListener('click', () => { CON.byHand = true; renderConnect(); $('keyTitle').focus(); });
+$('conOneCommand').addEventListener('click', () => { CON.byHand = false; renderConnect(); $('runTitle').focus(); });
 onPhone.addEventListener('change', () => { if (S.route.name === 'connect') renderConnect(); });
 
 // Leaving the screen, signing out or leaving the page: a key that was shown is gone, from the
@@ -779,7 +871,7 @@ $('conSend').addEventListener('click', () => {
   if (!navigator.share) return copy();
   navigator.share({ title: 'Connect to ' + PRODUCT, url }).catch((err) => { if (err.name !== 'AbortError') copy(); });
 });
-for (const id of ['toolTitle', 'keysTitle']) $(id).tabIndex = -1;
+for (const id of ['toolTitle', 'keysTitle', 'keyTitle', 'runTitle']) $(id).tabIndex = -1;
 
 // ---------------------------------------------------------------------------------------------
 // "New key" in search, in its own dialog.

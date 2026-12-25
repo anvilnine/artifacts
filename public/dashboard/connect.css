@@ -8,6 +8,8 @@
 .con-main { min-width: 0; }
 .con-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 
+.con-enter { display: inline-flex; align-items: center; min-height: var(--ctl-s); font: var(--t-label); color: var(--acc-t); }
+
 /* ---- the three steps ---- */
 .con-steps, .con-phone { margin: 0; padding: 0; list-style: none; background: var(--paper); border-radius: var(--r-panel); box-shadow: inset 0 0 0 1px var(--hair); }
 .step { display: grid; grid-template-columns: var(--s6) minmax(0, 1fr); column-gap: var(--s3); align-items: center; padding: var(--s5); }
@@ -61,6 +63,16 @@
 .con-try > div { flex: 1; min-width: 0; }
 .con-try-h { font: var(--t-micro); color: var(--muted); }
 .con-try-s { font: var(--t-strong); overflow-wrap: anywhere; }
+
+/* the way between the command and the key: quiet, and its words on the same edge as the rest */
+#conByHand, #conOneCommand button { margin-inline-start: calc(-1 * var(--s3)); }
+
+/* what happens after the command */
+.con-next { display: grid; gap: var(--s2); margin: 0; padding: 0; list-style: none; counter-reset: next; }
+.con-next li { display: flex; align-items: center; gap: var(--s3); font: var(--t-small); counter-increment: next; }
+.con-next li::before { content: counter(next); flex: none; align-self: flex-start; min-width: 1em; color: var(--muted); font: var(--t-micro); line-height: 20px; }
+.con-next li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.con-next b { display: block; font: var(--t-strong); }
 
 /* nothing to show yet: says what goes here */
 .con-none { padding: var(--s5) var(--s4); border: 1px dashed var(--edge); border-radius: var(--r-panel); color: var(--muted); font: var(--t-small); overflow-wrap: anywhere; }
