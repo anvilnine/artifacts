@@ -409,7 +409,6 @@ function accessHtmlOf(a) {
       <span class="colorrow"><input type="date" id="dExpires" data-f="expires" value="${esc(exp.day === '?' ? '' : exp.day)}" min="${isoDay(0)}" aria-describedby="dEndErr"><input type="time" data-f="expTime" value="${esc(exp.time)}" aria-label="End time (optional)" title="Time of day, optional. Empty means the end of the day."></span>
       <span class="presets" role="group" aria-label="End date presets">${[['7', '1 week'], ['30', '30 days'], ['90', '90 days'], ['0', 'Never']].map(([d, l]) => `<button type="button" data-act="end" data-ed="${d}">${l}</button>`).join('')}</span>
       <span class="err" id="dEndErr" role="alert"></span></div>
-    <button class="btn sm" type="button" data-act="set-end" hidden>Save end date</button>
     ${gated(a) && !expired(a) ? `<div class="relink"><button class="btn sm" type="button" data-act="rotate">${ic('rotate')}Change link</button><span class="hint">Stops the links you have already sent.</span></div>` : ''}
     ${said('access')}
   </section>`;
@@ -553,8 +552,9 @@ function syncSaves() {
   const typed = new Set(typedFields(v).map((f) => f.dataset.f));
   const show = (sel, on) => { const el = qs(sel, v); if (el) el.hidden = !on; };
   show('[data-act="set-password"]', typed.has('password') || (FILE.pending === 'password'));
-  show('[data-act="set-end"]', typed.has('expires') || typed.has('expTime'));
   show('#detailForm .form-foot', ['releaseNotes', 'description', 'ogImage'].some((k) => typed.has(k)));
+  // A date on its way to the server is not unsaved work.
+  if (FILE.savingEnd) { typed.delete('expires'); typed.delete('expTime'); }
   S.detailDirty = typed.size > 0;
 }
 function wireTags(a) {
@@ -713,10 +713,25 @@ async function setEnd(a, days) {
   // What was typed is dropped only once it is saved, or when a preset takes its place.
   const fields = [day, time].filter(Boolean);
   if (days !== undefined) for (const f of fields) f.value = f.defaultValue;
-  const r = await change(a, 'access', { expiresAt: iso }, true);
-  if (!r.ok) return;
+  const was = a.expiresAt || null;
+  if (days === undefined && iso === was) return;
+  FILE.savingEnd = true;
+  syncSaves();
+  // One save at a time, each on top of what the one before it wrote.
+  const r = await (FILE.endSave = Promise.resolve(FILE.endSave).then(() => change(current() || a, 'access', { expiresAt: iso }, true)));
+  FILE.savingEnd = false;
+  if (!r.ok) return syncSaves();
   for (const f of qsa('#vFile [data-f=expires], #vFile [data-f=expTime]')) f.value = f.defaultValue;
   syncSaves();
+  // A date typed and left was saved without a press, so it can be taken back.
+  if (days === undefined) toast(iso ? 'It ends on ' + fmtFull(iso) + '.' : 'It has no end date now.', { action: () => { const live = bySlug(a.slug); if (live) change(live, 'access', { expiresAt: was }); } });
+}
+// The date and time are one field: leaving the pair saves what was typed in it.
+function endLeft() {
+  const a = current(), day = qs('#vFile [data-f=expires]'), time = qs('#vFile [data-f=expTime]');
+  if (!a || !day || (day.value === day.defaultValue && time.value === time.defaultValue && !day.validity.badInput && !time.validity.badInput)) return;
+  if (day.validity.badInput || time.validity.badInput) return underField('dEndErr', 'That is not a whole date.');
+  setEnd(a);
 }
 async function saveTitle(a, form) {
   const title = qs('input', form).value.trim();
@@ -1190,7 +1205,6 @@ $('vFile').addEventListener('click', async (e) => {
   else if (act === 'fresh-close') { FILE.fresh = ''; repaint(); qs('#dTitle')?.focus(); }
   else if (act === 'reload') reloadFile();
   else if (act === 'set-password') setPassword(a);
-  else if (act === 'set-end') setEnd(a);
   else if (act === 'end') setEnd(a, Number(b.dataset.ed));
   else if (act === 'rotate') changeLink(a);
   else if (act === 'rename') renameSlug(a);
@@ -1223,20 +1237,31 @@ $('vFile').addEventListener('change', (e) => {
 });
 $('vFile').addEventListener('input', (e) => {
   if (!e.target.dataset.f) return;
-  // A mistake goes away while it is being fixed.
+  // A mistake goes away while it is being fixed, and so does the last "Saved".
+  if (e.target.dataset.f === 'expires' || e.target.dataset.f === 'expTime') say('access', '');
   const field = e.target.closest('.field, form');
   const err = field && qs('.err', field);
   if (err) err.textContent = '';
   syncSaves();
 });
-$('vFile').addEventListener('pointerdown', () => { arrowing = false; });
+$('vFile').addEventListener('pointerdown', (e) => {
+  arrowing = false;
+  // A press on a preset takes the place of a date half way typed.
+  if (e.target.closest('[data-act=end]')) for (const f of qsa('#vFile [data-f=expires], #vFile [data-f=expTime]')) f.value = f.defaultValue;
+});
+$('vFile').addEventListener('focusout', (e) => {
+  const f = e.target.dataset?.f;
+  if ((f !== 'expires' && f !== 'expTime') || e.target.closest('.colorrow').contains(e.relatedTarget)) return;
+  // After the focus has landed, so the redraw keeps it where the person put it.
+  setTimeout(() => { if (e.target.isConnected && !qs('dialog[open]')) endLeft(); });
+});
 $('vFile').addEventListener('keydown', (e) => {
   arrowing = e.target.name === 'dVis' && e.key.startsWith('Arrow');
   const f = e.target.dataset && e.target.dataset.f, a = current();
   if (!a) return;
   if (e.key === 'Escape' && f === 'title') { e.preventDefault(); e.stopPropagation(); qs('#vFile [data-act=title-cancel]').click(); }
   else if (e.key === 'Enter' && f === 'password') { e.preventDefault(); setPassword(a); }
-  else if (e.key === 'Enter' && (f === 'expires' || f === 'expTime')) { e.preventDefault(); setEnd(a); }
+  else if (e.key === 'Enter' && (f === 'expires' || f === 'expTime')) { e.preventDefault(); endLeft(); }
 });
 $('vFile').addEventListener('submit', async (e) => {
   e.preventDefault();

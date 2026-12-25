@@ -60,7 +60,6 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
 .side .seg { display: flex; }
 .vis-words { margin: var(--s2) 0 var(--s4); }
 .end-date { margin: var(--s4) 0 0; }
-.side [data-act=set-end] { margin-top: var(--s2); }
 .end-date .colorrow { flex-wrap: wrap; }
 .end-date .colorrow input[type=date] { flex: 1 1 140px; width: auto; }
 .side [data-act=set-password] { margin: calc(var(--s2) * -1) 0 var(--s2); }
