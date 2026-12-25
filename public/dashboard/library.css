@@ -344,8 +344,8 @@ body.has-bulk main { padding-bottom: calc(var(--bulk-h, 56px) + var(--s8) + var(
   .tr-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
   .tr-acts [data-purge] { grid-column: 1 / -1; }
   /* One row, 64 tall: how many, Copy, Move, More. */
-  .bulk { left: var(--s2); right: var(--s2); width: auto; transform: none; max-width: none; bottom: calc(var(--bnav) + var(--s3) + env(safe-area-inset-bottom)); padding: var(--s2); flex-wrap: nowrap; }
-  .bulk strong { flex: 1; min-width: 0; margin: 0; padding-left: var(--s2); white-space: normal; }
+  .bulk { left: var(--s2); right: var(--s2); width: auto; transform: none; max-width: none; bottom: calc(var(--bnav) + var(--s3) + env(safe-area-inset-bottom)); padding: var(--s2); gap: var(--s1); flex-wrap: nowrap; }
+  .bulk strong { flex: 1; min-width: min-content; margin: 0; padding-left: var(--s2); white-space: normal; }
   .bulk .wide-only, .bulk .btn:not(#bMore, #bClear) svg.i { display: none; }
   .bulk .btn, .bulk .btn:hover { flex: none; }
   body.has-bulk main { padding-bottom: calc(var(--bnav) + var(--s8) + var(--bulk-h, 64px) + env(safe-area-inset-bottom)); }
