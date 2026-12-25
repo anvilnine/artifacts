@@ -5115,10 +5115,20 @@ app.post('/api/auth/password', requireSession, async (req, res, next) => {
 });
 
 // `artifacts connect`: /connect and /api/auth/connect/*. See lib/connect-routes.js.
+// Which limit of room is reached, or false. Null when the files cannot be counted.
+async function roomReached() {
+  if (!limits.limited) return false;
+  const now = await limits.usage().catch(() => null);
+  if (!now) return null;
+  if (now.limitFiles && now.files >= now.limitFiles) return 'files';
+  return now.limitBytes && now.bytes >= now.limitBytes ? 'storage' : false;
+}
+
 const connect = createConnectRoutes({
   store: { auth, update, createKey, liveSession, sessionPrincipal, sessionCsrf, requireConnectedKey },
   baseUrl: BASE_URL,
   mode: () => limits.mode,
+  room: roomReached,
   elsewhere: ticketKey ? { url: LOGIN_TICKET_URL } : null,
   branding: () => config.current.branding,
   clientIp,
