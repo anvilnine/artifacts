@@ -338,6 +338,7 @@ function loadPalette() {
   const file = $('dCommands').dataset;
   const add = (tag, props) => new Promise((resolve, reject) => {
     const el = Object.assign(document.createElement(tag), props);
+    el.dataset.lazy = ''; // its failure is said here, not by the page's "did not arrive"
     el.onload = resolve;
     el.onerror = () => { el.remove(); reject(new Error('not loaded')); };
     document.head.append(el);

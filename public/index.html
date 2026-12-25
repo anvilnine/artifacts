@@ -36,7 +36,7 @@
   // A script or stylesheet that never arrived would leave grey boxes for ever.
   addEventListener('error', function (event) {
     var el = event.target;
-    if (!el || !((el.tagName === 'SCRIPT' && el.src) || (el.tagName === 'LINK' && el.rel === 'stylesheet'))) return;
+    if (!el || !((el.tagName === 'SCRIPT' && el.src) || (el.tagName === 'LINK' && el.rel === 'stylesheet')) || 'lazy' in el.dataset) return;
     var show = function () { document.getElementById('broken').hidden = false; };
     if (document.readyState === 'loading') addEventListener('DOMContentLoaded', show); else show();
   }, true);
