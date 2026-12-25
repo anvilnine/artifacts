@@ -36,6 +36,9 @@ test('shared unlocks stay in one project and follow the live epochs of all membe
   };
   assert.equal(await view(await unlock(gallery)), 404);
   await mode('shared');
+  // The dashboard warns before a move from this field.
+  const listed = async () => (await (await s.api('GET', '/api/projects')).json()).find((row) => row.path === path).access;
+  assert.equal(await listed(), 'shared');
   assert.equal((await fetch(visible)).headers.get('set-cookie'), null);
   let cookie = await unlock(gallery);
   assert.equal(await view(cookie), 200);
@@ -53,6 +56,7 @@ test('shared unlocks stay in one project and follow the live epochs of all membe
   assert.equal((await fetch(gallery, { redirect: 'manual' })).status, 404);
   cookie = await unlock(fresh);
   await mode('separate');
+  assert.equal(await listed(), undefined);
   assert.equal(await view(cookie), 404);
   assert.equal(await view(cookie, 'gallery'), 200);
   await mode('shared');

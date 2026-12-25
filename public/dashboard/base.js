@@ -292,7 +292,7 @@ function fileName(a) {
   return a.slug + (ext || '');
 }
 function accessText(a) {
-  if (a.disabled) return 'Disabled';
+  if (a.disabled) return 'Turned off';
   if (expired(a)) return 'Ended';
   return VIS[a.visibility] || 'Public';
 }
@@ -308,6 +308,7 @@ const S = {
   projects: new Map(),     // path -> {path, count, descendants, updatedAt}
   projectsApi: null,       // true once /api/projects answers; false on an older server
   localFolders: new Set(), // empty folders made on an older server, kept for this tab only
+  shared: new Set(),       // projects where opening one locked file opens the others
   baseUrl: location.origin,
   frame: { enabled: true, default: true },
   previewsAuto: false,
@@ -704,7 +705,10 @@ function openDlg(d, focusEl) {
   const ae = document.activeElement;
   if (ae && ae !== document.body && !d.contains(ae)) opener.set(d, ae);
   closeMenu();
+  // A message never covers a dialog: one without a button goes, one with Undo moves to the top.
+  hideToast();
   d.showModal();
+  holdBack();
   placeToasts();
   if (focusEl) setTimeout(() => focusEl.focus(), 30);
 }
@@ -715,6 +719,7 @@ qsa('dialog').forEach((d) => {
     // cancel the new one.
     if (d.open) return;
     placeToasts();
+    releaseBack();
     const back = opener.get(d);
     if (back && back.isConnected && typeof back.focus === 'function') back.focus();
     d.dispatchEvent(new Event('closed'));
@@ -754,6 +759,85 @@ document.addEventListener('click', (e) => {
   if (c) { const d = c.closest('dialog'); if (d) d.close(); }
 });
 
+// ---------------------------------------------------------------------------------------------
+// Back closes what is open over the screen first, and stays on the screen. One history entry is
+// held while a dialog, or a phone's menu sheet, is open.
+// ---------------------------------------------------------------------------------------------
+const phone = matchMedia('(max-width: 760px)');
+let backLeaving = false, heldAt = '';
+const layerOpen = () => !!(qs('dialog[open]') || !$('menu').hidden);
+function holdBack() {
+  if (history.state?.dkOver) return;
+  history.pushState({ dkOver: true }, '');
+  heldAt = location.href;
+}
+// Closed by a button or a key: the entry goes too, unless something else opened in its place.
+function releaseBack() {
+  setTimeout(() => {
+    if (layerOpen() || backLeaving || !history.state?.dkOver || location.href !== heldAt) return;
+    backLeaving = true;
+    history.back();
+  }, 0);
+}
+addEventListener('popstate', (e) => {
+  if (backLeaving) { backLeaving = false; if (layerOpen()) holdBack(); return; }
+  if (!layerOpen()) {
+    // An entry left behind by a move made from inside a dialog: step past it.
+    if (e.state?.dkOver) { backLeaving = true; history.back(); }
+    return;
+  }
+  // Another address is a link, not Back: the router answers that one.
+  if (e.state?.dkOver || location.href !== heldAt) return;
+  const open = qsa('dialog[open]'), top = open[open.length - 1];
+  if (top) {
+    // The same question Escape and Android's Back ask, so a view inside can go back one step.
+    const cancel = new Event('cancel', { cancelable: true });
+    top.dispatchEvent(cancel);
+    if (!cancel.defaultPrevented) top.close();
+  } else closeMenu();
+  if (layerOpen()) holdBack();
+});
+// A link followed from a dialog takes the held entry's place, so Back leads where it came from.
+function visit(hash) {
+  if (!history.state?.dkOver) return void (location.hash = hash);
+  // By hand: after location.replace to a fragment, Safari still reports the held entry.
+  history.replaceState(null, '', hash);
+  dispatchEvent(new HashChangeEvent('hashchange'));
+}
+document.addEventListener('click', (e) => {
+  const link = e.target.closest('dialog a[data-close][href^="#"]');
+  if (!link || e.button || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault();
+  visit(link.getAttribute('href'));
+});
+
+// How tall the messages are, so a dialog under them can give them room.
+if ('ResizeObserver' in window) new ResizeObserver(() => document.documentElement.style.setProperty('--msg-h', $('toasts').offsetHeight + 'px')).observe($('toasts'));
+
+// Large text, from the browser's setting or a zoomed root: CSS alone cannot ask for it.
+function measureText() { document.documentElement.classList.toggle('large-text', parseFloat(getComputedStyle(document.documentElement).fontSize) >= 20); }
+measureText();
+addEventListener('resize', measureText);
+addEventListener('focus', measureText);
+
+// "My Report!!" becomes my-report while it is typed, so an address is not refused for its spelling.
+const addressFrom = (text) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 64);
+function tidyAddress(e) {
+  const input = e.target;
+  if (input.dataset?.address === undefined || e.isComposing) return;
+  const next = addressFrom(input.value);
+  if (next === input.value) return;
+  const at = addressFrom(input.value.slice(0, input.selectionStart)).length;
+  input.value = next;
+  input.setSelectionRange(at, at);
+}
+document.addEventListener('input', tidyAddress, true);
+document.addEventListener('compositionend', tidyAddress, true);
+document.addEventListener('change', (e) => { if (e.target.dataset?.address !== undefined) e.target.value = e.target.value.replace(/-+$/, ''); }, true);
+
+// idea 4: what to send a person who needs the password too.
+const linkAndPassword = (url, password) => url + '\nPassword: ' + password;
+
 // ask(): one dialog for confirms, prompts, choices and ready-made content.
 //   input:{label,value,type,placeholder,maxlength,hint,list} -> resolves the string
 //   node: an element to show; validate(value) may return an error string to keep it open
@@ -765,7 +849,7 @@ function ask(o) {
     if (askState) askState.resolve(null);
     const id = ++askSeq;
     const d = $('dAsk');
-    if (o.danger) hideToast();
+    hideToast();
     $('dAskT').textContent = o.title;
     $('dAskB').textContent = o.body || '';
     $('dAskB').hidden = !o.body;
@@ -787,6 +871,7 @@ function ask(o) {
       if (o.input.mono) input.classList.add('mono');
       if (o.input.url || o.input.mono) { input.spellcheck = false; input.setAttribute('autocapitalize', 'none'); input.setAttribute('autocorrect', 'off'); }
       if (o.input.autocomplete) input.autocomplete = o.input.autocomplete;
+      if (o.input.address) input.dataset.address = '';
       body.appendChild(f);
       read = () => input.value;
       focus = focus || input;
@@ -874,7 +959,7 @@ function openMenu(anchor, items, label) {
   m.innerHTML = '';
   for (const it of items) {
     if (it.sep) { m.appendChild(document.createElement('hr')); continue; }
-    if (it.head) { const h = document.createElement('div'); h.className = 'mh'; h.textContent = it.head; m.appendChild(h); continue; }
+    if (it.head) { const h = document.createElement('div'); h.className = 'mh'; h.dir = 'auto'; h.textContent = it.head; m.appendChild(h); continue; }
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'mi' + (it.danger ? ' mi-danger' : '');
@@ -885,6 +970,8 @@ function openMenu(anchor, items, label) {
     m.appendChild(b);
   }
   m.hidden = false;
+  // On a phone a menu is a sheet: Back closes it, and messages leave it alone like any dialog.
+  if (phone.matches) { hideToast(); holdBack(); }
   anchor.setAttribute('aria-expanded', 'true');
   const r = anchor.getBoundingClientRect();
   const mw = m.offsetWidth, mh = m.offsetHeight;
@@ -900,6 +987,7 @@ function closeMenu(keepFocus) {
   const m = $('menu');
   if (m.hidden) return;
   m.hidden = true;
+  releaseBack();
   if (menuOpener) {
     menuOpener.setAttribute('aria-expanded', 'false');
     if (!keepFocus) menuOpener.focus();

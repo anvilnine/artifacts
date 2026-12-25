@@ -105,6 +105,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
   <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="m8.7 10.7 6.6-3.4M8.7 13.3l6.6 3.4"/></symbol>
   <symbol id="i-tag" viewBox="0 0 24 24"><path d="M7.5 7.5h.01M3 6v5.2a2 2 0 0 0 .6 1.4l7.8 7.8a2 2 0 0 0 2.8 0l5.2-5.2a2 2 0 0 0 0-2.8L11.6 4.6A2 2 0 0 0 10.2 4H5a2 2 0 0 0-2 2z"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-folder-shared" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12" r="2"/><path d="M8.5 17a3.5 3 0 0 1 7 0"/></symbol>
   <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM12 10v6M9 13h6"/></symbol>
   <symbol id="i-move" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM10 13h6M13 10l3 3-3 3"/></symbol>
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
@@ -429,7 +430,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
               <div id="sharingBody">
                 <div class="panel">
                   <div class="set-head"><h3 class="set-h" id="frameH">Toolbar on shared pages</h3><span class="set-state" id="frameState" role="status"></span></div>
-                  <p class="hint">A slim bar with your logo, the title and Copy link. For HTML, Markdown and PDF files it also has Download.</p>
+                  <p class="hint">A slim bar with your logo and the title. Download and Copy link are in its menu.</p>
                   <div class="choices" role="radiogroup" aria-labelledby="frameH">
                     <label><input type="radio" name="frameMode" value="all"><span><b>On every file</b><small>You can turn it off on a file's page.</small></span></label>
                     <label><input type="radio" name="frameMode" value="chosen"><span><b>Only where you turn it on</b><small>Turn it on from a file's page.</small></span></label>
@@ -637,11 +638,12 @@ html[data-theme=dark] #broken button { background: #6450F7; }
         <label><input type="radio" name="vis" value="public"><span><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg>Public</span></label>
       </div>
       <p class="vis-help" id="visHelp"></p>
+      <p class="shared-note" id="sharedHint" role="status" hidden></p>
       <div class="field" id="passwordWrap" hidden><label for="password">Password</label><input type="password" id="password" autocomplete="new-password" aria-describedby="passwordErr"><span class="err" id="passwordErr" role="alert"></span></div>
     </fieldset>
     <div class="row2">
-      <label class="field"><span>Title</span><input type="text" id="title" placeholder="Uses the file name if empty" maxlength="200"></label>
-      <div class="field"><label for="slug">Address</label><input type="text" id="slug" placeholder="Made up if empty" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="slugHint slugErr"><span class="hint" id="slugHint" hidden></span><span class="err" id="slugErr" role="alert"></span></div>
+      <label class="field"><span>Title</span><input type="text" id="title" placeholder="From the file" maxlength="200"></label>
+      <div class="field"><label for="slug">Address</label><input type="text" id="slug" data-address placeholder="Made up if empty" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="slugHint slugErr"><span class="hint" id="slugHint" hidden></span><span class="err" id="slugErr" role="alert"></span><button class="linkbtn" type="button" id="slugVersion" hidden></button></div>
     </div>
     <details class="more-opts" id="moreOpts"><summary><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>Project, tags, end date and more</summary>
       <div>

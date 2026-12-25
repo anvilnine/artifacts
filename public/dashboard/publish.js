@@ -34,7 +34,7 @@ function syncFileEnd() {
   $('expiresSays').textContent = vis === 'private' && at.length ? 'Links you copy today end on ' + endsOn(Math.min(...at)) + '.' : '';
 }
 function projectOptions(sel, current, withNew) {
-  sel.innerHTML = '<option value="">No project</option>' + allPaths().map((p) => `<option value="${esc(p)}">${esc(pathLabel(p))}</option>`).join('')
+  sel.innerHTML = '<option value="">No project</option>' + allPaths().map((p) => `<option value="${esc(p)}">${esc(projectName(p))}</option>`).join('')
     + (withNew ? '<option value="__new__">New project…</option>' : '');
   sel.value = current && S.projects.has(current) ? current : '';
 }
@@ -45,9 +45,11 @@ function syncNewProject() {
   $('projectNew').hidden = !on;
   $('projectNewHint').hidden = !on;
 }
+$('projectNew').addEventListener('input', () => tellShared());
 $('project').addEventListener('change', () => {
   NEW.touched.add('project');
   syncNewProject();
+  tellShared();
   if ($('project').value === '__new__') {
     if (!$('projectNew').value) $('projectNew').value = currentProject() ? currentProject() + '/' : '';
     $('projectNew').focus();
@@ -60,7 +62,7 @@ function setSrc(v) {
   $('srcFile').hidden = v !== 'file';
   $('srcPaste').hidden = v !== 'paste';
   $('srcLink').hidden = v !== 'link';
-  $('title').placeholder = v === 'file' ? 'Uses the file’s heading or name if empty' : v === 'link' ? 'e.g. Pricing shortlink' : 'Optional';
+  $('title').placeholder = v === 'file' ? 'From the file' : v === 'link' ? 'e.g. Pricing shortlink' : 'Optional';
   // A shortlink is for printing and QR codes, and a private one's key lapses in 30 days, so it
   // starts Public. Any choice the person made stands, and a pasted address never changes access.
   if (!NEW.touched.has('vis') && !NEW.pasted) {
@@ -83,7 +85,14 @@ function syncVis() {
     ? 'A private link stops working after a while, so a printed link or QR code would stop too. Pick Public for anything printed.'
     : VIS_HELP[v]();
   $('passwordWrap').hidden = v !== 'password';
+  tellShared();
   syncFileEnd();
+}
+// The form's own sentence about a shared project, beside who can open the file.
+function tellShared() {
+  const to = $('project').value === '__new__' ? normPath($('projectNew').value) : $('project').value;
+  const vis = (qs('input[name=vis]:checked') || {}).value || 'private';
+  sharedNote($('sharedHint'), widens([{ visibility: vis }], to));
 }
 function syncNewFields() {
   const src = srcNow();
@@ -161,6 +170,7 @@ const CHECKS = {
   target: () => ($('target').value.trim() ? badTarget($('target').value.trim()) : ''),
   slug: () => {
     const v = $('slug').value.trim();
+    if (v && !$('slug').disabled && bySlug(v)) return 'Another file has that address.';
     if (!v || $('slug').disabled || SLUG_RE.test(v)) return '';
     return 'Use 3 to 64 lowercase letters, digits and dashes, for example “' + slugify(v) + '”.';
   },
@@ -180,8 +190,27 @@ const errOf = (id) => ERR_OF[id] || id + 'Err';
 function checkField(id) {
   const why = CHECKS[id]();
   fieldError(errOf(id), why);
+  if (id === 'slug') offerVersion();
   return why;
 }
+// An address that is taken: offer to send this as the next version of the file that has it.
+function offerVersion() {
+  const slug = $('slug').value.trim(), src = srcNow();
+  const a = !$('slug').disabled && $('slugErr').textContent ? bySlug(slug) : null;
+  const file = !a ? null : src === 'file' ? NEW.files[0]
+    : src === 'paste' && $('content').value.trim() ? new File([$('content').value], slug + '.' + $('type').value) : null;
+  const fits = a && (src === 'link' ? a.type === 'redirect' : file && !wrongFile(a, file));
+  $('slugVersion').hidden = !fits;
+  if (fits) $('slugVersion').textContent = 'Send it as a new version of ' + titleOf(a);
+  NEW.next = fits ? { a, file, to: src === 'link' ? $('target').value.trim() : '' } : null;
+}
+$('slugVersion').addEventListener('click', async () => {
+  const next = NEW.next;
+  if (!next) return;
+  $('dNew').close();
+  // Kept as a draft until it went: cancelling the next dialog loses nothing.
+  if (await newVersion(next.a, next.file, next.to)) NEW.draft = false;
+});
 for (const id of Object.keys(CHECKS)) {
   $(id).addEventListener('blur', () => checkField(id));
   $(id).addEventListener('input', () => fieldError(errOf(id), ''));
@@ -191,7 +220,7 @@ for (const id of ['expires', 'expiresTime']) $(id).addEventListener('input', syn
 $('expiresTime').addEventListener('blur', () => checkField('expires'));
 $('content').addEventListener('input', () => fieldError('contentErr', ''));
 $('password').addEventListener('input', () => fieldError('passwordErr', ''));
-$('slug').addEventListener('input', () => { $('slug').removeAttribute('aria-invalid'); });
+$('slug').addEventListener('input', () => { $('slug').removeAttribute('aria-invalid'); $('slugVersion').hidden = true; });
 
 function detectType(text) {
   const s = text.trim();
@@ -254,6 +283,7 @@ function resetNew(project) {
   $('detected').textContent = '';
   $('moreOpts').open = false;
   for (const id of ['fileErr', 'contentErr', 'targetErr', 'slugErr', 'passwordErr', 'projectErr', 'expiresErr', 'ogImageErr']) fieldError(id, '');
+  $('slugVersion').hidden = true;
   $('expires').min = isoDay(0);
   projectOptions($('project'), project !== undefined ? project : currentProject(), true);
   syncNewProject();
@@ -383,7 +413,7 @@ $('newForm').addEventListener('submit', async (e) => {
   const taken = { name_taken: 'Another file has that address. Choose another.', artifact_in_trash: 'A file in Trash holds that address. Choose another, or restore it.', rename_unfinished: 'A change of this address has not finished. Try again in a minute.', record_damaged: 'The record at this address is damaged and has to be repaired in storage.' }[code];
   // A refusal of the file itself is said under the file, not at the foot of the form.
   const aboutFile = !taken && src === 'file' && specs.length === 1 && [400, 413, 415, 422].includes(failure.status);
-  if (taken && !$('slug').disabled) fieldError('slugErr', taken);
+  if (taken && !$('slug').disabled) { fieldError('slugErr', taken); offerVersion(); }
   else if (aboutFile) fieldError('fileErr', sentence(publishWhy(failure)));
   else $('newErr').textContent = publishWhy(failure);
   openDlg($('dNew'), taken && !$('slug').disabled ? $('slug') : aboutFile ? $('fileIn') : $('newErr'));
@@ -400,7 +430,8 @@ function guessTitle(type, text) {
 function fileSpec(file, fields) {
   const ext = extOf(file.name);
   const type = TYPE_BY_EXT[ext];
-  if (!type) return { error: '“' + file.name + '” is a .' + ext + ' file. Dropkiln publishes HTML, Markdown, React, BPMN, PDF, zipped sites, and APK, AAB, IPA, DMG, PKG, MSIX and DEB.' };
+  // The dialog lists the formats right above, so they are not said twice.
+  if (!type) return { error: '“' + file.name + '” cannot be published. Choose one of the formats above.' };
   if (type === 'pdf' && file.size > PDF_MAX_BYTES) return { error: '“' + file.name + '” is ' + (file.size / 1048576).toFixed(1) + ' MB, over the 7 MB PDF limit.' };
   const f = { ...fields };
   if (type === 'zip' || APP_TYPES.has(type)) delete f.frame;
@@ -483,6 +514,8 @@ async function replaceInstead(spec, slug, onProgress) {
   const note = document.createElement('p');
   note.className = 'hint';
   note.textContent = changes.length ? 'Updating also applies the ' + changes.join(', ') + ' you set.' : 'Updating keeps who can open it, the project and the title.';
+  const moved = 'project' in meta ? widens([{ ...a, ...(vis && { visibility: vis }) }], meta.project) : '';
+  if (moved) note.textContent += ' ' + moved;
   box.append(note);
   if (a.type === 'zip') box.append(notKeptBox(a));
   if (guard && !guard.el.hidden) box.append(guard.el);

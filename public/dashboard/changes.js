@@ -12,7 +12,9 @@
 const fileNames = (list) => (list.length === 1 ? nameOf(list[0]) : plural(list.length, 'file'));
 function nameOf(a) {
   const title = (a.title || '').trim();
-  return title && title !== a.slug ? '“' + title + '” (' + fileName(a) + ')' : '“' + fileName(a) + '”';
+  // Each name is set apart, so one written right to left does not reorder the sentence around it.
+  const apart = (text) => '\u2068' + text + '\u2069';
+  return title && title !== a.slug ? '“' + apart(title) + '” (' + apart(fileName(a)) + ')' : '“' + apart(fileName(a)) + '”';
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -197,7 +199,7 @@ function reportRow(item) {
   const next = item.unknown || item.hint === '' ? '' : item.retry ? 'You can try this one again.'
     : item.current ? 'Look at it before you change it again. <a href="#a/' + encodeURIComponent(item.a.slug) + '" data-close>Open file</a>'
       : item.state === 'In Trash' || item.state === 'Still in Trash' ? '<a href="#trash" data-close>Open Trash</a>' : '';
-  return `<li><b>${esc(titleOf(a))}</b><code>${esc(fileName(a))}</code><p><span class="batch-state">${esc(item.state)}.</span> ${esc(item.why || '')}</p>${next ? `<p class="hint">${next}</p>` : ''}</li>`;
+  return `<li><b dir="auto">${esc(titleOf(a))}</b><code>${esc(fileName(a))}</code><p><span class="batch-state">${esc(item.state)}.</span> ${esc(item.why || '')}</p>${next ? `<p class="hint">${next}</p>` : ''}</li>`;
 }
 function reportChanges(left, changed, undoable, op) {
   const d = $('dBatch'), again = $('batchRetry'), undo = $('batchUndo');
@@ -212,7 +214,7 @@ function reportChanges(left, changed, undoable, op) {
   $('batchList').innerHTML = left.map((item) => reportRow(op.rename ? { ...item, hint: '' } : item)).join('');
   $('batchList').scrollTop = 0;
   undo.hidden = !undoable;
-  undo.textContent = 'Undo ' + plural(undoable, 'change');
+  undo.textContent = 'Undo the ' + (undoable === 1 ? 'one change' : undoable);
   again.hidden = !unknown && !retry;
   again.textContent = unknown ? 'Check again' : retry === left.length ? 'Try again' : 'Try ' + retry + ' again';
   again.className = 'btn ' + (op.remove && !unknown ? 'btn-danger solid' : 'btn-blue');
@@ -251,18 +253,22 @@ function changeMany(list, op) {
       deriveProjects();
       renderAll();
       const done = items.filter((item) => item.done && item.saved).map((item) => item.saved);
-      const undo = op.undo && done.length && (!op.canUndo || op.canUndo(done))
-        ? () => op.undo(done.map((a) => ({ ...a, updatedAt: latestStamp(a) }))) : null;
+      const back = op.undoable ? op.undoable(done) : done;
+      const undo = op.undo && back.length && (!op.canUndo || op.canUndo(done))
+        ? () => op.undo(back.map((a) => ({ ...a, updatedAt: latestStamp(a) }))) : null;
       if (!left.length) {
         const message = typeof op.message === 'function' ? op.message(done) : op.message;
         if (message) toast(message, undo ? { action: undo } : undefined);
         return true;
       }
       changeStatus('', 0, 0);
-      const choice = await reportChanges(left, items.filter((item) => item.done).length, undo ? done.length : 0, op);
+      const choice = await reportChanges(left, items.filter((item) => item.done).length, undo ? back.length : 0, op);
       if (choice !== 'retry') {
+        // What did change is let go, so the next press acts on what did not.
+        for (const item of items) if (item.done && S.sel.delete(item.a.slug)) markPicked(item.a.slug);
+        syncBulk();
         if (choice === 'undo') undo();
-        else if (undo) toast(plural(done.length, 'file') + ' changed.', { action: undo });
+        else if (undo) toast(plural(back.length, 'file') + ' changed.', { action: undo });
         return false;
       }
       checking = left.some((item) => item.unknown);
@@ -368,9 +374,18 @@ function restoredWords(done) {
   return '';
 }
 
-async function moveFiles(slugs, to) {
+// Shows the sentence about a shared project under a picker, or takes it away.
+function sharedNote(el, text) {
+  if (el.hidden === !text && el.textContent === text) return;
+  el.textContent = text;
+  el.hidden = !text;
+  if (text) el.scrollIntoView({ block: 'nearest' });
+}
+// told: the screen that picked the project has said the sentence about a shared one already.
+async function moveFiles(slugs, to, opts) {
   const list = slugs.map(bySlug).filter((a) => a && (a.project || '') !== to);
   if (!list.length) return toast('Already in ' + pathLabel(to) + '.');
+  if (!(opts && opts.told) && widens(list, to) && !(await confirmDlg('Move into a shared project?', widens(list, to), 'Move'))) return false;
   const before = new Map(list.map((a) => [a.slug, a.project || '']));
   return changeMany(list, {
     patch: () => ({ project: to }),
@@ -393,18 +408,31 @@ function tagFiles(list, tag) {
   });
 }
 
-// Who can open them. Undo only when every one of them was public: a password cannot be read back,
-// and a private link that was sent before does not come back.
+// Who can open them. Closing them has an Undo only when every one was public, since a password
+// cannot be read back. Opening them to everyone always has one.
 async function changeAccess(list, visibility, password) {
-  const wasPublic = new Set(list.filter((a) => (a.visibility || 'public') === 'public').map((a) => a.slug));
+  const before = new Map(list.map((a) => [a.slug, a.visibility || 'public']));
   const words = { private: 'private', password: 'protected with a password', public: 'public' }[visibility];
   return changeMany(list, {
     visibility,
     patch: () => (password ? { visibility, password } : { visibility }),
     doing: 'Making ' + plural(list.length, 'file') + ' ' + words,
     message: (done) => fileNames(done) + (done.length === 1 ? ' is' : ' are') + ' now ' + words + '.',
-    canUndo: (done) => visibility !== 'public' && done.every((a) => wasPublic.has(a.slug)),
-    undo: (done) => changeAccess(done, 'public'),
+    canUndo: (done) => visibility === 'public' || done.every((a) => before.get(a.slug) === 'public'),
+    undoable: (done) => (visibility === 'public' ? done.filter((a) => before.get(a.slug) !== 'public') : done),
+    undo: (done) => (visibility === 'public' ? closeAgain(done, before) : changeAccess(done, 'public')),
+  });
+}
+// Takes back a change to public. A password is gone, so those files become private; and a private
+// link sent before stays off (the server ends it when a file leaves private).
+function closeAgain(list, before) {
+  const had = list.filter((a) => before.get(a.slug) === 'password').length;
+  return changeMany(list, {
+    visibility: 'private',
+    patch: () => ({ visibility: 'private' }),
+    doing: 'Making ' + plural(list.length, 'file') + ' private',
+    message: (done) => fileNames(done) + (done.length === 1 ? ' is' : ' are') + ' private again. Copy new links: the ones sent before stay off.'
+      + (had ? ' ' + plural(had, 'file') + ' had a password, so set it again.' : ''),
   });
 }
 async function askAccess(list) {
@@ -429,10 +457,12 @@ async function turnOff(list) {
   const on = list.filter((a) => !a.disabled);
   if (!on.length) return toast(list.length === 1 ? 'It is turned off already.' : 'They are all turned off already.');
   if (!(await pinsMayEnd(on, 'Turn off ' + fileNames(on) + '?', 'Turn off', 'Turn it on again within 10 minutes'))) return false;
+  // The file's own page already says what a turned off link shows.
+  const onPage = on.length === 1 && S.route.name === 'file' && S.route.slug === on[0].slug;
   return changeMany(on, {
     patch: () => ({ disabled: true }),
     doing: 'Turning off ' + plural(on.length, 'file'),
-    message: (done) => 'Turned off ' + fileNames(done) + '. ' + (done.length === 1 ? 'Its link shows' : 'Their links show') + ' nothing until you turn ' + (done.length === 1 ? 'it' : 'them') + ' on.'
+    message: (done) => (onPage ? 'Turned off.' : 'Turned off ' + fileNames(done) + '. ' + (done.length === 1 ? 'Its link shows' : 'Their links show') + ' nothing until you turn ' + (done.length === 1 ? 'it' : 'them') + ' on.')
       + (done.some((a) => a.pinsHeld) ? ' Within 10 minutes the pinned copies come back too.' : ''),
     undo: (done) => turnOn(done),
   });

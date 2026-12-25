@@ -17,6 +17,8 @@
 /* ---- title and file name ---- */
 .title-row { display: flex; align-items: flex-start; gap: var(--s2); padding-right: var(--s8); }
 .title-row h1 { min-width: 0; overflow-wrap: anywhere; }
+.title-row h1.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.title-more { margin-top: var(--s2); }
 .title-form { display: flex; flex-wrap: wrap; gap: var(--s2); padding-right: var(--s8); }
 .title-form input[type=text] { flex: 1 1 200px; width: auto; font: var(--t-dialog); }
 .file-line { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); align-items: center; margin-top: var(--s2); color: var(--muted); font: var(--t-small); }
@@ -26,10 +28,14 @@
 .linkchip.big { margin: 0 0 var(--s3); min-height: var(--ctl); padding-right: var(--s3); }
 .go-row { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .who-can { margin-top: var(--s3); font: var(--t-lead); }
+.with-password { margin-top: var(--s2); }
 .local { margin-top: var(--s2); color: var(--warn); font: var(--t-small); overflow-wrap: anywhere; }
 .waiting { margin-top: var(--s2); color: var(--muted); }
 .fresh, .file-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); padding: var(--s3) var(--s4); border-radius: var(--r-panel); }
-.fresh { background: var(--ok-bg); }
+.fresh { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--s2) var(--s3); background: var(--ok-bg); }
+.fresh p { grid-area: 1 / 1; }
+.fresh .acts-row { grid-area: 1 / 2; }
+.fresh-x { grid-area: 1 / 3; align-self: start; }
 .fresh p { display: flex; align-items: center; gap: var(--s2); }
 .fresh svg.i { color: var(--ok); }
 .file-status { background: var(--warn-bg); }
@@ -60,7 +66,6 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
 .side .seg { display: flex; }
 .vis-words { margin: var(--s2) 0 var(--s4); }
 .end-date { margin: var(--s4) 0 0; }
-.side [data-act=set-end] { margin-top: var(--s2); }
 .end-date .colorrow { flex-wrap: wrap; }
 .end-date .colorrow input[type=date] { flex: 1 1 140px; width: auto; }
 .side [data-act=set-password] { margin: calc(var(--s2) * -1) 0 var(--s2); }
@@ -146,9 +151,13 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
   .lift { --ear: var(--s6); }
   .lift-in { padding: var(--s4); }
   .title-row, .title-form { padding-right: var(--s6); }
-  .go-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
-  .go-row :is(.btn-blue, .ask-btn) { grid-column: 1 / -1; }
+  .go-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); }
+  .go-row :is(.btn-blue, .ask-btn, [data-act=retarget]) { grid-column: 1 / -1; }
   .who-can { font: var(--t-body); }
+  /* The cross stays at the top right; the button goes under the words. */
+  .fresh { grid-template-columns: minmax(0, 1fr) auto; }
+  .fresh .acts-row { grid-area: 2 / 1 / 3 / -1; }
+  .fresh-x { grid-area: 1 / 2; }
 }
 /* Said before a change that cannot be taken back, beside the way to keep a copy. */
 .not-kept { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin: 0 0 var(--s4); padding: var(--s3); border-radius: var(--r-ctl); background: var(--warn-bg); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent); }

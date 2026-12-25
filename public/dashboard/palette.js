@@ -8,8 +8,6 @@ const main = $('commandSearch');
 const input = $('commandQuery');
 const list = $('commandList');
 const node = (html) => fromHtml(html.trim())[0];
-// A link, not go(): leaving a page with unsaved changes still asks first.
-const visit = (hash) => { location.hash = hash; };
 const slugUrl = (a) => '/api/artifacts/' + encodeURIComponent(a.slug);
 
 const trail = node(`<div class="pal-trail" hidden><button class="btn btn-ghost ib" type="button" aria-label="Back">${ic('back')}</button><h2 tabindex="-1"></h2><button class="btn btn-ghost ib pal-shut" type="button" data-close aria-label="Close">${ic('x')}</button></div>`);
@@ -177,7 +175,7 @@ function draw(keep) {
   if (sections.waiting) waitTimer = setTimeout(() => { if (top() === v && dialog.open) draw(selected?.key); }, 100);
 }
 function drawRow(r, i) {
-  const row = node(`<div role="option" id="command-${i}" aria-selected="false"><span class="pal-ic">${ic(r.icon)}</span><span class="pal-tx"><span class="pal-name">${esc(r.label)}</span>${r.sub ? `<span class="pal-sub">${esc(r.sub)}</span>` : ''}</span></div>`);
+  const row = node(`<div role="option" id="command-${i}" aria-selected="false"><span class="pal-ic">${ic(r.icon)}</span><span class="pal-tx"><span class="pal-name" dir="auto">${esc(r.label)}</span>${r.sub ? `<span class="pal-sub">${esc(r.sub)}</span>` : ''}</span></div>`);
   if (r.meta) row.append(node(`<span class="pal-meta">${[r.meta].flat().map((m) => `<span>${esc(m)}</span>`).join('')}</span>`));
   row.classList.toggle('risky', !!r.danger);
   row.classList.toggle('current', !!r.current);
@@ -479,6 +477,7 @@ function field(x) {
     if (x.max) control.maxLength = x.max;
     if (x.min) control.min = x.min;
   }
+  if (x.address) control.dataset.address = '';
   if (x.mono) { control.classList.add('mono'); control.spellcheck = false; control.setAttribute('autocapitalize', 'none'); control.setAttribute('autocorrect', 'off'); }
   control.name = name;
   control.value = x.value ?? '';
@@ -511,12 +510,12 @@ function fileRow(a) {
   const soon = !a.disabled && expiring(a) ? 'File ends in ' + timeLeft(a.expiresAt) : '';
   return {
     key: 'file:' + a.slug, kind: 'file', file: a, label: titleOf(a), sub: [titleOf(a) === a.slug ? '' : fileName(a), place, soon].filter(Boolean).join(' · '),
-    icon: typeIcon(a), meta: [typeWord(a), whoText(a), ago(a.updatedAt)], run: () => visit('#a/' + encodeURIComponent(a.slug)), actions: () => fileView(a),
+    icon: typeIcon(a), meta: [typeWord(a), whoText(a), ago(shownAt(a))], run: () => visit('#a/' + encodeURIComponent(a.slug)), actions: () => fileView(a),
   };
 }
 function projectRow(path) {
   const n = S.projects.get(path)?.descendants;
-  return { key: 'project:' + path, kind: 'project', label: pathLabel(path), icon: 'folder', meta: n ? count(n, 'file') : 'Empty', run: () => visit(projHash(path)), actions: () => projectView(path) };
+  return { key: 'project:' + path, kind: 'project', label: pathLabel(path), icon: folderIcon(path), meta: (isShared(path) ? 'Shared, ' : '') + (n ? count(n, 'file') : 'Empty'), run: () => visit(projHash(path)), actions: () => projectView(path) };
 }
 const trashRow = (a) => ({ key: 'trash:' + a.slug, kind: 'trash', label: titleOf(a), sub: fileName(a), icon: 'trash', meta: 'Deleted for good ' + fmtDate(a.purgeAt), stay: true, deeper: true, run: () => push(trashedView(a)), actions: () => trashedView(a) });
 const keyState = (k) => (k.broken ? 'Broken' : k.disabled ? 'Turned off' : k.expiresAt && Date.parse(k.expiresAt) <= Date.now() ? 'Ended' : '');
@@ -814,9 +813,13 @@ function moveView(files) {
   return {
     name: 'choose', title: 'Move ' + namesOf(files), placeholder: 'Search or name a new project', about: files.length === 1 ? files[0].slug : null,
     rows(text, words) {
-      const to = (path) => finish(moveFiles(files.map((a) => a.slug), path));
+      const to = async (path) => {
+        const note = widens(fresh(files), path);
+        if (note && !await askFirst({ title: 'Move into a shared project?', body: note, ok: 'Move', danger: false })) return;
+        await finish(moveFiles(files.map((a) => a.slug), path, { told: true }));
+      };
       const paths = ['', ...allPaths()];
-      const items = matching(words, paths.map((p) => ({ key: 'to:' + p, label: pathLabel(p), icon: p ? 'folder' : 'inbox', current: here.length === 1 && here[0] === p, stay: true, verb: 'Move', run: () => to(p) })));
+      const items = matching(words, paths.map((p) => ({ key: 'to:' + p, label: pathLabel(p), icon: p ? folderIcon(p) : 'inbox', meta: isShared(p) ? 'Shared' : '', current: here.length === 1 && here[0] === p, stay: true, verb: 'Move', run: () => to(p) })));
       const path = normPath(text);
       if (path && !pathError(path) && !paths.some((p) => foldText(p) === foldText(path))) items.push({ key: 'new', label: 'Create ' + pathLabel(path) + ' and move', icon: 'folder-plus', stay: true, run: async () => {
         const r = await createProject(path, { quiet: true });
@@ -1030,9 +1033,8 @@ function compareView(a, v, listed) {
     into.innerHTML = '<div class="pal-diff"><p class="hint" role="status">Comparing…</p></div>';
     const box = into.firstElementChild;
     const now = bySlug(a.slug) || a;
-    // Nothing to compare with when the link is shut or the stored file is gone; it can still come back.
-    const why = now.disabled || expired(now) ? 'The changes cannot be shown while the file is ' + (now.disabled ? 'turned off.' : 'ended.')
-      : listed === null ? 'The stored file is missing. Bringing this version back repairs it.' : '';
+    // Nothing to compare with when the stored file is gone; a version can still come back.
+    const why = listed === null ? 'The stored file is missing. Bringing this version back repairs it.' : '';
     const done = (c) => {
       if (!still()) return;
       box.replaceChildren();
@@ -1188,7 +1190,7 @@ function projectMoveView(path) {
   const parent = parentOf(path);
   return { name: 'choose', title: 'Move ' + pathLabel(path) + ' into', placeholder: 'Search projects', rows: (text, words) => [{ title: '', items: matching(words, ['', ...allPaths()]
     .filter((p) => !under(p, path) && depthOf(p) + 1 + maxDepthBelow(path) <= 4)
-    .map((p) => ({ key: 'into:' + p, label: p ? pathLabel(p) : 'Top level', icon: p ? 'folder' : 'files', current: p === parent, stay: true, verb: 'Move', run: () => finish(moveProject(path, p)) }))) }] };
+    .map((p) => ({ key: 'into:' + p, label: p ? pathLabel(p) : 'Top level', icon: p ? folderIcon(p) : 'files', meta: isShared(p) ? 'Shared' : '', current: p === parent, stay: true, verb: 'Move', run: () => finish(moveProject(path, p)) }))) }] };
 }
 
 // ---- publishing ----
@@ -1254,7 +1256,7 @@ function publish({ files, text }) {
       { node: wrap },
       { name: 'text', label: 'Or paste text', type: 'textarea', value: text || '', placeholder: 'Markdown, HTML or a React component', when: byText, live: (v) => v.text.trim() ? 'Looks like ' + (TYPES[detectType(v.text) || 'md']) + '.' : '' },
       { name: 'title', label: 'Title (optional)', max: 200, placeholder: (text && guessTitle(kind(), text)) || 'Taken from the file', when: () => byText() || chosen.length === 1 },
-      { name: 'project', label: 'Project', type: 'select', value: currentProject(), options: [['', 'No project'], ...allPaths().map((p) => [p, pathLabel(p)])] },
+      { name: 'project', label: 'Project', type: 'select', value: currentProject(), options: [['', 'No project'], ...allPaths().map((p) => [p, projectName(p)])], live: (v) => widens([v], v.project) },
       { name: 'visibility', label: 'Who can open it', type: 'seg', value: 'private', options: [['private', 'Private', 'lock'], ['password', 'Password', 'key'], ['public', 'Public', 'globe']] },
       { name: 'password', label: 'Password', type: 'password', when: (v) => v.visibility === 'password' },
     ],
@@ -1295,8 +1297,8 @@ function shortLinkView(url) {
     name: 'short', title: 'New short link', ok: 'Create and copy link', focus: url ? 'address' : 'target',
     fields: [
       { name: 'target', label: 'Goes to', type: 'url', value: url, mono: true, placeholder: 'https://example.com/a/long/address' },
-      { name: 'address', label: 'Short address (optional)', value: suggested, mono: true, placeholder: 'Made up if empty', live: (v) => v.address.trim() ? canonicalLink({ slug: v.address.trim() }) : '' },
-      { name: 'visibility', label: 'Who can open it', type: 'seg', value: 'public', options: [['public', 'Public', 'globe'], ['private', 'Private', 'lock']], live: (v) => v.visibility === 'private' ? 'A private short link carries a key that stops working. Pick Public for print and QR codes.' : 'Anyone with the short link reaches the address.' },
+      { name: 'address', label: 'Short address (optional)', value: suggested, mono: true, address: true, placeholder: 'Made up if empty', live: (v) => v.address.trim() ? canonicalLink({ slug: v.address.trim() }) : '' },
+      { name: 'visibility', label: 'Who can open it', type: 'seg', value: 'public', options: [['public', 'Public', 'globe'], ['private', 'Private', 'lock']], live: (v) => v.visibility === 'private' ? 'A private short link carries a key that stops working. Pick Public for print and QR codes. ' + widens([v], currentProject()) : 'Anyone with the short link reaches the address.' },
     ],
     async submit(v) {
       const target = v.target.trim(), slug = v.address.trim(), bad = badTarget(target);

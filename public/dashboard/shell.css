@@ -116,6 +116,8 @@ main { flex: 1; min-width: 0; width: 100%; max-width: var(--main-max); margin: 0
 @media (min-width: 761px) {
   #dCommands { margin: clamp(var(--s4), 50dvh - var(--card-h), 18dvh) auto auto; }
   #dCommands .dlg { width: var(--cmd); max-height: calc(82dvh - var(--s4)); }
+  #dCommands:has(> #toasts .toast.on) { margin-top: calc(var(--msg-h, var(--s8)) + var(--s4)); }
+  #dCommands:has(> #toasts .toast.on) .dlg { max-height: min(calc(82dvh - var(--s4)), calc(100dvh - var(--msg-h, var(--s8)) - var(--s8))); }
 }
 .command-bar { display: flex; align-items: center; gap: var(--s3); flex: none; padding: 0 var(--s6) 0 var(--s5); border-bottom: 1px solid var(--line); }
 .command-bar > svg.i { width: var(--i-l); height: var(--i-l); color: var(--acc-t); }
@@ -157,8 +159,9 @@ main { flex: 1; min-width: 0; width: 100%; max-width: var(--main-max); margin: 0
   .page-head .head-acts [data-new] { display: none; }
   .search { flex: 1 1 100%; max-width: none; }
   .search kbd { display: none; }
+  .search input { padding-right: var(--s3); }
   .bnav { display: grid; grid-template-columns: repeat(5, 1fr); align-items: center; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; min-height: calc(var(--bnav) + env(safe-area-inset-bottom)); background: var(--paper); border-top: 1px solid var(--line); padding: var(--s1) var(--s1) calc(var(--s1) + env(safe-area-inset-bottom)); }
-  .bnav a, .bnav button, .bnav button:hover { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s1); min-height: var(--s8); border: 0; background: none; color: var(--muted); font: var(--t-micro); text-decoration: none; border-radius: var(--r-panel); padding: 0; }
+  .bnav a, .bnav button, .bnav button:hover { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s1); min-height: var(--s8); border: 0; background: none; color: var(--muted); font: var(--t-micro); font-size: var(--fs-nav); text-align: center; min-width: 0; text-decoration: none; border-radius: var(--r-panel); padding: 0; }
   .bnav a:active, .bnav button:active { background: var(--wash); }
   .bnav a[aria-current=page] { color: var(--acc-t); }
   .bnav a[aria-current=page] svg { background: var(--tint); border-radius: var(--r-ctl); padding: 0 var(--s3); }

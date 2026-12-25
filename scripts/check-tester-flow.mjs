@@ -54,7 +54,7 @@ try {
   };
   await p.goto(s.base + '/a/kiln-beta');
   assert.equal(await p.locator('#notes-text b').count(), 0);
-  assert.match(await p.textContent('dl'), /Link expiresin 3 days · /);
+  assert.match(await p.textContent('dl'), /Link endsin 3 days · /);
   await shot(p, 'install-android');
   await p.click('text=Show more');
   assert.equal(await p.getAttribute('.notes button', 'aria-expanded'), 'true');

@@ -25,6 +25,19 @@ test('a word start may hold punctuation, and letters match across case', () => {
   assert.equal(searchArtifacts([{ slug: 'a', title: 'Same' }, { slug: 'b', title: 'Same', updatedAt: '2026-01' }], 'same')[0].slug, 'b');
 });
 
+test('a title hit comes before a file name hit, and that before a project hit', () => {
+  const items = [
+    { slug: 'may-news', title: 'Newsletter, May', project: 'Harbour Bakery/Reports', updatedAt: '2026-09' },
+    { slug: 'harbour-report-raw', title: 'Numbers', updatedAt: '2026-08' },
+    { slug: 'monthly', title: 'Monthly report', project: 'Harbour Bakery', updatedAt: '2026-01' },
+    { slug: 'sum', title: 'Report for Harbour', updatedAt: '2025-01' },
+    { slug: 'last', type: 'pdf', title: 'Old scan', updatedAt: '2024-01' },
+    { slug: 'other', title: 'last.pdf notes', updatedAt: '2026-10' },
+  ];
+  assert.deepEqual(searchArtifacts(items, 'harbour report').map((a) => a.slug), ['sum', 'monthly', 'harbour-report-raw', 'may-news']);
+  assert.equal(searchArtifacts(items, 'last.pdf')[0].slug, 'last', 'an exact file name stays first');
+});
+
 test('every word must match a searchable field', () => {
   const draft = { slug: 'draft', project: 'Acme/Web', tags: ['green'], updatedAt: '2026-01' };
   const other = { ...draft, tags: [], target: 'https://green.example', hasPassword: true };

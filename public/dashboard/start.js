@@ -183,7 +183,8 @@ function publishFiles(files, at) {
   $('firstSheet').classList.remove('refused');
   const blocked = publishBlock();
   if (blocked) return refuse(blocked);
-  const fields = { project: currentProject(), visibility: 'private' };
+  const project = currentProject();
+  const fields = { project, visibility: 'private' };
   const specs = [], bad = [];
   for (const file of files) {
     const why = refusal(file);
@@ -192,8 +193,10 @@ function publishFiles(files, at) {
   if (!specs.length) return refuse(bad.map((b) => b.why).join(' '));
   // Some can go and some cannot: the list is shown first, and nothing is published by itself.
   if (bad.length) return openNew({ files: [...files] });
-  runPublishes(specs);
-  slipIn(specs.map((s) => s.name), at);
+  const send = () => { runPublishes(specs); slipIn(specs.map((s) => s.name), at); };
+  // Nothing was picked here, so a shared project is confirmed before anything goes up.
+  if (!isShared(project)) return send();
+  confirmDlg('Publish into a shared project?', sharedSays(project), 'Publish').then((ok) => { if (ok) send(); });
 }
 // The file is in your hand at once: a slip of paper where it was let go, then on its way in.
 function slipIn(names, at) {
@@ -229,7 +232,7 @@ function endDrag() {
 addEventListener('dragenter', (e) => {
   if (!hasFiles(e) || !dropAllowed()) return;
   dragDepth++;
-  $('dragWhere').textContent = currentProject() ? 'Into ' + pathLabel(currentProject()) + ', private' : 'Private until you share it';
+  $('dragWhere').textContent = currentProject() ? 'Into ' + pathLabel(currentProject()) + (isShared(currentProject()) ? ', a shared project' : ', private') : 'Private until you share it';
   document.body.classList.add('dk-drag');
   $('dragmask').classList.add('on');
   $('dDone').classList.add('over');
@@ -429,7 +432,7 @@ async function finishRun() {
     const a = bySlug(job.slug) || { slug: job.slug, type: job.spec.type, title: job.spec.fields.title, visibility: job.spec.fields.visibility };
     const alone = RUN.jobs.length === 1;
     if (job.problem) fillBroken(job.el, a, job.url, job.problem, alone);
-    else if (alone) fillTicket(job.el, a, job.url, job.replaced, { source: job.spec.content, moment: first ? 'first' : 'done' });
+    else if (alone) fillTicket(job.el, a, job.url, job.replaced, { source: job.spec.content, moment: first ? 'first' : 'done', password: job.warn ? '' : job.spec.fields.password });
     else fillRow(job.el, a, job.url, job.replaced);
     const loads = !job.problem && loadsLine(job.loads);
     if (loads) job.el.insertAdjacentHTML('beforeend', `<p class="result-loads">${esc(loads)}</p>`);
@@ -586,11 +589,12 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
   const moment = reduced() ? '' : opts.moment || '';
   el.className = 'result' + (moment ? ' moment-' + moment : '');
   el.innerHTML = `<div class="stage"><div class="page"><div class="pv" aria-hidden="true">${miniature(a)}</div></div>${moment === 'first' ? `<div class="stage-kiln">${kilnSvg('fed')}</div>` : ''}</div>
-    <div class="result-name"><p class="result-title">${esc(titleOf(a))}</p><p class="result-file">${esc(fileName(a))}${replaced ? ' · new version, same link' : ''}</p></div>
+    <div class="result-name"><p class="result-title" dir="auto">${esc(titleOf(a))}</p><p class="result-file">${esc(fileName(a))}${replaced ? ' · new version, same link' : ''}</p></div>
     <div class="result-acts">
       <button class="btn btn-blue" type="button" data-tcopy>${ic('copy')}${copyWords(url)}</button>
       ${ask ? `<button class="btn" type="button" data-tanswer>${ic('note')}Ask for an answer</button>` : ''}
       ${navigator.share && TOUCH ? `<button class="btn" type="button" data-tshare>${ic('share')}Share</button>` : ''}
+      ${opts.password && a.visibility === 'password' ? `<button class="btn result-both" type="button" data-tboth>${ic('key')}Copy link and password</button>` : ''}
     </div>
     ${ask ? `<p class="result-ask">${ASK_SAYS}</p>` : ''}
     <p class="result-who">${esc(whoLine(a, url))}</p>
@@ -602,6 +606,8 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
   const answer = qs('[data-tanswer]', el);
   if (answer) answer.addEventListener('click', () => askForAnswer(bySlug(a.slug) || a, answer));
   openWithKey(qs('[data-topen]', el), a);
+  const both = qs('[data-tboth]', el);
+  if (both) both.addEventListener('click', () => copyInto(both, linkAndPassword(url, opts.password), 'Copy link and password', 'Link and password copied, on two lines.'));
   const share = qs('[data-tshare]', el);
   if (share) share.addEventListener('click', () => navigator.share({ title: titleOf(a), url }).then(() => { noteCopied(url); offerSender(); }, () => {}));
   if (replaced) qs('.result-acts', el).insertAdjacentHTML('beforeend', `<button class="btn" type="button" data-tmessage>${ic('note')}Copy a message</button>`);
@@ -612,7 +618,7 @@ function fillRow(el, a, mintedUrl, replaced) {
   let url = shareUrlFor(a, mintedUrl);
   const ready = lasting(a, url).then((u) => (el.dataset.url = url = u));
   el.className = 'slip done';
-  el.innerHTML = `<p class="result-title">${esc(titleOf(a))}</p><p class="fname">${esc(fileName(a))}${replaced ? ' · new version, same link' : ''}</p>
+  el.innerHTML = `<p class="result-title" dir="auto">${esc(titleOf(a))}</p><p class="fname">${esc(fileName(a))}${replaced ? ' · new version, same link' : ''}</p>
     <p class="result-who">${esc(whoLine(a, url))}</p>
     <div class="slip-acts"><button class="btn sm" type="button" data-tcopy>${copyWords(url)}</button>${canAsk(a) ? '<button class="btn sm btn-ghost" type="button" data-tanswer>Ask for an answer</button>' : ''}<a class="btn sm btn-ghost" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open</a></div>`;
   el.dataset.url = url;
@@ -925,7 +931,7 @@ $('helpSee').addEventListener('click', () => {
 $('helpKeysBtn').addEventListener('click', () => {
   const show = $('helpKeys').hidden;
   const mod = MAC ? '⌘' : 'Ctrl';
-  $('helpKeys').innerHTML = [[mod + ' K', 'Search or run'], ['/', 'Search files'], [mod + ' V', 'Paste to publish'], ['C', 'Copy the link of the chosen file'], ['F2', 'Rename it'], ['Space', 'Preview it'], [mod + ' Z', 'Undo'], [mod + ' B', 'Show or hide the sidebar'], ['Esc', 'Close']]
+  $('helpKeys').innerHTML = [[mod + ' K', 'Search or run'], ['/', 'Search files'], [mod + ' V', 'Paste to publish'], ['Arrows', 'Move between files'], ['Enter', 'Open the chosen file'], ['Shift F10', 'Its menu (or the menu key)'], ['X', 'Select it'], ['C', 'Copy its link'], ['F2', 'Rename it'], ['Space', 'Preview it'], [mod + ' Z', 'Undo'], [mod + ' B', 'Show or hide the sidebar'], ['Esc', 'Close']]
     .map(([key, what]) => `<div><dt><kbd>${key}</kbd></dt><dd>${what}</dd></div>`).join('');
   $('helpKeys').hidden = !show;
   $('helpKeysBtn').setAttribute('aria-expanded', String(show));
