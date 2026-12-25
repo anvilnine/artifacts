@@ -276,15 +276,16 @@ computed rather than mixed by the browser, and held so the text on it reads 4.5:
 mixes as much of the accent into the paper as that allows, up to 13%; on dark it is the accent at
 28% on `#201F37`, and the dark text is lightened until it reads 4.5:1 on that tint, a little
 lighter than the shells' dark accent. With nothing configured the console uses Dropkiln ink blue, `#2E16DF`, with
-`#ADA3FF` on dark. The pages a recipient sees use the same pair. A button's label is picked from
+`#ADA3FF` for dark links and `#6450F7` for the dark button fill. The pages a recipient sees use `#2E16DF` and `#ADA3FF`.
+In the console's dark theme the button fill is your accent, lightened only if it reads under 3:1 on `#201F37`. A button's label is picked from
 the accent's luminance, `#0b0d0f` on a light accent and `#ffffff` on a dark one. The error reds are not accent roles:
 they say "this failed", and a blue-branded instance should not get a blue error message.
 
 **The accent has to read at 4.5:1 on the light paper, and a value that does not is refused.**
-The console is light first on `#FAF9FA`, and the accent is both its link color and the fill under
-the white label of its primary button, so it is held to the WCAG line for text. A color that
-passes on that paper passes on a white card too. The dark themes never paint the raw accent; they
-paint the lightened value above, so one rule covers both. This replaces the old rule of 3:1 on both
+The accent is both a link color and the fill under the white label of a primary button, so it is
+held to the WCAG line for text on `#FAF9FA`, the paper of the pages a recipient sees. A color that
+passes there passes on the console's white paper too. The dark themes lighten it, as above, so one
+rule covers both. This replaces the old rule of 3:1 on both
 `#0b0d0f` and white, and it turns down mid-tones that rule took: the old built-in `#f0502a` reads
 3.40:1 on the paper. The refusal prints the ratio and says to go darker.
 

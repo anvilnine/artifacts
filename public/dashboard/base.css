@@ -12,18 +12,18 @@
    configured. Nothing here defines those three, so the fallbacks are the built-in ink blue. */
 :root {
   color-scheme: light;
-  --wall: #E7E9F8; --panel: #DCDFF4; --well: #F0F0F2; --paper: #FAF9FA; --raised: #FFFFFF;
-  --hover: #F2F1F8; --wash: rgba(40, 34, 90, .07); --fold: #D7D5E7; --hair: #C9C6DF; --edge: #847FA9;
-  --ink: #0C0B15; --muted: #4B4766; --faint: #625E80; --hole: #0C0B15;
+  --wall: #EDEEF9; --panel: #E3E5F6; --well: #F0F0F2; --paper: #FFFFFF; --raised: #FFFFFF;
+  --hover: #F2F1F8; --wash: rgba(40, 34, 90, .07); --fold: #D7D5E7; --hair: #CFCDE3; --edge: #7C779F;
+  --ink: #0C0B15; --muted: #4B4766; --faint: #5F5B7E; --hole: #0C0B15;
   --flame: #FF6A1A; --core: #FFD447; --flame-t: #B8430A;
   --slab: #0C0B15; --slab-ink: #EEEDF5; --slab-2: #A9A5C8; --slab-line: #2C2A48;
-  --danger: #B42318; --danger-bg: #FDEBE8; --ok: #1F7A4D; --ok-bg: #E3F4EA; --warn: #8A5300; --warn-bg: #FFF3D6;
-  --srgb: 40, 34, 90; --rim: transparent; --shadow: #C3C0DF; --scrim: rgba(40, 34, 90, .42);
+  --danger: #B42318; --danger-bg: #FDEBE8; --ok: #1A6B43; --ok-bg: #E3F4EA; --warn: #855000; --warn-bg: #FFF3D6;
+  --srgb: 40, 34, 90; --rim: transparent; --shadow: #C3C0DF; --scrim: rgba(20, 18, 40, .38);
   --st-private: #4B4766;
   --acc: var(--dk-accent, #2E16DF);
   --acc-t: var(--dk-accent-text, #2E16DF);
   --tint: var(--dk-accent-tint, #E4E0FF);
-  --on-acc: #FAF9FA;
+  --on-acc: #FFFFFF;
   --focus: var(--acc-t);
   --disp: 'Bricolage', 'Bricolage Fallback', sans-serif;
   --sans: 'Funnel Sans', 'Funnel Fallback', system-ui, sans-serif;
@@ -49,12 +49,13 @@
 html[data-theme=dark] {
   color-scheme: dark;
   --wall: #0C0B15; --panel: #15142A; --well: #17162B; --paper: #201F37; --raised: #29284A;
-  --hover: #29284A; --wash: rgba(255, 255, 255, .06); --fold: #37345C; --hair: #3A3760; --edge: #908BBA;
-  --ink: #F0EFF7; --muted: #B6B2D2; --faint: #8C88AE; --hole: #05040B;
+  --hover: #29284A; --wash: rgba(255, 255, 255, .06); --fold: #37345C; --hair: #36335A; --edge: #7F7AAC;
+  --ink: #F0EFF7; --muted: #B6B2D2; --faint: #9A96BA; --hole: #05040B;
   --flame-t: #FF8F4D; --slab: #0A0913; --slab-ink: #F0EFF7; --slab-2: #B6B2D2;
   --danger: #FF8A7A; --danger-bg: #3A1C24; --ok: #6FD39B; --ok-bg: #15302A; --warn: #FFC861; --warn-bg: #33280F;
   --srgb: 0, 0, 0; --rim: rgba(255, 255, 255, .09); --shadow: #000; --scrim: rgba(0, 0, 0, .62);
   --st-private: #C3BFDD;
+  --acc: var(--dk-accent, #6450F7);
   --acc-t: var(--dk-accent-text, #ADA3FF);
   --tint: var(--dk-accent-tint, #2B2566);
 }
@@ -111,7 +112,7 @@ input[type=text], input[type=search], input[type=password], input[type=date], in
   height: var(--ctl); width: 100%; min-width: 0; padding: 0 10px; border-radius: 10px; border: 1.5px solid var(--edge); background: var(--paper); color: var(--ink); font-size: 14px;
 }
 select { padding-right: 30px; appearance: none; -webkit-appearance: none; cursor: pointer;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23847FA9' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237C779F' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
   background-repeat: no-repeat; background-position: right 10px center; }
 textarea { height: auto; padding: 10px; font: 500 12.5px/1.55 var(--mono); resize: vertical; }
 input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1; }
