@@ -60,11 +60,12 @@ import { createConfigStore } from './lib/config.js';
 import { createFeedback, httpUrl } from './lib/feedback.js';
 import { START_MARKS, createStartStore } from './lib/getting-started.js';
 import { fileName, guessArtifactTitle } from './lib/artifact-title.js';
+import { errorBody, refuse } from './lib/error-codes.js';
 import { ApiError, clientFacingError } from './lib/errors.js';
 import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
 import { searchArtifacts } from './lib/search.js';
 import { artifactExpired } from './lib/expiry.js';
-import { contentRevision, readSource, readStored, rejectUnsupportedRevision, RevisionConflict } from './lib/revision.js';
+import { contentRevision, readSource, readStored, rejectUnsupportedRevision } from './lib/revision.js';
 import { compareVersion, readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
 import { addFeedback, deleteFeedback, FEEDBACK_NOTICE, parseFeedback, readFeedback } from './lib/review-notes.js';
 import { activePins, cleanPins, commitPins, createPin, pinExpiry, pinKey, retirePins } from './lib/pins.js';
@@ -1043,6 +1044,13 @@ async function refuseDamaged(slug) {
   }
 }
 
+// For a route that answers 404 whatever the reason. The code says "not found" only if the address is
+// free, so this is for callers who may change files. A read key gets the plain code instead.
+async function notLive(slug, message = `slug "${slug}" not found`) {
+  const code = SLUG_RE.test(slug) ? (await noArtifact(slug).catch((err) => { if (err instanceof ApiError) return err; throw err; })).code : 'artifact_not_found';
+  return new ApiError(404, message, code);
+}
+
 // For a replace that found no live file. The reason says "not found" only if the address is free.
 async function noArtifact(slug) {
   const meta = await readStoredMeta(slug);
@@ -1062,8 +1070,8 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
   if (replace && existing?.trashedAt !== undefined) {
     throw new ApiError(409, 'This address is in Trash. Restore it or choose another slug.', 'artifact_in_trash');
   }
-  if (replace && existing && !zipSites.visible(finalSlug, existing)) throw new ApiError(409, 'invalid site record');
-  if (replace && existing && existing.type !== 'zip') throw new ApiError(400, 'only a zip site can be replaced with a zip');
+  if (replace && existing && !zipSites.visible(finalSlug, existing)) throw new ApiError(409, 'invalid site record', 'record_damaged');
+  if (replace && existing && existing.type !== 'zip') throw new ApiError(400, 'only a zip site can be replaced with a zip', 'wrong_type');
   if (!replace && existing) throw nameTaken(finalSlug);
 
   const { title, description, ogImage, expiresAt, tags, project, visibility, password } = input;
@@ -1077,7 +1085,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
     throw new ApiError(400, 'visibility must be public, private, or password');
   }
   if (vis === 'password' && (typeof password !== 'string' || !password)) {
-    throw new ApiError(400, 'password is required when visibility is "password"');
+    throw new ApiError(400, 'password is required when visibility is "password"', 'password_required');
   }
 
   const AdmZip = require('adm-zip');
@@ -1179,7 +1187,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
     throw new ApiError(400, 'visibility must be public, private, or password');
   }
   if (visibility === 'password' && (typeof password !== 'string' || !password)) {
-    throw new ApiError(400, 'password is required when visibility is "password"');
+    throw new ApiError(400, 'password is required when visibility is "password"', 'password_required');
   }
 
   const existing = replace ? await readMeta(finalSlug) : null;
@@ -1195,7 +1203,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   // door would delete its content as a side effect of an upload, so that stays a delete and a
   // fresh publish.
   if (existing && !isAppType(existing.type) && !restoring) {
-    throw new ApiError(400, `slug "${finalSlug}" is a ${existing.type} artifact; only an app build can be replaced with a new build`);
+    throw new ApiError(400, `slug "${finalSlug}" is a ${existing.type} artifact; only an app build can be replaced with a new build`, 'wrong_type');
   }
 
   let universal;
@@ -1407,7 +1415,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     throw new ApiError(400, 'visibility must be public, private, or password');
   }
   if (visibility === 'password' && (typeof password !== 'string' || !password)) {
-    throw new ApiError(400, 'password is required when visibility is "password"');
+    throw new ApiError(400, 'password is required when visibility is "password"', 'password_required');
   }
   const expiry = expiresAt !== undefined ? parseExpiresAt(expiresAt) : undefined;
   const tagList = tags !== undefined ? parseTags(tags) : undefined;
@@ -1435,7 +1443,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   if (replace && !existing) throw await noArtifact(finalSlug);
   if (existing?.type === 'zip' || isAppType(existing?.type)) rejectUnsupportedRevision(input.expectedRevision);
   if (existing?.type === 'zip') {
-    throw new ApiError(400, 'cannot replace a zip site with inline content; use PUT /api/artifacts/:slug/zip');
+    throw new ApiError(400, 'cannot replace a zip site with inline content; use PUT /api/artifacts/:slug/zip', 'wrong_type');
   }
   // A pdf travels as base64. Text sent without a type is more likely a mistake than new bytes,
   // and the old bytes cannot be rebuilt from a reply, so this has to be asked for out loud.
@@ -1443,6 +1451,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     throw new ApiError(
       400,
       'cannot replace a pdf without a type: pass type "pdf" to send new bytes, or another type to convert it and delete the file',
+      'wrong_type',
     );
   }
   // Same door as the pdf one above, for the same reason: a build cannot be rebuilt from a reply.
@@ -1450,6 +1459,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     throw new ApiError(
       400,
       `cannot replace an ${existing.type} without a type: send a new build to PUT /api/artifacts/${finalSlug}/app, or pass another type to convert it and delete the build`,
+      'wrong_type',
     );
   }
 
@@ -1584,7 +1594,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
 // the original's setup unless the caller overrides it. The view password cannot be inherited
 // (stored hashed), so a password-visibility copy requires a new password in the body.
 async function duplicateArtifact(sourceSlug, body = {}, { keyId = null } = {}) {
-  if (!SLUG_RE.test(sourceSlug)) throw new ApiError(404, `slug "${sourceSlug}" not found`);
+  if (!SLUG_RE.test(sourceSlug)) throw missingArtifact(sourceSlug);
   // Validated after the fallback, the way it always was here: an empty or absent slug on a copy
   // means "pick one", where the same value on a publish is a 400.
   const targetSlug = wantedSlug(body.slug) || nanoid();
@@ -1597,7 +1607,7 @@ async function duplicateArtifact(sourceSlug, body = {}, { keyId = null } = {}) {
   return withMetaChains([sourceSlug, targetSlug], async () => {
     const source = await readMeta(sourceSlug);
     if (!source && !(await readStoredMeta(sourceSlug))) await refuseDamaged(sourceSlug);
-    if (!source) throw new ApiError(404, `slug "${sourceSlug}" not found`);
+    if (!source) throw await notLive(sourceSlug);
     limits.accept(source.type);
     return copyArtifact(source, sourceSlug, targetSlug, body, keyId);
   });
@@ -1641,7 +1651,7 @@ async function copyArtifact(source, sourceSlug, targetSlug, body, keyId) {
     throw new ApiError(400, 'visibility must be public, private, or password');
   }
   if (visibility === 'password' && (typeof body.password !== 'string' || !body.password)) {
-    throw new ApiError(400, 'password is required when visibility is "password"');
+    throw new ApiError(400, 'password is required when visibility is "password"', 'password_required');
   }
 
   // A copy keeps the original's viewer settings, the way it keeps the frame, and takes an
@@ -1861,7 +1871,7 @@ async function listArtifacts({ tag, project, descendants = false, feedback = fal
 async function patchArtifact(slug, patch, expected, createdAt, { card = false } = {}) {
   // Checked here rather than after the chain starts, so a caller-supplied path segment that is
   // not a slug never becomes a chain key.
-  if (!SLUG_RE.test(slug)) throw new ApiError(404, `slug "${slug}" not found`);
+  if (!SLUG_RE.test(slug)) throw missingArtifact(slug);
   // A rename writes under the new name too. Holding only the old one let a publish claim the
   // destination between the collision check and the move, which answered 500 and, when the move
   // won instead, left a private artifact's bytes under the publish's public record.
@@ -1947,7 +1957,7 @@ async function parsePatch(patch, meta) {
       if (typeof patch.password === 'string' && patch.password) {
         changes.password = await hashPassword(patch.password); // set or rotate
       } else if (!meta.password) {
-        throw new ApiError(400, 'password is required for visibility "password"');
+        throw new ApiError(400, 'password is required for visibility "password"', 'password_required');
       }
       changes.visibility = 'password';
     } else if (target === 'private') {
@@ -1965,7 +1975,7 @@ async function parsePatch(patch, meta) {
   if (patch.rotateToken === true) {
     const after = 'visibility' in changes ? changes.visibility : meta.visibility;
     if (after !== 'private' && after !== 'password') {
-      throw new ApiError(400, 'only private or password artifacts have a link to rotate');
+      throw new ApiError(400, 'only private or password artifacts have a link to rotate', 'link_is_public');
     }
     changes.rotateToken = true;
   }
@@ -1978,7 +1988,7 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt, card) {
   const meta = await readMeta(slug);
   if (!meta) {
     if (!(await readStoredMeta(slug))) await refuseDamaged(slug);
-    throw new ApiError(404, `slug "${slug}" not found`);
+    throw await notLive(slug);
   }
 
   checkUpdatedAt(meta, expected, createdAt);
@@ -2107,7 +2117,7 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt, card) {
 // left to put back. Serialized, the delete either wins (the patch gets a clean 404) or it loses
 // (the delete removes what the patch just wrote).
 async function deleteArtifact(slug, expected, createdAt) {
-  if (!SLUG_RE.test(slug)) throw new ApiError(404, `slug "${slug}" not found`);
+  if (!SLUG_RE.test(slug)) throw missingArtifact(slug);
   await settleMark(slug);
   return withMetaChain(slug, () => removeArtifact(slug, expected, createdAt));
 }
@@ -2250,7 +2260,7 @@ function trashItem({ slug, type, title, trashedAt }) {
 }
 
 async function changeTrash(slug, action, expected, createdAt) {
-  if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found');
+  if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found', 'artifact_not_found');
   await (action === 'delete' ? settleMark(slug) : settleHere(slug));
   return withMetaChain(slug, async () => {
     const meta = await readStoredMeta(slug);
@@ -2357,7 +2367,7 @@ app.use((req, res, next) => {
   if (!origins.split) return next();
   if (origins.isContentHost(req)) return servedOnContentHost(req) ? next() : notFound(res);
   if ((req.get('origin') || '').toLowerCase() === ARTIFACT_URL) {
-    return res.status(403).json({ error: 'requests from the artifact address are not accepted here' });
+    return refuse(res, { status: 403, message: 'requests from the artifact address are not accepted here', code: 'wrong_origin' });
   }
   if (!/^\/a\//i.test(req.path) || isRenderer(req)) return next();
   if (!['GET', 'HEAD'].includes(req.method)) return notFound(res);
@@ -2411,7 +2421,7 @@ app.use((req, res, next) => {
   const gate = publishLimiter.check(key);
   if (gate.limited) {
     res.set('Retry-After', String(gate.retryAfter));
-    return res.status(429).json({ error: 'too many large publishes, try again later' });
+    return refuse(res, { status: 429, message: 'too many large publishes, try again later' });
   }
   publishLimiter.count(key);
   next();
@@ -2790,7 +2800,7 @@ app.post('/a/_pins/:slug/:id/feedback', async (req, res, next) => {
     if (!grant) return notFound(res);
     // The cookie is SameSite=Lax and the body must be JSON, so another site cannot send this.
     // A sibling subdomain counts as the same site, so refuse that here too.
-    if ((req.get('sec-fetch-site') || 'same-origin') !== 'same-origin') throw new ApiError(403, 'Send feedback from the shared page.');
+    if ((req.get('sec-fetch-site') || 'same-origin') !== 'same-origin') throw new ApiError(403, 'Send feedback from the shared page.', 'wrong_origin');
     const openPin = async () => {
       const meta = await readMeta(slug);
       const pin = meta?.slug === slug && activePins(meta).find(p => p.id === id);
@@ -3006,7 +3016,7 @@ function downloadAuth(scope) {
     if (ticket === undefined) return keyOrSession(req, res, next);
     const session = liveSession(req);
     if (!session || req.method !== 'GET' || !takeDownloadTicket(ticket, { session, path: req.path, spent: spentDownloads })) {
-      return res.set('Cache-Control', 'no-store').status(401).json({ error: 'this download link has expired or was already used' });
+      return refuse(res.set('Cache-Control', 'no-store'), { status: 401, message: 'this download link has expired or was already used', code: 'link_ended' });
     }
     req.principal = { admin: true, scopes: SCOPES, session: true };
     res.set('Content-Disposition', 'attachment');
@@ -3024,6 +3034,11 @@ async function serveSource(req, res, next, authenticated) {
   // The signed-in owner and a full key get a file back when it is turned off or expired. Nobody
   // else does: not a visitor, and not a key with a smaller scope.
   const owner = authenticated && hasScope(req.principal.scopes, 'full');
+  if (authenticated && !wantsHtmlPage(req.headers.accept)) {
+    if (!meta || meta.slug !== slug) throw missingArtifact(slug);
+    if (meta.disabled && !owner) throw new ApiError(404, `slug "${slug}" not found`, 'artifact_disabled');
+    if (isExpired(meta) && !owner) throw new ApiError(410, 'artifact expired');
+  }
   if (!meta || (meta.disabled && !owner) || meta.slug !== slug) return notFound(res);
   // Unlock before expiry so a locked artifact yields the canonical 404, never a 410 that
   // would leak existence.
@@ -3050,9 +3065,9 @@ async function sendOriginal(req, res, meta, authenticated) {
   try {
     bytes = await readSource(storage, meta);
   } catch (err) {
-    if (err instanceof UnsafeKeyError) return missing(req, res);
-    throw err;
+    if (!(err instanceof UnsafeKeyError)) throw err;
   }
+  if (!bytes && authenticated && !wantsHtmlPage(req.headers.accept)) throw new ApiError(404, `slug "${slug}" has no readable source`, 'source_missing');
   if (!bytes) return missing(req, res);
   // Everything but a PDF is text/plain, so an HTML or JSX source is never executed. A PDF is an
   // attachment, which keeps a plugin from rendering it on the artifact origin.
@@ -3101,7 +3116,10 @@ function sendBytes(req, res, type, bytes, meta, authenticated) {
 async function sendSiteZip(req, res, meta) {
   const root = siteRoot(meta);
   const keys = (await storage.listKeys(root)).sort();
-  if (!keys.length) return notFound(res);
+  if (!keys.length) {
+    if (wantsHtmlPage(req.headers.accept)) return notFound(res);
+    throw new ApiError(404, `slug "${meta.slug}" has no readable source`, 'source_missing');
+  }
   async function* files() {
     for (const key of keys) {
       const data = await storage.getBuffer(key);
@@ -3193,7 +3211,7 @@ app.post('/a/:slug/unlock', async (req, res, next) => {
     if (gate.limited) {
       logAuth('unlock', { ip, slug, outcome: 'ratelimited' });
       res.set('Retry-After', String(gate.retryAfter));
-      return res.status(429).json({ error: 'too many attempts, try again later' });
+      return refuse(res, { status: 429, message: 'too many attempts, try again later' });
     }
     const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
     const password = req.body?.password;
@@ -3205,19 +3223,19 @@ app.post('/a/:slug/unlock', async (req, res, next) => {
       // the admin-credential brute-force channel is gone rather than merely throttled.
       unlockLimiter.fail(rlKey);
       logAuth('unlock', { ip, slug, outcome: 'reject' });
-      return res.status(401).json({ error: 'incorrect password' });
+      return refuse(res, { status: 401, message: 'incorrect password', code: 'wrong_password' });
     }
     const ok = await verifyPassword(password, meta.password);
     if (!ok) {
       unlockLimiter.fail(rlKey);
       logAuth('unlock', { ip, slug, outcome: 'fail' });
-      return res.status(401).json({ error: 'incorrect password' });
+      return refuse(res, { status: 401, message: 'incorrect password', code: 'wrong_password' });
     }
     // Expiry is checked here rather than above the visibility branch. The 404/401 pair over
     // this route is deliberately uniform (see the comment on that branch), and a 410 handed
     // out before the password is proven told an anonymous caller the slug exists. The two GET
     // paths already order it this way; this one did not.
-    if (isExpired(meta)) return res.status(410).json({ error: 'expired' });
+    if (isExpired(meta)) return refuse(res, { status: 410, message: 'expired' });
     await issueUnlock(res, meta);
     res.json({ ok: true });
   } catch (err) {
@@ -3328,10 +3346,10 @@ app.patch('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next)
 const pinPath = (slug, id) => `/a/_pins/${slug}/${id}`;
 
 async function managePins(action, slug, id, body = {}) {
-  if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found');
+  if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found', 'artifact_not_found');
   return withMetaChain(slug, async () => {
     const meta = await readMeta(slug);
-    if (!meta || meta.slug !== slug) throw new ApiError(404, 'artifact not found');
+    if (!meta || meta.slug !== slug) throw await notLive(slug, 'artifact not found');
     const maxMs = capLifetime('never');
     const link = pin => {
       const token = signSession({ typ: 'pin', slug, id: pin.id }, auth.sessionSecret);
@@ -3340,7 +3358,7 @@ async function managePins(action, slug, id, body = {}) {
     if (action === 'list') {
       return { pins: activePins(meta).map(link), defaultExpiry: pinExpiry(undefined, maxMs) };
     }
-    if (meta.disabled || isExpired(meta)) throw new ApiError(409, 'This file is disabled or expired.');
+    if (meta.disabled || isExpired(meta)) throw new ApiError(409, 'This file is disabled or expired.', meta.disabled ? 'artifact_disabled' : 'artifact_expired');
     if (body.feedback !== undefined && typeof body.feedback !== 'boolean') throw new ApiError(400, 'feedback must be a boolean');
     let pin;
     if (action === 'create') {
@@ -3378,7 +3396,7 @@ function pinAction(action) {
   return async (req, res, next) => {
     try {
       if (req.body?.versionId !== undefined && !hasScope(req.principal.scopes, 'full')) {
-        throw new ApiError(403, 'Pinning history requires full scope');
+        throw new ApiError(403, 'Pinning history requires full scope', 'scope_missing');
       }
       const data = await managePins(action, req.params.slug, req.params.id, req.body);
       res.set('Cache-Control', 'no-store').status(action === 'create' ? 201 : 200).json(data);
@@ -3411,11 +3429,11 @@ async function recount(slug) {
 // Feedback outlives its pin, so this reads it from a disabled or expired file too. It never
 // touches updatedAt.
 async function manageFeedback(slug, remove) {
-  if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found');
+  if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found', 'artifact_not_found');
   await settleHere(slug);
   return withMetaChain(slug, async () => {
     const meta = await readMeta(slug);
-    if (!meta || meta.slug !== slug) throw new ApiError(404, 'artifact not found');
+    if (!meta || meta.slug !== slug) throw await notLive(slug, 'artifact not found');
     if (remove) {
       const { deleted, left } = await deleteFeedback(storage, slug, remove.ids);
       await saveFeedbackCount(slug, left);
@@ -3444,10 +3462,10 @@ function versionAction(action) {
   return async (req, res, next) => {
     const { slug, id } = req.params;
     try {
-      if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found');
+      if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found', 'artifact_not_found');
       const run = async () => {
         const meta = await readMeta(slug);
-        if (!meta || meta.slug !== slug) throw new ApiError(404, 'artifact not found');
+        if (!meta || meta.slug !== slug) throw await notLive(slug, 'artifact not found');
         if (action === 'list') {
           const info = versionList(meta);
           // One queued read, so a page never pairs an old type with a newer revision.
@@ -3461,12 +3479,12 @@ function versionAction(action) {
         }
         if (action === 'limit') return setVersionLimit(storage, meta, req.body?.limit);
         if (action === 'preview' || action === 'compare') {
-          if (meta.disabled) throw new ApiError(404, 'artifact not found');
+          if (meta.disabled) throw new ApiError(404, 'artifact not found', 'artifact_disabled');
           if (isExpired(meta)) throw new ApiError(410, 'artifact expired');
           return action === 'compare' ? compareVersion(storage, meta, id) : readVersion(storage, meta, id, true);
         }
         if (req.body?.visibility !== undefined && req.body.visibility !== (meta.visibility || 'public')) {
-          throw new ApiError(409, 'access changed since the version was selected');
+          throw new ApiError(409, 'access changed since the version was selected', 'access_changed');
         }
         // Reuse normal publish validation and keep today's access rules, even after conversion.
         checkUpdatedAt(meta, req.body?.updatedAt);
@@ -3648,7 +3666,7 @@ app.delete('/api/artifacts/:slug', requireAuth('full'), async (req, res, next) =
 app.get('/api/artifacts/:slug/link', requireAuth('read'), async (req, res, next) => {
   try {
     const meta = SLUG_RE.test(req.params.slug) ? await readMeta(req.params.slug) : null;
-    if (!meta) throw new ApiError(404, `slug "${req.params.slug}" not found`);
+    if (!meta) throw missingArtifact(req.params.slug);
     // A lapsed artifact mints nothing. Every serve path answers 410 or 404 for it, so a token
     // handed out here is a link the operator believes works and the recipient cannot open.
     if (isExpired(meta)) throw new ApiError(410, 'artifact expired');
@@ -3673,7 +3691,7 @@ app.get('/api/artifacts/:slug/qr', requireAuth('read', { csrf: false }), async (
   try {
     const { slug } = req.params;
     const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
-    if (!meta) throw new ApiError(404, `slug "${slug}" not found`);
+    if (!meta) throw missingArtifact(slug);
 
     const raw = req.query.format;
     const format = raw === undefined || raw === '' ? 'svg' : raw;
@@ -3832,7 +3850,7 @@ async function dropPreviewObject(slug, type) {
 // browser ran, the new picture is stored but stays stale, since a newer render is queued.
 async function writePreview(slug, bytes, type, source, keep = () => true, renderedAt = undefined) {
   const meta = await readMeta(slug);
-  if (!meta) throw new ApiError(404, `slug "${slug}" not found`);
+  if (!meta) throw missingArtifact(slug);
   if (!keep(meta)) return null;
   const old = cleanPreview(meta.preview);
   await storage.put(previewKey(slug, type), bytes, { contentType: type });
@@ -3949,14 +3967,14 @@ const previewBody = express.raw({ type: () => true, limit: limits.uploadMax(PREV
 
 async function previewTarget(slug) {
   const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
-  if (!meta) throw new ApiError(404, `slug "${slug}" not found`);
+  if (!meta) throw missingArtifact(slug);
   return meta;
 }
 
 app.put('/api/artifacts/:slug/preview', requireAuth('publish'), accepts(), previewBody, async (req, res, next) => {
   try {
     const { slug } = req.params;
-    if (!SLUG_RE.test(slug)) throw new ApiError(404, `slug "${slug}" not found`);
+    if (!SLUG_RE.test(slug)) throw missingArtifact(slug);
     const declared = mediaType(req.get('content-type'));
     if (!Object.hasOwn(PREVIEW_TYPES, declared)) {
       throw new ApiError(400, 'a preview is a PNG, JPEG or WebP image: send it as the raw body with Content-Type image/png, image/jpeg or image/webp');
@@ -3978,7 +3996,7 @@ app.put('/api/artifacts/:slug/preview', requireAuth('publish'), accepts(), previ
 app.delete('/api/artifacts/:slug/preview', requireAuth('publish'), async (req, res, next) => {
   try {
     const { slug } = req.params;
-    if (!SLUG_RE.test(slug)) throw new ApiError(404, `slug "${slug}" not found`);
+    if (!SLUG_RE.test(slug)) throw missingArtifact(slug);
     await withMetaChain(slug, async () => {
       const meta = await previewTarget(slug);
       if (meta.preview === undefined) return;
@@ -4031,7 +4049,7 @@ app.post('/api/artifacts/:slug/preview/refresh', requireAuth('publish'), async (
   try {
     if (limits.mode === 'closed') throw new ApiError(403, 'this server is closed, so previews are not drawn');
     if (!PREVIEW_CHROMIUM) {
-      throw new ApiError(409, 'automatic previews are off: the server needs PREVIEW_CHROMIUM set to a Chromium binary');
+      throw new ApiError(409, 'automatic previews are off: the server needs PREVIEW_CHROMIUM set to a Chromium binary', 'preview_blocked');
     }
     const { slug } = req.params;
     const meta = await previewTarget(slug);
@@ -4039,12 +4057,12 @@ app.post('/api/artifacts/:slug/preview/refresh', requireAuth('publish'), async (
       throw new ApiError(400, `a ${meta.type} artifact has no automatic preview; upload one instead`);
     }
     if (!shellCanRender(meta.type, PREVIEW_ALLOW.hosts)) {
-      throw new ApiError(409, `a ${meta.type} artifact needs a CDN host PREVIEW_ALLOW_HOSTS leaves out, so it is not rendered; upload a preview instead`);
+      throw new ApiError(409, `a ${meta.type} artifact needs a CDN host PREVIEW_ALLOW_HOSTS leaves out, so it is not rendered; upload a preview instead`, 'preview_blocked');
     }
     if (meta.preview?.source === 'upload') {
-      throw new ApiError(409, 'this artifact has an uploaded preview; delete it first to use an automatic one');
+      throw new ApiError(409, 'this artifact has an uploaded preview; delete it first to use an automatic one', 'preview_blocked');
     }
-    if (meta.disabled) throw new ApiError(409, 'the artifact is disabled');
+    if (meta.disabled) throw new ApiError(409, 'the artifact is disabled', 'artifact_disabled');
     if (isExpired(meta)) throw new ApiError(410, 'artifact expired');
     let preview;
     try {
@@ -4052,11 +4070,11 @@ app.post('/api/artifacts/:slug/preview/refresh', requireAuth('publish'), async (
     } catch (err) {
       console.warn(`preview: automatic preview of ${slug} failed: ${err.message}`);
       await dropStaleAutoPreview(slug);
-      return res.status(502).json({ error: `the preview could not be rendered: ${err.message}` });
+      return refuse(res, { status: 502, message: `the preview could not be rendered: ${err.message}`, code: 'preview_failed' });
     }
     if (!preview) {
       await dropStaleAutoPreview(slug);
-      throw new ApiError(409, 'the artifact changed while it was being rendered; try again');
+      throw new ApiError(409, 'the artifact changed while it was being rendered; try again', 'changed_elsewhere');
     }
     res.json({ slug, preview });
   } catch (err) {
@@ -4284,16 +4302,16 @@ app.get('/api/auth/session', (req, res) => {
 // Every route below that takes a password. With tickets on, a server with no admin account would
 // otherwise belong to the first stranger who opens the setup screen.
 app.use(['/api/auth/setup', '/api/auth/login', '/api/auth/password'], (req, res, next) => {
-  if (ticketKey) return res.status(403).json({ error: 'password sign-in is off on this server' });
+  if (ticketKey) return refuse(res, { status: 403, message: 'password sign-in is off on this server' });
   next();
 });
 
 // The other service sends the owner's browser here with a form, so the ticket never sits in a URL.
 app.post('/api/auth/ticket', express.urlencoded({ extended: false, limit: '4kb' }), async (req, res, next) => {
-  if (!ticketKey) return res.status(404).json({ error: 'not found' });
+  if (!ticketKey) return refuse(res, { status: 404, message: 'not found' });
   // Without this, any site could sign a visitor in to a dashboard that is not theirs.
   const from = req.get('origin');
-  if (from && LOGIN_TICKET_URL && from !== new URL(LOGIN_TICKET_URL).origin) return res.status(403).json({ error: 'sign-in from this address is not accepted' });
+  if (from && LOGIN_TICKET_URL && from !== new URL(LOGIN_TICKET_URL).origin) return refuse(res, { status: 403, message: 'sign-in from this address is not accepted', code: 'wrong_origin' });
   try {
     const { sub } = verifyLoginTicket(req.body?.ticket, { publicKey: ticketKey, audience: BASE_URL, now: Date.now(), startedAt: ticketsSince, seen: usedTickets });
     await issueSession(res, sub);
@@ -4312,12 +4330,13 @@ app.post('/api/auth/ticket', express.urlencoded({ extended: false, limit: '4kb' 
 // would hand every one of those keys to the first caller. The env seed still works there: only
 // the operator can set it.
 function assertClaimable(record) {
-  if (record.admin) throw new ApiError(409, 'admin account already exists');
+  if (record.admin) throw new ApiError(409, 'admin account already exists', 'setup_closed');
   if (record.keys.length) {
     throw new ApiError(
       409,
       'this instance already has API keys, so setup is closed. Set ARTIFACTS_ADMIN_USERNAME and ' +
         'ARTIFACTS_ADMIN_PASSWORD on the server and restart it to create the admin account',
+      'setup_closed',
     );
   }
 }
@@ -4355,7 +4374,7 @@ app.post('/api/auth/login', async (req, res, next) => {
     if (gate.limited) {
       logAuth('login', { ip, outcome: 'ratelimited' });
       res.set('Retry-After', String(gate.retryAfter));
-      return res.status(429).json({ error: 'too many attempts, try again later' });
+      return refuse(res, { status: 429, message: 'too many attempts, try again later' });
     }
     const { username, password } = req.body || {};
     // Hash against the decoy when the username does not match, so a wrong username and a
@@ -4365,7 +4384,7 @@ app.post('/api/auth/login', async (req, res, next) => {
     if (!matched || !ok) {
       loginLimiter.fail(ip);
       logAuth('login', { ip, username: typeof username === 'string' ? username : null, outcome: 'fail' });
-      throw new ApiError(401, 'invalid credentials');
+      throw new ApiError(401, 'invalid credentials', 'wrong_password');
     }
     const csrf = await issueSession(res, username);
     res.json({ username, csrf });
@@ -4376,7 +4395,7 @@ app.post('/api/auth/login', async (req, res, next) => {
 
 app.post('/api/auth/logout', async (req, res, next) => {
   // A form on another site carries no session, but the answer would still clear this browser's cookie.
-  if (['cross-site', 'same-site'].includes(req.get('sec-fetch-site'))) return res.status(403).json({ error: 'sign out from the dashboard' });
+  if (['cross-site', 'same-site'].includes(req.get('sec-fetch-site'))) return refuse(res, { status: 403, message: 'sign out from the dashboard', code: 'wrong_origin' });
   try {
     // Clearing the cookie only tells one browser to forget it. The token is a signed payload
     // with a 30 day expiry and no server-side record, so every copy taken off a shared machine,
@@ -4427,12 +4446,12 @@ app.post('/api/auth/password', requireSession, async (req, res, next) => {
     // in. Capability links keep working — those are signed with sessionSecret.
     const rotated = crypto.randomBytes(32).toString('hex');
     await update(async (a) => {
-      if (!a.admin) throw new ApiError(409, 'no admin account');
+      if (!a.admin) throw new ApiError(409, 'no admin account', 'setup_needed');
       // The current password is checked against the stored record, not this process's cached
       // copy. On a fleet the cache can be a password change old, and accepting a superseded
       // password here would let it set a new one.
       if (!(await verifyPassword(currentPassword, a.admin))) {
-        throw new ApiError(401, 'current password incorrect');
+        throw new ApiError(401, 'current password incorrect', 'wrong_password');
       }
       a.admin = { username: a.admin.username, ...hashed };
       a.adminSecret = rotated;
@@ -4563,7 +4582,7 @@ const MCP_INSTRUCTIONS = `Dropkiln turns HTML, React, Markdown, BPMN diagrams an
 - To change a draft, take its slug from this conversation or find it with list_artifacts. If several fit, ask which one. Read it with get_artifact_source and send that revision to update_artifact as expectedRevision. Never publish a second copy instead.
 - Give the person the complete link from the result, including everything after ?k=. Anyone holding it can open the file.
 - On a conflict, somebody else saved first. Read the source again, keep their changes, add yours and send the new revision.
-- If the key is refused or lacks a scope, stop and tell the person. They make a new one under Connect in the dashboard.
+- A refused call says what to do in next_step. If it is about the key, stop and tell the person.
 - Send PDFs, ZIP sites and app builds with the artifacts CLI.`;
 
 // The labels a client reads before it lets a tool run. All four are always sent, because the
@@ -4575,16 +4594,52 @@ const reads = ({ openWorld = false } = {}) =>
 const writes = ({ destructive, idempotent, openWorld }) =>
   ({ readOnlyHint: false, destructiveHint: destructive, idempotentHint: idempotent, openWorldHint: openWorld });
 
+// What REST sends as the body goes into structuredContent, with the status a tool result has no other
+// place for. The text says the same for a client that shows only that.
+function toolRefusal(err) {
+  let answer = clientFacingError(err);
+  if (!answer) {
+    console.error('MCP tool failed', err);
+    answer = { status: 500, message: 'internal server error' };
+  }
+  const { error, code, next_step, docs_url, retry_after, currentRevision } = errorBody(answer);
+  const text = [
+    `${error} [${code}]`,
+    next_step && `Next: ${next_step}`,
+    retry_after && `retry_after: ${retry_after} seconds`,
+    currentRevision && `currentRevision: ${currentRevision}`,
+    docs_url && `More: ${docs_url}`,
+  ];
+  return {
+    isError: true,
+    content: [{ type: 'text', text: text.filter(Boolean).join('\n') }],
+    structuredContent: { error, status: answer.status, code, next_step, docs_url, retry_after, currentRevision },
+  };
+}
+
 function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
   const server = new McpServer({ name: 'artifacts-host', version: VERSION }, { instructions: MCP_INSTRUCTIONS });
 
+  const registerTool = server.registerTool.bind(server);
+  server.registerTool = (name, config, run) => registerTool(name, config, (args) => run(args).catch(toolRefusal));
+  // The library refuses an unknown tool or a wrong argument before `run`, and passes only the text.
+  server.createToolError = (message) => toolRefusal(new ApiError(400, message));
+
   // Per-tool scope gate — the key that authenticated /mcp carries a scope; a
-  // read-only key can list but not mutate, delete needs full. A thrown Error
-  // surfaces to the client as the tool-call error.
+  // read-only key can list but not mutate, delete needs full.
   const requireScope = (needed) => {
     if (!hasScope(scopes, needed)) {
-      throw new Error(`this API key lacks the "${needed}" scope required for this tool`);
+      throw new ApiError(403, `this API key lacks the "${needed}" scope required for this tool`, 'scope_missing');
     }
+  };
+
+  // A file whose link opens. Every key can see in the list that a file is turned off or expired.
+  const openFile = async (slug) => {
+    const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
+    if (!meta || meta.slug !== slug) throw new ApiError(404, `artifact "${slug}" not found`, 'artifact_not_found');
+    if (meta.disabled) throw new ApiError(409, `artifact "${slug}" is disabled`, 'artifact_disabled');
+    if (isExpired(meta)) throw new ApiError(410, `artifact "${slug}" has expired`);
+    return meta;
   };
 
   // For a change to who can open a file, or where: the link to hand out now, then what was done.
@@ -4612,8 +4667,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
     },
     async ({ slug }) => {
       requireScope('read');
-      const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
-      if (!meta || meta.disabled || isExpired(meta)) throw new Error('Artifact unavailable');
+      const meta = await openFile(slug);
       if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
       const result = artifactCard(meta, tokenedUrl(meta));
       const preview = cleanPreview(meta.preview);
@@ -4735,13 +4789,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
     },
     async (args) => {
       requireScope('publish');
-      try {
-        return await countFailure(saveArtifact(args, { replace: true, keyId, card: true }));
-      } catch (err) {
-        if (!(err instanceof RevisionConflict)) throw err;
-        const conflict = { status: 409, error: err.message, code: err.code, currentRevision: err.currentRevision };
-        return { isError: true, content: [{ type: 'text', text: JSON.stringify(conflict) }] };
-      }
+      return countFailure(saveArtifact(args, { replace: true, keyId, card: true }));
     },
   );
 
@@ -4997,20 +5045,18 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
     },
     async ({ slug }) => {
       requireScope('read');
-      const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
-      if (!meta || meta.slug !== slug || meta.disabled) throw new Error(`artifact "${slug}" not found`);
-      if (isExpired(meta)) throw new Error(`artifact "${slug}" has expired`);
+      const meta = await openFile(slug);
       if (meta.type === 'zip') {
-        throw new Error('a zip site is many files with no single source: fetch the files from its URL instead');
+        throw new ApiError(400, 'a zip site is many files with no single source: fetch the files from its URL instead', 'wrong_type');
       }
       if (meta.type === 'pdf') {
-        throw new Error(`a pdf is binary: download it with the CLI instead (artifacts source ${slug} -o file.pdf)`);
+        throw new ApiError(400, `a pdf is binary: download it with the CLI instead (artifacts source ${slug} -o file.pdf)`, 'wrong_type');
       }
       if (isAppType(meta.type)) {
-        throw new Error(`an ${meta.type} is a binary app build: download it with the CLI instead (artifacts source ${slug} -o app.${meta.type})`);
+        throw new ApiError(400, `an ${meta.type} is a binary app build: download it with the CLI instead (artifacts source ${slug} -o app.${meta.type})`, 'wrong_type');
       }
       const bytes = await readSource(storage, meta);
-      if (!bytes) throw new Error(`artifact "${slug}" has no readable source`);
+      if (!bytes) throw new ApiError(409, `artifact "${slug}" has no readable source`, 'source_missing');
       const text = bytes.toString('utf8');
       const head = { slug: meta.slug, type: meta.type, title: meta.title, revision: contentRevision(meta.type, bytes) };
       return { content: [{ type: 'text', text: JSON.stringify(head) }, { type: 'text', text }] };
@@ -5183,6 +5229,9 @@ app.get('/', (req, res) => {
 // caller may publish at all. A broken body is refused before any route looks at the key.
 const PUBLISH_PATH = /^\/api\/artifacts(?:\/[a-z0-9-]+)?(?:\/(?:zip|app))?(?:\/installable)?$/;
 
+// Without this an unknown API path answers with an HTML page.
+app.use('/api', (req, res) => refuse(res, { status: 404, message: 'not found', code: 'route_not_found' }));
+
 // Which errors get to name themselves lives in lib/errors.js so a test can hand it the shapes
 // body-parser throws. A caller error is answered and not logged: a malformed body is a typo on
 // the other end, and a stack trace per typo buries the logs that matter.
@@ -5191,8 +5240,6 @@ app.use((err, req, res, next) => {
   if (publishing && hasScope(identify(req)?.scopes ?? [], 'publish')) usage.failed(err);
   const answer = clientFacingError(err);
   if (answer) {
-    // A storage call that ran out of time names how long to wait; nothing else here does.
-    if (answer.retryAfter) res.set('Retry-After', String(answer.retryAfter));
     let message = answer.message;
     if (publishing && !req.smallBody && err.type === 'entity.too.large') {
       const name = fileName(req.query.filename) || fileName(req.query.slug) || 'This upload';
@@ -5202,12 +5249,10 @@ app.use((err, req, res, next) => {
       const limit = /^body too large: the (.+)$/.exec(message)?.[1];
       message = `${name} is too large. ${limit ? `The ${limit}. ` : ''}${tip}`;
     }
-    return res.status(answer.status).json({
-      error: message, ...(answer.code && { code: answer.code }), ...(err instanceof RevisionConflict && { currentRevision: err.currentRevision }),
-    });
+    return refuse(res, { ...answer, message });
   }
   console.error(err);
-  res.status(500).json({ error: 'internal server error' });
+  refuse(res, { status: 500, message: 'internal server error' });
 });
 
 async function cleanTrashAndPins() {
