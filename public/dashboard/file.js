@@ -352,11 +352,13 @@ const DECISIONS = { 'looks-good': 'Looks good', 'needs-changes': 'Needs changes'
 
 // ---- the parts ----
 function statusHtml(a) {
-  const box = (kind, text, acts) => `<div class="file-status ${kind}" role="status"><p>${esc(text)}</p><div class="acts-row">${acts}</div></div>`;
+  const box = (kind, text, acts, live = true) => `<div class="file-status ${kind}"${live ? ' role="status"' : ''}><p>${esc(text)}</p><div class="acts-row">${acts}</div></div>`;
   const download = `<button class="btn sm" type="button" data-act="download">${ic('download')}Download</button>`;
   // The banner above says what is closed and where to go; this is about this file.
   if (S.limits.mode === 'closed') return box('bad', 'You can still download this file.', download);
-  if (a.disabled) return box('warn', 'Turned off. Its link shows nothing until you turn it on. You can still download the file.', `<button class="btn sm" type="button" data-act="toggle">Turn on</button>` + download);
+  // Just turned off here: this box is the message, so its button is the Undo and no toast repeats it.
+  const just = FILE.justOff?.slug === a.slug && FILE.justOff;
+  if (a.disabled) return box('warn', 'Turned off. Its link shows nothing until you turn it on. You can still download the file.' + (just && just.pins ? ' ' + just.pins : ''), `<button class="btn sm" type="button" data-act="toggle">${just ? 'Undo' : 'Turn on'}</button>` + download, !just);
   if (expired(a)) return box('warn', 'Remove the end date, or set a later one, to open the link again. You can still download the file.', `<button class="btn sm" type="button" data-act="end" data-ed="0">Remove the end date</button>` + download);
   if (FILE.versions && FILE.versions.revision === null) return box('bad', 'The stored file is missing. Send a new version to repair it. The link stays the same.', `<button class="btn sm" type="button" data-act="replace">${ic('upload')}Send the file again</button>`);
   // The tester is only told to ask for another link; what has to change is said here, to the owner.
@@ -765,7 +767,7 @@ function renderDetail(slug) {
     return;
   }
   if (FILE.slug !== slug || !qs('.detail', v)) {
-    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinList: null, notes: null, fresh: '', again: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set(), fullTitle: false, password: '' });
+    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinList: null, notes: null, fresh: '', again: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set(), fullTitle: false, password: '', justOff: null });
     S.detailDirty = false;
     const part = (...names) => names.map((n) => `<div data-part="${n}"></div>`).join('');
     v.innerHTML = `${part('crumbs')}<div class="detail"><div class="lift"><div class="lift-in">${part('status', 'head', 'link', 'fresh', 'shot')}</div></div>
@@ -823,8 +825,9 @@ const whyFile = (r, typed, a, body) => {
   return errText(r, notSaved(a, body));
 };
 // One change to this file. The server refuses it when the file moved on since the page read it;
-// then the list is read again and the page says so.
-async function change(a, part, body, typed) {
+// then the list is read again and the page says so. `quiet` when a message says what changed, so that
+// it is not also called "Saved".
+async function change(a, part, body, typed, quiet) {
   say(part, 'Saving…');
   const item = { a: { ...a } };
   await sendChanges([item], { patch: () => body });
@@ -841,7 +844,7 @@ async function change(a, part, body, typed) {
   if (r.ok) {
     const live = bySlug(body.slug || a.slug);
     if (live && 'releaseNotes' in body) { live.app = { ...live.app, releaseNotes: body.releaseNotes || undefined }; delete live.releaseNotes; }
-    FILE.msg[part] = { ok: 'Saved' };
+    FILE.msg[part] = quiet ? null : { ok: 'Saved' };
     setTimeout(() => { if (FILE.msg[part] && FILE.msg[part].ok) { say(part, ''); } }, 4000);
   } else {
     FILE.msg[part] = { bad: lost || whyFile(r, typed, a, body) };
@@ -878,13 +881,14 @@ async function setAccess(a, vis) {
   const no = () => { repaintPart('access'); repaint(); setTimeout(() => qs('#vFile input[name=dVis]:checked')?.focus(), 30); };
   if (vis === 'public' && !(await confirmDlg('Make ' + nameOf(a) + ' public?', 'Anyone with the address can open it.' + (was === 'private' ? publicAgain([a]) : ''), 'Make public'))) return no();
   if (vis === 'private' && was === 'password' && !(await confirmDlg('Stop using the password?', 'The address and password you sent stop working. Send those people a private link instead.', 'Make private'))) return no();
-  const r = await change(a, 'access', { visibility: vis });
+  const toasted = (was === 'public' && vis === 'private') || (was === 'private' && vis === 'public');
+  const r = await change(a, 'access', { visibility: vis }, false, toasted);
   if (r.ok) accessUndo?._done('dismiss');
   // Undo puts back what was. After "Now public" that includes the private links already sent.
   const undo = (body, words) => ({ action: async () => {
     const live = current();
     if (!live || live.slug !== a.slug) return;
-    const back = await change(live, 'access', body);
+    const back = await change(live, 'access', body, false, !!words);
     if (back.ok && words) toast(words(back.data));
   } });
   if (r.ok && was === 'public' && vis === 'private') {
@@ -928,10 +932,11 @@ async function setEnd(a, days) {
   FILE.savingEnd = true;
   syncSaves();
   // One save at a time, each on top of what the one before it wrote.
-  const r = await (FILE.endSave = Promise.resolve(FILE.endSave).then(() => change(current() || a, 'access', { expiresAt: iso }, days === undefined)));
+  const typed = days === undefined;
+  const r = await (FILE.endSave = Promise.resolve(FILE.endSave).then(() => change(current() || a, 'access', { expiresAt: iso }, typed, typed)));
   FILE.savingEnd = false;
   if (!r.ok) return syncSaves();
-  if (a.visibility === 'private') say('access', 'Saved. Links you copied earlier keep their own end.');
+  if (a.visibility === 'private') say('access', (typed ? '' : 'Saved. ') + 'Links you copied earlier keep their own end.');
   for (const f of qsa('#vFile [data-f=expires], #vFile [data-f=expTime]')) f.value = f.defaultValue;
   syncSaves();
   // A date typed and left was saved without a press, so it can be taken back.

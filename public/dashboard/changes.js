@@ -483,12 +483,22 @@ async function turnOff(list) {
   return changeMany(on, {
     patch: () => ({ disabled: true }),
     doing: 'Turning off ' + plural(on.length, 'file'),
-    message: (done) => (onPage ? 'Turned off.' : 'Turned off ' + fileNames(done) + '. ' + (done.length === 1 ? 'Its link shows' : 'Their links show') + ' nothing until you turn ' + (done.length === 1 ? 'it' : 'them') + ' on.')
-      + (done.some((a) => a.pinsHeld) ? ' Within 10 minutes the pinned copies come back too.' : ''),
+    message: (done) => {
+      const pins = done.some((a) => a.pinsHeld) ? 'Within 10 minutes the pinned copies come back too.' : '';
+      // On the file's page the warning there says it, with the Undo in it.
+      if (onPage) {
+        FILE.justOff = { slug: done[0].slug, pins };
+        repaint();
+        announce(['Turned off.', pins].filter(Boolean).join(' '));
+        return '';
+      }
+      return 'Turned off ' + fileNames(done) + '. ' + (done.length === 1 ? 'Its link shows' : 'Their links show') + ' nothing until you turn ' + (done.length === 1 ? 'it' : 'them') + ' on.' + (pins && ' ' + pins);
+    },
     undo: (done) => turnOn(done),
   });
 }
 function turnOn(list) {
+  FILE.justOff = null;
   return changeMany(list, {
     patch: () => ({ disabled: false }),
     doing: 'Turning on ' + plural(list.length, 'file'),
