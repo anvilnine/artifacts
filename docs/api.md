@@ -86,7 +86,7 @@ Semantics:
 - Link previews: `description` and `ogImage` are what a chat app shows when someone pastes the link. `description` is one line, max 300 characters, with runs of whitespace collapsed to single spaces. `ogImage` must be an absolute `http://` or `https://` URL and cannot carry a username or password, capped at 2048 characters on the normalized URL; another artifact's URL works, a relative path does not, because the chat app fetches the image from its own base. Anything else is a `400`, not a silent drop. `PUT` keeps both when they are omitted, the way it keeps `tags` and `project`; `PATCH` with `""` clears one. Both ride `GET /api/artifacts`. The tags render in the viewer frame, in a markdown page and in the pdf viewer page, so an html, jsx, tsx or zip artifact carries them only while it is framed, and a redirect stores them and renders nothing. Both keep storing and both keep listing either way, so the dashboard dialogs and the CLI say when a preview will not show rather than letting it look set. Full rules in [Link previews](formats.md#link-previews).
 - `POST` with an existing slug → `409` (use `PUT` to update).
 - Disabled artifacts return `404`; expired ones (`expiresAt` in the past, or holding a value that cannot be read as a date at all) return `410`. Both keep their content: re-enable or clear/extend the expiry to serve again.
-- What those two statuses look like depends on who asked. A request whose `Accept` header names `text/html`, which is what a browser sends for a navigation, gets the branded card built from `shells/not-found.html`: `404 Artifact unavailable`, or `410 Artifact expired` with copy that says the expiry date passed. Anything else (curl, `fetch()`, an `<img>`, a range read) keeps the one-line `not found` / `artifact expired` body, so an asset request never gets an HTML page in place of the asset. `GET /a/:slug` itself always answers with the card, the way it always has for a miss. The JSON API routes are unaffected and keep their `{error}` bodies.
+- What those two statuses look like depends on who asked. A request whose `Accept` header names `text/html`, which is what a browser sends for a navigation, gets the branded page built from `shells/not-found.html`: "This link does not work" for a 404, or "This link has expired" for a 410. The page shows no status number. Anything else (curl, `fetch()`, an `<img>`, a range read) keeps the one-line `not found` / `artifact expired` body, so an asset request never gets an HTML page in place of the asset. `GET /a/:slug` itself always answers with the card, the way it always has for a miss. A browser that once opened a private link, and asks again without its key, gets "This private link needs its key" instead. The server reads that from a cookie on the visitor's own browser, so the answer is the same whether the file is there, turned off or gone. The JSON API routes are unaffected and keep their `{error}` bodies.
 - Tags: an array of strings, or one comma-separated string (the only form the zip endpoint's `?tags=` accepts). Each tag must match `[a-z0-9][a-z0-9-]{0,31}`; max 10 per artifact. Input is lowercased and deduplicated. `PATCH` replaces the whole list; an empty list clears it. `PUT` without `tags` keeps the existing ones. Artifacts published before tags existed list as `"tags": []`. In the web UI, tags render as chips — click one to filter the list.
 - Project: one grouping label per artifact, distinct from tags, which can be a nested path such as `Acme/Website/Q4`. Each segment takes Unicode letters/digits, spaces, and `-` `_` `.`, starts with a letter or digit, and is at most 64 chars; segments are joined by `/`, at most 4 deep and 200 chars in all. Whitespace around each `/` is trimmed and internal whitespace collapsed, so `Acme / Website` is stored as `Acme/Website`. Paths are stored in Unicode NFC, so `Café` typed with a precomposed `é` and with `e` plus a combining accent is one project, and the `?project=` filter normalizes the same way. More than 4 combining marks on one character is a `400`. An empty segment (`Acme//Q4`, a leading or trailing `/`) is a `400`. A value with no `/` is a top-level project, exactly as before nesting existed. Matching is **exact and case-sensitive**: `Acme` and `acme` are different projects. `PATCH` sets it; an empty string clears it. `PUT` without `project` keeps the existing one. `GET /api/artifacts?project=<path>` returns only the artifacts at exactly that path (an empty `?project=` is ignored, not a filter for "no project"); add `&descendants=1` to get everything at that path or under it (`Acme` and `Acme/...`, never a sibling such as `Acme2`). Duplicate, the zip and app routes, the CLI's `--project` and the MCP tools take the same paths.
 - Projects as folders: `GET /api/projects` lists every project as `{path, count, descendants, updatedAt}`, sorted so a parent comes straight before its children. The list is every path an artifact uses, every path created with `POST /api/projects`, and every ancestor of either, so `Acme/Website` alone also lists `Acme`. `count` is the artifacts at exactly that path, `descendants` those at it or under it, and `updatedAt` the newest artifact `updatedAt` at it or under it (`null` for an empty folder).
@@ -194,7 +194,7 @@ on as `previews: {auto: true|false}`.
 
 ## Viewer frame
 
-`GET /a/:slug` can wrap the artifact in a slim top frame (title + copy-link + hide toggle) that loads the artifact in an iframe. `?raw=1` returns the bare artifact — it's the URL the frame's iframe points at, and the escape hatch for embedding. Redirects are the exception: they are never framed, and `?raw=1` still answers the 301.
+`GET /a/:slug` can wrap the artifact in a slim top frame that loads the artifact in an iframe. The frame holds the sender's name and logo, the title, Copy link, Hide toolbar, and Download. Download appears for html, md and pdf. It saves the stored file, and a pdf with `"download": false` offers none. A private file has no Copy link: the frame says to reopen the original message on another device. `?raw=1` returns the bare artifact. It is the URL the frame's iframe points at, and the escape hatch for embedding. Redirects are the exception: they are never framed, and `?raw=1` still answers the 301.
 
 Whether an artifact is framed resolves as `config.frame.enabled && (meta.frame ?? config.frame.default)`:
 
@@ -251,23 +251,23 @@ Where each field lands:
 
 | Surface | What branding reaches it |
 |---|---|
-| `shells/frame.html` (the viewer frame) | Favicon, and a brand chip at the left of the bar: the logo when there is one, the product name otherwise. |
-| `shells/password.html` (the unlock gate) | Favicon, logo above the card, accent color, footer line. |
-| `shells/not-found.html` (the 404 and 410 pages) | Favicon, the logo in place of the built-in mark, accent color, footer line. One card renders both: a miss and an expired artifact differ only in the status number and the copy. |
+| `shells/frame.html` (the viewer frame) | Favicon, the logo and the product name at the left of the bar, and the accent color on Download. With neither set, a small Dropkiln mark. |
+| `shells/password.html` (the unlock gate) | Favicon, logo and product name at the top of the page, accent color, footer line. |
+| `shells/not-found.html` (the 404 and 410 pages) | Favicon, logo and product name in place of the Dropkiln mark, accent color, footer line. One page renders them all: only the words differ. |
+| `shells/app.html` (app install pages) | Favicon, logo and product name above the download button, accent color. |
 | `shells/md.html` (markdown pages) | Favicon, and the accent color for links, inline code and the blockquote rule. |
 | `shells/jsx.html` (React pages) | Favicon and the error readout's label. |
 | The dashboard (`public/index.html`) | Favicon, the tab title, the logo in place of the file and kiln on the sign-in card and in the header, the product name in place of the wordmark, and the accent for every interactive color the console uses. `/favicon.ico` serves the transparent file by default. It redirects to a configured path or serves a configured inline image. Hosts with their own logo or a different product name get an empty 204 until they set a favicon. |
 | Share-link tags (`og:` / `twitter:`) | `og:site_name` from the product name, and the logo as `og:image` for an artifact that carries none. A path `logoUrl` is resolved against `BASE_URL`, because an unfurler fetches it from its own host. A `data:` logo supplies no `og:image`: no unfurler reads one. |
 
-`productName` names the product, not the thing the product publishes. It reaches the frame chip,
-`og:site_name`, the footer line and the jsx error label, and it is used exactly as typed,
-capitalization included. It is never substituted into the wording a viewer reads about an item:
-the 404 says "Artifact unavailable" and the gate says "Protected artifact" on every install,
-because "Dropkiln unavailable" reads as "the service is down" rather than "this link is wrong".
+`productName` is the name a recipient sees as the sender. It reaches the frame, the password,
+error and app install pages, `og:site_name`, the description of a link preview that has none, and
+the jsx error label, and it is used exactly as typed, capitalization included. It never replaces
+the headings, because "Dropkiln unavailable" reads as "the service is down" rather than "this
+link is wrong".
 
-`accentColor` takes over every accent role in a shell at once, the two translucent washes
-included, which `color-mix()` derives from the same value, and it drives the operator console as
-well. Each shell carries a light and a dark value for its accent. The dark one is the accent
+`accentColor` takes over every accent role in a shell at once, and it drives the operator console
+as well. Each shell carries a light and a dark value for its accent. The dark one is the accent
 mixed toward white, one percent at a time, until it reads 4.5:1 on the dark paper `#201F37`, and
 it is written out as a plain hex value. The console gets both as `--dk-accent` (fill),
 `--dk-accent-text` (links: the accent on light, a lightened value on dark) and
@@ -276,9 +276,8 @@ computed rather than mixed by the browser, and held so the text on it reads 4.5:
 mixes as much of the accent into the paper as that allows, up to 13%; on dark it is the accent at
 28% on `#201F37`, and the dark text is lightened until it reads 4.5:1 on that tint, a little
 lighter than the shells' dark accent. With nothing configured the console uses Dropkiln ink blue, `#2E16DF`, with
-`#ADA3FF` on dark. The unlock button's label is picked from the accent's
-luminance, `#0b0d0f` on a light accent and `#ffffff` on a dark one, and the hover fill gets its
-own label the same way, because hovering lightens the fill. The error reds are not accent roles:
+`#ADA3FF` on dark. The pages a recipient sees use the same pair. A button's label is picked from
+the accent's luminance, `#0b0d0f` on a light accent and `#ffffff` on a dark one. The error reds are not accent roles:
 they say "this failed", and a blue-branded instance should not get a blue error message.
 
 **The accent has to read at 4.5:1 on the light paper, and a value that does not is refused.**
@@ -297,7 +296,7 @@ since their grounds never changed, while the dashboard paints its built-in accen
 so saving another branding field does not trip over it. Any new accent is held to today's rule. A
 stored value that never passed the old rule falls back to the built-in accent everywhere.
 
-The 404, password, markdown and frame pages render per request, so a `PUT` shows on the next
+The 404, password, markdown, app install and frame pages render per request, so a `PUT` shows on the next
 view. `jsx` artifacts are built once, at publish time, and keep the branding they were built with
 until they are republished; their frame still rebrands, because the frame is rendered per request.
 `html` artifacts carry no branding at all: there is no html shell, the bytes you posted are the

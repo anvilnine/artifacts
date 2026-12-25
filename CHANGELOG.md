@@ -12,6 +12,13 @@
 
 ### Changed
 
+- **The pages a recipient sees.** The password, not-found, expired and app install pages and the viewer toolbar share one new look, with your name and logo on them, on a phone too. With neither set they show a small Dropkiln mark. The headings use everyday words, and no page shows a status number.
+- **Password page.** It has Show password, keeps what was typed after a mistake, and says what went wrong under the field.
+- **Toolbar.** Download for HTML, Markdown and PDF files (not for a PDF with downloads off), Hide toolbar and Show toolbar in place of Hide and Frame, and an Appearance control in place of Auto. It never sits on top of the file.
+- **Private links.** A browser that opened one before and returns without its key is told to reopen the original message.
+- **Link previews.** PDF, diagram and app pages name the sender too. With a product name set, a file with no description gets "From" and the name.
+- **App install pages.** They say who published the build, and warn that removing an app can delete its data.
+- The built-in accent on these pages is now Dropkiln ink blue, as in the dashboard.
 - Repeat visits to shared files and the dashboard file list can reuse an unchanged copy. Access is checked on every visit, and large text files are sent with gzip to browsers that accept it. Set `PRIVATE_NO_STORE=1` to keep browsers from storing private files.
 - The signed-in owner and a `full` key can now download a file that is turned off or expired, with `GET /api/artifacts/:slug/source`. Visitors and `read` or `publish` keys see no change.
 - A full library and a taken address are now different errors. The answer has a `code`: `no_room_files`, `no_room_storage` or `name_taken`. The status codes are the same as before.

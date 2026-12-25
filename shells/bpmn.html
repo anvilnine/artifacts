@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex, nofollow">
 <title>{{TITLE}}</title>
 {{SOCIAL}}
@@ -12,48 +13,33 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bpmn-js@18.31.0/dist/assets/diagram-js.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bpmn-js@18.31.0/dist/assets/bpmn-js.css">
 <style>
+{{PAGE_CSS}}
   :root {
-    color-scheme: light dark;
-    --bar-bg: #ffffff;
-    --bar-fg: #1f2328;
-    --bar-muted: #59636e;
-    --bar-border: #d8d2cc;
-    --bar-hover: #f0ece7;
-    --page-bg: #ffffff;
+    --bar-bg: var(--paper); --bar-fg: var(--ink); --bar-muted: var(--muted); --bar-border: var(--hair); --bar-hover: var(--hover);
     /* The diagram's own colours, handed to the renderer rather than read from CSS. */
-    --shape-fill: #ffffff;
-    --shape-stroke: #1f2328;
-    --shape-label: #1f2328;
+    --shape-fill: #ffffff; --shape-stroke: #0c0b15; --shape-label: #0c0b15; --page-bg: #faf9fa;
   }
-  /* Dark = Anvil Nine "Molten Steel", the same tokens the pdf and markdown shells use. */
   @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --bar-bg: #101317; --bar-fg: #edeae4; --bar-muted: #9da3a9;
-      --bar-border: #242b33; --bar-hover: #1b2026; --page-bg: #0b0d0f;
-      --shape-fill: #15191e; --shape-stroke: #cfccc5; --shape-label: #cfccc5;
-    }
+    :root:not([data-theme="light"]) { --shape-fill: #201f37; --shape-stroke: #d7d5e7; --shape-label: #f0eff7; --page-bg: #0c0b15; }
   }
-  :root[data-theme="dark"] {
-    --bar-bg: #101317; --bar-fg: #edeae4; --bar-muted: #9da3a9;
-    --bar-border: #242b33; --bar-hover: #1b2026; --page-bg: #0b0d0f;
-    --shape-fill: #15191e; --shape-stroke: #cfccc5; --shape-label: #cfccc5;
-  }
+  :root[data-theme="dark"] { --shape-fill: #201f37; --shape-stroke: #d7d5e7; --shape-label: #f0eff7; --page-bg: #0c0b15; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
   body {
     background: var(--page-bg); color: var(--bar-fg);
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
-  #canvas { position: absolute; inset: 0; }
+  /* The buttons have their own strip, so they never sit on the diagram. */
+  #canvas { position: absolute; inset: 60px 0 0; }
   /* Top right, clear of the bpmn.io mark the viewer draws bottom right, which its licence
      requires to stay visible. */
   #tools {
-    position: absolute; top: 12px; right: 12px; z-index: 10;
+    position: absolute; top: 8px; right: 8px; z-index: 10;
     display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end;
   }
   .act {
-    display: inline-flex; align-items: center; gap: 5px;
-    padding: 5px 10px; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    min-width: 44px; min-height: 44px; padding: 0 12px; border-radius: 10px;
     border: 1px solid var(--bar-border); background: var(--bar-bg);
     color: var(--bar-muted); font-size: 13px; font-family: inherit;
     cursor: pointer;
@@ -64,13 +50,19 @@
     align-items: center; justify-content: center; padding: 32px 20px; text-align: center;
   }
   #error p { margin: 0; max-width: 46ch; color: var(--bar-muted); font-size: 14px; line-height: 1.5; }
+  /* Only Fit drops its word: the two downloads look the same without theirs. */
   @media (max-width: 480px) {
-    .act .label { display: none; }
+    #fit .label { display: none; }
   }
 </style>
 </head>
 <body>
   <div id="canvas"></div>
+  <div class="dk-loading" id="loading" role="status">
+    <span class="leaf" aria-hidden="true"></span>
+    <p>Opening the diagram</p>
+    <span class="track" aria-hidden="true"></span>
+  </div>
   <div id="tools">
     <button class="act" id="fit" type="button" title="Fit the diagram to the window" aria-label="Fit the diagram to the window">&#8689;&nbsp;<span class="label">Fit</span></button>
     <button class="act" id="zoomIn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
@@ -99,6 +91,7 @@
         var box = document.getElementById('error');
         box.querySelector('p').textContent = message;
         box.style.display = 'flex';
+        document.getElementById('loading').hidden = true;
         document.getElementById('tools').style.display = 'none';
       }
       if (!window.BpmnJS) {
@@ -130,6 +123,7 @@
         if (viewer) viewer.destroy();
         viewer = new BpmnJS({ container: canvasEl, bpmnRenderer: colours() });
         viewer.importXML(xml).then(function () {
+          document.getElementById('loading').hidden = true;
           var canvas = viewer.get('canvas');
           if (box) canvas.viewbox({ x: box.x, y: box.y, width: box.width, height: box.height });
           else canvas.zoom('fit-viewport', 'auto');

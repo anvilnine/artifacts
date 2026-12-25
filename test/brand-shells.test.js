@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  accentRoles,
   frameBrandSlots,
   jsxBrandSlots,
   passwordBrandSlots,
@@ -11,14 +12,14 @@ import {
 const NONE = { productName: '', logoUrl: '', faviconUrl: '', accentColor: '', footerText: '' };
 const brand = (over) => ({ ...NONE, ...over });
 
-// #f0502a reads 5.46:1 against the hardcoded #0b0d0f label, so the default passes. #1d4ed8 reads
-// 2.90:1 and #0b0d0f against itself reads 1.00:1, an invisible label on a perfectly valid accent.
-test('the unlock button picks a label that reads on the accent', () => {
-  assert.equal(passwordBrandSlots(NONE).BTN_FG, '#0b0d0f');
-  assert.equal(passwordBrandSlots(brand({ accentColor: '#ffe600' })).BTN_FG, '#0b0d0f');
-  assert.equal(passwordBrandSlots(brand({ accentColor: '#1d4ed8' })).BTN_FG, '#ffffff');
-  assert.equal(passwordBrandSlots(brand({ accentColor: '#0b0d0f' })).BTN_FG, '#ffffff');
-  assert.equal(passwordBrandSlots(brand({ accentColor: 'hsl(220 90% 30%)' })).BTN_FG, '#ffffff');
+// A label hardcoded to one color is invisible on some perfectly valid accent.
+test('the main button picks a label that reads on the accent', () => {
+  const label = (accentColor) => accentRoles(brand({ accentColor })).light.label;
+  assert.equal(label('#ffe600'), '#0b0d0f');
+  assert.equal(label('#1d4ed8'), '#ffffff');
+  assert.equal(label('hsl(220 90% 30%)'), '#ffffff');
+  // The dark theme lightens the accent, so its label is picked on its own.
+  assert.equal(accentRoles(brand({ accentColor: '#0b0d0f' })).dark.label, '#0b0d0f');
 });
 
 test('branding text is escaped on the way into the page', () => {

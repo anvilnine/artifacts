@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex, nofollow">
 <title>{{TITLE}}</title>
 {{SOCIAL}}
@@ -10,35 +11,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-  :root {
-    color-scheme: light dark;
-    --bar-bg: #ffffff;
-    --bar-fg: #1f2328;
-    --bar-muted: #59636e;
-    --bar-border: #d8d2cc;
-    --bar-hover: #f0ece7;
-    --page-bg: #f0ece7;
-    --link: #c73d1d;
-  }
-  /* Dark = Anvil Nine "Molten Steel", the same tokens the viewer frame and the markdown
-     shell use, so a PDF page reads like the rest of the chrome. */
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --bar-bg: #101317; --bar-fg: #edeae4; --bar-muted: #9da3a9;
-      --bar-border: #242b33; --bar-hover: #1b2026;
-      --page-bg: #0b0d0f; --link: #ff7550;
-    }
-  }
-  :root[data-theme="dark"] {
-    --bar-bg: #101317; --bar-fg: #edeae4; --bar-muted: #9da3a9;
-    --bar-border: #242b33; --bar-hover: #1b2026;
-    --page-bg: #0b0d0f; --link: #ff7550;
-  }
-  :root[data-theme="light"] {
-    --bar-bg: #ffffff; --bar-fg: #1f2328; --bar-muted: #59636e;
-    --bar-border: #d8d2cc; --bar-hover: #f0ece7;
-    --page-bg: #f0ece7; --link: #c73d1d;
-  }
+{{PAGE_CSS}}
+  :root { --bar-bg: var(--paper); --bar-fg: var(--ink); --bar-muted: var(--muted); --bar-border: var(--hair); --bar-hover: var(--hover); --page-bg: var(--wall); }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
   body {
@@ -61,16 +35,18 @@
   }
   .act {
     flex: 0 0 auto;
-    display: inline-flex; align-items: center; gap: 5px;
-    padding: 5px 10px; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    min-width: 44px; min-height: 36px; padding: 0 12px; border-radius: 10px;
     border: 1px solid var(--bar-border); background: transparent;
     color: var(--bar-muted); font-size: 13px; font-family: inherit;
     text-decoration: none; cursor: pointer;
   }
   .act:hover { background: var(--bar-hover); color: var(--bar-fg); }
+  @media (pointer: coarse) { .act { min-height: 44px; } #bar { height: 56px !important; } }
 
   #stage { flex: 1 1 auto; position: relative; min-height: 0; }
-  #doc { width: 100%; height: 100%; border: 0; display: block; }
+  /* Above the loading note, so the document covers it the moment it paints. */
+  #doc { position: relative; z-index: 2; width: 100%; height: 100%; border: 0; display: block; }
 
   /* minimal: the document and nothing else. The bar is left out of the markup, so this only
      has to take the page background back to plain. */
@@ -78,10 +54,11 @@
 
   /* presentation: a whole page at a time on a dark backdrop, whatever the reader's theme.
      The bar stays because it holds the full-screen button. */
-  body.mode-presentation { background: #0b0d0f; }
-  body.mode-presentation #bar { background: #101317; color: #edeae4; border-bottom-color: #242b33; }
-  body.mode-presentation .act { border-color: #242b33; color: #9da3a9; }
-  body.mode-presentation .act:hover { background: #1b2026; color: #edeae4; }
+  body.mode-presentation { background: #0c0b15; }
+  body.mode-presentation .dk-loading { background: #0c0b15; color: #b6b2d2; }
+  body.mode-presentation #bar { background: #201f37; color: #f0eff7; border-bottom-color: #3a3760; }
+  body.mode-presentation .act { border-color: #3a3760; color: #b6b2d2; }
+  body.mode-presentation .act:hover { background: #29284a; color: #f0eff7; }
   body.mode-presentation #stage { padding: 0; }
 
   /* Shown by the browser when it refuses application/pdf outright, and moved out of the
@@ -93,7 +70,7 @@
     gap: 12px; height: 100%; padding: 32px 20px; text-align: center;
   }
   #fallback p { margin: 0; max-width: 34ch; color: var(--bar-muted); font-size: 14px; line-height: 1.5; }
-  #fallback .act { border-color: var(--link); color: var(--link); }
+  #fallback .act { min-height: 44px; border-color: var(--acc-t); color: var(--acc-t); }
 
   /* Under about 480px the title alone fills the bar, so the labels drop to their icons. */
   @media (max-width: 480px) {
@@ -107,11 +84,16 @@
   {{BAR}}
 
   <div id="stage">
+    <div class="dk-loading" id="loading" role="status">
+      <span class="leaf" aria-hidden="true"></span>
+      <p>Opening the PDF</p>
+      <span class="track" aria-hidden="true"></span>
+    </div>
     <!-- onload as an attribute, not a listener added below: the file can finish loading
          before the parser reaches the script at the end of the body, and a listener added
          after the event has fired would read as a browser that painted nothing. -->
     <object id="doc" data="{{EMBED_URL}}" type="application/pdf" title="{{TITLE}}"
-            onload="this.dataset.loaded = '1'">
+            onload="this.dataset.loaded = '1'; document.getElementById('loading').hidden = true">
       <div id="fallback">
         <p>{{FALLBACK_TEXT}}</p>
         {{FALLBACK_LINKS}}
@@ -152,6 +134,7 @@
       function probe() {
         setTimeout(function () {
           if (obj.dataset.loaded) return;
+          document.getElementById('loading').hidden = true;
           stage.appendChild(fallback); // out of the object, where it will actually be drawn
           obj.remove();
         }, 1500);

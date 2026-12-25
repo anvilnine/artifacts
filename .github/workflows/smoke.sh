@@ -94,7 +94,7 @@ notfound_body=$(mktemp)
 code=$(curl -s -D "$notfound_headers" -o "$notfound_body" -w '%{http_code}' "$BASE/a/does-not-exist-zzz")
 expect_code 404 "$code" "missing artifact"
 grep -qi '^Content-Type: text/html' "$notfound_headers" || fail "missing artifact is not HTML"
-grep -q 'Artifact unavailable' "$notfound_body" || fail "missing artifact page copy missing"
+grep -q 'data-state="missing"' "$notfound_body" || fail "missing artifact did not get the not-found page"
 rm "$notfound_headers"
 rm "$notfound_body"
 echo "ok: branded artifact-not-found page"
@@ -183,9 +183,7 @@ code=$(curl -s -H 'Accept: text/html' -H "If-None-Match: $public_etag" -D "$expi
 expect_code 410 "$code" "expired artifact page"
 grep -qi '^Content-Type: text/html' "$expired_headers" || fail "expired artifact is not HTML"
 grep -qi '^Vary: Accept' "$expired_headers" || fail "expired card has no Vary: Accept"
-grep -q 'Artifact expired' "$expired_body" || fail "expired page copy missing"
-grep -q '<p class="status">410</p>' "$expired_body" || fail "expired page does not show 410"
-grep -q 'Artifact unavailable' "$expired_body" && fail "expired page reuses the 404 copy"
+grep -q 'data-state="expired"' "$expired_body" || fail "expired artifact did not get the expired page"
 rm "$expired_headers"
 rm "$expired_body"
 echo "ok: branded artifact-expired page"
@@ -210,7 +208,7 @@ echo "ok: the expired page splits by Accept"
 curl -s "$BASE/a/ci-smoke/source" | grepq '^artifact expired$' || fail "expired source body changed for a machine"
 card=$(mktemp)
 curl -s -H 'Accept: text/html' -o "$card" "$BASE/a/ci-smoke/source"
-grep -q 'Artifact expired' "$card" || fail "expired source has no card for a browser"
+grep -q 'data-state="expired"' "$card" || fail "expired source has no card for a browser"
 rm "$card"
 code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Accept: text/html' "$BASE/a/ci-smoke/source")
 expect_code 410 "$code" "expired source keeps its status for a browser"
@@ -391,6 +389,23 @@ printf '%s' "$privpage" | grepq -F "<meta property=\"og:url\" content=\"$BASE/a/
 if printf '%s' "$privpage" | grepq 'og:url[^>]*k='; then fail "og:url carried a capability token"; fi
 curl -sf -X DELETE "$BASE/api/artifacts/ci-preview-priv" -H "$AUTH" > /dev/null
 echo "ok: og:url is the permanent link, never the capability link"
+
+# A browser that had a private link's key and comes back without it is told to reopen the
+# original message. That page depends on the visitor's own cookie alone, so it is the same for a
+# file that is there and one that is gone, and a stranger still gets the plain not-found page.
+key_url=$(curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
+  -d '{"content":"<h1>key</h1>","type":"html","slug":"ci-needs-key","visibility":"private"}' \
+  | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+key_cookie=$(curl -s -D - -o /dev/null "$key_url" | grep -i '^set-cookie: ak_ci-needs-key=' | sed 's/^[^:]*: //;s/;.*//' | tr -d '\r')
+[ -n "$key_cookie" ] || fail "the key exchange did not remember the browser"
+curl -s -b "$key_cookie" "$BASE/a/ci-needs-key" | grepq 'data-state="needs-key"' || fail "a returning browser is not told to reopen its link"
+curl -s "$BASE/a/ci-needs-key" | grepq 'data-state="missing"' || fail "a stranger can tell a private file is there"
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$key_cookie" "$BASE/a/ci-needs-key")
+expect_code 404 "$code" "private link without its key"
+curl -s -b "$key_cookie" "$BASE/a/ci-needs-key?k=wrong" | grepq 'data-state="missing"' || fail "a refused key still asks for the key"
+curl -sf -X DELETE "$BASE/api/artifacts/ci-needs-key" -H "$AUTH" > /dev/null
+curl -s -b "$key_cookie" "$BASE/a/ci-needs-key" | grepq 'data-state="needs-key"' || fail "the needs-key page depends on whether the file exists"
+echo "ok: a private link without its key gives nothing away"
 
 # A content-only PUT keeps them, the way it keeps tags and project.
 curl -sf -X PUT "$BASE/api/artifacts/ci-preview" -H "$AUTH" -H "$JSON" \
@@ -1641,7 +1656,7 @@ curl -s "$BASE/api/config" -H "$AUTH" | grepq -F "$brand_before" || fail "brandi
 if [ "$host_branded" = no ]; then
   # not just the wording: a bug that left accentColor set while the copy read right would pass
   # on the copy alone.
-  curl -s "$BASE/a/does-not-exist-zzz" | grepq -- '--accent: #c73d1d' || fail "branding reset did not restore the built-in accent"
+  curl -s "$BASE/a/does-not-exist-zzz" | grepq -- '--btn: #2E16DF' || fail "branding reset did not restore the built-in accent"
   curl -s "$BASE/a/ci-brand-md?raw=1" | grepq -- '--link: #c73d1d' || fail "branding reset did not restore the built-in md link color"
 fi
 curl -sf -X DELETE "$BASE/api/artifacts/ci-brand-md" -H "$AUTH" > /dev/null
@@ -2253,6 +2268,7 @@ curl -sf -X PATCH "$BASE/api/artifacts/ci-pdf" -H "$AUTH" -H "$JSON" \
   -d '{"pdf":{"mode":"standard","download":false}}' > /dev/null
 raw=$(curl -s "$BASE/a/ci-pdf?raw=1")
 if printf '%s' "$raw" | grepq -F 'id="bar"'; then fail "an empty pdf toolbar is still rendered"; fi
+if curl -s "$BASE/a/ci-pdf" | grepq -F 'id="download"'; then fail "the toolbar offers a pdf whose downloads are off"; fi
 curl -sf -X PATCH "$BASE/api/artifacts/ci-pdf" -H "$AUTH" -H "$JSON" \
   -d '{"pdf":{"mode":"minimal","download":true}}' > /dev/null
 raw=$(curl -s "$BASE/a/ci-pdf?raw=1")
