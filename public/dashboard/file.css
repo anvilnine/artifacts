@@ -32,12 +32,13 @@
 .local { margin-top: var(--s2); color: var(--warn); font: var(--t-small); overflow-wrap: anywhere; }
 .waiting { margin-top: var(--s2); color: var(--muted); }
 .fresh, .file-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); padding: var(--s3) var(--s4); border-radius: var(--r-panel); }
-.fresh { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--s2) var(--s3); background: var(--ok-bg); }
-.fresh p { grid-area: 1 / 1; }
-.fresh .acts-row { grid-area: 1 / 2; }
-.fresh-x { grid-area: 1 / 3; align-self: start; }
+/* The words get the width and the buttons go under them: beside them the words were squeezed thin. */
+.fresh { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s2) var(--s3); background: var(--ok-bg); }
+.fresh > p:first-child { grid-area: 1 / 1; }
+.fresh > :is(.acts-row, .sent-link) { grid-column: 1 / -1; }
+.fresh-x { grid-area: 1 / 2; align-self: start; }
 .fresh p { display: flex; align-items: center; gap: var(--s2); }
-.fresh svg.i { color: var(--ok); }
+.fresh svg.i { flex: none; color: var(--ok); }
 .file-status { background: var(--warn-bg); }
 .file-status.bad { background: var(--danger-bg); }
 .file-status p { flex: 1 1 240px; padding-right: var(--s6); }
@@ -118,6 +119,7 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
 .live.whole { height: auto; aspect-ratio: 16 / 10; border-radius: var(--r-ctl); box-shadow: inset 0 0 0 1px var(--line); margin-bottom: var(--s3); }
 .nv-drop { padding: var(--s4); gap: var(--s2); }
 .paste { margin-bottom: var(--s3); }
+.resume { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin: var(--s3) 0 var(--s2); }
 .kept { margin-bottom: var(--s2); }
 .progress:empty { display: none; }
 .conflict { margin: var(--s3) 0; padding: var(--s3) var(--s4); border-radius: var(--r-panel); background: var(--warn-bg); }
@@ -154,10 +156,6 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
   .go-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); }
   .go-row :is(.btn-blue, .ask-btn, [data-act=retarget]) { grid-column: 1 / -1; }
   .who-can { font: var(--t-body); }
-  /* The cross stays at the top right; the button goes under the words. */
-  .fresh { grid-template-columns: minmax(0, 1fr) auto; }
-  .fresh .acts-row { grid-area: 2 / 1 / 3 / -1; }
-  .fresh-x { grid-area: 1 / 2; }
 }
 /* Said before a change that cannot be taken back, beside the way to keep a copy. */
 .not-kept { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin: 0 0 var(--s4); padding: var(--s3); border-radius: var(--r-ctl); background: var(--warn-bg); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent); }

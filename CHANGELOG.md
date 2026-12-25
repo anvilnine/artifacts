@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A revision reaches the client who asked for it.** "Publish a revision" under an answer shows what was asked, says what their pinned link still shows, and copies a new review link or the live one. Send stays in view on a small phone. Undo after making a private file public brings the sent links back.
+
 ### Before you upgrade
 
 - Update the server before the CLI and your scripts. The new CLI stops when an older server cannot do what an option asks.
