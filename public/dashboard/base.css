@@ -30,6 +30,21 @@
   --mono: 'JB Mono', ui-monospace, Menlo, Consolas, monospace;
   --ease: cubic-bezier(.2, .85, .25, 1); --spring: cubic-bezier(.3, 1.6, .45, 1);
   --ctl: 36px; --rail: 248px;
+
+  /* The scale every screen is built from. A value that is not here does not belong on a screen. */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s7: 32px; --s8: 48px;
+  --t-hero: 800 56px/54px var(--disp); --t-page: 800 32px/36px var(--disp); --t-dialog: 800 24px/28px var(--disp);
+  --t-section: 700 20px/24px var(--disp); --t-lead: 400 16px/24px var(--sans);
+  --t-body: 400 14px/20px var(--sans); --t-strong: 600 14px/20px var(--sans);
+  --t-small: 400 13px/20px var(--sans); --t-label: 600 13px/20px var(--sans);
+  --t-micro: 600 12px/16px var(--sans); --t-code: 500 12px/16px var(--mono);
+  --r-file: 4px; --r-ctl: 8px; --r-panel: 12px; --r-sheet: 16px; --r-pill: 999px;
+  --ctl-s: 32px; --ctl-in: 28px; --ctl-touch: 44px;
+  --lift-menu: 0 12px 28px -12px rgba(var(--srgb), .45); --lift-dialog: 0 24px 48px -16px rgba(var(--srgb), .5);
+  --fast: 120ms; --move: 200ms; --slow: 320ms;
+}
+@media (max-width: 719px) {
+  :root { --t-hero: 800 38px/38px var(--disp); --t-page: 800 28px/32px var(--disp); }
 }
 html[data-theme=dark] {
   color-scheme: dark;
