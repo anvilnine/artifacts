@@ -5033,7 +5033,7 @@ app.post('/api/auth/ticket', express.urlencoded({ extended: false, limit: '4kb' 
   const from = req.get('origin');
   if (from && LOGIN_TICKET_URL && from !== new URL(LOGIN_TICKET_URL).origin) return refuse(res, { status: 403, message: 'sign-in from this address is not accepted', code: 'wrong_origin' });
   try {
-    const { sub } = verifyLoginTicket(req.body?.ticket, { publicKey: ticketKey, audience: BASE_URL, now: Date.now(), startedAt: ticketsSince, seen: usedTickets });
+    const { sub } = verifyLoginTicket(req.body?.ticket, { publicKey: ticketKey, audience: BASE_URL, subject: process.env.LOGIN_TICKET_SUBJECT, now: Date.now(), startedAt: ticketsSince, seen: usedTickets });
     await issueSession(res, sub);
     logAuth('ticket', { ip: clientIp(req), outcome: 'ok' });
     res.set('Cache-Control', 'no-store').redirect(303, '/');

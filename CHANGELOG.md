@@ -137,6 +137,7 @@
 - Project names can have `,` `&` `+` `(` `)` and apostrophes, as in "Smith & Sons" and "O'Brien".
 - The CLI says more when something is wrong. A folder or ZIP given to `publish` names the `deploy` command, a file type that cannot be published says so, and a second publish of the same file names the first one with the command that replaces it. The `next:` line for agents shows only without a terminal.
 - A refused address says what is wrong with it. A file that does not fit says when it is stored twice, as sent and as the finished page.
+- With [sign-in from another service](docs/auth.md#sign-in-from-another-service), `LOGIN_TICKET_SUBJECT` names the one person whose tickets this server accepts.
 
 ### Fixed
 
