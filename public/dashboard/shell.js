@@ -81,7 +81,7 @@ function syncViews() {
     if (!a.hidden) shown++;
   }
   $('viewsFold').hidden = !shown;
-  $('sidebar').classList.toggle('bare', !S.items.length && !S.projects.size);
+  $('sidebar').classList.toggle('bare', S.loaded && !S.items.length && !S.projects.size);
 }
 // A short window folds the views away, unless one of them is open.
 $('viewsFold').addEventListener('click', () => {
