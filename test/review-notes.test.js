@@ -30,3 +30,11 @@ test('a note keeps its text and loses what no screen shows', () => {
   assert.equal(parseFeedback({ note: `a\tb\r\nc${tags}\u0000\u001b[1m é 漢 👩‍💻` }).note, 'a\tb\nc[1m é 漢 👩‍💻');
   assert.throws(() => parseFeedback({ note: tags }), { status: 400 });
 });
+
+test('a failed count tells the reviewer only that the note was not saved', async () => {
+  const write = async () => { throw Object.assign(new Error('storage'), { status: 409, code: 'usage_unavailable' }); };
+  await assert.rejects(addFeedback(memory(), 'draft', pin('a'), { note: 'hello' }, 'browser', { write }), err => {
+    assert.doesNotMatch(err.message, /storage/i);
+    return err.status === 409 && err.code !== 'usage_unavailable';
+  });
+});

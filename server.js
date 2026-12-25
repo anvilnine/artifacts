@@ -183,7 +183,8 @@ try {
 }
 const usage = createUsage({
   storage,
-  listMetas: () => listArtifactMetas(),
+  listMetas: stored => listArtifactMetas({}, stored),
+  snapshot: limits.limited ? limits.snapshot : undefined,
   version: VERSION,
   backend: process.env.STORAGE_BACKEND || 'local',
   reportUrl,
@@ -363,7 +364,10 @@ async function projectGrant(meta) {
   if (!meta.project) return null;
   const id = (await registry.sharedProjects()).get(meta.project);
   if (!id) return null;
-  const members = (await listArtifactMetas())
+  // Access depends on the latest token epochs, even after an uncertain write.
+  // A record that cannot be read is left out. Its file loses the grant and no other file does.
+  const stored = await storage.listMetas({ width: limits.limited ? 128 : undefined });
+  const members = (await listArtifactMetas({}, stored))
     .filter((m) => m.project === meta.project && !m.disabled && !isExpired(m) &&
       (m.visibility === 'private' || m.visibility === 'password'))
     .map((m) => [m.slug, grantEpoch(m), m.visibility])
@@ -1862,7 +1866,7 @@ function publicMeta(meta, { feedback = false } = {}) {
 // hand out (GET /api/keys counting redirects per key) goes through here.
 // `own` leaves out a record that names another folder, as in a copy made by hand.
 async function listArtifactMetas({ trash = false, own = trash !== false } = {}, metas) {
-  metas ??= await storage.listMetas();
+  metas ??= await limits.records();
   return metas
     .map(({ slug, buffer }) => {
       try {
@@ -1881,8 +1885,7 @@ async function listArtifactMetas({ trash = false, own = trash !== false } = {}, 
 // What takes up room, for lib/limits.js. A folder whose record is damaged or names another file is
 // measured by what is in it. It counts as a file unless it is in Trash or a rename left it beside
 // the original.
-async function listForLimits() {
-  const stored = await storage.listMetas();
+async function listForLimits(stored) {
   const own = await listArtifactMetas({ trash: null }, stored);
   const named = new Set(own.map((meta) => meta.slug));
   const others = stored.filter(({ slug }) => SLUG_RE.test(slug) && !named.has(slug)).map(({ slug, buffer }) => {
@@ -1930,7 +1933,8 @@ async function patchArtifact(slug, patch, expected, createdAt, { card = false } 
     throw new ApiError(400, SLUG_MESSAGE);
   }
   await (renaming ? settleMark(slug) : settleHere(slug));
-  return withMetaChains(renaming ? [slug, newSlug] : [slug], () => applyPatch(slug, patch, newSlug, expected, createdAt, card));
+  const apply = () => applyPatch(slug, patch, newSlug, expected, createdAt, card);
+  return withMetaChains(renaming ? [slug, newSlug] : [slug], apply);
 }
 
 // Reads a patch and returns the values to write, or throws on the first one the server refuses.
@@ -4350,9 +4354,7 @@ app.put('/api/start', requireSession, jsonCredential, startStatus);
 // `limits` is null on a server without them, which then does not measure old versions and Trash.
 // A store that cannot list its files leaves `report` and `limits` null. The setting still answers.
 async function usageStatus() {
-  const status = await usage.status({ partly: true });
-  const room = limits.limited ? await limits.usage({ detail: true }).catch((err) => { console.error('Could not count the files', err); return null; }) : null;
-  return { ...status, limits: room };
+  return usage.status({ partly: true });
 }
 
 app.get('/api/usage', requireAuth('full'), async (req, res, next) => {
@@ -5364,7 +5366,7 @@ app.use((err, req, res, next) => {
 
 async function cleanTrashAndPins() {
   try {
-    let metas = await storage.listMetas();
+    let metas = await limits.forCleanup();
     const stopped = metas.flatMap(({ slug, buffer }) => {
       try {
         const m = JSON.parse(buffer.toString('utf8'));
