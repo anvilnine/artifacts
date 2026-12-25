@@ -334,7 +334,7 @@ function statusHtml(a) {
   const download = `<button class="btn sm" type="button" data-act="download">${ic('download')}Download</button>`;
   // The banner above says what is closed and where to go; this is about this file.
   if (S.limits.mode === 'closed') return box('bad', 'You can still download this file.', download);
-  if (a.disabled) return box('warn', 'Turned off. Turn it on to open the link again. You can still download the file.', `<button class="btn sm" type="button" data-act="toggle">Turn on</button>` + download);
+  if (a.disabled) return box('warn', 'Turned off. Its link shows nothing until you turn it on. You can still download the file.', `<button class="btn sm" type="button" data-act="toggle">Turn on</button>` + download);
   if (expired(a)) return box('warn', 'Remove the end date, or set a later one, to open the link again. You can still download the file.', `<button class="btn sm" type="button" data-act="end" data-ed="0">Remove the end date</button>` + download);
   if (FILE.versions && FILE.versions.revision === null) return box('bad', 'The stored file is missing. Send a new version to repair it. The link stays the same.', `<button class="btn sm" type="button" data-act="replace">${ic('upload')}Send the file again</button>`);
   return '';
@@ -514,7 +514,7 @@ function rareHtml(a) {
   return `<details class="panel rare"><summary>${ic('chev')}Turn off, change the address or delete</summary>
     <ul class="rows">
       ${row('Change the address', 'The link changes. The old one stops working.', btn('rename', 'Change address'))}
-      ${row(a.disabled ? 'Turn on' : 'Turn off', a.disabled ? 'The link works again.' : 'The link shows nothing until you turn it on.', btn('toggle', a.disabled ? 'Turn on' : 'Turn off'))}
+      ${row(a.disabled ? 'Turn on' : 'Turn off', a.disabled ? 'The link works again.' : 'Its link shows nothing until you turn it on.', btn('toggle', a.disabled ? 'Turn on' : 'Turn off'))}
       ${row('Duplicate', 'A second file with its own link.', btn('dup', 'Duplicate'))}
       ${row('Move to Trash', 'You can bring it back for 30 days.', btn('trash', 'Move to Trash'))}
       ${row('Delete for good', 'No way back after a few seconds.', btn('delete', 'Delete', ' btn-danger'))}
@@ -660,15 +660,18 @@ async function change(a, part, body, typed) {
   renderAll();
   return r;
 }
+let arrowing = false;
 async function setAccess(a, vis) {
   const was = a.visibility || 'public';
   FILE.pending = vis === 'password' && was !== 'password' ? 'password' : '';
   if (FILE.pending || vis === was) {
     repaint();
-    if (vis === 'password') qs('#dPassword')?.focus();
+    // Arrows walk through the choices: a field that took the focus would stop them halfway.
+    if (vis === 'password' && !arrowing) qs('#dPassword')?.focus();
     return;
   }
-  const no = () => { repaintPart('access'); repaint(); };
+  // A choice that was not taken goes back, and the focus with it, also after the dialog's own return.
+  const no = () => { repaintPart('access'); repaint(); setTimeout(() => qs('#vFile input[name=dVis]:checked')?.focus(), 30); };
   if (vis === 'public' && !(await confirmDlg('Make ' + nameOf(a) + ' public?', 'Anyone with the address can open it. Private links you sent keep working.', 'Make public'))) return no();
   if (vis === 'private' && was === 'password' && !(await confirmDlg('Stop using the password?', 'The address and password you sent stop working. Send those people a private link instead.', 'Make private'))) return no();
   const r = await change(a, 'access', { visibility: vis });
@@ -724,9 +727,12 @@ function linkBox(a, url, note) {
   }));
   return box;
 }
-// Said before a change that ends the pinned copies, and only when there are some.
-const pinsEndText = () => Array.isArray(FILE.pins) && FILE.pins.length
-  ? ' Its ' + plural(FILE.pins.length, 'pinned copy', 'pinned copies') + ' end' + (FILE.pins.length === 1 ? 's' : '') + ' for good too.' : '';
+// Said before a change that ends the pinned copies, and only when there are some. The same words as
+// pinsMayEnd() in changes.js.
+function pinsEndText() {
+  const n = Array.isArray(FILE.pins) ? FILE.pins.length : 0;
+  return !n ? '' : ' It has ' + plural(n, 'pinned copy', 'pinned copies') + '. ' + (n === 1 ? 'It ends' : 'They end') + ' for good, and Undo does not bring ' + (n === 1 ? 'it' : 'them') + ' back.';
+}
 async function changeLink(a) {
   const body = 'These stop working now: every link you have sent, and every browser that already opened one.' + pinsEndText()
     + (a.visibility === 'password' ? ' The address and the password stay.' : ' The file stays, and you get a new link to send.');
@@ -765,7 +771,7 @@ async function renameSlug(a) {
   toast('The address is now /a/' + s + '.');
 }
 async function deleteFile(a) {
-  if (!(await confirmDlg('Delete ' + nameOf(a) + ' for good?', 'The link stops working for everyone and the file is removed.' + pinsEndText() + ' You can undo for a few seconds.', 'Delete file', true))) return;
+  if (!(await confirmDlg('Delete ' + nameOf(a) + ' for good?', 'The link stops working for everyone and the file is removed' + (Array.isArray(FILE.pins) && FILE.pins.length ? ', with its ' + plural(FILE.pins.length, 'pinned copy', 'pinned copies') : '') + '. You can undo for a few seconds.', 'Delete file', true))) return;
   S.detailDirty = false;
   const back = a.project ? projHash(a.project) : '#library';
   const row = deleteLater([a]);
@@ -1215,7 +1221,9 @@ $('vFile').addEventListener('input', (e) => {
   if (err) err.textContent = '';
   syncSaves();
 });
+$('vFile').addEventListener('pointerdown', () => { arrowing = false; });
 $('vFile').addEventListener('keydown', (e) => {
+  arrowing = e.target.name === 'dVis' && e.key.startsWith('Arrow');
   const f = e.target.dataset && e.target.dataset.f, a = current();
   if (!a) return;
   if (e.key === 'Escape' && f === 'title') { e.preventDefault(); e.stopPropagation(); qs('#vFile [data-act=title-cancel]').click(); }
