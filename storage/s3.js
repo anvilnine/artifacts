@@ -184,15 +184,34 @@ export async function create() {
     await drain(res);
   }
 
-  async function deleteKeys(keys) {
-    for (const key of keys) {
+  // A folder holds up to thousands of objects. After a failure no new call starts, and the ones that
+  // run are waited for, so nothing lands after the caller has moved on.
+  async function forEachKey(keys, run) {
+    const queue = keys.values();
+    let failure;
+    await Promise.all(Array.from({ length: 8 }, async () => {
+      for (const key of queue) {
+        if (failure) return;
+        try {
+          await run(key);
+        } catch (err) {
+          failure ??= err;
+        }
+      }
+    }));
+    if (failure) throw failure;
+  }
+
+  async function deleteKeys(keys, before) {
+    await forEachKey(keys, async (key) => {
+      before?.();
       const res = await send(objectUrl(key), { method: 'DELETE' });
       if (!res.ok && res.status !== 404) {
         await drain(res);
         throw new Error(`s3 delete ${key}: ${res.status}`);
       }
       await drain(res);
-    }
+    });
   }
 
   const backend = {
@@ -278,37 +297,15 @@ export async function create() {
       return metas.filter(Boolean);
     },
 
-    // Rename a whole namespace. No atomic multi-object rename exists on S3, so: copy every
-    // object (meta.json LAST so the destination only becomes visible once complete), then
-    // delete the source (meta.json FIRST). A crash between copy and delete leaves BOTH slugs
-    // briefly serving — a transient duplicate, never data loss. Server-side CopyObject keeps
-    // bytes off this process.
     listKeys,
 
-    async move(oldSlug, newSlug) {
-      const keys = await listKeys(oldSlug);
-      const metaLastForCopy = [...keys].sort(
-        (a, b) => (a.endsWith('/meta.json') ? 1 : 0) - (b.endsWith('/meta.json') ? 1 : 0),
-      );
-      for (const key of metaLastForCopy) {
-        const rel = key.slice(oldSlug.length + 1);
-        await copyObject(key, `${newSlug}/${rel}`);
-      }
-      const metaFirstForDelete = [...keys].sort(
-        (a, b) => (a.endsWith('/meta.json') ? -1 : 0) - (b.endsWith('/meta.json') ? -1 : 0),
-      );
-      await deleteKeys(metaFirstForDelete);
-    },
+    // There is no move: S3 cannot rename a folder. server.js copies, stores the new record, then deletes.
 
     // Copy every content object under src/ to dst/, skipping src/meta.json (the caller writes
     // the copy's meta last). Server-side CopyObject keeps bytes off this process.
     async copySlug(srcSlug, dstSlug) {
-      const keys = await listKeys(srcSlug);
-      for (const key of keys) {
-        if (key === `${srcSlug}/meta.json` || key.startsWith(`${srcSlug}/versions/`)) continue;
-        const rel = key.slice(srcSlug.length + 1);
-        await copyObject(key, `${dstSlug}/${rel}`);
-      }
+      const keys = (await listKeys(srcSlug)).filter((key) => key !== `${srcSlug}/meta.json` && !key.startsWith(`${srcSlug}/versions/`));
+      await forEachKey(keys, (key) => copyObject(key, `${dstSlug}/${key.slice(srcSlug.length + 1)}`));
     },
 
     // Remove one object. deleteKeys already treats a 404 as done, which is what a conversion
@@ -317,11 +314,13 @@ export async function create() {
       await deleteKeys([key]);
     },
 
-    async deleteSlug(slug) {
+    // The record goes last. While it is there the address is taken, so no other server can put a new
+    // file where this one is still deleting. The caller has made the record invisible before.
+    async deleteSlug(slug, { before } = {}) {
       const keys = await listKeys(slug);
       const meta = `${slug}/meta.json`;
-      if (keys.includes(meta)) await deleteKeys([meta]); // invisibility first
-      await deleteKeys(keys.filter((k) => k !== meta));
+      await deleteKeys(keys.filter((k) => k !== meta), before);
+      if (keys.includes(meta)) await deleteKeys([meta], before);
     },
 
     async init() {

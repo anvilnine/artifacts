@@ -34,7 +34,7 @@ function hashBytes(buf) {
 //   put(key, buf, contentType) -> Promise<void>   (upsert)
 //   listMetas()      -> Promise<[{slug, buffer}]>
 //   listKeys(folder) -> Promise<[key]>
-//   move(oldSlug, newSlug) -> Promise<void>
+//   move(oldSlug, newSlug, record?) -> Promise<true|void>   (true: stored `record` as the new meta.json in the same step)
 //   copySlug(srcSlug, dstSlug) -> Promise<void>
 //   delete(key)      -> Promise<void>
 //   deleteSlug(slug) -> Promise<void>
@@ -86,10 +86,10 @@ export function makeSqlStore(driver) {
       return driver.listKeys(folder);
     },
 
-    async move(oldSlug, newSlug) {
+    async move(oldSlug, newSlug, record) {
       assertSafeKey(oldSlug);
       assertSafeKey(newSlug);
-      await driver.move(oldSlug, newSlug);
+      return driver.move(oldSlug, newSlug, record);
     },
 
     async copySlug(srcSlug, dstSlug) {

@@ -1,7 +1,7 @@
 // A record that does not parse still holds its address: nothing may publish over the files beside it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 
@@ -75,4 +75,16 @@ test('a file deleted for good is in no download while its folder is still there'
   assert.equal((await server.api('GET', '/api/trash/kept/source')).status, 200);
   const zip = new AdmZip(Buffer.from(await (await server.api('GET', '/api/export')).arrayBuffer()));
   assert.deepEqual(JSON.parse(zip.readAsText('files.json')).files.map((file) => file.slug), ['kept']);
+});
+
+test('a rename goes to an address where only files without a record are left', async (t) => {
+  const server = await startServer();
+  t.after(() => server.stop());
+  const left = path.join(server.dataDir, 'artifacts', 'left');
+  await server.api('POST', '/api/artifacts', { slug: 'notes', type: 'md', content: 'mine' });
+  await mkdir(left);
+  await writeFile(path.join(left, 'source.md'), 'left over');
+  assert.equal((await server.api('PATCH', '/api/artifacts/notes', { slug: 'left' })).status, 200);
+  assert.equal(await (await server.api('GET', '/api/artifacts/left/source')).text(), 'mine');
+  assert.deepEqual((await readdir(left)).sort(), ['meta.json', 'source.md']);
 });

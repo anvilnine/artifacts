@@ -67,7 +67,7 @@ Semantics:
   | `artifact_not_found` | 404 | A replace or delete found nothing, and the address is free. |
   | `artifact_in_trash` | 404 or 409 | The file is in Trash and keeps its address. |
   | `record_damaged` | 404 or 409 | Something is stored at the address, but its record cannot be read or names another file. |
-  | `rename_unfinished` | 409 | A rename of this file stopped halfway. Try again later. |
+  | `rename_unfinished` | 409 | A rename of this file is under way or stopped halfway. Try again in a few minutes. |
   | `build_not_installable` | 422 | The upload asked for a build that can install, and this one cannot. |
   | `no_room_files` | 409 | The server holds as many files as it may. Move one to Trash. |
   | `no_room_storage` | 413 | The upload does not fit. Delete files from Trash or keep fewer earlier versions. |

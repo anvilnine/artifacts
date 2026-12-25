@@ -14,17 +14,21 @@
 //     head(key, { fingerprint })  -> { size, mtime?, fingerprint? } | null
 //     put(key, data, { contentType })                            // MUST await a durable, whole-object write
 //     listMetas()               -> [{ slug, buffer }]            // every artifact's meta.json
-//     move(oldSlug, newSlug)                                     // rename a whole namespace
+//     move?(oldSlug, newSlug, record?) -> true | undefined       // rename a whole namespace in one step. true: record is stored as its meta.json too
 //     copySlug(srcSlug, dstSlug)                                 // copy a namespace's content objects (skip meta.json and versions/)
 //     listKeys(folder)          -> [key]                         // every object under a slug or a folder in it
 //     delete(key)                                                // remove ONE object (never a prefix); a key that is gone is not an error
-//     deleteSlug(slug)                                           // remove a whole namespace
+//     deleteSlug(slug, { before })                               // remove a whole namespace
 //     flush?()                  // optional: durably commit a completed write (git)
 //   }
 //
 // A fingerprint identifies the whole object's bytes, even on a ranged read. If ifMatch is
 // supplied, get returns { changed: true } instead of sending bytes from a different object.
 // When the store provides mtime, the sweep reads it as milliseconds since the epoch.
+//
+// A store that cannot rename a folder in one step (s3) has no move. The app then copies, and copySlug
+// is also called for `<slug>/versions`. Such a store deletes in steps too, so its deleteSlug removes
+// meta.json last and calls `before` ahead of each step, which throws when the caller's time is up.
 //
 // flush() is optional. The app calls `await storage.flush?.()` at the end of each logical
 // write (publish / replace / patch / delete), so a backend that batches — the git backend
@@ -44,7 +48,8 @@
 // Write-ordering contract (crash-consistency without transactions): callers write all
 // content objects first and `<slug>/meta.json` LAST as a commit marker, because readMeta
 // and listMetas key off meta.json — a namespace with no meta is invisible (404), never
-// half-served. deleteSlug removes meta first. See server.js for where this is applied.
+// half-served. deleteSlug removes meta first, or, in a store without move, last and after the app has
+// stored a record that no route shows. See server.js for where this is applied.
 //
 // The same ordering decides where delete(key) goes: a replace that changes the type drops the
 // old type's objects AFTER meta.json names the new one, so a crash mid-conversion leaves the
@@ -112,7 +117,6 @@ const REQUIRED = [
   'put',
   'listMetas',
   'listKeys',
-  'move',
   'copySlug',
   'delete',
   'deleteSlug',

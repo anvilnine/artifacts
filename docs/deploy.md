@@ -362,9 +362,31 @@ delete reloads that slug's `meta.json` before it writes. One instance runs the w
 slug one at a time, so two one-field `PATCH`es to one artifact both land.
 
 On a fleet the one-request window applies again. Two replicas writing to one slug inside it can
-lose a field, and a rename and a publish aiming at one destination can both pass their collision
-check, which leaves one of them serving bytes under the other's record. Neither case can leave a
-`meta.json` that does not parse: a `put` replaces the whole object in one step on every backend.
+lose a field. A `put` replaces the whole object in one step on every backend, so no write can leave a
+`meta.json` that does not parse.
+
+A replica checks right before it stores a new file that the address is still free, and answers `409` if
+another one took it. Two replicas can still both take one address if they store within the same storage
+request. The last one wins then.
+
+### Renames and deletes on several servers
+
+No server removes a file that another one is renaming. On S3 a rename copies the files first, then
+stores the record at the new address, then removes the original. A stop at any point leaves the file at
+one address or at both, never at none.
+
+While a rename runs, the other servers answer `409` with the code `rename_unfinished` to a change or a
+delete of that file, and `409` to anything that wants the new address. If the server that renames has
+stopped, they wait until its mark has not changed for four minutes. That is longer than any write may
+take. Then they finish the rename or undo it by themselves. The file stays readable at its address
+meanwhile. If the crash came right at the end, it is readable at both. Each server measures the four
+minutes by itself, so their clocks do not have to agree. An address where a permanent delete stopped
+halfway is free again after the same time.
+
+The same wait applies to one server that restarts on S3 or Postgres, because a new container can overlap
+the old one. With `local`, `sqlite` and `git` there is no wait: the next start settles it.
+
+Run the same version on every replica. An older one does not know these rules.
 
 ### A separate address for artifacts
 

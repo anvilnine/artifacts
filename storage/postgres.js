@@ -67,16 +67,36 @@ export async function create() {
       return rows.map((row) => row.key);
     },
 
-    async move(oldSlug, newSlug) {
+    async move(oldSlug, newSlug, record) {
       // Range predicates: all keys under `slug/` satisfy `slug/` <= key < `slug0`.
       // COLLATE "C" forces byte ordering — the `/` (0x2F) < `0` (0x30) boundary this
       // relies on only holds under byte order; a locale-aware DB collation (e.g.
       // en_US.utf8, common in managed Postgres) reorders punctuation and can drop
       // `slug/meta.json` out of the range, leaving the source rows behind on rename.
-      await q(
-        'UPDATE artifacts SET key = $1 || substr(key, $2) WHERE key COLLATE "C" >= $3 AND key COLLATE "C" < $4',
-        [newSlug, oldSlug.length + 1, `${oldSlug}/`, `${oldSlug}0`],
-      );
+      const params = [newSlug, oldSlug.length + 1, `${oldSlug}/`, `${oldSlug}0`];
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        // Rows that a stopped write left at the new name would stop the rename. Only the ones it writes
+        // over go, as in a publish, and none while a record holds the name: then the rename fails.
+        await client.query(
+          'DELETE FROM artifacts WHERE key IN ' +
+            '(SELECT $1 || substr(key, $2) FROM artifacts WHERE key COLLATE "C" >= $3 AND key COLLATE "C" < $4) ' +
+            'AND NOT EXISTS (SELECT 1 FROM artifacts WHERE key = $5)',
+          [...params, `${newSlug}/meta.json`],
+        );
+        await client.query(
+          'UPDATE artifacts SET key = $1 || substr(key, $2) WHERE key COLLATE "C" >= $3 AND key COLLATE "C" < $4',
+          params,
+        );
+        if (record) await client.query('UPDATE artifacts SET data = $1 WHERE key = $2', [Buffer.from(record), `${newSlug}/meta.json`]);
+        await client.query('COMMIT');
+        client.release();
+        return Boolean(record);
+      } catch (err) {
+        await client.query('ROLLBACK').then(() => client.release(), (broken) => client.release(broken));
+        throw err;
+      }
     },
 
     async copySlug(srcSlug, dstSlug) {
