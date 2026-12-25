@@ -45,7 +45,7 @@ function renderNow() {
   const room = usageData && usageData.limits;
   const now = {
     you: S.user,
-    room: room ? roomLine(room) : usageData ? plural(usageData.report.artifacts, 'file') : '',
+    room: room ? roomLine(room) : usageData && usageData.report ? plural(usageData.report.artifacts, 'file') : '',
     sharing: S.cfg ? (!S.frame.enabled ? 'No toolbar' : S.frame.default ? 'Toolbar on every file' : 'Toolbar where you turn it on') : '',
     brand: branding.productName || (branding.logoUrl ? 'Your logo' : 'Not set'),
     files: 'Download everything',
@@ -238,12 +238,19 @@ guardSubmit($('pwForm'), async () => {
 // Room left
 // ---------------------------------------------------------------------------------------------
 let usageData = null, usageError = '', usageAsked = null;
+// The report switch is kept apart from the counts: it has an answer even when the files could not
+// be counted. `reportChange` moves on with every press, so a count asked for before it is not used.
+let reporting = null, reportChange = 0;
+// The counts this screen needs: the limits where there are any, else the report's totals.
+const counted = (data) => Boolean(S.limits.limited ? data.limits : data.report);
 function loadUsage() {
   if (usageAsked) return usageAsked;
   usageAsked = (async () => {
+    const asked = reportChange;
     const r = await api('GET', '/api/usage');
     usageAsked = null;
-    if (r.ok && r.data.report && (r.data.limits || !S.limits.limited)) { usageData = r.data; usageError = ''; }
+    if (r.ok && asked === reportChange) reporting = r.data.reporting;
+    if (r.ok && counted(r.data)) { usageData = r.data; usageError = ''; }
     else usageError = r.ok ? 'Try again in a moment.' : errText(r);
     renderRoom();
     renderReport();
@@ -283,6 +290,7 @@ function meterHtml(label, used, limit, usedText, limitText, state) {
 const PARTS = [
   ['current', 'Current files', 'The files as they are now.'],
   ['versions', 'Earlier versions', 'Older copies kept after you replace a file.'],
+  ['pins', 'Pinned copies and notes', 'Versions kept for a pinned link, and the answers sent to it.'],
   ['previews', 'Preview pictures', 'The small pictures on your cards.'],
   ['trash', 'Trash', 'Kept for 30 days, then removed.'],
 ];
@@ -316,7 +324,7 @@ function renderRoom() {
   if (!room) {
     body.innerHTML = `<div class="panel"><h3 class="set-h">What you use</h3>
       <p class="big">${esc(plural(report.artifacts, 'file'))}, ${esc(roomSize(report.bytes))}</p>
-      <p class="hint">${cfg.hosted ? 'There is no limit on files or storage.' : 'This server has no limit on files or storage.'} Earlier versions and Trash are not counted here.${esc(upload)}</p>
+      <p class="hint">${cfg.hosted ? 'There is no limit on files or storage.' : 'This server has no limit on files or storage.'} Earlier versions, pinned copies and Trash are not counted here.${esc(upload)}</p>
       <div class="set-foot"><a class="btn" href="#library">Open the library</a></div></div>` + planHtml(cfg, false);
     return;
   }
@@ -331,6 +339,9 @@ function renderRoom() {
       ? meterHtml('Storage', room.bytes, room.limitBytes, roomSize(room.bytes), roomSize(room.limitBytes), state.storage)
       : `<div class="meter"><div class="meter-h"><b>Storage</b><span>${esc(roomSize(room.bytes))}, no limit</span></div></div>`,
   ].join('');
+  // A damaged record takes a place under the file limit while the library cannot show it.
+  const damaged = room.damaged
+    ? `<p class="hint">${room.damaged === 1 ? '1 of these files has a damaged record and is not in the library.' : room.damaged.toLocaleString() + ' of these files have a damaged record and are not in the library.'}${cfg.hosted ? '' : ' Repair or remove its meta.json in storage.'}</p>` : '';
   const parts = PARTS.map(([key, name, hint]) => `<li>
       <i class="dot part-${key}" aria-hidden="true"></i>
       <div><b>${name}</b><span class="hint">${hint}</span></div>
@@ -343,7 +354,7 @@ function renderRoom() {
   }).join('');
   const env = !cfg.hosted && low
     ? '<p class="hint">These limits are yours to raise: set STORAGE_LIMIT_MB or MAX_LIVE_FILES on the server and restart it.</p>' : '';
-  body.innerHTML = `<div class="panel">${bars}
+  body.innerHTML = `<div class="panel">${bars}${damaged}
       <p class="hint">${room.limitBytes ? esc(roomSize(free)) + ' of storage is free.' : ''}${esc(upload)}</p>${env}</div>
     ${planHtml(cfg, low)}
     <div class="panel"><h3 class="set-h">What uses the storage</h3>
@@ -352,7 +363,7 @@ function renderRoom() {
       <p class="hint">Each stored item counts as 4 KB more than its size.</p></div>
     ${largest ? `<div class="panel" id="largest"><h3 class="set-h" tabindex="-1">Largest files</h3><ul class="biggest">${largest}</ul></div>` : ''}
     <div class="panel"><h3 class="set-h">At the limit</h3>
-      <p class="hint">${room.limitFiles ? 'With no room for another file, you cannot publish a new one. You can still replace a file. Files in Trash do not count. Turned off and expired files do. ' : ''}${room.limitBytes ? 'With storage full, uploads that need more room are refused. Trash and earlier versions count until they are removed. ' : ''}Links you already shared keep working.</p></div>`;
+      <p class="hint">${room.limitFiles ? 'With no room for another file, you cannot publish a new one. You can still replace a file. Files in Trash do not count. Turned off and expired files do. ' : ''}${room.limitBytes ? 'With storage full, uploads that need more room are refused. Trash, earlier versions and pinned copies count until they are removed. ' : ''}Links you already shared keep working.</p></div>`;
 }
 $('roomBody').addEventListener('click', (e) => {
   if (!e.target.closest('[data-largest]')) return;
@@ -540,31 +551,40 @@ function renderAbout() {
 }
 $('helpActs').addEventListener('click', (e) => { if (e.target.closest('[data-help]')) openHelp(); });
 
-// Only for someone who runs the server, and only when it has an address to send to.
+// Only for someone who runs the server. Where it has no address to send to, the switch says so.
 function renderReport() {
-  const r = usageData && usageData.reporting;
-  const show = Boolean(r && r.available && S.cfg && !S.cfg.hosted);
+  const r = reporting;
+  const show = Boolean(r && S.cfg && !S.cfg.hosted);
   $('reportPanel').hidden = !show;
   if (!show) return;
-  $('useReport').checked = r.enabled;
+  const box = $('useReport');
+  box.checked = r.enabled;
+  box.disabled = !r.available && !r.enabled;
+  const report = usageData && usageData.report;
+  $('usePayloadBox').hidden = !report;
+  if (report) $('usePayload').textContent = JSON.stringify(report, null, 2);
   if ($('useReportState').classList.contains('bad')) return;
-  $('useReportState').textContent = !r.enabled ? '' : r.lastError ? 'The last report was not sent: ' + r.lastError + '. It is tried again within a day.'
-    : r.lastSentAt ? 'Last sent ' + fmtFull(r.lastSentAt) + ' to ' + r.url : 'The next report goes to ' + r.url;
-  $('usePayload').textContent = JSON.stringify(usageData.report, null, 2);
+  $('useReportState').textContent = !r.available ? 'This server has no report address. Set USAGE_REPORT_URL and restart it to use this.'
+    : !r.enabled ? 'Off. Reports would go to ' + r.url
+      : r.lastError ? 'The last report was not sent: ' + r.lastError + '. It is tried again within a day.'
+        : r.lastSentAt ? 'Last sent ' + fmtFull(r.lastSentAt) + ' to ' + r.url : 'The next report goes to ' + r.url;
 }
 $('useReport').addEventListener('change', async () => {
   const box = $('useReport');
   box.disabled = true;
-  sign($('useReportState'), '', 'Saving…');
+  sign($('useReportState'), '', box.checked ? 'Sending the first report…' : 'Turning reports off…');
+  reportChange += 1;
   const r = await api('PUT', '/api/usage', { enabled: box.checked });
   box.disabled = false;
   if (!r.ok) {
     box.checked = !box.checked;
     return sign($('useReportState'), 'bad', 'Not saved. ' + errText(r));
   }
+  reporting = r.data.reporting;
   // Saved, but the files could not be counted just now: keep the counts already shown.
-  usageData = r.data.report ? r.data : { ...usageData, reporting: r.data.reporting };
+  if (counted(r.data)) usageData = r.data;
   $('useReportState').className = 'set-state';
+  renderRoom();
   renderReport();
 });
 

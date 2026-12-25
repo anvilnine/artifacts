@@ -36,8 +36,8 @@ const views = new Map([
   ['recent', { label: 'Recent', icon: 'history', hint: 'Last 50 files opened or previewed in this browser.', has: a => recent.includes(a.slug) }],
   ['starred', { label: 'Starred', icon: 'star', hint: 'Files starred from the file menu in this browser.', has: a => stars.has(a.slug) }],
   ['unfiled', { label: 'No project', icon: 'inbox', hint: 'Files without a project.', has: a => !a.project }],
-  ['expiring', { label: 'Expiring soon', icon: 'hourglass', hint: 'Links that expire within 30 days.', has: expiring }],
-  ['disabled', { label: 'Disabled', icon: 'off', hint: 'Enable a file in Details to make its link work again.', has: a => a.disabled }],
+  ['expiring', { label: 'Ends soon', icon: 'hourglass', hint: 'Files that end within 30 days.', has: expiring }],
+  ['disabled', { label: 'Turned off', icon: 'off', hint: 'Turn a file on to make its link work again.', has: a => a.disabled }],
 ]);
 let recent = [], stars = new Set();
 function savedSlugs(name) {
@@ -346,11 +346,22 @@ function commands() {
   for (const [key, view] of views) pages.push([view.label, view.icon, () => { location.hash = '#' + key; }]);
   pages.push(['Trash', 'trash', () => { location.hash = '#trash'; }]);
   const projects = allPaths().map(path => [pathLabel(path), 'folder', () => { location.hash = projHash(path); }]);
-  const files = [];
-  for (const a of S.items) {
-    const name = titleOf(a) === a.slug ? a.slug : titleOf(a) + ' · ' + a.slug;
-    files.push([name, 'files', () => { location.hash = '#a/' + encodeURIComponent(a.slug); }]);
-    files.push(['Copy link · ' + name, 'copy', () => copyLink(a)]);
+  // Two files with one title are told apart by their project.
+  const titles = new Map();
+  for (const a of S.items) titles.set(foldText(titleOf(a)), (titles.get(foldText(titleOf(a))) || 0) + 1);
+  const rowsFor = (a, open, copy) => {
+    let name = titleOf(a) === a.slug ? a.slug : titleOf(a) + ' · ' + a.slug;
+    if (titles.get(foldText(titleOf(a))) > 1) name += ' · ' + (a.project ? pathLabel(a.project) : 'No project');
+    return [
+      ...(open ? [[name, 'files', () => { location.hash = '#a/' + encodeURIComponent(a.slug); }]] : []),
+      ...(copy ? [['Copy link · ' + name, 'copy', () => copyLink(a)]] : []),
+    ];
+  };
+  // The files for what was typed, exact names first. "copy link x" asks for the link of x.
+  function fileRows(query) {
+    const rest = /^copy link (.+)/.exec(query)?.[1];
+    if (rest) return searchArtifacts(S.items, rest).slice(0, 40).flatMap((a) => rowsFor(a, false, true));
+    return (query ? searchArtifacts(S.items, query) : S.items).slice(0, 61).flatMap((a) => rowsFor(a, true, true));
   }
   let selected;
   function select(row) {
@@ -361,18 +372,29 @@ function commands() {
     input.setAttribute('aria-activedescendant', row.id);
   }
   function filter() {
-    const words = input.value.toLowerCase().trim().split(/\s+/);
+    const query = foldText(input.value);
+    const words = query.split(' ');
     list.replaceChildren();
-    let count = 0;
-    for (const [title, items] of [['Actions', actions], ['Go to', pages], ['Projects', projects], ['Files', files]]) {
+    let count = 0, more = false;
+    const files = fileRows(query);
+    const fits = ([label, , , aliases = '']) => { const text = foldText(label + ' ' + aliases); return words.every((w) => text.includes(w)); };
+    // A file asked for by its name is what Enter is for, so then files come first. 60 rows at most,
+    // and actions and projects never push out more than 20 files.
+    const exact = !!query && S.items.some((a) => foldText(a.slug) === query || foldText(a.title) === query);
+    const groups = [['Actions', actions.filter(fits)], ['Go to', pages.filter(fits)], ['Projects', projects.filter(fits)]];
+    const others = groups.reduce((n, [, items]) => n + items.length, 0);
+    const forFiles = Math.min(files.length, 60 - Math.min(others, 20));
+    const left = { Files: forFiles, other: 60 - forFiles };
+    exact ? groups.unshift(['Files', files]) : groups.push(['Files', files]);
+    for (const [title, items] of groups) {
       const group = document.createElement('div');
       group.setAttribute('role', 'group');
       group.setAttribute('aria-label', title);
       group.innerHTML = `<p class="kick" aria-hidden="true">${title}</p>`;
-      for (const [label, icon, run, aliases = ''] of items) {
-        if (count === 60) break;
-        const text = (label + ' ' + aliases).toLowerCase();
-        if (!words.every(w => text.includes(w))) continue;
+      const share = title === 'Files' ? 'Files' : 'other';
+      for (const [label, icon, run] of items) {
+        if (!left[share]) { more = true; break; }
+        left[share]--;
         const row = document.createElement('div');
         row.id = 'command-' + count++;
         row.setAttribute('role', 'option');
@@ -389,6 +411,7 @@ function commands() {
       if (group.childElementCount > 1) list.append(group);
     }
     $('commandEmpty').hidden = !!count;
+    $('commandMore').hidden = !more;
     select(qs('[role=option]', list));
     list.scrollTop = 0;
   }

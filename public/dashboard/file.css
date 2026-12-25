@@ -1,48 +1,146 @@
-/* The file page. */
-/* ---- detail: the file lifted off the desk ---- */
-.detail { display: grid; grid-template-columns: minmax(0, 1fr) var(--side); gap: var(--s7); align-items: start; }
+/* The page of a file, the real page drawn small, and what a version changes. */
+
+/* ---- the lifted sheet, also the sign-in card ---- */
 .lift { --ear: var(--s7); position: relative; isolation: isolate; animation: lift var(--slow) var(--ease); }
-.detail > .lift { position: sticky; top: var(--s6); }
 @keyframes lift { from { transform: translateY(24px) scale(.94) rotate(-1.5deg); opacity: 0; } }
 .lift::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: var(--r-sheet); background: var(--shadow); transform: translate(8px, 8px); clip-path: polygon(0 0, calc(100% - var(--ear)) 0, 100% var(--ear), 100% 100%, 0 100%); }
 .lift-in { position: relative; background: var(--paper); border-radius: var(--r-sheet); padding: var(--s5) var(--s6) var(--s6); clip-path: polygon(0 0, calc(100% - var(--ear)) 0, 100% var(--ear), 100% 100%, 0 100%); box-shadow: inset 0 0 0 3px var(--edge); }
 .lift-in::after { content: ''; position: absolute; top: 0; right: 0; width: var(--ear); height: var(--ear); background: linear-gradient(to top right, var(--fold) calc(50% - 2px), var(--edge) calc(50% - 2px) 50%, transparent 50%); border-left: 3px solid var(--edge); border-bottom: 3px solid var(--edge); border-bottom-left-radius: var(--r-panel); }
-.lift .fname { font: var(--t-code); color: var(--acc-t); padding-right: var(--s8); }
-.lift h1 { margin: var(--s2) 0 0; overflow-wrap: anywhere; padding-right: var(--s7); }
-.lift .stamps { position: static; flex-direction: row; align-items: center; margin-top: var(--s3); flex-wrap: wrap; gap: var(--s2); }
-.pvwrap { position: relative; border-radius: var(--r-ctl); background: var(--well); box-shadow: inset 0 0 0 1px var(--line); margin-top: var(--s4); overflow: hidden; aspect-ratio: 16 / 10; display: grid; }
-.pvwrap img.shot { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
-.pvwrap .pv { height: auto; margin: 0; padding: var(--s4) var(--s5); zoom: 1.9; }
-.pv-acts { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; margin-top: var(--s2); }
-.pv-acts .hint { flex: 1 1 100%; }
-.share { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s4); align-items: center; margin-top: var(--s4); }
-.qrbtn, .qrbtn:hover { padding: 0; border: 0; background: var(--qr-bg); border-radius: var(--r-ctl); box-shadow: inset 0 0 0 1px var(--line); width: calc(var(--s8) * 2 + var(--s4)); height: calc(var(--s8) * 2 + var(--s4)); display: grid; place-items: center; overflow: hidden; color: var(--qr-ink); }
-.qrbtn img { width: calc(var(--s8) * 2); height: calc(var(--s8) * 2); image-rendering: pixelated; }
-.noqr { max-width: calc(var(--s8) * 3); }
-.version-row, .retention { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
-.version-row { border-top: 1px solid var(--line); padding-top: var(--s3); margin-top: var(--s3); }
-.version-row > div, .version-row > b, .retention label { flex: 1 1 150px; }
-.retention select { width: auto; }
-.retention { margin-bottom: var(--s2); }
-.version-source { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45dvh; overflow: auto; padding: var(--s3); border-radius: var(--r-panel); background: var(--well); }
-.kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s2) var(--s4); margin: 0 0 var(--s4); font: var(--t-small); }
-.kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
-.danger { box-shadow: inset 0 0 0 1px var(--danger); background: color-mix(in srgb, var(--danger-bg) 55%, var(--paper)); }
-.danger h2 { color: var(--danger); }
-.dz { display: flex; align-items: center; gap: var(--s4); padding: var(--s3) 0; border-top: 1px solid color-mix(in srgb, var(--danger) 28%, transparent); }
-.dz:first-of-type { border-top: 0; }
-.dz p { flex: 1; color: var(--muted); font: var(--t-small); min-width: 0; }
-.dz b { display: block; color: var(--ink); }
+
+/* ---- the two columns ---- */
+.detail { display: grid; grid-template-columns: minmax(0, 1fr) var(--side); gap: var(--s7); align-items: start; }
+.detail .lift-in > [data-part]:not(:empty) ~ [data-part]:not(:empty) { margin-top: var(--s4); }
+.side { min-width: 0; }
+.side .panel > h2 { margin-bottom: var(--s3); }
+.file-skel { height: 420px; max-width: 640px; }
+
+/* ---- title and file name ---- */
+.title-row { display: flex; align-items: flex-start; gap: var(--s2); padding-right: var(--s8); }
+.title-row h1 { min-width: 0; overflow-wrap: anywhere; }
+.title-form { display: flex; flex-wrap: wrap; gap: var(--s2); padding-right: var(--s8); }
+.title-form input[type=text] { flex: 1 1 200px; width: auto; font: var(--t-dialog); }
+.file-line { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); align-items: center; margin-top: var(--s2); color: var(--muted); font: var(--t-small); }
+.file-line code { font: var(--t-code); color: var(--acc-t); overflow-wrap: anywhere; }
+
+/* ---- the link, the one filled button and who can open it ---- */
+.linkchip.big { margin: 0 0 var(--s3); min-height: var(--ctl); padding-right: var(--s3); }
+.go-row { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.who-can { margin-top: var(--s3); font: var(--t-lead); }
+.local { margin-top: var(--s2); color: var(--warn); font: var(--t-small); overflow-wrap: anywhere; }
+.waiting { margin-top: var(--s2); color: var(--muted); }
+.fresh, .file-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); padding: var(--s3) var(--s4); border-radius: var(--r-panel); }
+.fresh { background: var(--ok-bg); }
+.fresh p { display: flex; align-items: center; gap: var(--s2); }
+.fresh svg.i { color: var(--ok); }
+.file-status { background: var(--warn-bg); }
+.file-status.bad { background: var(--danger-bg); }
+.file-status p { flex: 1 1 240px; padding-right: var(--s6); }
+
+/* ---- the page itself ---- */
+.shot { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 10; max-height: 560px; width: 100%; overflow: hidden; border-radius: var(--r-ctl); background: var(--well); box-shadow: inset 0 0 0 1px var(--line); }
+.shot > .live, .shot > .shotwrap { position: absolute; inset: 0; }
+.shot > .shotwrap img.shot, .shot > .shotwrap img { width: 100%; height: 100%; max-height: none; aspect-ratio: auto; object-fit: cover; object-position: top center; display: block; }
+.shot > .hatch { pointer-events: none; }
+.under { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); margin-top: var(--s2); }
+.under > .hint { flex: 1 1 240px; }
+
+/* art: start. A page drawn small: a frame of its own, 1000px wide, scaled into its box. */
+.live { position: relative; width: 100%; height: 100%; overflow: hidden; display: grid; place-items: center; }
+.live iframe { position: absolute; top: 0; left: 0; width: 1000px; height: calc(100% / var(--fit, .3)); border: 0; transform: scale(var(--fit, .3)); transform-origin: 0 0; pointer-events: none; background: var(--page-raised); opacity: 0; transition: opacity var(--move) var(--ease); }
+.live.lit iframe { opacity: 1; }
+.pv > .live { position: absolute; inset: 0; border-radius: var(--r-file); }
+.pv > .live.lit { box-shadow: inset 0 0 0 1px var(--line); }
+html[data-theme=dark] .live iframe { filter: brightness(.88); }
+/* art: end */
+/* ---- the side: saved words, rows, notes ---- */
+.saved { display: flex; align-items: flex-start; gap: var(--s1); margin-top: var(--s2); color: var(--ok); font: var(--t-small); }
+.saved.bad { color: var(--danger); }
+.saved:empty { display: none; }
+.saved svg.i { width: var(--i-s); height: var(--i-s); margin-top: var(--s-row); }
+.side .seg { display: flex; }
+.vis-words { margin: var(--s2) 0 var(--s4); }
+.end-date { margin: var(--s4) 0 0; }
+.side [data-act=set-end] { margin-top: var(--s2); }
+.end-date .colorrow { flex-wrap: wrap; }
+.end-date .colorrow input[type=date] { flex: 1 1 140px; width: auto; }
+.side [data-act=set-password] { margin: calc(var(--s2) * -1) 0 var(--s2); }
+.relink { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin-top: var(--s4); padding-top: var(--s4); border-top: 1px solid var(--line); }
+.side .rows { list-style: none; margin: var(--s2) 0; padding: 0; }
+.side .rows li { padding: var(--s3) 0; }
+.side .rows li + li { border-top: 1px solid var(--line); }
+.row-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s1) var(--s3); }
+.row-top span { color: var(--muted); font: var(--t-small); }
+.row-top b.looks-good { color: var(--ok); }
+.row-top b.needs-changes { color: var(--warn); }
+.note { margin-top: var(--s2); padding-left: var(--s3); border-left: 2px solid var(--edge); white-space: pre-wrap; overflow-wrap: anywhere; }
+.vid { font: var(--t-code); color: var(--faint); }
+.rows .acts-row { gap: var(--s1); margin-top: var(--s2); }
+/* A row of quiet buttons lines its words up with the text above, also on the lines it wraps to. */
+.rows .acts-row:has(> .btn-ghost:first-child) { margin-left: calc(var(--s3) * -1); }
+.side .rows:has(+ .btn-ghost) { margin-bottom: 0; }
+.rows li > .btn-ghost, .panel > .btn-ghost { margin: var(--s1) 0 0 calc(var(--s3) * -1); }
+.keep .field { margin-top: var(--s2); }
+.keep select { width: auto; min-width: 100px; }
+.with-btn { display: flex; gap: var(--s2); }
+.with-btn select { flex: 1; }
+.more-set > div { display: grid; gap: var(--s4); margin-top: var(--s3); }
+.more-set > div > * { margin: 0; }
+.more-set + .err { margin-top: var(--s2); }
+#detailForm .form-foot { margin-top: var(--s4); }
+.rare > summary { display: flex; }
+.rare .rows { margin-bottom: 0; }
+.rare .rows li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); }
+.rare .rows p { flex: 1 1 180px; min-width: 0; }
+.rare .rows b, .rare .rows .hint { display: block; }
+
+/* ---- in dialogs: what a version changes, an older version, a new one ---- */
+/* Lines of a file and a page drawn small need the wider dialog. */
+#dAsk .dlg:has(.changes, .live, .nv-drop) { width: var(--dlg); }
+.changes-sum { font: var(--t-strong); }
+.changes > .hint { margin-top: var(--s1); }
+.changes-lines { max-height: 40dvh; overflow: auto; margin: var(--s3) 0; padding: var(--s2) 0; border-radius: var(--r-panel); background: var(--well); font: var(--t-code); }
+.changes-lines > * { display: block; padding: 0 var(--s3); white-space: pre-wrap; overflow-wrap: anywhere; text-decoration: none; }
+.changes-lines b { padding-top: var(--s2); color: var(--muted); }
+.changes-lines del { background: var(--danger-bg); box-shadow: inset 2px 0 0 var(--danger); }
+.changes-lines ins { background: var(--ok-bg); box-shadow: inset 2px 0 0 var(--ok); }
+.version-source { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40dvh; overflow: auto; margin: var(--s2) 0; padding: var(--s3); border-radius: var(--r-panel); background: var(--well); font: var(--t-code); }
+.live.whole { height: auto; aspect-ratio: 16 / 10; border-radius: var(--r-ctl); box-shadow: inset 0 0 0 1px var(--line); margin-bottom: var(--s3); }
+.nv-drop { padding: var(--s4); gap: var(--s2); }
+.paste { margin-bottom: var(--s3); }
+.kept { margin-bottom: var(--s2); }
+.progress:empty { display: none; }
+.conflict { margin: var(--s3) 0; padding: var(--s3) var(--s4); border-radius: var(--r-panel); background: var(--warn-bg); }
+.conflict .btn { margin-top: var(--s2); background: var(--paper); }
+.theirs > * { margin-top: var(--s3); }
+.qr-box { display: grid; justify-items: center; gap: var(--s3); text-align: center; }
+.qr-box img { width: 232px; height: 232px; padding: var(--s2); border-radius: var(--r-ctl); background: var(--qr-bg); box-shadow: inset 0 0 0 1px var(--line); }
+.qr-box code { font: var(--t-code); color: var(--muted); overflow-wrap: anywhere; }
+
+/* ---- the New file form ---- */
+.new-src { margin-bottom: var(--s4); }
+#fileErr { margin: calc(var(--s2) * -1) 0 var(--s4); }
+#passwordWrap { margin: var(--s3) 0 0; }
+#newForm .row2 > .field { align-content: start; }
+#newClear { margin-right: auto; }
+
+/* ---- the quick look from the library ---- */
+#inspectBody .seg { margin: var(--s3) 0; }
+#inspectBody .shot { max-height: 42dvh; margin-top: var(--s2); }
+#inspectBody pre { max-height: 42dvh; }
+
+@media (min-width: 1101px) and (min-height: 860px) {
+  .detail > .lift { position: sticky; top: var(--s6); }
+}
 @media (max-width: 1100px) {
   .detail { grid-template-columns: minmax(0, 1fr); }
-  .detail > .lift { position: relative; top: 0; }
 }
 /* ---- phone: designed, not squeezed ---- */
 @media (max-width: 760px) {
   .detail { gap: var(--s6); }
   .lift { --ear: var(--s6); }
   .lift-in { padding: var(--s4); }
-  .pvwrap .pv { zoom: 1.4; padding: var(--s3); }
-  .share { grid-template-columns: minmax(0, 1fr); }
-  .dz { flex-wrap: wrap; } .dz .btn { flex: 1 1 100%; }
+  .title-row, .title-form { padding-right: var(--s6); }
+  .go-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+  .go-row .btn-blue { grid-column: 1 / -1; }
+  .who-can { font: var(--t-body); }
 }
