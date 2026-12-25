@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 
 import { assertSafeKey } from './index.js';
+import { checkRecord, reuseRecord } from './read-many.js';
 
 function toBuffer(data) {
   return typeof data === 'string' ? Buffer.from(data) : Buffer.from(data);
@@ -32,7 +33,8 @@ function hashBytes(buf) {
 //   size(key)        -> Promise<number|null>
 //   fingerprint?(key) -> Promise<{ size, fingerprint }|null>
 //   put(key, buf, contentType) -> Promise<void>   (upsert)
-//   listMetas()      -> Promise<[{slug, buffer}]>
+//   inventory()      -> Promise<[{key, size, stamp}]>  record versions and lengths outside ZIP folders
+//   listMetas(keys?) -> Promise<[{slug, buffer}]>
 //   listKeys(folder) -> Promise<[key]>
 //   move(oldSlug, newSlug) -> Promise<void>
 //   copySlug(srcSlug, dstSlug) -> Promise<void>
@@ -77,8 +79,31 @@ export function makeSqlStore(driver) {
       await driver.put(key, toBuffer(data), contentType);
     },
 
-    async listMetas() {
-      return driver.listMetas();
+    async listMetas({ previous } = {}) {
+      if (!previous) return driver.listMetas();
+      // One query for lengths avoids a round trip per source. The second query
+      // brings back only records whose version changed since the last count.
+      const rows = new Map();
+      for (const { key, size, stamp } of await driver.inventory()) {
+        const slug = key.split('/', 1)[0];
+        if (!rows.has(slug)) rows.set(slug, { slug, sizes: new Map() });
+        const row = rows.get(slug);
+        row.sizes.set(key, size);
+        if (slugFromMetaKey(key)) row.stamp = stamp;
+      }
+      const needed = [];
+      const records = [];
+      for (const row of rows.values()) {
+        const key = `${row.slug}/meta.json`;
+        if (!row.sizes.has(key)) continue;
+        const record = reuseRecord(row, previous.get(row.slug));
+        if (!record.buffer) needed.push(key);
+        records.push(record);
+      }
+      if (needed.length) {
+        for (const { slug, buffer } of await driver.listMetas(needed)) rows.get(slug).buffer = buffer;
+      }
+      return records.map(row => checkRecord(row, row.sizes.get(`${row.slug}/meta.json`)));
     },
 
     async listKeys(folder) {

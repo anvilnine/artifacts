@@ -76,3 +76,20 @@ test('listKeys names every object under one folder and none beside it', async ()
   assert.deepEqual(await store.listKeys('conv/gone'), []);
   await assert.rejects(store.listKeys('../conv'));
 });
+
+test('a cached listing notices same-length edits here and on a second connection', async () => {
+  const store = await tmpStore();
+  const other = await create();
+  let previous = new Map();
+  const read = async () => {
+    const rows = await store.listMetas({ previous, strict: true });
+    previous = new Map(rows.map(row => [row.slug, row]));
+    return rows[0].buffer.toString();
+  };
+  await store.put('item/meta.json', 'one');
+  assert.equal(await read(), 'one');
+  await store.put('item/meta.json', 'two');
+  assert.equal(await read(), 'two');
+  await other.put('item/meta.json', 'six');
+  assert.equal(await read(), 'six');
+});
