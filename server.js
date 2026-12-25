@@ -1824,7 +1824,11 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   const stalePreview = settleAutoPreview(meta);
   if (existing) keepPinsOnReplace(existing, meta);
   if (handsOut) handOut(meta, ttlMs);
-  if (mark) meta.upload = { mark, at: meta.updatedAt, revision: contentRevision(type, body), ...(warnings?.length && { warnings }), ...(loads?.length && { loads }) };
+  if (mark) {
+    const said = { ...(warnings?.length && { warnings }), ...(loads?.length && { loads }) };
+    // They quote names of any length from the source, and every list reads every record.
+    meta.upload = { mark, at: meta.updatedAt, revision: contentRevision(type, body), ...(JSON.stringify(said).length <= 4000 && said) };
+  }
   const stored = { bytes: Buffer.byteLength(body) + (html === undefined ? 0 : Buffer.byteLength(html)), files: html === undefined ? 1 : 2, page: html !== undefined };
   const address = existing ? null : newAddress(finalSlug, type, mark);
   await writeContent(storage, existing, meta, async () => {
@@ -2644,16 +2648,23 @@ const appAnswer = (app) => ({ name: app.name, id: app.id, version: app.version, 
 
 // What the first try of an upload answered, or null when its file is not at `slug`. A file of another
 // upload is null too, so an id that somebody made up learns nothing from this.
-async function firstAnswer(slug, mark, ttl) {
-  const meta = await readStoredMeta(slug);
-  if (meta?.slug !== slug || meta.upload?.mark !== mark) return null;
+// `anywhere` also finds it under the name it was given since. That reads the whole list, so a new
+// upload does not ask for it.
+async function firstAnswer(slug, mark, ttl, { anywhere = false } = {}) {
+  let meta = await readStoredMeta(slug);
+  if (meta?.slug !== slug || meta.upload?.mark !== mark || await movedTo(meta)) {
+    if (!anywhere) return null;
+    meta = (await listArtifactMetas({ trash: null })).find((there) => there.slug !== slug && there.upload?.mark === mark);
+    if (!meta || await movedTo(meta)) return null;
+    slug = meta.slug;
+  }
   // The address is only held. Unless that upload stopped, it may still finish.
   if (meta.upload.running) {
     if (leftBehind.stopped(slug, meta)) return null;
     throw new ApiError(409, 'This upload is still being stored. Look again in a few minutes.', 'upload_running');
   }
   if (goneForGood(meta)) return null;
-  if (meta.trashedAt !== undefined) throw new ApiError(409, 'This upload was published and is in Trash now. Restore it there.', 'artifact_in_trash');
+  if (meta.trashedAt !== undefined) throw Object.assign(new ApiError(409, 'This upload was published and is in Trash now. Restore it there.', 'artifact_in_trash'), { slug });
   if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
   const url = tokenedUrl(meta, capLifetime(ttl));
   const visibility = meta.visibility || 'public';
@@ -2687,7 +2698,7 @@ async function onePress(slug, mark, ttl, publish) {
     return await publish();
   } catch (err) {
     // Another server can have taken the address between the look and the write, for this upload.
-    const late = err.code === 'name_taken' && await firstAnswer(slug, mark, ttl);
+    const late = err.code === 'name_taken' && await firstAnswer(slug, mark, ttl, { anywhere: true });
     if (late) return late;
     throw err;
   } finally {
@@ -3955,11 +3966,11 @@ app.get('/api/uploads', requireAuth('publish'), async (req, res) => {
   const mark = upload.mark(slug);
   if (uploading.has(mark)) return res.json({ state: 'running' });
   try {
-    const first = await firstAnswer(slug, mark);
+    const first = await firstAnswer(slug, mark, undefined, { anywhere: true });
     res.json(first ? { state: 'published', ...first } : { state: 'absent' });
   } catch (err) {
     if (err.code === 'upload_running') return res.json({ state: 'running' });
-    if (err.code === 'artifact_in_trash') return res.json({ state: 'trash', slug });
+    if (err.code === 'artifact_in_trash') return res.json({ state: 'trash', slug: err.slug });
     throw err;
   }
 });

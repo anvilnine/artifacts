@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { stat } from 'node:fs/promises';
+import path from 'node:path';
 
 import AdmZip from 'adm-zip';
 
@@ -120,6 +122,39 @@ test('an id finds nothing that another key sent, and says nothing about a file i
   await server.api('POST', '/api/artifacts/mine/trash', {});
   assert.equal((await send(server, id, KINDS.text('mine'), mine)).code, 'artifact_in_trash');
   assert.deepEqual(await look(server, id, 'mine', mine), { state: 'trash', slug: 'mine' });
+});
+
+test('what the owner did between the two tries stays, and a paused server still says what is there', async (t) => {
+  const DATA_DIR = await tmpDir('uploads-');
+  let server = await startServer({ DATA_DIR });
+  t.after(() => server.stop());
+  const sent = {};
+  for (const name of ['renamed', 'trashed', 'changed']) {
+    const id = randomUUID();
+    sent[name] = { id, slug: (await send(server, id, KINDS.text())).slug };
+  }
+  await server.api('PATCH', `/api/artifacts/${sent.renamed.slug}`, { slug: 'new-name' });
+  await server.api('POST', `/api/artifacts/${sent.trashed.slug}/trash`);
+  await server.api('PUT', `/api/artifacts/${sent.changed.slug}`, { type: 'md', content: '# Newer' });
+  await server.stop();
+  server = await startServer({ DATA_DIR, SERVICE_MODE: 'no_uploads' });
+  const states = await Promise.all(['renamed', 'trashed', 'changed'].map(async (name) => {
+    const { state, slug, revision } = await look(server, sent[name].id);
+    return [state, slug, revision];
+  }));
+  assert.deepEqual(states, [['published', 'new-name', states[0][2]], ['trash', sent.trashed.slug, undefined], ['published', sent.changed.slug, undefined]]);
+  assert.equal(await (await server.api('GET', `/api/artifacts/${sent.changed.slug}/source`)).text(), '# Newer');
+  assert.equal((await server.api('GET', '/api/uploads?slug=X', undefined, { 'X-Upload-Id': randomUUID() })).status, 400);
+});
+
+// Every list reads every record, so what an upload keeps in it must not grow with its content.
+test('the record of an upload stays small, whatever its source names', async (t) => {
+  const server = await startServer();
+  t.after(() => server.stop());
+  const content = `import q from 'https://x.example/${'a'.repeat(1e6)}'; export default () => <p>{q}</p>`;
+  const { slug, status } = await send(server, randomUUID(), ['/api/artifacts', { type: 'jsx', title: 'Long', content }, {}]);
+  assert.equal(status, 201);
+  assert.ok((await stat(path.join(server.dataDir, 'artifacts', slug, 'meta.json'))).size < 10_000);
 });
 
 test('on S3 a second server says that the first try is still running, and never makes a second file', { skip }, async (t) => {
