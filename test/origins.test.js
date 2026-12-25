@@ -139,10 +139,10 @@ test('pins and their feedback work on the files address, and only there', async 
   assert.equal((await ask(server, 'dash', pathname + search)).headers.location, pin.url, 'an older link on the dashboard address keeps its key');
 
   const cookie = (await ask(server, 'files', pathname + search)).headers['set-cookie'][0].split(';')[0];
-  assert.match((await ask(server, 'files', pathname, { headers: { cookie: `pin=junk; ${cookie}` } })).text, /id="feedback"/);
+  const token = /data-token="([^"]+)"/.exec((await ask(server, 'files', pathname, { headers: { cookie: `pin=junk; ${cookie}` } })).text)[1];
   assert.match((await ask(server, 'files', `${pathname}/view`, { headers: { cookie } })).text, /draft A/);
   const send = (host, route, headers) => ask(server, host, route, {
-    method: 'POST', headers: { 'content-type': 'application/json', origin: files, cookie, ...headers }, body: JSON.stringify({ note: 'n' }),
+    method: 'POST', headers: { 'content-type': 'application/json', origin: files, cookie, 'x-answer-token': token, ...headers }, body: JSON.stringify({ note: 'n' }),
   });
   assert.equal((await send('files', `${pathname}/feedback`)).status, 201);
   assert.equal((await send('files', `${pathname}/feedback`, { cookie: '' })).status, 404);
