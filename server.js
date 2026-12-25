@@ -85,6 +85,7 @@ import {
   countRedirectsByKey,
 } from './lib/redirect.js';
 import { fillShell } from './lib/shells.js';
+import { reactPageImports, scriptJson } from './lib/react-page.js';
 import { loadDashboard } from './lib/dashboard-assets.js';
 import {
   wantsHtmlPage,
@@ -267,6 +268,7 @@ const CARD_MIME = 'text/html;profile=mcp-app';
 const CARD_HTML = await fs.readFile(path.join(__dirname, 'shells', 'artifacts.html'), 'utf8');
 const CARD_META = { ui: { resourceUri: CARD_URI }, 'ui/resourceUri': CARD_URI };
 const JSX_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'jsx.html'), 'utf8');
+const JSX_RUNTIME = await fs.readFile(path.join(__dirname, 'shells', 'jsx-runtime.js'), 'utf8');
 const MD_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'md.html'), 'utf8');
 const FRAME_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'frame.html'), 'utf8');
 const PDF_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'pdf.html'), 'utf8');
@@ -448,42 +450,18 @@ const MAX_TAGS = 10;
 // A project is one grouping label per artifact, optionally a path of up to four segments
 // (`Acme/Website/Q4`). The rule and the registry of empty projects live in lib/projects.js.
 
-// Pinned versions shared with the jsx shell. `external=react` keeps packages on
-// the shell's React instance — separate copies cause "Invalid hook call".
-const BASE_IMPORT_MAP = {
-  react: 'https://esm.sh/react@18.3.1',
-  'react/jsx-runtime': 'https://esm.sh/react@18.3.1/jsx-runtime',
-  'react-dom': 'https://esm.sh/react-dom@18.3.1',
-  'react-dom/client': 'https://esm.sh/react-dom@18.3.1/client',
-  recharts: 'https://esm.sh/recharts@2.15.0?external=react,react-dom',
-  'lucide-react': 'https://esm.sh/lucide-react@0.462.0?external=react',
-};
-
-function buildJsxHtml(source, title) {
-  const imports = { ...BASE_IMPORT_MAP };
-  const importRe = /^\s*import\s+(?:[\w${},*\s]+from\s+)?['"]([^'"]+)['"]/gm;
-  for (const match of source.matchAll(importRe)) {
-    const spec = match[1];
-    if (spec.startsWith('.') || spec.startsWith('/') || imports[spec]) continue;
-    imports[spec] = `https://esm.sh/${spec}?external=react,react-dom`;
-  }
-
-  if (!/export\s+default\s/.test(source)) {
-    throw new ApiError(400, 'jsx/tsx artifact must have a default export');
-  }
-  const rewritten = source
-    .replace(/export\s+default\s+/, 'const __ArtifactDefault = ')
-    .replaceAll('</script', '<\\/script');
-
-  // One pass, so no value can land in the text a later substitution searches: a title of
-  // "{{SOURCE}}" used to steal the source slot. fillShell also keeps `$`-substitution out
-  // ($&, $`, $$, …), which a title or a source must carry verbatim.
-  return fillShell(JSX_SHELL, {
-    ...jsxBrandSlots(config.current.branding),
-    TITLE: escapeHtml(title),
-    IMPORT_MAP: JSON.stringify({ imports }, null, 2),
-    SOURCE: rewritten,
-  });
+async function buildJsxHtml(source, title) {
+  const { imports, warnings } = await reactPageImports(source);
+  return {
+    html: fillShell(JSX_SHELL, {
+      ...jsxBrandSlots(config.current.branding),
+      TITLE: escapeHtml(title),
+      IMPORT_MAP: scriptJson({ imports }),
+      SOURCE: scriptJson(source),
+      RUNTIME: JSX_RUNTIME,
+    }),
+    warnings,
+  };
 }
 
 const MD_FONT_STACKS = {
@@ -1328,9 +1306,9 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   const finalTitle = title === undefined
     ? (existing?.title || guessArtifactTitle(type, content, input.filename) || finalSlug)
     : (title || finalSlug);
-  let html;
+  let html, warnings;
   if (type === 'html') html = content;
-  else if (type === 'jsx' || type === 'tsx') html = buildJsxHtml(content, finalTitle);
+  else if (type === 'jsx' || type === 'tsx') ({ html, warnings } = await buildJsxHtml(content, finalTitle));
   // md renders at serve time from source.md; nothing baked here.
   // redirect stores the normalized target and nothing else; the serve path reads it back.
   // pdf is the one type whose body is not text: `content` carries base64 and what gets stored
@@ -1438,7 +1416,8 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // the host case-folds, a bare host gains a slash, and everything else percent-encodes. Without
   // it a caller that wants to show the target has to guess or re-fetch the list.
   if (meta.target !== undefined) out.target = meta.target;
-  return card ? artifactCard(meta, out.url) : out;
+  if (warnings?.length) out.warnings = warnings;
+  return card ? artifactCard(meta, out.url, warnings) : out;
 }
 
 // Copy an existing artifact into a new slug. Content bytes (source.* / index.html / site/*)
@@ -3809,11 +3788,15 @@ app.delete('/api/keys/:id', requireAdmin, async (req, res, next) => {
 // MCP (streamable HTTP, stateless)
 // ---------------------------------------------------------------------------
 
-function artifactCard(meta, url) {
+function artifactCard(meta, url, warnings) {
   const { slug, title, type, project, expiresAt, updatedAt } = meta;
   const card = { slug, title, type, project, expiresAt, updatedAt, visibility: meta.visibility || 'public' };
   if (meta.disabled || isExpired(meta)) card.unavailable = true;
   const result = { content: [{ type: 'text', text: url }], structuredContent: card };
+  if (warnings?.length) {
+    card.warnings = warnings;
+    result.content.push(...warnings.map((text) => ({ type: 'text', text })));
+  }
   if (isAppType(type) && !card.unavailable) {
     const { version, build } = appInfo(meta);
     card.version = version;
@@ -3885,7 +3868,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
       _meta: CARD_META,
       title: 'Publish artifact',
       description:
-        'Publish an HTML, JSX/TSX (single React component with default export), Markdown, or BPMN 2.0 artifact. Returns the share URL: bare for public, or a ?k= capability link for private and password, which opens the artifact on its own. Omit slug for a random unguessable one. type "redirect" instead publishes a short link: content is the absolute http(s) target, and the URL answers 301 once the visibility gate has let the request through. type "pdf" takes base64 bytes in content; prefer the CLI or the REST endpoint for that, because a multi-megabyte base64 string fills your context with nothing you can read. type "bpmn" takes BPMN 2.0 XML and draws it as a process diagram: leave out the BPMNDiagram section and the server lays it out (pools, lanes, gateways and message flows included), then stores the laid-out file. Invalid XML, unknown elements, duplicate ids and dangling references are refused with the reason.',
+        'Publish an HTML, JSX/TSX (a single React file), Markdown, or BPMN 2.0 artifact. JSX/TSX can export a component or mount one itself. The result includes any JSX/TSX source warnings found during publishing. Returns the share URL: bare for public, or a ?k= capability link for private and password, which opens the artifact on its own. Omit slug for a random unguessable one. type "redirect" instead publishes a short link: content is the absolute http(s) target, and the URL answers 301 once the visibility gate has let the request through. type "pdf" takes base64 bytes in content; prefer the CLI or the REST endpoint for that, because a multi-megabyte base64 string fills your context with nothing you can read. type "bpmn" takes BPMN 2.0 XML and draws it as a process diagram: leave out the BPMNDiagram section and the server lays it out (pools, lanes, gateways and message flows included), then stores the laid-out file. Invalid XML, unknown elements, duplicate ids and dangling references are refused with the reason.',
       inputSchema: {
         content: z.string().describe('Full source of the artifact, BPMN 2.0 XML when type is "bpmn", the target URL when type is "redirect", or base64-encoded bytes when type is "pdf"'),
         type: z.enum(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'redirect']).default('html'),
@@ -3941,7 +3924,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
       _meta: CARD_META,
       title: 'Update artifact',
       description:
-        'Rewrite an existing artifact by slug. Only type resets when omitted: it becomes html, and changing the type deletes the files the old type owned, so pass it on every update of a jsx, tsx, md, bpmn, pdf or redirect artifact. A pdf refuses the update outright when type is omitted, because its bytes cannot be rebuilt from a reply. Every other field, title included, keeps its current value. Returns the share URL, tokened for private and password artifacts.',
+        'Rewrite an existing artifact by slug. Only type resets when omitted: it becomes html, and changing the type deletes the files the old type owned, so pass it on every update of a jsx, tsx, md, bpmn, pdf or redirect artifact. A pdf refuses the update outright when type is omitted, because its bytes cannot be rebuilt from a reply. Every other field, title included, keeps its current value. Returns the share URL, tokened for private and password artifacts, and any JSX/TSX source warnings.',
       inputSchema: {
         slug: z.string(),
         content: z.string(),

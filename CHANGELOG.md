@@ -37,6 +37,7 @@
 
 ### Fixed
 
+- React files can use standard imports, named exports and TypeScript hook types. Failed pages show the missing import or source error, with a line number when available.
 - On a full library the dashboard sent an upload twice and marked a free address as invalid.
 - New uploads without a title use the page title, heading or file name. Empty and oversized uploads explain what to change.
 - The CLI reports common errors in plain text and supports `--help` and `--version`. The quick start shows where to create an account and publish the first file.

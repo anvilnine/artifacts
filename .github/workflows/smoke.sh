@@ -1775,6 +1775,35 @@ mcp_url=$(printf '%s' "$mcp_pub" | mcp_text)
 curl -s "$BASE/a/ci-mcp?raw=1" | grepq '<h1>mcp</h1>' || fail "MCP publish_artifact served no body"
 echo "ok: MCP publish_artifact round-trip"
 
+# Source warnings reach the CLI and MCP without losing the share URL.
+jsx_input=$(mktemp -d)
+cat > "$jsx_input/page.jsx" <<'EOF'
+import { Button } from '@/components/ui/button';
+export function App() { return <Button/>; }
+EOF
+jsx_params=$(node -e '
+  const fs = require("node:fs");
+  const content = fs.readFileSync(process.argv[1], "utf8");
+  console.log(JSON.stringify({ name: "publish_artifact", arguments: {
+    content, slug: "ci-react-warning", type: "jsx", visibility: "public"
+  }}));
+' "$jsx_input/page.jsx")
+jsx_mcp_warning=$(mcp_call 86 tools/call "$jsx_params" | sed -n 's/^data: //p' | node -e '
+  const assert = require("node:assert/strict");
+  const { result } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+  const [warning] = result.structuredContent.warnings;
+  assert.match(warning, /@\/components\/ui\/button/);
+  assert.equal(result.content[0].text, process.argv[1]);
+  assert.equal(result.content[1].text, warning);
+  console.log(warning);
+' "$BASE/a/ci-react-warning")
+jsx_url=$(node cli.js update ci-react-warning "$jsx_input/page.jsx" --url "$BASE" --key "$KEY" 2>"$jsx_input/warnings")
+[ "$jsx_url" = "$BASE/a/ci-react-warning" ] || fail "React source warning changed CLI stdout"
+[ "$(cat "$jsx_input/warnings")" = "$jsx_mcp_warning" ] || fail "CLI and MCP returned different React source warnings"
+rm -r "$jsx_input"
+curl -sf -X DELETE "$BASE/api/artifacts/ci-react-warning" -H "$AUTH" >/dev/null
+echo "ok: React source warnings match in the CLI and MCP"
+
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
   -d '{"content":"https://example.com/mcp-target","type":"redirect","slug":"ci-redir-mcp","visibility":"public"}' \
   > /dev/null || fail "could not publish the redirect the list_artifacts field check reads"
