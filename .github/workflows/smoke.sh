@@ -2013,6 +2013,7 @@ mcp_version=$(printf '%s' "$mcp_init" | sed -n 's/.*"serverInfo":{[^}]*"version"
 [ -n "$mcp_version" ] || fail "MCP initialize returned no serverInfo version (got: $mcp_init)"
 [ "$mcp_version" = "$pkg_version" ] || fail "MCP serverInfo version '$mcp_version' != package.json '$pkg_version'"
 echo "ok: MCP serverInfo version matches package.json"
+printf '%s' "$mcp_init" | grepq '"instructions":"' || fail "MCP initialize sent no instructions"
 
 # --- MCP tools: the list matches what server.js registers, and publish/list/tags/delete round-trip ---
 # The transport is stateless (sessionIdGenerator: undefined), so each POST stands on its own
@@ -2067,6 +2068,15 @@ registered_tools=$(grep -c '^  server.registerTool(' "$REPO_DIR/server.js" || tr
 [ "$listed_tools" = "$registered_tools" ] \
   || fail "MCP tools/list served $listed_tools tools, server.js registers $registered_tools"
 echo "ok: MCP tools/list serves all $registered_tools registered tools"
+# A label left out reads as "destructive" or "open world" in a client, so every tool sends all four.
+printf '%s' "$mcp_tools" | node -e '
+  const line = require("node:fs").readFileSync(0, "utf8").split("\n").find(s => s.startsWith("data:"));
+  const hints = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"];
+  const bad = JSON.parse(line.slice(5)).result.tools.filter(({ title, annotations: a }) =>
+    !title || !hints.every(h => typeof a?.[h] === "boolean") || (a.readOnlyHint && a.destructiveHint));
+  if (bad.length) { console.error(bad.map(t => t.name).join(", ")); process.exit(1); }
+' || fail "an MCP tool has no title, lacks a label or is read-only and destructive at once"
+echo "ok: every MCP tool has a title and all four labels"
 
 # Clear both slugs this block uses before claiming them. An abort anywhere between here and
 # the delete at the end leaves ci-mcp published, and MCP publish 409s on a duplicate slug, so
@@ -2212,6 +2222,18 @@ printf '%s' "$mcp_card" | grepq -F "\"structuredContent\":{\"url\":\"$BASE/a/ci-
 if printf '%s' "$mcp_card" | grepq -E '"(password|tokenEpoch|visibilityId|keyId)":'; then
   fail "MCP card exposed internal metadata"
 fi
+# An agent with only these tools needs the new link after a change of access.
+mcp_change() { # mcp_change <id> <tool> <args-json> -> the link in structuredContent
+  mcp_call "$1" tools/call "{\"name\":\"$2\",\"arguments\":$3}" | sed -n 's/.*"structuredContent":{"url":"\([^"]*\)".*/\1/p'
+}
+link=$(mcp_change 83 set_artifact_visibility '{"slug":"ci-vis-default","visibility":"public"}')
+[ "$link" = "$BASE/a/ci-vis-default" ] || fail "set_artifact_visibility public returned '$link'"
+old_link=$(mcp_change 84 set_artifact_visibility '{"slug":"ci-vis-default","visibility":"private"}')
+expect_code 200 "$(curl -sL -c /dev/null -o /dev/null -w '%{http_code}' "$old_link")" "link from set_artifact_visibility private"
+new_link=$(mcp_change 85 rotate_artifact_link '{"slug":"ci-vis-default"}')
+expect_code 200 "$(curl -sL -c /dev/null -o /dev/null -w '%{http_code}' "$new_link")" "link from rotate_artifact_link"
+expect_code 404 "$(curl -sL -c /dev/null -o /dev/null -w '%{http_code}' "$old_link")" "link from before rotate_artifact_link"
+echo "ok: MCP access changes return the link that works now"
 curl -sf -X PATCH "$BASE/api/artifacts/ci-vis-default" -H "$AUTH" -H "$JSON" -d '{"disabled":true}' > /dev/null
 mcp_unavailable=$(mcp_call_as "$mcp_read_key" 82 tools/call '{"name":"get_artifact_card","arguments":{"slug":"ci-vis-default"}}')
 printf '%s' "$mcp_unavailable" | grepq '"isError":true' || fail "MCP card offered a disabled artifact"
