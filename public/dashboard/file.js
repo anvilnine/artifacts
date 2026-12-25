@@ -443,10 +443,14 @@ function accessHtmlOf(a) {
   const exp = expiryParts(a.expiresAt);
   const asking = vis === 'password';
   const hasPassword = a.visibility === 'password';
+  // A list that has not arrived, or did not, is not an empty one.
+  const pinned = !PINNABLE.has(a.type) || a.disabled || expired(a) ? 0 : Array.isArray(FILE.pins) ? FILE.pins.length : null;
+  const skips = pinsSkipPassword(pinned);
+  const see = pinned ? ` <button class="linkbtn" type="button" data-act="see-pins">See pinned ${pinned === 1 ? 'link' : 'links'}</button>` : '';
   return `<section class="panel" aria-labelledby="accessHead"><h2 id="accessHead">Who can open it</h2>
     <div class="seg" role="radiogroup" aria-labelledby="accessHead">${Object.entries(VIS).map(([k, l]) => `<label><input type="radio" name="dVis" data-auto="1" value="${k}"${vis === k ? ' checked' : ''}><span>${ic(k === 'private' ? 'lock' : k === 'password' ? 'key' : 'globe')}${l}</span></label>`).join('')}</div>
     <p class="hint vis-words">${VIS_WORDS[vis]}</p>
-    ${asking ? `<div class="field"><label for="dPassword">${hasPassword ? 'New password' : 'Password'}</label><input type="password" id="dPassword" data-f="password" autocomplete="new-password" aria-describedby="dPasswordErr"><span class="hint">${hasPassword ? 'Leave it empty to keep the current one.' : 'People need it to open the file. Links you already sent will ask for it too. Nothing changes until you save it.'}</span><span class="err" id="dPasswordErr" role="alert"></span></div>
+    ${asking ? `<div class="field"><label for="dPassword">${hasPassword ? 'New password' : 'Password'}</label><input type="password" id="dPassword" data-f="password" autocomplete="new-password" aria-describedby="dPasswordErr"><span class="hint">${hasPassword ? 'Leave it empty to keep the current one.' : esc(skips || 'People need it to open the file. Links you already sent will ask for it too.') + ' Nothing changes until you save it.' + see}</span><span class="err" id="dPasswordErr" role="alert"></span></div>
     <button class="btn sm" type="button" data-act="set-password" hidden>${hasPassword ? 'Change password' : 'Protect with this password'}</button>` : ''}
     ${a.visibility === 'password' && openWithout() ? `<p class="hint open-without">${openWithout()} <button class="linkbtn" type="button" data-act="see-pins">See ${FILE.pins.length === 1 ? 'it' : 'them'}</button></p>` : ''}
     <div class="field end-date"><label for="dExpires">File ends</label>

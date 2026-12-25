@@ -859,12 +859,16 @@ function accessView(files) {
           : 'The plain address stops opening. Send a private link to the people who need ' + (one ? 'it' : 'them') + '.';
         if (await askFirst({ title: 'Make ' + namesOf(files) + ' private?', body, ok: 'Make private', files })) set('private');
       }),
-      option('password', 'Password', 'key', 'Anyone with the address and the password', () => push(form({
-        title: 'Password for ' + namesOf(files), ok: 'Protect', focus: 'password',
-        intro: now.includes('private') ? 'Anyone with the address and this password can open ' + (one ? 'it' : 'them') + '. Until now a private link was needed.' : same('password') ? 'The old password stops working.' : 'Links you already sent ask for this password.',
-        fields: [{ name: 'password', label: 'Password', type: 'password' }],
-        submit: async ({ password }) => { if (!password) return 'Type a password first.'; await set('password', password); },
-      }))),
+      option('password', 'Password', 'key', 'Anyone with the address and the password', async () => {
+        const { pins, missed } = await withPins(files);
+        const pinned = pinsSkipPassword(missed ? null : pins.length);
+        const sent = now.includes('private') ? 'Anyone with the address and this password can open ' + (one ? 'it' : 'them') + '. Until now a private link was needed.' : same('password') ? 'The old password stops working.' : pinned ? '' : 'Links you already sent ask for this password.';
+        push(form({
+          title: 'Password for ' + namesOf(files), ok: 'Protect', focus: 'password', intro: [sent, pinned].filter(Boolean).join(' '),
+          fields: [{ name: 'password', label: 'Password', type: 'password' }],
+          submit: async ({ password }) => { if (!password) return 'Type a password first.'; await set('password', password); },
+        }));
+      }),
       option('public', 'Public', 'globe', 'Anyone with the address. Never listed or indexed', async () => {
         if (same('public')) return pop();
         if (await askFirst({ title: 'Make ' + namesOf(files) + ' public?', body: 'Anyone with the address can open ' + (one ? 'it' : 'them') + '.' + (now.includes('private') ? publicAgain(files) : ''), ok: 'Make public', files })) set('public');

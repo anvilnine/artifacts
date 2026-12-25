@@ -319,16 +319,24 @@ function pinsCalled(pins, all = pins) {
 // ---------------------------------------------------------------------------------------------
 async function withPins(list) {
   const asked = list.filter((a) => PINNABLE.has(a.type) && !a.disabled && !expired(a));
-  let next = 0, files = 0;
+  let next = 0, files = 0, missed = false;
   const pins = [];
   const worker = async () => {
     while (next < asked.length) {
       const r = await api('GET', '/api/artifacts/' + encodeURIComponent(asked[next++].slug) + '/pins');
-      if (r.ok && r.data.pins?.length) { files++; pins.push(...r.data.pins); }
+      if (!r.ok) missed = true;
+      else if (r.data.pins?.length) { files++; pins.push(...r.data.pins); }
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
-  return { files, pins };
+  return { files, pins, missed };
+}
+// A new password leaves pinned links open. `n` is how many there are, or null while that is not
+// known. Nothing to say when there are none.
+function pinsSkipPassword(n) {
+  if (n === null) return 'Pinned links open without the password.';
+  if (!n) return '';
+  return 'Live links will ask for the password. Your ' + (n === 1 ? 'pinned link' : n + ' pinned links') + ' will still open without it.';
 }
 async function pinsMayEnd(list, title, okText, after) {
   const { files, pins } = await withPins(list);
@@ -458,7 +466,8 @@ async function askAccess(list) {
   if (!v) return false;
   let password;
   if (v === 'password') {
-    password = await ask({ title: 'Set one password for ' + fileNames(list), input: { label: 'Password', type: 'password', autocomplete: 'new-password' }, okText: 'Protect', validate: (x) => (x ? '' : 'Type a password first.') });
+    const { pins, missed } = await withPins(list);
+    password = await ask({ title: 'Set one password for ' + fileNames(list), body: pinsSkipPassword(missed ? null : pins.length) || undefined, input: { label: 'Password', type: 'password', autocomplete: 'new-password' }, okText: 'Protect', validate: (x) => (x ? '' : 'Type a password first.') });
     if (!password) return false;
   }
   if (v === 'public' && list.some(gated) && !(await confirmDlg('Make ' + fileNames(list) + ' public?', 'Anyone with the address can open ' + (list.length === 1 ? 'it' : 'them') + '.' + (hadPrivate(list) ? publicAgain(list) : ''), 'Make public'))) return false;
