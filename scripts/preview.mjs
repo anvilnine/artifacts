@@ -8,6 +8,7 @@
 // Data goes under .tmp/ and is deleted on exit. --shots needs Chrome, or the Chromium that
 // `npx playwright-core install chromium` downloads.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
@@ -271,18 +272,40 @@ const FILES = [
 
 const EXTRA_PROJECTS = ['Studio/Archive', 'Workshop/Ideas'];
 
+const caller = (base) => async (method, route, body, headers = {}) => {
+  const binary = Buffer.isBuffer(body);
+  const res = await fetch(base + route, {
+    method,
+    headers: { Authorization: `Bearer ${KEY}`, ...(body !== undefined && !binary ? { 'Content-Type': 'application/json' } : {}), ...headers },
+    body: body === undefined ? undefined : binary ? body : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`${method} ${route}: ${res.status} ${await res.text()}`);
+  return res.status === 204 ? null : res.json();
+};
+
+// A pinned link to the version there now.
+async function pinOf(call, slug, fields) {
+  const { revision } = await call('GET', `/api/artifacts/${slug}/versions`);
+  return call('POST', `/api/artifacts/${slug}/pins`, { expectedRevision: revision, ...fields });
+}
+
+// Answers a pinned link the way its reader does: open it, then send from that page.
+async function answer(link, body) {
+  const cookieOf = (res) => res.headers.getSetCookie()[0].split(';')[0];
+  const opened = await fetch(link, { redirect: 'manual' });
+  const target = new URL(opened.headers.get('location'), link);
+  const shown = await fetch(target, { headers: { Cookie: cookieOf(opened) } });
+  const token = /data-token="([^"]+)"/.exec(await shown.text())[1];
+  const sent = await fetch(`${target}/feedback`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookieOf(shown), 'X-Answer-Token': token }, body: JSON.stringify(body) });
+  if (!sent.ok) throw new Error(`answer: ${sent.status} ${await sent.text()}`);
+}
+
+// The address of a pinned link whose date has passed, for the page its reader sees.
+let endedLink;
+
 export async function seed(base, state) {
   if (state === 'empty') return;
-  const call = async (method, route, body, headers = {}) => {
-    const binary = Buffer.isBuffer(body);
-    const res = await fetch(base + route, {
-      method,
-      headers: { Authorization: `Bearer ${KEY}`, ...(body !== undefined && !binary ? { 'Content-Type': 'application/json' } : {}), ...headers },
-      body: body === undefined ? undefined : binary ? body : JSON.stringify(body),
-    });
-    if (!res.ok) throw new Error(`${method} ${route}: ${res.status} ${await res.text()}`);
-    return res.json();
-  };
+  const call = caller(base);
   const bpmn = await readFile(path.join(ROOT, 'test/fixtures/bpmn/order-pools.bpmn'), 'utf8');
   const inline = {
     html: (title) => page(title, 'A made-up page for looking at the design.', ['One thing to check', 'Another thing to check', 'A third, a little longer than the other two']),
@@ -319,6 +342,17 @@ export async function seed(base, state) {
   const session = { Authorization: '', Cookie: login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; '), 'X-Artifacts-Csrf': (await login.json()).csrf };
   await call('POST', '/api/keys', { name: 'Laptop CLI', scopes: ['read', 'publish'] }, session);
   await call('POST', '/api/keys', { name: 'Build agent', scopes: ['publish'], expiresAt: later(60) }, session);
+
+  // Two files with answers, made last so they lead the library. The first is opened by the shots,
+  // which marks its answers as read. The second is never opened: its answer waits on the card.
+  for (const [slug, title] of [['client-proposal', 'Proposal for a new client'], ['event-programme', 'Event programme']]) {
+    await call('POST', '/api/artifacts', { slug, type: 'html', title, visibility: 'public', content: page(title, 'A made-up page that somebody was asked about.', ['The dates', 'The order of the day']) });
+  }
+  const pin = (slug, name, more) => pinOf(call, slug, { name, feedback: true, ...more });
+  await answer((await pin('client-proposal', 'Rosa, spring')).url, { decision: 'needs-changes', name: 'Rosa', note: 'The second page reads well. Please move the dates to the top and make the total easier to find.' });
+  await answer((await pin('event-programme', 'Ada')).url, { decision: 'looks-good', name: 'Ada' });
+  endedLink = (await pin('client-proposal', 'Ben, first draft', { expiresAt: new Date(Date.now() + 1500).toISOString() })).url;
+  await new Promise((r) => setTimeout(r, 1600));
 }
 
 // ---------------------------------------------------------------------------
@@ -339,6 +373,7 @@ async function launch() {
 }
 
 const hash = (h) => async (p) => { await p.goto(`${p.base}/${h}`); };
+const address = (url) => async (p) => { await p.goto(url()); };
 const on = (h, ...steps) => async (p) => {
   await p.goto(`${p.base}/${h}`);
   await ready(p);
@@ -347,11 +382,51 @@ const on = (h, ...steps) => async (p) => {
 const click = (selector) => (p) => p.locator(selector).filter({ visible: true }).first().click();
 // The function bodies keep their braces: a dialog's promise settles only when the dialog closes.
 const call = (fn) => (p) => p.evaluate(fn);
+const wait = (selector) => (p) => p.locator(selector).filter({ visible: true }).first().waitFor();
 
-const fileMenu = click('[data-s="launch-checklist"] [data-file-menu]');
+const menuOf = (slug) => click(`[data-s="${slug}"] [data-file-menu]`);
+const fileMenu = menuOf('launch-checklist');
 const menuItem = (name) => (p) => p.locator('#menu').getByRole('menuitem', { name, exact: true }).click();
+// A phone has no box to tick until one file is selected from its menu.
 const pick = async (p) => {
-  for (const slug of ['launch-checklist', 'landing-draft']) await p.locator(`[data-s="${slug}"] .pick`).click();
+  if (p.phone) {
+    await fileMenu(p);
+    await menuItem('Select')(p);
+  } else await click('[data-s="launch-checklist"] .pick')(p);
+  await click('[data-s="landing-draft"] .pick')(p);
+};
+// A phone keeps these behind "More".
+const bulk = (button, item) => async (p) => {
+  if (!p.phone) return click(button)(p);
+  await click('#bMore')(p);
+  await menuItem(item)(p);
+};
+const asList = async (p) => {
+  if (!p.phone) return p.locator('input[name=view][value=list]').check({ force: true });
+  await click('#filterBtn')(p);
+  await p.locator('[data-sheet=view]').selectOption('list');
+  await click('#dAskOk')(p);
+};
+const pasteNew = (text) => async (p) => {
+  await click('[data-new]')(p);
+  await p.locator('input[name=src][value=paste]').check({ force: true });
+  await p.fill('#content', text);
+};
+const publish = click('#newForm [type=submit]');
+const newFile = on('#library', click('[data-new]'));
+const commands = on('#library', click('[data-commands]'), wait('#commandList [role=option]'));
+// The request is lost on the way, so the dashboard cannot tell what became of it.
+const lose = (method, url) => (p) => p.route(url, (route) => (route.request().method() === method ? route.abort() : route.continue()));
+const UPLOADS = '**/api/uploads?**';
+// A new version of the open file, typed in, with no answer from the server.
+const lostVersion = async (p) => {
+  await lose('PUT', '**/api/artifacts/launch-checklist')(p);
+  await lose('GET', UPLOADS)(p);
+  await click('#vFile [data-act=replace]')(p);
+  await click('#dAsk .paste summary')(p);
+  await p.fill('#dAsk textarea', '<!doctype html><title>Launch checklist</title><h1>Second try</h1>');
+  await click('#dAskOk')(p);
+  await wait('#dAsk .unconfirmed button')(p);
 };
 const newSource = (value) => (p) => p.locator(`input[name=src][value="${value}"]`).check({ force: true });
 // Some actions sit in a section that is closed until asked for.
@@ -361,24 +436,31 @@ const act = (name) => async (p) => {
   await click(`#vFile [data-act="${name}"]`)(p);
 };
 
-// [name, how to get there, the states it needs]. Every shot starts from a freshly loaded page.
+// [name, how to get there, the states it needs, 'phone' or 'desk' when only one has it].
+// Every shot starts from a freshly loaded page.
 const DASHBOARD = [
   ['library', hash('#library')],
   ['settings', hash('#settings')],
   ['connect', hash('#connect')],
   ['trash', hash('#trash')],
-  ['dialog-new-upload', on('#library', call(() => { openNew({}); }))],
-  ['dialog-new-paste', on('#library', call(() => { openNew({ text: '# Notes\n\nA pasted page.' }); }))],
-  ['dialog-new-link', on('#library', call(() => { openNew({}); }), newSource('link'))],
-  ['dialog-new-options', on('#library', call(() => { openNew({}); }), click('#moreOpts > summary'))],
+  ['dialog-new-upload', newFile],
+  ['dialog-new-paste', on('#library', pasteNew('# Notes\n\nA pasted page.'))],
+  ['dialog-new-link', on('#library', click('[data-new]'), newSource('link'))],
+  ['dialog-new-options', on('#library', click('[data-new]'), click('#moreOpts > summary'))],
   ['menu-account', on('#library', click('#whoBtn, #whoBtn2'))],
-  ['dialog-commands', on('#library', call(() => { commands(); }))],
-  ['dialog-commands-api-key', on('#library', call(() => { commands(); }), call(() => { openCommandKey(); }))],
-  ['library-list', on('#library', call(() => { document.querySelector('input[name=view][value=list]').click(); })), ['one', 'many']],
-  ['library-compact', on('#library', (p) => p.locator('input[name=view][value=compact]').check({ force: true })), ['many']],
+  ['dialog-commands', commands],
+  ['dialog-commands-api-key', async (p) => {
+    await commands(p);
+    await p.fill('#commandQuery', 'New key');
+    await p.locator('#commandList [role=option]', { hasText: 'New key' }).click();
+    await wait('#commandKey')(p);
+  }],
+  ['library-list', on('#library', asList), ['one', 'many']],
+  ['library-compact', on('#library', (p) => p.locator('input[name=view][value=compact]').check({ force: true })), ['many'], 'desk'],
   ['library-search', on('#library', (p) => p.fill('#search', 'report')), ['many']],
   ['library-no-match', on('#library', (p) => p.fill('#search', 'nothing has this name')), ['one', 'many']],
   ['library-selection', on('#library', pick), ['many']],
+  ['card-answer', on('#library', (p) => p.fill('#search', 'Event programme'), wait('[data-s="event-programme"] .notes')), ['many']],
   ['project', hash('#project/Studio'), ['many']],
   ['project-nested', hash('#project/Northwind/Reports'), ['many']],
   ['project-empty', hash('#project/Studio/Archive'), ['many']],
@@ -395,17 +477,23 @@ const DASHBOARD = [
   ['file-disabled-zip', hash('#a/old-homepage'), ['many']],
   ['file-expired', hash('#a/party-invite'), ['many']],
   ['file-missing', hash('#a/no-such-file'), ['one', 'many']],
+  ['file-answers', on('#a/client-proposal', wait('#notesHead'), wait('#pinsHead')), ['many']],
   ['menu-file', on('#library', fileMenu), ['many']],
   ['menu-project', on('#project/Studio', click('#projMenuBtn')), ['many']],
   ['menu-tab', on('#project/Studio', click('#tabMenu')), ['many']],
-  ['dialog-projects', on('#library', call(() => { openProjectsSheet(); })), ['many']],
+  ['dialog-projects', on('#library', click('[data-projects]')), ['many']],
   ['dialog-preview', on('#library', fileMenu, menuItem('Preview')), ['many']],
   ['dialog-move', on('#library', fileMenu, menuItem('Move to…')), ['many']],
-  ['dialog-new-project', on('#library', call(() => { newProject(''); })), ['many']],
-  ['dialog-confirm-trash', on('#library', fileMenu, menuItem('Move to Trash')), ['many']],
+  // A phone makes a project from the project list, a computer from the sidebar.
+  ['dialog-new-project', on('#library', async (p) => {
+    if (p.phone) await click('[data-projects]')(p);
+    await click('[data-newproj=""]')(p);
+  }), ['many']],
+  // Only a file with pinned links asks before it goes to Trash.
+  ['dialog-confirm-trash', on('#library', menuOf('client-proposal'), menuItem('Move to Trash'), wait('#dAsk[open]')), ['many']],
   ['dialog-bulk-move', on('#library', pick, click('#bMove')), ['many']],
-  ['dialog-bulk-tag', on('#library', pick, click('#bTag')), ['many']],
-  ['dialog-bulk-access', on('#library', pick, click('#bVis')), ['many']],
+  ['dialog-bulk-tag', on('#library', pick, bulk('#bTag', 'Tag')), ['many']],
+  ['dialog-bulk-access', on('#library', pick, bulk('#bVis', 'Who can open')), ['many']],
   ['dialog-qr', on('#a/launch-checklist', act('qr')), ['one', 'many']],
   ['dialog-embed', on('#a/launch-checklist', act('embed')), ['one', 'many']],
   ['dialog-duplicate', on('#a/launch-checklist', act('dup')), ['one', 'many']],
@@ -413,9 +501,43 @@ const DASHBOARD = [
   ['dialog-rename-address', on('#a/launch-checklist', act('rename')), ['one', 'many']],
   ['dialog-repoint', on('#a/supplier-portal', act('retarget')), ['many']],
   ['dialog-new-build', on('#a/field-app-ios', act('rebuild')), ['many']],
-  ['dialog-published', on('#library', call(() => { openNew({ text: '<!doctype html><title>Fresh page</title><h1>Fresh page</h1>' }); }), click('#newForm [type=submit]'), (p) => p.waitForSelector('#dDone [data-tcopy]')), ['changes']],
   ['toast', on('#library', call(() => { toast('Copied.'); })), ['many']],
+  ['publish-unconfirmed', on('#library', lose('POST', '**/api/artifacts'), lose('GET', UPLOADS), pasteNew('<!doctype html><title>Fresh page</title><h1>Fresh page</h1>'), publish, wait('#tickets [data-check]')), ['one', 'many']],
+  ['version-live-changed', on('#a/launch-checklist', lostVersion, async (p) => {
+    await p.route(UPLOADS, (route) => route.fulfill({ json: { state: 'newer', slug: 'launch-checklist' } }));
+    await click('#dAsk .unconfirmed button')(p);
+    await wait('#dAsk .changed')(p);
+  }), ['one', 'many']],
+  ['dialog-same-name', on('#library', click('[data-new]'), async (p) => {
+    await p.setInputFiles('#fileIn', { name: 'launch-checklist.html', mimeType: 'text/html', buffer: Buffer.from('<!doctype html><title>Launch checklist</title><h1>A newer one</h1>') });
+  }, publish, wait('#dAsk .live-file')), ['one', 'many']],
 ];
+
+// Scenes that leave something behind on the server. They run after all the others, one at a time.
+// "First" is said to an owner with an empty library, so the page is told that it has one.
+const CHANGES = [
+  ['result-first', on('#library', call(() => { START.info.seen = []; S.items = []; }), pasteNew('<!doctype html><title>Fresh page</title><h1>Fresh page</h1>'), publish, wait('#tickets [data-tcopy]'), (p) => caller(p.base)('DELETE', '/api/artifacts/fresh-page'))],
+  ['result-review-links', async (p) => {
+    const api = caller(p.base);
+    const slug = 'autumn-menu';
+    await api('POST', '/api/artifacts', { slug, type: 'html', title: 'Autumn menu', visibility: 'public', content: page('Autumn menu', 'Made up.', ['Soup', 'Pie']) });
+    await answer((await pinOf(api, slug, { name: 'Sam, autumn', feedback: true })).url, { decision: 'needs-changes', name: 'Sam', note: 'Add the prices, please.' });
+    p.done = () => api('DELETE', `/api/artifacts/${slug}`);
+    await on(`#a/${slug}`, click('#vFile [data-act=revise]'), click('#dAsk .paste summary'), (q) => q.fill('#dAsk textarea', page('Autumn menu', 'Made up, second round.', ['Soup', 'Pie', 'Cake'])), click('#dAskOk'), wait('#freshResult'))(p);
+  }],
+  ['connect-approve', async (p) => {
+    // One request serves every size: looking it up does not use it up.
+    connectCode ??= (await (await fetch(`${p.base}/api/auth/connect/start`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_id: 'artifacts-cli', code_challenge: createHash('sha256').update('preview').digest('base64url'), os: 'macos', label: 'quiet otter' }),
+    })).json()).user_code;
+    await p.goto(`${p.base}/connect`);
+    await p.fill('#code', connectCode);
+    await wait('#r-code')(p);
+  }],
+];
+let connectCode;
+
 
 // The pages a visitor sees. `agent` picks the phone an app page is drawn for.
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
@@ -425,6 +547,8 @@ const VISITOR = [
   ['page-framed-html', '/a/launch-checklist', ['one', 'many']],
   ['page-password', '/a/brand-book'],
   ['page-expired', '/a/party-invite'],
+  ['page-turned-off', '/a/poster-draft'],
+  ['page-ended-link', () => endedLink],
   ['page-markdown', '/a/studio-handbook?raw=1'],
   ['page-markdown-framed', '/a/voice-guide'],
   ['page-jsx', '/a/colour-picker'],
@@ -447,21 +571,23 @@ async function ready(p) {
 
 async function settle(p) {
   await p.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
-  // Preview pictures load as they come near the screen.
-  await p.evaluate(async () => {
-    for (let y = 0; y < document.documentElement.scrollHeight; y += innerHeight / 2) {
+  // Preview pictures load as they come near the screen. Scrolling would move an open menu.
+  const over = await p.evaluate(() => !!document.querySelector('dialog[open], #menu:not([hidden])'));
+  await p.evaluate(async (still) => {
+    if (!still) for (let y = 0; y < document.documentElement.scrollHeight; y += innerHeight / 2) {
       window.scrollTo(0, y);
       await new Promise((r) => setTimeout(r, 60));
     }
-    window.scrollTo(0, 0);
+    if (!still) window.scrollTo(0, 0);
     await document.fonts.ready;
-  });
+  }, over);
   await p.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
   await p.waitForFunction(() => [...document.querySelectorAll('img[data-pv]')].filter((i) => i.getClientRects().length)
     .every((i) => i.getAttribute('src') && i.complete), null, { timeout: 3_000 }).catch(() => {});
   // The dashboard skips drawing cards below the fold, which a full-page picture would show as blank.
   if (new URL(p.url()).pathname === '/') await p.addStyleTag({ content: '.desk .sheet { content-visibility: visible !important; }' });
   await p.waitForTimeout(250);
+  return { fullPage: !over };
 }
 
 // Takes every shot into `out`, and returns the sideways overflows and console errors it saw.
@@ -475,9 +601,8 @@ export async function shoot({ base, out, state, setupBase, now, only, allWidths 
   try {
     const viewports = allWidths ? [...VIEWPORTS, ...MORE_VIEWPORTS] : VIEWPORTS;
     const pairs = viewports.flatMap((viewport) => THEMES.map((theme) => [viewport, theme]));
-    // The size and theme pairs run side by side: their shots only read the data.
-    await Promise.all(pairs.map(async ([viewport, theme]) => {
-      const options = {
+    const open = async (viewport, theme, origin, extra = {}) => {
+      const context = await browser.newContext({
         viewport: { width: viewport.width, height: viewport.height },
         colorScheme: theme,
         reducedMotion: 'reduce',
@@ -485,59 +610,70 @@ export async function shoot({ base, out, state, setupBase, now, only, allWidths 
         isMobile: viewport.phone,
         timezoneId: 'UTC',
         locale: 'en-GB',
-      };
-      const open = async (origin, extra = {}) => {
-        const context = await browser.newContext({ ...options, ...extra });
-        await context.addInitScript(([t, user]) => {
-          // Not in the sandboxed frames that draw a page: they have no storage to read.
-          if (window !== window.top) return;
-          // A shot that switches the view or the density must not change the next one.
-          localStorage.clear();
-          localStorage.setItem('dk-theme', t);
-          localStorage.setItem('artifactTheme', t);
-          localStorage.setItem('dk-recent:' + user, JSON.stringify(['quarter-report', 'launch-checklist', 'trail-map']));
-          localStorage.setItem('dk-stars:' + user, JSON.stringify(['studio-handbook', 'launch-checklist']));
-        }, [theme, USER]);
-        return { context, origin };
-      };
-      const take = async (session, name, go) => {
-        const label = `${name}.${viewport.name}.${theme}`;
-        if (only && !label.includes(only)) return;
-        const p = await session.context.newPage();
-        p.base = session.origin;
-        p.setDefaultTimeout(10_000);
-        if (now) await p.clock.setFixedTime(now);
-        const errors = new Set();
-        p.on('pageerror', (err) => errors.add(err.message));
-        p.on('console', (message) => {
-          if (message.type() !== 'error') return;
-          // A 401, 404 or 410 page reports its own status as a failed load.
-          if (/Failed to load resource/.test(message.text()) && message.location().url === p.url()) return;
-          if (name === 'sign-in-wrong-password' && /status of 401/.test(message.text())) return;
-          errors.add(`${message.text()} ${message.location().url || ''}`.trim());
-        });
-        try {
-          await go(p);
-          await ready(p);
-          await settle(p);
-          const over = await p.evaluate((width) => {
-            const boxes = [['page', document.documentElement], ...[...document.querySelectorAll('dialog[open] .dlg')].map((d) => ['dialog', d])];
-            return boxes.map(([what, el]) => [what, el.scrollWidth - (what === 'page' ? width : el.clientWidth)]).filter(([, by]) => by > 1);
-          }, viewport.width);
-          for (const [what, by] of over) problems.push(`${label}: ${what} overflows sideways by ${by}px`);
-          // Off any card, so the last click leaves no hover behind.
-          await p.mouse.move(0, 0);
-          await p.screenshot({ path: path.join(out, `${label}.png`), fullPage: true, animations: 'disabled' });
-          count++;
-        } catch (err) {
-          failed.push(`${label}: ${err.message.split('\n')[0]}`);
-        }
-        for (const e of errors) problems.push(`${label}: console: ${e}`);
-        await p.close();
-      };
-      const wanted = (states) => !states || states.includes(state);
+        ...extra,
+      });
+      await context.addInitScript(([t, user]) => {
+        // Not in the sandboxed frames that draw a page: they have no storage to read.
+        if (window !== window.top) return;
+        // A shot that switches the view or the density must not change the next one.
+        localStorage.clear();
+        localStorage.setItem('dk-theme', t);
+        localStorage.setItem('artifactTheme', t);
+        localStorage.setItem('dk-recent:' + user, JSON.stringify(['quarter-report', 'launch-checklist', 'trail-map']));
+        localStorage.setItem('dk-stars:' + user, JSON.stringify(['studio-handbook', 'launch-checklist']));
+      }, [theme, USER]);
+      return { context, origin, viewport, theme };
+    };
+    const owner = async (viewport, theme) => {
+      const session = await open(viewport, theme, base);
+      const login = await session.context.request.post(`${base}/api/auth/login`, { data: { username: USER, password: PASSWORD } });
+      if (!login.ok()) throw new Error(`could not sign in: ${login.status()}`);
+      return session;
+    };
+    const take = async ({ context, origin, viewport, theme }, name, go) => {
+      const label = `${name}.${viewport.name}.${theme}`;
+      if (only && !label.includes(only)) return;
+      const p = await context.newPage();
+      p.base = origin;
+      p.phone = viewport.phone;
+      p.setDefaultTimeout(10_000);
+      if (now) await p.clock.setFixedTime(now);
+      const errors = new Set();
+      p.on('pageerror', (err) => errors.add(err.message));
+      p.on('console', (message) => {
+        if (message.type() !== 'error') return;
+        // A 401, 404 or 410 page reports its own status as a failed load.
+        if (/Failed to load resource/.test(message.text()) && message.location().url === p.url()) return;
+        // A request that a scene dropped on purpose.
+        if (/net::ERR_FAILED/.test(message.text())) return;
+        if (name === 'sign-in-wrong-password' && /status of 401/.test(message.text())) return;
+        errors.add(`${message.text()} ${message.location().url || ''}`.trim());
+      });
+      try {
+        await go(p);
+        await ready(p);
+        const frame = await settle(p);
+        const over = await p.evaluate((width) => {
+          const boxes = [['page', document.documentElement], ...[...document.querySelectorAll('dialog[open] .dlg')].map((d) => ['dialog', d])];
+          return boxes.map(([what, el]) => [what, el.scrollWidth - (what === 'page' ? width : el.clientWidth)]).filter(([, by]) => by > 1);
+        }, viewport.width);
+        for (const [what, by] of over) problems.push(`${label}: ${what} overflows sideways by ${by}px`);
+        // Off any card, so the last click leaves no hover behind.
+        await p.mouse.move(0, 0);
+        await p.screenshot({ path: path.join(out, `${label}.png`), ...frame, animations: 'disabled' });
+        count++;
+      } catch (err) {
+        failed.push(`${label}: ${err.message.split('\n')[0]}`);
+      }
+      for (const e of errors) problems.push(`${label}: console: ${e}`);
+      await p.close();
+      await p.done?.();
+    };
+    const wanted = (states) => !states || states.includes(state);
 
-      const stranger = await open(base);
+    // The size and theme pairs run side by side: these shots only read the data.
+    await Promise.all(pairs.map(async ([viewport, theme]) => {
+      const stranger = await open(viewport, theme, base);
       await take(stranger, 'sign-in', hash(''));
       await take(stranger, 'sign-in-wrong-password', on('', async (p) => {
         await p.fill('#lockUser', USER);
@@ -547,44 +683,30 @@ export async function shoot({ base, out, state, setupBase, now, only, allWidths 
       }));
       for (const [name, url, states, agent] of VISITOR) {
         if (!wanted(states ?? ['many'])) continue;
-        const session = agent ? await open(base, { userAgent: agent }) : stranger;
-        await take(session, name, hash(url.slice(1)));
+        const session = agent ? await open(viewport, theme, base, { userAgent: agent }) : stranger;
+        await take(session, name, typeof url === 'function' ? address(url) : hash(url.slice(1)));
         if (agent) await session.context.close();
       }
       await stranger.context.close();
 
       if (setupBase) {
-        const first = await open(setupBase);
+        const first = await open(viewport, theme, setupBase);
         await take(first, 'first-run-setup', hash(''));
         await first.context.close();
       }
 
-      const owner = await open(base);
-      const login = await owner.context.request.post(`${base}/api/auth/login`, { data: { username: USER, password: PASSWORD } });
-      if (!login.ok()) throw new Error(`could not sign in: ${login.status()}`);
-      for (const [name, go, states] of DASHBOARD) {
-        if (wanted(states)) await take(owner, name, go);
+      const session = await owner(viewport, theme);
+      for (const [name, go, states, size] of DASHBOARD) {
+        if (wanted(states) && (!size || (size === 'phone') === viewport.phone)) await take(session, name, go);
       }
-      await owner.context.close();
+      await session.context.close();
     }));
-    // Shots that change the data run last, once, so the ones above all see the same files.
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
-    await context.request.post(`${base}/api/auth/login`, { data: { username: USER, password: PASSWORD } });
-    for (const [name, go, states] of DASHBOARD) {
-      if (!states?.includes('changes') || (only && !name.includes(only))) continue;
-      const p = await context.newPage();
-      p.base = base;
-      p.setDefaultTimeout(10_000);
-      if (now) await p.clock.setFixedTime(now);
-      try {
-        await go(p);
-        await settle(p);
-        await p.screenshot({ path: path.join(out, `${name}.1440x900.light.png`), fullPage: true, animations: 'disabled' });
-        count++;
-      } catch (err) {
-        failed.push(`${name}: ${err.message.split('\n')[0]}`);
+    if (wanted(['many'])) {
+      for (const [viewport, theme] of pairs) {
+        const session = await owner(viewport, theme);
+        for (const [name, go] of CHANGES) await take(session, name, go);
+        await session.context.close();
       }
-      await p.close();
     }
   } finally {
     await browser.close();
