@@ -95,11 +95,10 @@
   const panel = $('answer'), form = $('answerForm'), note = $('answerNote'), send = $('answerSend');
   const error = $('answerError'), state = $('answerState'), count = $('answerCount'), copy = $('answerCopy');
   const open = $('answerOpen'), sent = $('answerSent'), name = $('answerName');
-  // The name is remembered on this phone, for the next answer.
-  const nameKey = 'dk-answer-name';
   const choices = [...form.querySelectorAll('.choice')];
   const LIMIT = 2000;
-  // Kept in this tab, so a reload or a phone that drops the page does not lose what was typed.
+  // Kept in this tab until it is sent, so a reload or a phone that drops the page does not lose what was
+  // typed. Never longer: other pages on this address could read the name of a client.
   const draftKey = 'dk-answer:' + location.pathname, sentKey = 'dk-answered:' + location.pathname;
   const store = (area, key, value) => {
     try { value === null ? window[area].removeItem(key) : window[area].setItem(key, value); } catch {}
@@ -110,7 +109,7 @@
   let sending = false;
 
   function keep() {
-    const draft = { note: note.value, decision: decision() };
+    const draft = { note: note.value, decision: decision(), name: name.value };
     store('sessionStorage', draftKey, draft.note || draft.decision ? JSON.stringify(draft) : null);
   }
   function measure() {
@@ -159,10 +158,9 @@
 
   try {
     const draft = JSON.parse(stored('sessionStorage', draftKey));
-    if (draft) { note.value = draft.note || ''; choose(draft.decision); measure(); }
+    if (draft) { note.value = draft.note || ''; name.value = draft.name || ''; choose(draft.decision); measure(); }
   } catch {}
   if (stored('localStorage', sentKey)) marked();
-  name.value = stored('localStorage', nameKey) || '';
 
   open.addEventListener('click', () => {
     if (!panel.hidden) return show(false);
@@ -179,6 +177,7 @@
     keep();
   });
   note.addEventListener('input', () => { calm(); measure(); keep(); });
+  name.addEventListener('input', keep);
   copy.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(note.value);
@@ -213,7 +212,6 @@
       });
       if (r.ok) {
         store('localStorage', sentKey, '1');
-        store('localStorage', nameKey, mine.name || null);
         marked();
         // Something typed while it was on its way stays in the form.
         if (note.value !== mine.note || decision() !== mine.decision) return refuse('Sent. What you changed since then is still here.');
