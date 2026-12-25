@@ -590,21 +590,25 @@ async function loadFile(a) {
   else FILE.pins = null;
   jobs.push(api('GET', fileApi(a, '/feedback')).then((r) => {
     if (!still()) return;
+    const wasOpen = Array.isArray(FILE.notes);
     // With no notes on record there is nothing to say about a list that did not arrive.
     FILE.notes = r.ok ? r.data.responses : !a.feedbackCount ? [] : { error: errText(r, 'Could not read the answers') };
     if (r.ok) a.feedbackCount = r.data.responses.length;
     FILE.key = fileKey(a);
     repaint();
-    if (r.ok) openedAnswers(a, r.data);
+    if (r.ok) openedAnswers(a, r.data, wasOpen);
   }));
   await Promise.all(jobs);
 }
 const fileKey = (a) => [a.createdAt, a.updatedAt, a.feedbackCount || 0].join(' ');
 // The answers are on the screen, so the owner has read them, on every device. A tab nobody is
 // looking at has read nothing: coming back to it loads the file again.
-function openedAnswers(a, { responses, unread }) {
+function openedAnswers(a, { responses, unread }, wasOpen) {
   if (!unread || document.hidden) return;
-  for (const n of responses.slice(-unread)) FILE.unseen.add(n.id);
+  const fresh = responses.slice(-unread);
+  // Arrived while the page was open, maybe far below where the owner is. A yes has its flame.
+  if (wasOpen && fresh.some((n) => !FILE.unseen.has(n.id) && n.decision !== 'looks-good')) toast('A new answer is here, under Answers.');
+  for (const n of fresh) FILE.unseen.add(n.id);
   repaint();
   const at = responses[responses.length - 1].createdAt;
   api('POST', fileApi(a, '/feedback/seen'), { read: at, cheered: at }).then((r) => {

@@ -30,6 +30,17 @@
   .cheer { left: var(--s3); right: var(--s3); width: auto; max-width: none; bottom: calc(var(--bnav) + var(--s5) + env(safe-area-inset-bottom)); }
 }
 
+@media (max-width: 760px) {
+  /* One thing to a line: a sentence with a button in the middle of it wraps badly. */
+  .welcome { align-items: flex-start; }
+  .welcome p { display: grid; justify-items: start; gap: var(--s2); }
+  .welcome p > [aria-hidden] { display: none; }
+  /* The words of a warning need the room its icon takes. */
+  .flag.warn svg.i { display: none; }
+  /* The lock still says who can open it. */
+  .card .can:has(.notes.unread) .w { display: none; }
+}
+
 .nv-words { display: grid; align-content: start; gap: var(--s2); min-width: 0; max-height: 40vh; overflow: auto; padding: var(--s3); border-radius: var(--r-panel); background: var(--warn-bg); }
 .nv-words h3 { font: var(--t-strong); }
 .nv-words blockquote { margin: 0; font: var(--t-lead); white-space: pre-wrap; overflow-wrap: anywhere; }

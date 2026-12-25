@@ -640,7 +640,13 @@ function renderStart() {
   const html = S.loaded && S.items.length && S.route.name === 'library' ? welcomeBack() + nextSteps() : '';
   if (html === START.drawn) return;
   START.drawn = html;
-  $('startTop').innerHTML = html;
+  // What had the keyboard keeps it. When it is gone, the page does not lose the person.
+  const box = $('startTop'), at = box.contains(document.activeElement) ? document.activeElement : null;
+  box.innerHTML = html;
+  if (!at) return;
+  const href = at.getAttribute('href'), renew = at.dataset.renew;
+  const same = href ? qs(`a[href="${CSS.escape(href)}"]`, box) : renew ? qs(`[data-renew="${CSS.escape(renew)}"]`, box) : null;
+  (same || $('main')).focus({ preventScroll: true });
 }
 const newestPage = () => S.items.filter((a) => !APP_TYPES.has(a.type) && !a.disabled && !expired(a)).sort((x, y) => ts(y.createdAt) - ts(x.createdAt))[0] || S.items[0];
 $('startTop').addEventListener('click', async (e) => {

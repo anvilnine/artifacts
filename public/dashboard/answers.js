@@ -26,6 +26,9 @@ function dayWords(at) {
     : 'on ' + (days < 7 ? new Intl.DateTimeFormat('en', { weekday: 'long' }).format(at) : fmtDate(at));
 }
 
+// Short, for the mark on a card: "Link ends Fri".
+const shortDay = (at) => (dayWords(at) === 'today' ? 'today' : new Intl.DateTimeFormat('en', { weekday: 'short' }).format(at));
+
 // ---------------------------------------------------------------------------------------------
 // The sidebar, the phone's bar and the tab's title.
 // ---------------------------------------------------------------------------------------------

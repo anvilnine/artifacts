@@ -115,7 +115,7 @@ const whoIcon = (a) => (shut(a) ? 'off' : a.visibility === 'private' ? 'lock' : 
 function markOf(a) {
   if (expired(a)) return { tone: 'bad', icon: 'hourglass', text: 'Ended', title: 'Ended ' + fmtDate(a.expiresAt) };
   if (a.disabled) return { tone: 'bad', icon: 'off', text: 'Turned off', title: 'Turned off. Its link shows nothing.' };
-  if (linkEnding(a)) return { tone: 'warn', icon: 'hourglass', text: 'Link ends ' + dayWords(ts(a.linkEndsAt)).replace(/^on /, ''), title: 'A link you sent ends ' + fmtDate(a.linkEndsAt) };
+  if (linkEnding(a)) return { tone: 'warn', icon: 'hourglass', text: 'Link ends ' + shortDay(ts(a.linkEndsAt)), title: 'A link you sent ends ' + fmtDate(a.linkEndsAt) };
   if (expiring(a)) return { tone: 'warn', icon: 'hourglass', text: 'Ends in ' + timeLeft(a.expiresAt), title: 'Ends ' + fmtDate(a.expiresAt) };
   if (a.visibility === 'password') return { tone: '', icon: 'key', text: 'Password', title: 'It asks for a password.' };
   return null;
