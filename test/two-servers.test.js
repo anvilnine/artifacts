@@ -7,8 +7,8 @@ import { startServer } from './helpers/server.js';
 
 const skip = await import('aws4fetch').then(() => false, () => 'aws4fetch is not installed');
 
-async function twoServers(t) {
-  const store = await startS3();
+async function twoServers(t, options) {
+  const store = await startS3(options);
   t.after(() => store.stop());
   const [a, b] = await Promise.all([startServer(store.env), startServer(store.env)]);
   t.after(() => Promise.all([a.stop(), b.stop()]));
@@ -130,4 +130,69 @@ test('a rename that a crash stopped is settled after the wait, and loses nothing
     if (home === 'two') assert.equal((await next.api('PATCH', '/api/artifacts/two', { slug: 'one' })).status, 200, step);
     assert.deepEqual([...store.objects.keys()].filter((key) => /^(one|two)/.test(key)).sort(), ['one/meta.json', 'one/source.md'], step);
   }
+});
+
+test('a publish that is refused has not touched the file at that address', { skip }, async (t) => {
+  const { store, a, b } = await twoServers(t);
+  // B has seen a free address. Meanwhile a rename takes it.
+  const held = store.hold(({ method, key }) => method === 'PUT' && key === 'two/meta.json');
+  const published = b.api('POST', '/api/artifacts', { slug: 'two', type: 'md', content: 'other' });
+  await held.reached;
+  assert.equal((await a.api('PATCH', '/api/artifacts/one', { slug: 'two' })).status, 200);
+  held.go();
+  assert.equal((await published).status, 409);
+  assert.equal(await text(a, 'two'), 'ONLY COPY');
+});
+
+test('a second delete does not take the file that came after the first', { skip }, async (t) => {
+  const { store, a, b } = await twoServers(t);
+  const held = store.hold(({ method, key }) => method === 'PUT' && key === 'one/meta.json');
+  const second = b.api('DELETE', '/api/artifacts/one');
+  await held.reached;
+  assert.equal((await a.api('DELETE', '/api/artifacts/one')).status, 200);
+  assert.equal((await a.api('POST', '/api/artifacts', { slug: 'one', type: 'md', content: 'NEW' })).status, 201);
+  held.go();
+  assert.equal((await second).status, 409);
+  assert.equal(await text(a, 'one'), 'NEW');
+});
+
+test('a store that cannot refuse a write works as before', { skip }, async (t) => {
+  for (const conditional of ['ignored', 'refused']) {
+    const { a, b } = await twoServers(t, { conditional });
+    assert.equal((await b.api('POST', '/api/artifacts', { slug: 'one', type: 'md', content: 'other' })).status, 409, conditional);
+    assert.equal((await b.api('PATCH', '/api/artifacts/one', { slug: 'two' })).status, 200, conditional);
+    assert.equal(await text(a, 'two'), 'ONLY COPY', conditional);
+    assert.equal((await a.api('DELETE', '/api/artifacts/two')).status, 200, conditional);
+    assert.equal((await b.api('POST', '/api/artifacts', { slug: 'two', type: 'md', content: 'new' })).status, 201, conditional);
+  }
+});
+
+test('a rename that runs out of time copies nothing more, and a copy without an answer keeps the address', { skip }, async (t) => {
+  const { store, a } = await twoServers(t);
+  const server = await startServer({ ...store.env, NODE_OPTIONS: `--import ${new URL('./helpers/clock.js', import.meta.url).href}` });
+  t.after(() => server.stop());
+  for (const content of ['v2', 'v3', 'v4']) await a.api('PUT', '/api/artifacts/one', { type: 'md', content });
+  let copies = 0;
+  store.hold(({ copy }) => { copies += copy ? 1 : 0; return false; });
+  let held = store.hold(({ copy }) => copy);
+  let renamed = server.api('PATCH', '/api/artifacts/one', { slug: 'two' });
+  await held.reached;
+  server.signal('SIGUSR2');
+  await server.api('GET', '/healthz');
+  held.go();
+  assert.equal((await renamed).status, 503);
+  assert.equal(copies, 1);
+  assert.deepEqual([...store.objects.keys()].filter((key) => key.startsWith('two/')), []);
+
+  held = store.hold(({ copy }) => copy);
+  renamed = server.api('PATCH', '/api/artifacts/one', { slug: 'two' });
+  await held.reached;
+  store.drop();
+  assert.equal((await renamed).status, 500);
+  const publish = () => server.api('POST', '/api/artifacts', { slug: 'two', type: 'md', content: 'new' });
+  assert.equal((await publish()).status, 409, 'the copy could still land on a new file');
+  assert.equal(await text(server, 'one'), 'v4');
+  server.signal('SIGUSR2');
+  await server.api('GET', '/healthz');
+  assert.equal((await publish()).status, 201);
 });

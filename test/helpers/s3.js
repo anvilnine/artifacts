@@ -1,7 +1,11 @@
 // A small S3 store in memory, so a test can run two servers on one bucket and hold back single calls.
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 
-export async function startS3() {
+const etag = (body) => `"${createHash('md5').update(body).digest('hex')}"`;
+
+// `conditional`: 'kept' as on AWS and R2, 'ignored' as on Google, 'refused' as on Backblaze.
+export async function startS3({ conditional = 'kept' } = {}) {
   const objects = new Map();
   const open = async () => {};
   let before = open;
@@ -26,8 +30,15 @@ export async function startS3() {
       const from = req.headers['x-amz-copy-source'];
       const body = from ? objects.get(decodeURIComponent(from).replace('/bucket/', '')) : Buffer.concat(chunks);
       if (!body) return res.writeHead(404).end();
+      const [fresh, match] = [req.headers['if-none-match'], req.headers['if-match']];
+      if ((fresh || match) && conditional === 'refused') return res.writeHead(501).end();
+      if ((fresh || match) && conditional === 'kept') {
+        const there = objects.get(key);
+        if (match && !there) return res.writeHead(404).end();
+        if (fresh ? there : etag(there) !== match) return res.writeHead(412).end();
+      }
       objects.set(key, body);
-      return res.end();
+      return res.writeHead(200, { ETag: etag(body) }).end();
     }
     if (req.method === 'DELETE') {
       objects.delete(key);
@@ -35,7 +46,7 @@ export async function startS3() {
     }
     const body = objects.get(key);
     if (!body) return res.writeHead(404).end();
-    res.writeHead(200, { ETag: `"${body.length}"`, 'Content-Length': body.length, 'Last-Modified': new Date().toUTCString() });
+    res.writeHead(200, { ETag: etag(body), 'Content-Length': body.length, 'Last-Modified': new Date().toUTCString() });
     res.end(req.method === 'HEAD' ? undefined : body);
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

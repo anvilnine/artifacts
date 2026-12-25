@@ -12,7 +12,7 @@
 //     getBuffer(key)            -> Buffer | null                 // small reads (meta.json)
 //     get(key, { range, ifMatch }) -> { stream, size, fingerprint } | { changed: true } | null
 //     head(key, { fingerprint })  -> { size, mtime?, fingerprint? } | null
-//     put(key, data, { contentType })                            // MUST await a durable, whole-object write
+//     put(key, data, { contentType, onlyIf })                    // MUST await a durable, whole-object write
 //     listMetas()               -> [{ slug, buffer }]            // every artifact's meta.json
 //     move?(oldSlug, newSlug, record?) -> true | undefined       // rename a whole namespace in one step. true: record is stored as its meta.json too
 //     copySlug(srcSlug, dstSlug)                                 // copy a namespace's content objects (skip meta.json and versions/)
@@ -28,7 +28,12 @@
 //
 // A store that cannot rename a folder in one step (s3) has no move. The app then copies, and copySlug
 // is also called for `<slug>/versions`. Such a store deletes in steps too, so its deleteSlug removes
-// meta.json last and calls `before` ahead of each step, which throws when the caller's time is up.
+// meta.json last. It calls `before` ahead of each step of a copy or a delete, which throws when the
+// caller's time is up. A call that got no answer rejects with `unanswered` set: it may still land.
+//
+// onlyIf is for a store that several servers share: 'new' writes only if nothing is there, a fingerprint
+// only if the object still has it. put answers false when it did not write. A store that cannot check
+// writes anyway, so the caller looks before and after. Stores for one server ignore onlyIf.
 //
 // flush() is optional. The app calls `await storage.flush?.()` at the end of each logical
 // write (publish / replace / patch / delete), so a backend that batches — the git backend

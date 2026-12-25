@@ -106,8 +106,34 @@ export async function create() {
   // slow reader holds the response open and a deadline here would cut a healthy download in
   // half. It gets sendForStream below, which puts the same deadline on the wait for the
   // response headers and none on the body.
-  function send(url, init = {}) {
-    return client.fetch(url, { ...init, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) });
+  async function send(url, init = {}) {
+    try {
+      return await client.fetch(url, { ...init, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) });
+    } catch (err) {
+      err.unanswered = true; // the store may still carry it out
+      throw err;
+    }
+  }
+
+  // A write that the store refuses when somebody else was first. AWS, R2 and current MinIO check this
+  // in one step. Backblaze answers 501, and Google ignores the header, so there the caller only has its
+  // own look before and after. Until a store has shown that it can, a failure is tried without it.
+  let conditional;
+  async function sendIf(onlyIf, url, init) {
+    const asked = { ...init, headers: { ...init.headers, ...(onlyIf === 'new' ? { 'If-None-Match': '*' } : { 'If-Match': onlyIf }) } };
+    if (conditional === undefined) {
+      // Not through client.fetch: it repeats a 501 until the time is up.
+      const res = await client.sign(url, { ...asked, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) }).then((req) => fetch(req)).catch((err) => {
+        if (err.name !== 'TimeoutError') return null;
+        err.unanswered = true;
+        throw err;
+      });
+      if (res?.ok || res?.status === 412) conditional = true;
+      if (res?.status === 501) conditional = false;
+      if (conditional) return res;
+      if (res) await drain(res);
+    }
+    return send(url, conditional ? asked : init);
   }
 
   function sendForStream(url, init = {}) {
@@ -181,21 +207,25 @@ export async function create() {
       await drain(res);
       throw new Error(`s3 copy ${srcKey} -> ${destKey}: ${res.status}`);
     }
-    await drain(res);
+    // S3 can send 200 first and the failure in the body.
+    const answer = await res.text().catch((err) => { err.unanswered = true; throw err; });
+    if (answer.includes('<Error>')) throw new Error(`s3 copy ${srcKey} -> ${destKey} failed`);
   }
 
   // A folder holds up to thousands of objects. After a failure no new call starts, and the ones that
   // run are waited for, so nothing lands after the caller has moved on.
-  async function forEachKey(keys, run) {
+  // `before` runs ahead of each call and throws when the caller's time is up.
+  async function forEachKey(keys, before, run) {
     const queue = keys.values();
     let failure;
     await Promise.all(Array.from({ length: 8 }, async () => {
       for (const key of queue) {
         if (failure) return;
         try {
+          before?.();
           await run(key);
         } catch (err) {
-          failure ??= err;
+          if (!failure || err.unanswered) failure = err;
         }
       }
     }));
@@ -203,8 +233,7 @@ export async function create() {
   }
 
   async function deleteKeys(keys, before) {
-    await forEachKey(keys, async (key) => {
-      before?.();
+    await forEachKey(keys, before, async (key) => {
       const res = await send(objectUrl(key), { method: 'DELETE' });
       if (!res.ok && res.status !== 404) {
         await drain(res);
@@ -274,11 +303,16 @@ export async function create() {
       };
     },
 
-    async put(key, data, { contentType } = {}) {
+    async put(key, data, { contentType, onlyIf } = {}) {
       const body = typeof data === 'string' ? Buffer.from(data) : data;
       const headers = {};
       if (contentType) headers['Content-Type'] = contentType;
-      const res = await send(objectUrl(key), { method: 'PUT', headers, body });
+      const init = { method: 'PUT', headers, body };
+      const res = await (onlyIf ? sendIf(onlyIf, objectUrl(key), init) : send(objectUrl(key), init));
+      if (onlyIf && [409, 412, ...(onlyIf === 'new' ? [] : [404])].includes(res.status)) {
+        await drain(res);
+        return false;
+      }
       if (!res.ok) {
         const detail = await res.text().catch(() => '');
         throw new Error(`s3 put ${key}: ${res.status} ${detail}`.trim());
@@ -303,9 +337,9 @@ export async function create() {
 
     // Copy every content object under src/ to dst/, skipping src/meta.json (the caller writes
     // the copy's meta last). Server-side CopyObject keeps bytes off this process.
-    async copySlug(srcSlug, dstSlug) {
+    async copySlug(srcSlug, dstSlug, { before } = {}) {
       const keys = (await listKeys(srcSlug)).filter((key) => key !== `${srcSlug}/meta.json` && !key.startsWith(`${srcSlug}/versions/`));
-      await forEachKey(keys, (key) => copyObject(key, `${dstSlug}/${key.slice(srcSlug.length + 1)}`));
+      await forEachKey(keys, before, (key) => copyObject(key, `${dstSlug}/${key.slice(srcSlug.length + 1)}`));
     },
 
     // Remove one object. deleteKeys already treats a 404 as done, which is what a conversion

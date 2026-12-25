@@ -362,13 +362,17 @@ Artifact writes merge, the way auth writes do. A publish, replace, zip deploy, d
 delete reloads that slug's `meta.json` before it writes. One instance runs the writes to a single
 slug one at a time, so two one-field `PATCH`es to one artifact both land.
 
-On a fleet the one-request window applies again. Two replicas writing to one slug inside it can
-lose a field. A `put` replaces the whole object in one step on every backend, so no write can leave a
-`meta.json` that does not parse.
+**What several servers on one store can still do to each other:** if two of them change the same file at
+the same moment, one change can be lost, or the text of one can end up under the title and settings of
+the other. A call that S3 carries out more than half a minute after the server gave up on it can still
+write over or remove something newer. On an S3 store that ignores `If-None-Match` and `If-Match`, two
+servers that take or clear one address within the same request can also cost you one of the two files.
 
-A replica checks right before it stores a new file that the address is still free, and answers `409` if
-another one took it. Two replicas can still both take one address if they store within the same storage
-request. The last one wins then.
+A `put` replaces the whole object in one step on every backend, so no write leaves a `meta.json` that
+does not parse. A new file takes its address before it writes anything there. The server that comes
+second gets `409` and has changed nothing. AWS S3 and Cloudflare R2 document the check that makes this
+certain, and so does MinIO AIStor. Postgres does it too. Google Cloud Storage ignores these headers and
+Backblaze B2 refuses them. There the server only looks before and after it writes.
 
 ### Renames and deletes on several servers
 
@@ -381,8 +385,9 @@ delete of that file, and `409` to anything that wants the new address. If the se
 stopped, they wait until its mark has not changed for four minutes. That is longer than any write may
 take. Then they finish the rename or undo it by themselves. The file stays readable at its address
 meanwhile. If the crash came right at the end, it is readable at both. Each server measures the four
-minutes by itself, so their clocks do not have to agree. An address where a permanent delete stopped
-halfway is free again after the same time.
+minutes by itself, so their clocks do not have to agree. An address where a publish or a permanent
+delete stopped halfway is free again after the same time. So is one where S3 did not answer a rename or
+a delete, because that call could still land there.
 
 The same wait applies to one server that restarts on S3 or Postgres, because a new container can overlap
 the old one. With `local`, `sqlite` and `git` there is no wait: the next start settles it.

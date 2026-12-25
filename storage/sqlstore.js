@@ -31,7 +31,7 @@ function hashBytes(buf) {
 //   get(key)         -> Promise<Buffer|null>
 //   size(key)        -> Promise<number|null>
 //   fingerprint?(key) -> Promise<{ size, fingerprint }|null>
-//   put(key, buf, contentType) -> Promise<void>   (upsert)
+//   put(key, buf, contentType, onlyIf?) -> Promise<false|void>   (upsert; onlyIf: see storage/index.js)
 //   listMetas()      -> Promise<[{slug, buffer}]>
 //   listKeys(folder) -> Promise<[key]>
 //   move(oldSlug, newSlug, record?) -> Promise<true|void>   (true: stored `record` as the new meta.json in the same step)
@@ -72,9 +72,9 @@ export function makeSqlStore(driver) {
       return { stream: Readable.from(body), size: buf.length, fingerprint };
     },
 
-    async put(key, data, { contentType } = {}) {
+    async put(key, data, { contentType, onlyIf } = {}) {
       assertSafeKey(key);
-      await driver.put(key, toBuffer(data), contentType);
+      return driver.put(key, toBuffer(data), contentType, onlyIf);
     },
 
     async listMetas() {

@@ -41,7 +41,13 @@ export async function create() {
       return rows[0] || null;
     },
 
-    async put(key, buf, contentType) {
+    async put(key, buf, contentType, onlyIf) {
+      if (onlyIf) {
+        const { rowCount } = onlyIf === 'new'
+          ? await q('INSERT INTO artifacts (key, data, content_type) VALUES ($1, $2, $3) ON CONFLICT (key) DO NOTHING', [key, buf, contentType ?? null])
+          : await q("UPDATE artifacts SET data = $2, content_type = $3 WHERE key = $1 AND encode(sha256(data), 'hex') = $4", [key, buf, contentType ?? null, onlyIf]);
+        return rowCount > 0;
+      }
       await q(
         'INSERT INTO artifacts (key, data, content_type) VALUES ($1, $2, $3) ' +
           'ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data, content_type = EXCLUDED.content_type',
