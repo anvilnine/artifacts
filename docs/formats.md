@@ -52,7 +52,7 @@ curl -s -X PUT https://artifacts.example.com/api/config \
 
 A bad value on any key returns 400; absent keys keep their current value.
 
-When the viewer frame is on, a Markdown artifact gets an Appearance control in the toolbar: Match device, Light or Dark. The choice is saved in that reader's browser and overrides `md.theme` for them only. With the frame off there is no control, and the artifact uses `md.theme` (and the reader's OS when that is `auto`).
+When the viewer frame is on, a Markdown artifact gets a light and dark button in the toolbar. A choice that matches the device follows the device again. The choice is saved in that reader's browser and overrides `md.theme` for them only. With the frame off there is no control, and the artifact uses `md.theme` (and the reader's OS when that is `auto`).
 
 ## BPMN process maps
 
