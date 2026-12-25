@@ -96,20 +96,23 @@ qsa('[data-key]').forEach((el) => { el.textContent = keyName(el.dataset.key); })
 
 // The button's own words say what it will do, so they name the wait too.
 const BUSY_WORDS = [[/^sign in/i, 'Signing in…'], [/^(create|duplicate) copy/i, 'Copying…'], [/^create/i, 'Creating…'], [/^(save|rename|repoint)/i, 'Saving…'], [/^change/i, 'Changing…'], [/^publish/i, 'Publishing…'], [/^replace/i, 'Replacing…'], [/^upload/i, 'Uploading…'], [/^add/i, 'Adding…'], [/^send/i, 'Sending…'], [/^delete/i, 'Deleting…'], [/^restore/i, 'Restoring…']];
-// Swaps a button's content and keeps its width. Returns what puts it back.
+// Puts something else in a button and keeps its width. Returns what puts it back. The button's own
+// content stays inside, hidden, so a script can still find and rewrite a part of it.
 function swapContent(btn, nodes, cls) {
   const width = btn.getBoundingClientRect().width;
-  const was = [...btn.childNodes];
+  const was = document.createElement('dk-was');
+  was.hidden = true;
+  was.append(...btn.childNodes);
   if (width) btn.style.width = width + 'px';
   btn.classList.add(cls);
-  btn.replaceChildren(...nodes);
+  btn.append(was, ...nodes);
   // No room for both: the words matter more than the mark.
   if (nodes.length > 1 && width && nodes.reduce((sum, n) => sum + n.getBoundingClientRect().width, 0) + 16 > width) nodes[0].remove();
   return () => {
     btn.classList.remove(cls);
     btn.style.width = '';
     // Whoever redrew the button meanwhile wins.
-    if (nodes.some((n) => n.parentNode === btn)) btn.replaceChildren(...was);
+    if (was.parentNode === btn) btn.replaceChildren(...was.childNodes);
   };
 }
 const fromHtml = (html) => { const t = document.createElement('template'); t.innerHTML = html; return [...t.content.children]; };
