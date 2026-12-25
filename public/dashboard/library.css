@@ -33,6 +33,16 @@
 .tab button { flex: none; margin-right: var(--s-row); }
 .tab button svg.i { width: var(--i-s); height: var(--i-s); }
 .tabs::-webkit-scrollbar { display: none; }
+/* The strip fades on the side where tabs are hidden. It follows the scroll, so it needs no script and
+   stays with reduced motion. A browser without scroll timelines shows the strip as before. */
+@property --fade-start { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@supports (animation-timeline: scroll()) {
+  .tabs { scroll-padding-inline: var(--s6); mask-image: linear-gradient(to right, transparent, var(--ink) var(--fade-start), var(--ink) calc(100% - var(--fade-end)), transparent); animation-name: fade-start, fade-end !important; animation-timing-function: linear !important; animation-fill-mode: both !important; animation-timeline: scroll(self inline), scroll(self inline) !important; animation-range: 0 var(--s6), calc(100% - var(--s6)) 100% !important; }
+  .large-text .tabs { mask-image: none; }
+}
+@keyframes fade-start { from { --fade-start: 0px; } to { --fade-start: var(--s6); } }
+@keyframes fade-end { from { --fade-end: var(--s6); } to { --fade-end: 0px; } }
 .tab, .tab:hover { flex: none; display: flex; align-items: center; gap: var(--s2); height: var(--ctl); max-width: min(var(--card-min), 100%); border: 2px solid var(--hair); border-bottom: 0; border-radius: var(--r-panel) var(--r-panel) 0 0; background: transparent; color: var(--muted); font: var(--t-strong); text-decoration: none; }
 .tab:hover { color: var(--ink); border-color: var(--edge); }
 .tab:active { background: var(--wash); }
@@ -119,6 +129,7 @@
   .thumb .draw svg.i { width: var(--s6); height: var(--s6); }
   .card.off .quick { display: none; }
   body:not(.has-bulk) .card:not(.here) .pick { opacity: 0; pointer-events: none; }
+  body:not(.has-bulk) .card:not(.here) .flag { max-width: calc(100% - var(--s2)); }
 }
 
 .name { display: flex; align-items: center; gap: var(--s1); min-height: var(--ctl-in); min-width: 0; }
@@ -145,6 +156,14 @@
 .ctags .more { color: var(--muted); }
 .can { display: flex; align-items: center; gap: var(--s1); margin-top: var(--s1); min-height: var(--s5); min-width: 0; color: var(--muted); font: var(--t-small); white-space: nowrap; }
 .can svg.i { width: var(--i-s); height: var(--i-s); }
+/* The dot sits in the gap before its part. At the start of a wrapped line it falls outside and is cut off. */
+.part { display: flex; align-items: center; gap: var(--s1); position: relative; min-width: 0; }
+.sep::before { content: '·' / ''; position: absolute; right: 100%; width: var(--s3); text-align: center; }
+/* Cut on the left only, so a focus ring is left whole. */
+.can { column-gap: var(--s3); clip-path: inset(-4px -4px -4px 0); }
+.card .fname { column-gap: var(--s3); }
+/* Who can open it keeps its width, or its words would cover the dot after them. */
+.can .part:not(.sep) { flex: none; max-width: 100%; }
 .can .w { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .can time { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .new { display: inline-flex; flex: none; align-items: center; gap: var(--s1); margin-right: var(--s1); color: var(--flame-t); font: var(--t-micro); }
@@ -338,13 +357,14 @@ body.has-bulk main { padding-bottom: calc(var(--bulk-h, 56px) + var(--s8) + var(
   .tbl tr.sel td, .tbl tr.sel td:first-child { background: none; box-shadow: none; }
   .tbl td { height: auto; min-width: 0; padding: 0; border: 0; }
   .tbl td.c-pick, .tbl td.act { width: var(--ctl-touch); }
-  .tbl .line { display: flex; }
+  .tbl .line { display: flex; flex-wrap: wrap; column-gap: var(--s3); }
+  .tbl .line .part { overflow: visible; }
   .tbl .line .soft { flex: none; }
   .tr-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
   .tr-acts [data-purge] { grid-column: 1 / -1; }
   /* One row, 64 tall: how many, Copy, Move, More. */
-  .bulk { left: var(--s2); right: var(--s2); width: auto; transform: none; max-width: none; bottom: calc(var(--bnav) + var(--s3) + env(safe-area-inset-bottom)); padding: var(--s2); flex-wrap: nowrap; }
-  .bulk strong { flex: 1; min-width: 0; margin: 0; padding-left: var(--s2); white-space: normal; }
+  .bulk { left: var(--s2); right: var(--s2); width: auto; transform: none; max-width: none; bottom: calc(var(--bnav) + var(--s3) + env(safe-area-inset-bottom)); padding: var(--s2); gap: var(--s1); flex-wrap: nowrap; }
+  .bulk strong { flex: 1; min-width: min-content; margin: 0; padding-left: var(--s2); white-space: normal; }
   .bulk .wide-only, .bulk .btn:not(#bMore, #bClear) svg.i { display: none; }
   .bulk .btn, .bulk .btn:hover { flex: none; }
   body.has-bulk main { padding-bottom: calc(var(--bnav) + var(--s8) + var(--bulk-h, 64px) + env(safe-area-inset-bottom)); }

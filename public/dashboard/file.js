@@ -374,7 +374,7 @@ function headHtml(a) {
     ? `<form class="title-form" data-title novalidate><input type="text" data-f="title" maxlength="200" aria-label="Title" value="${esc(titleOf(a))}"><button class="btn sm" type="submit">Save</button><button class="btn btn-ghost sm" type="button" data-act="title-cancel">Cancel</button></form>`
     : `<div class="title-row"><h1 id="dTitle" tabindex="-1" dir="auto" class="${FILE.fullTitle ? '' : 'clamp'}">${esc(titleOf(a))}</h1><button class="btn btn-ghost sm ib" type="button" data-act="title" aria-label="Edit the title" title="Edit the title">${ic('edit')}</button></div>
     <button class="linkbtn title-more" type="button" data-act="title-full" aria-expanded="${!!FILE.fullTitle}" hidden>${FILE.fullTitle ? 'Shorten the title' : 'Show full title'}</button>`;
-  return `<div>${title}<p class="file-line"><code>${stars.has(a.slug) ? '★ ' : ''}${esc(fileName(a))}</code><span>${esc(TYPES[a.type] || a.type)}${appLine ? ' · ' + esc(appLine) : ''} · updated ${timeHtml(a.contentUpdatedAt || a.updatedAt)}</span></p>${said('title')}</div>`;
+  return `<div>${title}<p class="file-line"><code>${stars.has(a.slug) ? '★ ' : ''}${esc(fileName(a))}</code><span>${esc(TYPES[a.type] || a.type)}${appLine ? ' ·&nbsp;' + esc(appLine) : ''} ·&nbsp;updated ${timeHtml(a.contentUpdatedAt || a.updatedAt)}</span></p>${said('title')}</div>`;
 }
 const nextVersion = (a) => (a.type === 'redirect' ? ['retarget', 'Change destination', 'link'] : APP_TYPES.has(a.type) ? ['rebuild', 'New build', 'upload'] : ['replace', 'New version', 'upload']);
 function newVersionButton(a) {
@@ -532,7 +532,7 @@ function pinsHtml() {
       ? `<div class="acts-row"><button class="btn sm" type="button" data-act="pin-again" data-id="${esc(e.id)}" aria-label="Make a new link in place of ${esc(label)}">Make a new link</button></div>` : ''}</li>`;
   }).join('');
   const rows = [...FILE.pins].reverse().map((p) => {
-    const what = p.name ? 'Version of ' + pinTimeFmt.format(new Date(p.savedAt)) + ' · link made ' + pinTimeFmt.format(new Date(p.createdAt)) + '. ' : '';
+    const what = p.name ? 'Version of ' + pinTimeFmt.format(new Date(p.savedAt)) + ' ·\u00a0link made ' + pinTimeFmt.format(new Date(p.createdAt)) + '. ' : '';
     const label = pinLabel(p, FILE.pins);
     return `<li><p class="row-top"><b dir="auto" title="Version ${esc(String(p.revision || '').slice(0, 6))}">${esc(label)}</b></p>
     <p class="hint">${esc(what)}Ends ${esc(fmtFull(p.expiresAt))}. ${p.feedback ? 'Takes answers.' : 'The reader can only look.'}</p>
@@ -774,7 +774,7 @@ function leftBehind(slug, pins, revision) {
 function askedHtml(revision, asked) {
   const waiting = FILE.notes.filter((n, i) => n.id !== asked.id && n.revision === revision && n.decision !== 'looks-good'
     && !FILE.notes.slice(i + 1).some((later) => later.pinId === n.pinId && later.decision === 'looks-good')).reverse();
-  const one = (n) => `<p class="nv-who">${[n.name ? 'Signed <bdi>' + esc(n.name) + '</bdi>' : '', n.revision === revision ? '' : 'About ' + esc(versionFrom(n.savedAt))].filter(Boolean).join(' · ')}</p>
+  const one = (n) => `<p class="nv-who">${[n.name ? 'Signed <bdi>' + esc(n.name) + '</bdi>' : '', n.revision === revision ? '' : 'About ' + esc(versionFrom(n.savedAt))].filter(Boolean).join(' ·&nbsp;')}</p>
     ${n.note ? `<blockquote dir="auto">${esc(n.note)}</blockquote>` : '<p>They did not write what to change.</p>'}`;
   const also = waiting.length ? `<h3>Also waiting</h3><ul>${waiting.map((n) => `<li><p><b dir="auto">${esc(startOfSentence(roundOf(n.pinName, n.pinnedAt)))}</b></p>${one(n)}</li>`).join('')}</ul>` : '';
   return `<aside class="nv-words" aria-label="What was asked" tabindex="0"><h3 dir="auto">${esc(startOfSentence(roundOf(asked.pinName, asked.pinnedAt)))} asked for changes</h3>${one(asked)}${also}
@@ -1174,7 +1174,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
   const take = (next) => {
     file = next || null;
     picked.hidden = !file;
-    picked.textContent = file ? file.name + ' · ' + bytesText(file.size) : '';
+    picked.textContent = file ? file.name + ' ·\u00a0' + bytesText(file.size) : '';
     if (guard) guard.set(file ? extOf(file.name) : '');
     $('dAskErr').textContent = file ? wrongFile(a, file) : '';
   };
@@ -1913,7 +1913,7 @@ function openEmbed(a) {
   const snippet = '<iframe src="' + src + '" title="' + label + '" width="100%" height="600" style="border:0" loading="lazy"></iframe>';
   const box = document.createElement('div');
   const here = onlyHere(src);
-  box.innerHTML = `<label class="field"><span>Embed code</span><textarea rows="4" readonly spellcheck="false"></textarea></label>${here ? reachNote(here) : ''}<div class="acts-row"><button class="btn sm" type="button" data-c>${ic('copy')}Copy code</button><a class="btn btn-ghost sm" target="_blank" rel="noopener" data-o>${ic('open')}Open what it loads</a></div><p class="cstate" role="status"></p>`;
+  box.innerHTML = `<label class="field"><span>Embed code</span><textarea rows="6" readonly spellcheck="false"></textarea></label>${here ? reachNote(here) : ''}<div class="acts-row"><button class="btn sm" type="button" data-c>${ic('copy')}Copy code</button><a class="btn btn-ghost sm" target="_blank" rel="noopener" data-o>${ic('open')}Open what it loads</a></div><p class="cstate" role="status"></p>`;
   const ta = qs('textarea', box);
   ta.value = snippet;
   ta.addEventListener('focus', () => ta.select());
@@ -2015,7 +2015,7 @@ async function inspectFile(slug) {
   $('inspectLinks').innerHTML = `<button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(labelOf(a))} in a new tab"${shut(a) ? ' disabled' : ''}>${ic('open')}Open</button><button class="btn btn-blue" type="button" data-copy="${esc(a.slug)}" aria-label="${copyWords(canonicalLink(a))} to ${esc(labelOf(a))}"${shut(a) ? ' disabled' : ''}>${ic('copy')}${copyWords(canonicalLink(a))}</button>`;
   const body = $('inspectBody');
   const readable = ['html', 'md', 'jsx', 'tsx', 'bpmn'].includes(a.type) && !a.disabled && !expired(a);
-  body.innerHTML = `${which ? `<p class="which" dir="auto">${esc(which)}</p>` : ''}<p>${esc(pathLabel(a.project))} · ${esc(subLine(a))}</p><p class="hint pv-line">${accessHtml(a)}<span aria-hidden="true">·</span>${timeHtml(shownAt(a))}</p>
+  body.innerHTML = `${which ? `<p class="which" dir="auto">${esc(which)}</p>` : ''}<p>${esc(pathLabel(a.project))} ·&nbsp;${esc(subLine(a))}</p><p class="hint pv-line">${accessHtml(a)}<span aria-hidden="true">·</span>${timeHtml(shownAt(a))}</p>
     ${readable ? `<div class="seg" role="radiogroup" aria-label="Show"><label><input type="radio" name="inspectShow" value="page" checked><span>Page</span></label><label><input type="radio" name="inspectShow" value="source"><span>Source</span></label></div>` : ''}
     <div data-show="page" class="shot">${pagePicture(a, titleOf(a))}</div><pre data-show="source" hidden></pre>`;
   wirePreviews(body);

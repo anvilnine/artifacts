@@ -249,7 +249,7 @@ function renderAll() {
   else if (r.name === 'trash') title = 'Trash';
   else if (r.name === 'connect') { renderConnect(); title = 'Connect'; }
   else if (r.name === 'settings') { showSettings(r.section); title = 'Settings'; }
-  document.title = title + ' · ' + PRODUCT;
+  document.title = title + ' ·\u00a0' + PRODUCT;
   syncAnswers();
   syncBulk();
   afterRender();
@@ -489,7 +489,7 @@ async function signOutHere(button) {
 function accountMenu(anchor) {
   const cfg = S.cfg || {};
   openMenu(anchor, [
-    { head: S.user + ' · ' + hostOf() },
+    { head: S.user + ' ·\u00a0' + hostOf() },
     { label: isDark() ? 'Light theme' : 'Dark theme', icon: isDark() ? 'sun' : 'moon', act: toggleTheme },
     { label: 'Help and feedback', icon: 'help', act: () => { anchor.focus(); helpAction()(); } },
     { label: 'Settings', icon: 'sliders', act: () => { location.hash = '#settings'; } },

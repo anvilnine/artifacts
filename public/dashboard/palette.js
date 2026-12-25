@@ -285,7 +285,7 @@ function drawSide() {
   side.replaceChildren();
   if (!on) return;
   const facts = [['Project', pathLabel(about.project)], ['Access', whoText(about)], ['Type', typeWord(about)], ['Changed', ago(about.updatedAt)], ['File ends', about.expiresAt ? fmtDate(about.expiresAt, true) : ''], ['Tags', (about.tags || []).join(', ')]].filter(([, x]) => x);
-  side.innerHTML = `<div class="pal-sheet"><div class="pal-shot pv"></div></div><h3>${esc(titleOf(about))}</h3><p class="pal-file mono">${esc([whichOf(about), whichOf(about).endsWith(fileName(about)) ? '' : fileName(about)].filter(Boolean).join(' · '))}</p>
+  side.innerHTML = `<div class="pal-sheet"><div class="pal-shot pv"></div></div><h3>${esc(titleOf(about))}</h3><p class="pal-file mono">${esc([whichOf(about), whichOf(about).endsWith(fileName(about)) ? '' : fileName(about)].filter(Boolean).join(' ·\u00a0'))}</p>
     <dl>${facts.map(([k, x]) => `<div><dt>${k}</dt><dd>${esc(x)}</dd></div>`).join('')}</dl>
     <div class="pal-side-acts"><button class="btn sm" type="button" data-side="open">Open</button><button class="btn sm" type="button" data-side="act">Actions</button><button class="btn btn-ghost sm" type="button" data-side="close">Close preview</button></div>`;
   const stop = sideStop = new AbortController();
@@ -511,7 +511,7 @@ function fileRow(a) {
   const place = a.project && !which ? pathLabel(a.project) : '';
   const soon = !a.disabled && expiring(a) ? 'File ends in ' + timeLeft(a.expiresAt) : '';
   return {
-    key: 'file:' + a.slug, kind: 'file', file: a, label: titleOf(a), which: !!which, sub: [which, titleOf(a) === a.slug || which.endsWith(fileName(a)) ? '' : fileName(a), place, soon].filter(Boolean).join(' · '),
+    key: 'file:' + a.slug, kind: 'file', file: a, label: titleOf(a), which: !!which, sub: [which, titleOf(a) === a.slug || which.endsWith(fileName(a)) ? '' : fileName(a), place, soon].filter(Boolean).join(' ·\u00a0'),
     icon: typeIcon(a), meta: [typeWord(a), whoText(a), ago(shownAt(a))], run: () => visit('#a/' + encodeURIComponent(a.slug)), actions: () => fileView(a),
   };
 }
@@ -519,10 +519,10 @@ function projectRow(path) {
   const n = S.projects.get(path)?.descendants;
   return { key: 'project:' + path, kind: 'project', label: pathLabel(path), icon: folderIcon(path), meta: (isShared(path) ? 'Shared, ' : '') + (n ? count(n, 'file') : 'Empty'), run: () => visit(projHash(path)), actions: () => projectView(path) };
 }
-const trashRow = (a, i, rows) => { const which = whichOf(a, [...(rows || []), ...S.items]); return { key: 'trash:' + a.slug, kind: 'trash', label: titleOf(a), which: !!which, sub: [which, which.endsWith(fileName(a)) ? '' : fileName(a)].filter(Boolean).join(' · '), icon: 'trash', meta: 'Will be deleted ' + fmtDate(a.purgeAt), stay: true, deeper: true, run: () => push(trashedView(a)), actions: () => trashedView(a) }; };
+const trashRow = (a, i, rows) => { const which = whichOf(a, [...(rows || []), ...S.items]); return { key: 'trash:' + a.slug, kind: 'trash', label: titleOf(a), which: !!which, sub: [which, which.endsWith(fileName(a)) ? '' : fileName(a)].filter(Boolean).join(' ·\u00a0'), icon: 'trash', meta: 'Will be deleted ' + fmtDate(a.purgeAt), stay: true, deeper: true, run: () => push(trashedView(a)), actions: () => trashedView(a) }; };
 const keyState = (k) => (k.broken ? 'Broken' : k.disabled ? 'Turned off' : k.expiresAt && Date.parse(k.expiresAt) <= Date.now() ? 'Ended' : '');
 function keyRow(k) {
-  return { key: 'key:' + k.id, kind: 'key', label: k.name, sub: [k.prefix && k.prefix + '…', keyWords(k)].filter(Boolean).join(' · '), icon: 'key', meta: [keyState(k), usedWords(k.lastUsedAt)].filter(Boolean), stay: true, deeper: true, run: () => push(keyView(k)), actions: () => keyView(k) };
+  return { key: 'key:' + k.id, kind: 'key', label: k.name, sub: [k.prefix && k.prefix + '…', keyWords(k)].filter(Boolean).join(' ·\u00a0'), icon: 'key', meta: [keyState(k), usedWords(k.lastUsedAt)].filter(Boolean), stay: true, deeper: true, run: () => push(keyView(k)), actions: () => keyView(k) };
 }
 const savedRow = (s) => ({ key: 'saved:' + s.query, label: s.name, sub: s.name === s.query ? '' : s.query, icon: 'search', kind: 'saved', stay: true, verb: 'Search', run: () => { input.value = s.query; nav = false; draw(); }, actions: () => savedView(s) });
 
@@ -1026,7 +1026,7 @@ function versionsView(a) {
     rows(text, words) {
       const revision = this.data?.revision;
       const items = (this.data?.versions || []).map((v) => ({
-        key: v.id, label: versionTime(v.updatedAt, this.data.versions), sub: [TYPES[v.type] || v.type, Number(v.size).toLocaleString() + ' bytes', v.releaseNotes].filter(Boolean).join(' · '),
+        key: v.id, label: versionTime(v.updatedAt, this.data.versions), sub: [TYPES[v.type] || v.type, Number(v.size).toLocaleString() + ' bytes', v.releaseNotes].filter(Boolean).join(' ·\u00a0'),
         icon: 'history', meta: ago(v.updatedAt), stay: true, deeper: true, verb: 'Compare', run: () => push(compareView(a, v, revision)),
       }));
       return [{ title: '', items: matching(words, items) }];

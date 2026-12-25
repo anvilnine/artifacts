@@ -522,8 +522,10 @@ function fitTabs() {
   const current = qs('[aria-current]', tabs)?.closest('.tab');
   if (!current) return;
   const link = current.getBoundingClientRect(), strip = tabs.getBoundingClientRect();
-  if (link.left < strip.left) tabs.scrollLeft += link.left - strip.left;
-  else if (link.right > strip.right) tabs.scrollLeft += link.right - strip.right;
+  // Clear of the faded edge, where the strip has room for that.
+  const room = Math.max(0, Math.min(parseFloat(getComputedStyle(tabs).scrollPaddingLeft) || 0, (strip.width - link.width) / 2));
+  if (link.left < strip.left + room) tabs.scrollLeft += link.left - strip.left - room;
+  else if (link.right > strip.right - room) tabs.scrollLeft += link.right - strip.right + room;
 }
 if ('ResizeObserver' in window) new ResizeObserver(fitTabs).observe(tabs);
 
@@ -655,13 +657,13 @@ function tagsHtml(a, focusable, most) {
 }
 const timeHtml = (v) => `<time datetime="${esc(v || '')}" title="${esc(fmtFull(v))}">${esc(ago(v))}</time>`;
 function appLineOf(a) {
-  if (Object.hasOwn(DESKTOP_TYPES, a.type)) return TYPES[a.type] + ' · ' + a.type.toUpperCase();
-  return a.app ? [a.app.name, a.app.version ? 'v' + a.app.version + (a.app.build && a.app.build !== a.app.version ? ' (' + a.app.build + ')' : '') : '', a.app.id].filter(Boolean).join(' · ') : '';
+  if (Object.hasOwn(DESKTOP_TYPES, a.type)) return TYPES[a.type] + ' ·\u00a0' + a.type.toUpperCase();
+  return a.app ? [a.app.name, a.app.version ? 'v' + a.app.version + (a.app.build && a.app.build !== a.app.version ? ' (' + a.app.build + ')' : '') : '', a.app.id].filter(Boolean).join(' ·\u00a0') : '';
 }
 // The small line under a title: the file name, where a short link goes, which build.
 function subLine(a) {
   if (a.type === 'redirect' && typeof a.target === 'string' && a.target) return '→ ' + a.target;
-  if (APP_TYPES.has(a.type) && a.app && a.app.version) return 'v' + a.app.version + (a.app.build && a.app.build !== a.app.version ? ' (' + a.app.build + ')' : '') + ' · ' + fileName(a);
+  if (APP_TYPES.has(a.type) && a.app && a.app.version) return 'v' + a.app.version + (a.app.build && a.app.build !== a.app.version ? ' (' + a.app.build + ')' : '') + ' ·\u00a0' + fileName(a);
   return fileName(a);
 }
 const noteCount = (a) => a.feedbackCount || 0;
@@ -691,7 +693,7 @@ function isNew(a) {
 const newHtml = (a) => (isNew(a) ? '<span class="new">New</span>' : '');
 
 function accessHtml(a) {
-  const date = a.expiresAt ? ` <span class="hint">${expired(a) ? 'ended ' + esc(fmtDate(a.expiresAt)) : 'file ends in ' + timeLeft(a.expiresAt) + ' · ' + esc(fmtDate(a.expiresAt))}</span>` : '';
+  const date = a.expiresAt ? ` <span class="hint">${expired(a) ? 'ended ' + esc(fmtDate(a.expiresAt)) : 'file ends in ' + timeLeft(a.expiresAt) + ' ·\u00a0' + esc(fmtDate(a.expiresAt))}</span>` : '';
   return `<span class="acc ${accessClass(a)}">${ic(whoIcon(a))}${esc(whoText(a))}</span>${date}`;
 }
 function renameTitle(a) {
@@ -890,7 +892,7 @@ function whichOf(a, list) {
   while (n < mine.length && elsewhere.some((f) => parts(f).slice(-n).join('/') === mine.slice(-n).join('/'))) n++;
   const path = mine.length ? mine.slice(-n).join(' / ') : 'No project';
   if (elsewhere.length === others.length) return path;
-  return (elsewhere.length ? path + ' · ' : '') + fileName(a);
+  return (elsewhere.length ? path + ' ·\u00a0' : '') + fileName(a);
 }
 // The title as a button or a message names it.
 const labelOf = (a) => { const which = whichOf(a); return titleOf(a) + (which ? ', ' + which : ''); };
@@ -918,8 +920,8 @@ function cardHtml(a) {
         <button class="peek" type="button" data-inspect="${esc(a.slug)}" tabindex="-1" aria-label="Preview ${esc(labelOf(a))}" aria-haspopup="dialog">${ic('eye')}</button>
         ${markHtml(mark)}${pickHtml(a)}<span class="quick">${actionsHtml(a, 'btn')}</span></div>
       <div class="name">${star(a)}<a class="ttl" data-stop tabindex="-1" dir="auto" href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>${fileMenuButton(a)}</div>
-      ${whichHtml(which)}<p class="fname">${project ? `<span class="cproj" dir="auto" title="${esc(pathLabel(a.project))}">${esc(project)}</span><span aria-hidden="true">·</span>` : ''}${named ? '' : `<span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>`}${project ? '' : tagsHtml(a, false, 1)}</p>
-      <p class="can">${newHtml(a)}${ic(whoIcon(a))}<span class="w">${whoShort(a)}</span><span aria-hidden="true">·</span>${timeHtml(shownAt(a))}${notesLink(a)}</p>
+      ${whichHtml(which)}<p class="fname">${project ? `<span class="cproj" dir="auto" title="${esc(pathLabel(a.project))}">${esc(project)}</span>` : ''}${named ? '' : `<span class="part${project ? ' sep' : ''}"><span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span></span>`}${project ? '' : tagsHtml(a, false, 1)}</p>
+      <p class="can">${newHtml(a)}<span class="part">${ic(whoIcon(a))}<span class="w">${whoShort(a)}</span></span><span class="part sep">${timeHtml(shownAt(a))}</span>${notesLink(a)}</p>
     </div></li>`;
 }
 // A row says the same things in one line each. The phone line under the name stands in for the columns.
@@ -931,12 +933,13 @@ function rowHtml(a) {
   const which = whichOf(a);
   const project = which ? '' : projectOf(a);
   const who = `${ic(whoIcon(a))}<span>${whoShort(a)}</span>`;
+  const part = (html, after) => `<span class="part${after ? ' sep' : ''}">${html}</span>`;
   const extra = mark && mark.text !== 'Password' ? `<span class="soft ${mark.tone}" title="${esc(mark.title)}">${esc(mark.text)}</span>` : '';
   return `<tr class="${S.sel.has(a.slug) ? 'sel' : ''}${a.disabled || expired(a) ? ' off' : ''}" data-s="${esc(a.slug)}" data-which="${esc(which)}" draggable="true">
       <td class="c-pick">${pickHtml(a)}</td>
       <td class="t"><div class="l1">${star(a)}<a data-stop tabindex="-1" dir="auto" href="#a/${encodeURIComponent(a.slug)}" title="${esc(titleOf(a))}">${esc(titleOf(a))}${which ? `<span class="sr">, ${esc(which)}</span>` : ''}</a>${newHtml(a)}${notesLink(a)}</div>
         ${whichHtml(which)}<div class="rsub">${which.endsWith(fileName(a)) ? '' : `<span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>`}${tagsHtml(a, false, 2)}</div>
-        <div class="line">${project ? `<span class="cproj" dir="auto">${esc(project)}</span><span aria-hidden="true">·</span>` : ''}${who}${extra}<span aria-hidden="true">·</span>${timeHtml(shownAt(a))}</div></td>
+        <div class="line">${project ? `<span class="cproj" dir="auto">${esc(project)}</span>` : ''}${part(who, project)}${extra}${part(timeHtml(shownAt(a)), true)}</div></td>
       <td class="c-who"><div class="who-cell">${who}</div>${extra}</td>
       <td class="c-proj" title="${esc(a.project ? pathLabel(a.project) : '')}">${esc(a.project ? pathLabel(a.project) : '')}</td>
       <td class="c-upd">${timeHtml(shownAt(a))}</td>
@@ -947,14 +950,14 @@ const binButton = (a) => `<button class="btn sm bin" type="button" data-bin="${e
 const folderMeta = (p) => {
   const info = S.projects.get(p) || { descendants: 0 };
   const kids = childrenOf(p).length;
-  return info.descendants ? [plural(info.descendants, 'file'), ago(info.updatedAt)].filter(Boolean).join(' · ') : kids ? plural(kids, 'project') + ', no files' : 'Empty';
+  return info.descendants ? [plural(info.descendants, 'file'), ago(info.updatedAt)].filter(Boolean).join(' ·\u00a0') : kids ? plural(kids, 'project') + ', no files' : 'Empty';
 };
 const projectButton = (p) => `<button class="btn btn-ghost sm ib" type="button" data-pmenu="${esc(p)}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for project ${esc(leafOf(p))}">${ic('dots')}</button>`;
 function folderCardHtml(p) {
-  return `<li class="fcard" data-drop="${esc(p)}" data-dragproj="${esc(p)}" draggable="true">${ic(folderIcon(p))}<div><a class="fc-name" href="${esc(projHash(p))}">${esc(leafOf(p))}<span class="sr">, project</span></a><p class="fc-meta">${isShared(p) ? 'Shared · ' : ''}${esc(folderMeta(p))}</p></div>${projectButton(p)}</li>`;
+  return `<li class="fcard" data-drop="${esc(p)}" data-dragproj="${esc(p)}" draggable="true">${ic(folderIcon(p))}<div><a class="fc-name" href="${esc(projHash(p))}">${esc(leafOf(p))}<span class="sr">, project</span></a><p class="fc-meta">${isShared(p) ? 'Shared ·\u00a0' : ''}${esc(folderMeta(p))}</p></div>${projectButton(p)}</li>`;
 }
 function folderRowHtml(p) {
-  return `<tr data-fold="${esc(p)}" data-drop="${esc(p)}"><td class="c-pick">${ic(folderIcon(p))}</td><td class="t"><div class="l1"><a class="fold" href="${esc(projHash(p))}">${esc(leafOf(p))}</a></div><div class="rsub">${isShared(p) ? 'Shared · ' : ''}${esc(folderMeta(p))}</div></td><td class="c-who"></td><td class="c-proj"></td><td class="c-upd"></td><td class="act"><div>${projectButton(p)}</div></td></tr>`;
+  return `<tr data-fold="${esc(p)}" data-drop="${esc(p)}"><td class="c-pick">${ic(folderIcon(p))}</td><td class="t"><div class="l1"><a class="fold" href="${esc(projHash(p))}">${esc(leafOf(p))}</a></div><div class="rsub">${isShared(p) ? 'Shared ·\u00a0' : ''}${esc(folderMeta(p))}</div></td><td class="c-who"></td><td class="c-proj"></td><td class="c-upd"></td><td class="act"><div>${projectButton(p)}</div></td></tr>`;
 }
 
 // ---------------------------------------------------------------------------------------------

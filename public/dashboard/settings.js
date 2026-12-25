@@ -350,7 +350,7 @@ function renderRoom() {
       <span class="act">${partAction(key, room)}</span></li>`).join('');
   const stack = PARTS.map(([key]) => room.parts[key] ? `<i class="part-${key}" style="flex-grow:${room.parts[key]}"></i>` : '').join('');
   const largest = (room.largest || []).map((own) => {
-    const more = [own.trashed ? 'In Trash' : '', own.versions ? roomSize(own.versions) + ' in earlier versions' : ''].filter(Boolean).join(' · ');
+    const more = [own.trashed ? 'In Trash' : '', own.versions ? roomSize(own.versions) + ' in earlier versions' : ''].filter(Boolean).join(' ·\u00a0');
     return `<li><a href="${esc(fileHref(own))}"><span><b>${esc(own.title)}</b>${more ? `<small>${esc(more)}</small>` : ''}</span><span class="num">${esc(roomSize(own.bytes))}</span>${ic('chev')}</a></li>`;
   }).join('');
   const env = !cfg.hosted && low

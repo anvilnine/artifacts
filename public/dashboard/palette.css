@@ -72,7 +72,8 @@
 
 /* ---- the new key form of Connect, in this dialog ---- */
 #commandKey { padding: var(--s5) var(--s6) var(--s6); }
-#commandKey .dlg-h { align-items: center; }
+/* The frame has no padding here, the form has its own. */
+#commandKey .dlg-h { --pad: var(--s6); --pad-top: var(--s5); top: 0; align-items: center; }
 #commandKey h2 { padding: 0; }
 #commandKey .linkchip code { white-space: normal; overflow-wrap: anywhere; }
 
@@ -136,6 +137,7 @@
   .command-foot { display: none; }
   .pal-body { --pad: var(--s4); padding-bottom: calc(var(--pad) + env(safe-area-inset-bottom)); }
   #commandKey { padding: var(--s4) var(--s4) calc(var(--s4) + env(safe-area-inset-bottom)); }
+  #commandKey .dlg-h { --pad: var(--s4); --pad-top: var(--s4); }
   .pal-side { position: absolute; inset: 0; z-index: 2; }
   .pal-side-acts { position: sticky; bottom: 0; padding: var(--s2) 0; background: var(--well); }
   .pal-side-acts .btn { flex: 1; }
