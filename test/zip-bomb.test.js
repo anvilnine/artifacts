@@ -3,6 +3,8 @@
 // that declared 0 inflated without limit: a 50 MB upload of deflated zeros is tens of GB.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 
 import AdmZip from 'adm-zip';
 
@@ -40,7 +42,8 @@ test('an entry that declares size 0 still counts against the 100 MB ceiling', as
 
   const res = await srv.api('POST', '/api/artifacts/zip?slug=zip-bomb', body, { 'Content-Type': 'application/zip' });
   assert.equal(res.status, 400, await res.text());
-  const missing = await fetch(`${srv.base}/a/zip-bomb/`);
-  assert.equal(missing.status, 404, 'nothing should have been published');
+  // Looked up on disk: on a busy machine the connection from the start can be idle for so long that the
+  // server closes it just as the next request uses it.
+  assert.equal(existsSync(path.join(srv.dataDir, 'artifacts', 'zip-bomb')), false, 'nothing should have been published');
 });
 

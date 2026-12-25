@@ -123,7 +123,7 @@ What to know before turning it on:
 | `ARTIFACTS_ADMIN_USERNAME` | no | — | Seed the admin account on first boot (else use the dashboard setup screen) |
 | `ARTIFACTS_ADMIN_PASSWORD` | no | — | Password for the seeded admin account |
 | `LOGIN_TICKET_PUBLIC_KEY`, `LOGIN_TICKET_URL` | no | unset | Let another service sign the owner in with a one-time ticket, in place of the password. See [Sign-in from another service](auth.md#sign-in-from-another-service) |
-| `BASE_URL` | recommended | `http://localhost:3000` | Public origin in returned URLs; an `https://` value marks the session cookie `Secure` |
+| `BASE_URL` | recommended | `http://localhost:3000` | Public origin in returned URLs, with `http://` or `https://` in front; an `https://` value marks the session cookie `Secure` |
 | `CONTENT_URL` | no | unset | Serve artifacts from an address of their own, such as `https://files.example.net`. See [A separate address for artifacts](#a-separate-address-for-artifacts) |
 | `STORAGE_BACKEND` | no | `local` | Storage backend: `local`, `s3`, `git`, `postgres`, or `sqlite` |
 | `DATA_DIR` | no | `/data` | `local` backend only — directory of plain files |
@@ -259,9 +259,9 @@ their key. The dashboard, the API and MCP stop answering on the artifact address
 counts for nothing there. Leave `CONTENT_URL` unset to keep one address for everything.
 
 Open private and password files from the dashboard, which asks for a key first. If you type a file's
-dashboard address instead, you also get in over HTTPS. Over plain HTTP the browser does not say who
-opened the link, so the server gives no key: a private file answers 404 and a password file asks for its
-password.
+dashboard address instead, you also get in over HTTPS. Over plain HTTP most browsers do not say who opened
+the link, except on `localhost`. The server then gives no key: a private file answers 404 and a password
+file asks for its password.
 
 Signing out does not close files you already opened in that browser. They can stay open there for up to
 7 days. Rotate a file's link to end that sooner.
