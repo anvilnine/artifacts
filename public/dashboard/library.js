@@ -177,17 +177,13 @@ async function loadData() {
     else toast('Could not refresh the list: ' + errText(list), { error: true });
     return false;
   }
-  S.items = (Array.isArray(list.data) ? list.data : []).filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug));
   // Only the sidebar asks: without an answer, Trash stays in view rather than hiding files.
   S.trashCount = trash.ok && Array.isArray(trash.data) ? trash.data.length : 1;
   if (projs) {
     if (projs.ok && Array.isArray(projs.data)) { S.projectsApi = true; S.registry = new Set(projs.data.map((p) => p.path).filter(Boolean)); }
     else if (projs.status === 404) { S.projectsApi = false; S.registry = new Set(); }
   }
-  deriveProjects();
-  if (!S.loaded) resort();
-  else for (const a of S.items) if (!S.rank.has(a.slug)) S.rank.set(a.slug, -(++S.rankSeq));
-  for (const slug of [...S.sel]) if (!bySlug(slug)) S.sel.delete(slug);
+  takeFiles(list.data);
   if (!S.loaded && projs?.ok) {
     for (const [key, tab] of S.tabs) {
       if (tab.path && !S.projects.has(tab.path) && key !== locKey(S.route)) S.tabs.delete(key);
@@ -195,6 +191,28 @@ async function loadData() {
   }
   S.loaded = true;
   return true;
+}
+// A list from the server replaces what the page holds. Order stays; new files land first.
+function takeFiles(rows) {
+  S.items = (Array.isArray(rows) ? rows : []).filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug));
+  deriveProjects();
+  if (!S.loaded) resort();
+  else for (const a of S.items) if (!S.rank.has(a.slug)) S.rank.set(a.slug, -(++S.rankSeq));
+  for (const slug of [...S.sel]) if (!bySlug(slug)) S.sel.delete(slug);
+}
+// Where the person was, before files leave: the answer puts focus on the neighbour, if it was lost.
+function keepPlace(slugs) {
+  const shown = S.shown || [];
+  const found = slugs.map((s) => shown.indexOf(s)).filter((i) => i >= 0);
+  const at = found.length ? Math.min(...found) : -1;
+  return () => {
+    if (at < 0 || !isDesk(S.route)) return;
+    requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body && document.activeElement.getClientRects().length) return;
+      const next = fileElements.get(S.shown?.[Math.min(at, S.shown.length - 1)]);
+      (next ? qs('.ttl', next) : $('vLibrary').hidden ? $('main') : $('search')).focus();
+    });
+  };
 }
 function loadErrorHtml() {
   return `<div class="empty-desk"><h2>Could not load your files</h2><p>${esc(S.loadError)}</p><button class="btn" type="button" data-reload>Try again</button></div>`;
@@ -216,19 +234,6 @@ function resort() {
 }
 const byRank = (a, b) => (S.rank.get(a.slug) ?? -1e9) - (S.rank.get(b.slug) ?? -1e9);
 
-async function trashFiles(list) {
-  if (!list.length || !await confirmDlg('Move ' + (list.length === 1 ? '“' + titleOf(list[0]) + '”' : plural(list.length, 'file')) + ' to Trash?', 'Links stop working now. Trash reserves each address for 30 days, then deletes the files permanently.', 'Move to Trash', true)) return;
-  let failure;
-  for (const a of list) {
-    const r = await api('POST', '/api/artifacts/' + encodeURIComponent(a.slug) + '/trash', {});
-    if (!r.ok) { failure = r; break; }
-    S.sel.delete(a.slug);
-  }
-  if (S.route.name === 'file' && !failure && list.some(a => a.slug === S.route.slug)) { S.detailDirty = false; go('#trash'); }
-  await refresh();
-  if (failure) toast(errText(failure), { error: true });
-  else toast('Moved to Trash.');
-}
 let trashRequest = 0;
 async function loadTrash() {
   const request = ++trashRequest;
@@ -268,8 +273,6 @@ async function loadTrash() {
     box.append(row);
   }
 }
-$('bTrash').onclick = () => trashFiles(selected());
-
 // ---------------------------------------------------------------------------------------------
 // The desk
 // ---------------------------------------------------------------------------------------------
@@ -625,7 +628,7 @@ function fileMenu(anchor, a) {
     { label: 'Rename title (F2)', icon: 'edit', act: () => renameTitle(a) },
     { label: 'Move to…', icon: 'move', act: async () => {
       const dest = await pickProject('Move ' + titleOf(a), a.project || '');
-      if (dest !== null) moveItems([a.slug], dest);
+      if (dest !== null) moveFiles([a.slug], dest);
     } },
   ], 'File menu');
 }
@@ -989,8 +992,8 @@ $('bCopy').addEventListener('click', () => {
 });
 $('bMove').addEventListener('click', async () => {
   const list = selected();
-  const to = await pickProject('Move ' + plural(list.length, 'file'), sharedProject(list));
-  if (to !== null) moveItems(list.map((a) => a.slug), to);
+  const to = await pickProject('Move ' + fileNames(list), sharedProject(list));
+  if (to !== null) moveFiles(list.map((a) => a.slug), to);
 });
 $('bTag').addEventListener('click', async () => {
   const list = selected();
@@ -998,42 +1001,15 @@ $('bTag').addEventListener('click', async () => {
   const tags = [...new Set(S.items.flatMap((a) => a.tags || []))].sort();
   box.innerHTML = `<label class="field"><span>Tag</span><input type="text" list="bulkTags" autocapitalize="none" spellcheck="false" placeholder="e.g. launch"><span class="hint">Lowercase letters, digits and dashes. Added to every selected file; their other tags stay.</span></label><datalist id="bulkTags">${tags.map((t) => `<option value="${esc(t)}">`).join('')}</datalist>`;
   const input = qs('input', box);
-  const tag = await ask({ title: 'Tag ' + plural(list.length, 'file'), node: box, read: () => cleanTag(input.value), okText: 'Add tag', focus: input, validate: (v) => v ? '' : 'Type a tag first.' });
-  if (!tag) return;
-  const results = await patchMany(list.filter((a) => !(a.tags || []).includes(tag)), (a) => ({ tags: [...(a.tags || []), tag] }));
-  reportMany(results, 'Tagged ' + plural(list.length, 'file') + ' “' + tag + '”.');
+  const tag = await ask({ title: 'Tag ' + fileNames(list), node: box, read: () => cleanTag(input.value), okText: 'Add tag', focus: input, validate: (v) => v ? '' : 'Type a tag first.' });
+  if (tag) tagFiles(list, tag);
 });
-$('bVis').addEventListener('click', async () => {
-  const list = selected();
-  const v = await ask({ title: 'Who can open ' + plural(list.length, 'file') + '?', choices: [
-    { value: 'private', label: 'Private', desc: 'Only people you send a key link to. Each link works for 30 days unless the server says otherwise.' },
-    { value: 'password', label: 'Password', desc: 'Anyone with the address and one shared password.' },
-    { value: 'public', label: 'Public', desc: 'Anyone with the address. Never listed or indexed.' },
-  ], okText: 'Change access' });
-  if (!v) return;
-  let body = { visibility: v };
-  if (v === 'password') {
-    const pw = await ask({ title: 'Set one password for ' + plural(list.length, 'file'), input: { label: 'Password', type: 'password', autocomplete: 'new-password' }, okText: 'Protect', validate: (x) => x ? '' : 'A password is needed.' });
-    if (!pw) return;
-    body.password = pw;
-  }
-  if (v === 'public' && list.some(gated) && !(await confirmDlg('Make ' + plural(list.length, 'file') + ' public?', 'Anyone with a bare address can open them. Links you already sent keep working.', 'Make public'))) return;
-  const results = await patchMany(list, () => body, () => ({ visibility: v }));
-  reportMany(results, plural(list.length, 'file') + ' set to ' + VIS[v] + '.');
-});
-$('bDisable').addEventListener('click', async () => {
-  const list = selected().filter((a) => !a.disabled);
-  if (!list.length) return toast('Every selected file is already disabled.');
-  const results = await patchMany(list, () => ({ disabled: true }), () => ({ disabled: true }));
-  const done = list.filter((a, i) => results[i].ok);
-  reportMany(results, plural(done.length, 'file') + ' disabled. Their links answer “nothing here” until you enable them.', done.length ? async () => {
-    const back = await patchMany(done, () => ({ disabled: false }), () => ({ disabled: undefined }));
-    reportMany(back, plural(done.length, 'file') + ' enabled again.');
-  } : null);
-});
+$('bVis').addEventListener('click', () => askAccess(selected()));
+$('bDisable').addEventListener('click', () => turnOff(selected()));
+$('bTrash').addEventListener('click', () => trashFiles(selected()));
 $('bDelete').addEventListener('click', async () => {
   const list = selected();
-  if (!(await confirmDlg('Delete ' + plural(list.length, 'file') + '?', 'Their links stop working for everyone and the files are removed from this server. You can undo for a few seconds.', 'Delete ' + plural(list.length, 'file'), true))) return;
+  if (!(await confirmDlg('Delete ' + fileNames(list) + '?', 'Their links stop working for everyone, and the files are removed. You have a few seconds to undo.', 'Delete ' + plural(list.length, 'file'), true))) return;
   S.sel.clear();
   // The bar goes away under the keyboard: focus moves to Undo, which holds the timer while it
   // has focus, so a keyboard user can take it back.
@@ -1044,105 +1020,9 @@ $('bDelete').addEventListener('click', async () => {
 const sharedProject = (list) => { const ps = [...new Set(list.map((a) => a.project || ''))]; return ps.length === 1 ? ps[0] : null; };
 const cleanTag = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/^-+/, '').slice(0, 32);
 
-// PATCH a batch, a few at a time, applying each change locally as it lands. Order stays put.
-async function patchMany(list, bodyFor, localFor) {
-  const results = new Array(list.length);
-  let i = 0;
-  const worker = async () => {
-    while (i < list.length) {
-      const k = i++;
-      const a = list[k];
-      const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), bodyFor(a));
-      results[k] = r;
-      if (r.ok) Object.assign(a, localFor ? localFor(a) : bodyFor(a), { updatedAt: new Date().toISOString() });
-    }
-  };
-  await Promise.all([worker(), worker(), worker(), worker()]);
-  deriveProjects();
-  renderAll();
-  return results;
-}
-function reportMany(results, okMsg, undo) {
-  const bad = results.filter((r) => !r.ok);
-  if (!bad.length) return toast(okMsg, undo ? { action: undo } : undefined);
-  toast((results.length - bad.length) + ' of ' + results.length + ' changed. ' + errText(bad[0]), { error: true });
-}
-
-// Delete with a grace period: the cards go now, the DELETE goes when Undo has had its chance.
-// A second delete inside the window joins the first, so one Undo brings both back. Leaving the
-// page sends whatever is still waiting, so nothing is half-deleted.
-let delBatch = null; // { list, row }
-async function sendDeletes(list) {
-  const failed = [];
-  for (const a of list) {
-    if (!S.pendingDeletes.has(a.slug)) continue;
-    const r = await api('DELETE', '/api/artifacts/' + encodeURIComponent(a.slug));
-    S.pendingDeletes.delete(a.slug);
-    if (r.ok) forget(a.slug);
-    if (!r.ok && r.status !== 404) failed.push([a, r]);
-  }
-  if (failed.length) {
-    for (const [a] of failed) S.items.push(a);
-    deriveProjects();
-    renderAll();
-    toast('Could not delete ' + plural(failed.length, 'file') + ': ' + errText(failed[0][1]), { error: true });
-  }
-}
-function deleteLater(list) {
-  const slugs = new Set(list.map((a) => a.slug));
-  S.items = S.items.filter((a) => !slugs.has(a.slug));
-  for (const a of list) S.pendingDeletes.set(a.slug, a);
-  deriveProjects();
-  renderAll();
-  if (delBatch && !delBatch.row._finished) {
-    // Retire the old row without sending: its files ride in the new batch.
-    delBatch.row._finished = true;
-    clearTimeout(delBatch.row._timer);
-    delBatch.row.remove();
-    list = delBatch.list.concat(list);
-  }
-  const batch = { list };
-  const msg = (list.length === 1 ? '“' + titleOf(list[0]) + '”' : plural(list.length, 'file')) + ' deleted.';
-  batch.row = undoToast(msg, () => {
-    if (delBatch === batch) delBatch = null;
-    for (const a of batch.list) { S.pendingDeletes.delete(a.slug); if (!bySlug(a.slug)) S.items.push(a); }
-    deriveProjects();
-    renderAll();
-    toast('Restored ' + (batch.list.length === 1 ? '“' + titleOf(batch.list[0]) + '”' : plural(batch.list.length, 'file')) + '.');
-  }, { onLapse: () => { if (delBatch === batch) delBatch = null; sendDeletes(batch.list); } });
-  delBatch = batch;
-  return batch.row;
-}
-// Send the waiting deletes that match now (a project about to be deleted needs them gone).
-async function flushDeletes(pick) {
-  const now = [...S.pendingDeletes.values()].filter(pick);
-  if (!now.length) return;
-  if (delBatch) {
-    delBatch.list = delBatch.list.filter((a) => !now.includes(a));
-    if (!delBatch.list.length) { delBatch.row._finished = true; clearTimeout(delBatch.row._timer); delBatch.row.remove(); delBatch = null; }
-  }
-  await sendDeletes(now);
-}
-addEventListener('pagehide', () => {
-  for (const slug of S.pendingDeletes.keys()) api('DELETE', '/api/artifacts/' + encodeURIComponent(slug), undefined, { keepalive: true });
-  S.pendingDeletes.clear();
-});
-
 // ---------------------------------------------------------------------------------------------
 // Moving and project actions
 // ---------------------------------------------------------------------------------------------
-async function moveItems(slugs, to) {
-  const list = slugs.map(bySlug).filter((a) => a && (a.project || '') !== to);
-  if (!list.length) return toast('Already in ' + pathLabel(to) + '.');
-  const before = new Map(list.map((a) => [a.slug, a.project || '']));
-  const results = await patchMany(list, () => ({ project: to }), () => ({ project: to || undefined }));
-  const moved = list.filter((a, i) => results[i].ok);
-  reportMany(results, 'Moved ' + (moved.length === 1 ? '“' + titleOf(moved[0]) + '”' : plural(moved.length, 'file')) + ' to ' + pathLabel(to) + '.', moved.length ? async () => {
-    const back = await patchMany(moved, (a) => ({ project: before.get(a.slug) }), (a) => ({ project: before.get(a.slug) || undefined }));
-    reportMany(back, 'Moved back.');
-  } : null);
-}
-
 // A list of every project, radio buttons, plus "new project inside the one picked".
 function pickProject(title, current, opts) {
   opts = opts || {};
@@ -1228,8 +1108,7 @@ async function renameProject(from, to, opts) {
     if (!r.ok) { toast(errText(r), { error: true }); return false; }
   } else {
     const list = S.items.filter((a) => under(a.project, from));
-    const results = await patchMany(list, (a) => ({ project: to + a.project.slice(from.length) }));
-    if (results.some((r) => !r.ok)) { reportMany(results, ''); return false; }
+    if (!(await changeMany(list, { patch: (a) => ({ project: to + a.project.slice(from.length) }), doing: 'Renaming the project' }))) return false;
     for (const p of [...S.localFolders]) if (under(p, from)) { S.localFolders.delete(p); S.localFolders.add(to + p.slice(from.length)); }
   }
   for (const p of [...S.expanded]) if (under(p, from)) { S.expanded.delete(p); S.expanded.add(to + p.slice(from.length)); }
@@ -1357,6 +1236,6 @@ document.addEventListener('drop', (e) => {
   try { p = JSON.parse(e.dataTransfer.getData(DND)); } catch {}
   if (!t || !p) return;
   const to = t.dataset.drop;
-  if (p.slugs) moveItems(p.slugs, to);
+  if (p.slugs) moveFiles(p.slugs, to);
   else if (p.project) moveProject(p.project, to);
 });

@@ -279,3 +279,10 @@ body.has-bulk main { padding-bottom: calc(var(--bulk-h, 56px) + var(--s8) + var(
   .ctags { max-height: var(--s7); }
   .tab, .tab:hover { height: var(--ctl-touch); }
 }
+/* files a change missed (changes.js) */
+.batch-list { list-style: none; margin: 0; padding: 0; max-height: min(var(--list), 48dvh); overflow: auto; border-radius: var(--r-panel); box-shadow: inset 0 0 0 1px var(--line); }
+.batch-list li { display: grid; gap: var(--s-row); padding: var(--s3); overflow-wrap: anywhere; }
+.batch-list li + li { border-top: 1px solid var(--line); }
+.batch-list code { font: var(--t-code); color: var(--muted); }
+.batch-list p { margin-top: var(--s-row); }
+.batch-state { font-weight: 600; }

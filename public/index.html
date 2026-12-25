@@ -653,6 +653,14 @@
   <div class="help-thanks" id="helpThanks" hidden role="status"><p></p><button class="btn" type="button" data-close>Close</button></div>
 </div></dialog>
 
+<!-- FILES A CHANGE MISSED: each by name, how it is now, why, and what can be tried -->
+<dialog id="dBatch" aria-labelledby="batchTitle"><div class="dlg">
+  <div class="dlg-h"><h2 id="batchTitle"></h2><button class="btn btn-ghost ib" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <p class="dlg-b" id="batchSum"></p>
+  <ul id="batchList" class="batch-list" tabindex="0" aria-label="Files that did not change"></ul>
+  <div class="dlg-f"><button class="btn" type="button" data-close>Close</button><button class="btn" type="button" id="batchUndo"></button><button class="btn btn-blue" type="button" id="batchRetry"></button></div>
+</div></dialog>
+
 <!-- GENERIC: confirm, prompt, choices, QR, embed, move -->
 <dialog id="dAsk" aria-labelledby="dAskT"><div class="dlg narrow">
   <form id="askForm" novalidate>
@@ -666,6 +674,7 @@
 
 <script src="/dashboard/base.js"></script>
 <script src="/dashboard/shell.js"></script>
+<script src="/dashboard/changes.js"></script>
 <script src="/dashboard/library.js"></script>
 <script src="/dashboard/publish.js"></script>
 <script src="/dashboard/file.js"></script>
