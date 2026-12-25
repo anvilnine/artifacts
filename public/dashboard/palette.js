@@ -721,7 +721,7 @@ function fileView(a, message) {
           !off && link('as', 'Copy as', 'code', () => copyView(f), { words: 'markdown html iframe embed qr code direct download link' }),
           !off && !!navigator.share && { key: 'share', label: 'Share…', icon: 'share', run: () => shareFile(f) },
           canPin(f) && { key: 'pin-copy', label: 'Keep a copy for review', icon: 'pin', words: 'pinned copy give version reviewer client', run: () => keepCopy(f) },
-          !!f.feedbackCount && { key: 'notes', label: 'Read ' + count(f.feedbackCount, 'review note'), icon: 'note', words: 'feedback answers', run: () => readNotes(f) },
+          !!f.feedbackCount && { key: 'notes', label: 'Read ' + count(f.feedbackCount, 'answer'), icon: 'note', words: 'feedback answers review notes', run: () => readNotes(f) },
         ]),
         group('Open', [
           { key: 'details', label: 'Open details', icon: 'files', run: () => visit('#a/' + encodeURIComponent(slug)) },

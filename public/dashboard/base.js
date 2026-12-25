@@ -589,7 +589,9 @@ function copyMessage(a, url) {
 }
 async function mintLink(a, open) {
   const r = await api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/link' + (open ? '?open=1' : ''));
-  if (!r.ok || !r.data.url) throw new Error(errText(r, 'Could not mint a link'));
+  if (!r.ok || !r.data.url) throw new Error(errText(r, 'Could not make a link'));
+  // The server noted when this one ends; the library says it without waiting for the next list.
+  if (!open) linkHandedOut(a, keyExpiry(r.data.url));
   // Opening a password file on another address needs the key, which the server names apart.
   return (open && r.data.url_without_password) || r.data.url;
 }

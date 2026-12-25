@@ -26,6 +26,7 @@ DELETE /api/trash/:slug?trashedAt=<ISO>   [full]
 DELETE /api/artifacts/:slug                                                  → {deleted}   [full]
 GET    /api/artifacts        list (?tag=, project=, descendants=1, q=, limit=) → [...]   [read]
 GET    /api/artifacts/:slug/link  optional ?ttl=90, mint a fresh share link, no mutation; ?open=1 for a key that ends in 5 minutes → {url, visibility}; a password file adds url_without_password   [read]
+POST   /api/artifacts/:slug/link/copied  {until} → 204   [dashboard only]
 GET    /api/artifacts/:slug/qr    QR code for the canonical URL (?format=svg|png&scale=&margin=) → image   [read]
 PUT    /api/artifacts/:slug/preview  raw PNG/JPEG/WebP body, max 2 MB         → {slug, preview}   [publish]
 DELETE /api/artifacts/:slug/preview                                          → {slug, preview: null}   [publish]
@@ -320,6 +321,7 @@ Ordinary links and other pins stay read-only.
 
 ```
 GET    /api/artifacts/:slug/feedback              → {notice, responses}   [publish]
+POST   /api/artifacts/:slug/feedback/seen  {read?, cheered?} → {unread, yes, fresh}   [dashboard only]
 DELETE /api/artifacts/:slug/feedback  {ids: [..]} → {deleted}             [full]
 ```
 
@@ -345,8 +347,22 @@ and invisible tag characters, so you see everything an agent reads.
   hides them until you restore the file. A duplicate starts with none.
 - A response leaves the file's `updatedAt` and revision alone. `GET /api/artifacts` gives keys with `publish`
   a `feedbackCount` for files that have responses.
+- The server counts the answers the owner has not opened yet. The signed-in dashboard gets
+  `answers: {unread, yes, fresh, at}` in the file list, and `unread` with the answers of a file.
+  `feedback/seen` marks answers up to `read` as opened, on every device. `cheered` says the owner was
+  told about the good ones up to that time. No API key gets these fields, and reading with a key
+  marks nothing.
 - The server stores them in `versions/pins/feedback.json`. Git history keeps deleted ones.
   Two processes sharing storage can lose a response sent to both at once.
+
+### When a sent link ends
+
+For a private file the server keeps the latest end of the links it handed out: from
+`/link`, from a publish or a change of access made with a key, from the MCP tools, and from a copy
+the dashboard reports with `link/copied`. It stores the time only, never a link or its key, and
+writes it again only when the end moved by a day or more. New links and new access start over. The
+signed-in dashboard gets it as `linkEndsAt` in the file list. No API key gets it. It leaves
+`updatedAt`, the revision and the ETag of the file alone.
 
 ## Preview images
 
