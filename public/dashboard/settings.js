@@ -75,6 +75,8 @@ async function loadConfig() {
   S.limits = cfg.limits || {};
   offerTypes();
   $('whoHost').textContent = hostOf();
+  // A hosted owner has no server to put a file on.
+  $('brandPaths').hidden = Boolean(cfg.hosted);
   renderConfigError();
   writeSharing(cfg);
   if (!brandDirty()) writeBrand(cfg.branding);
@@ -402,13 +404,12 @@ function notice() {
   const state = roomState(room);
   if (!state.files && !state.storage) return null;
   const full = state.files === 'full' || state.storage === 'full';
-  const bits = [];
-  if (state.storage) bits.push(roomSize(room.bytes) + ' of ' + roomSize(room.limitBytes) + ' storage used');
-  if (state.files) bits.push(room.files + ' of ' + room.limitFiles + ' files used');
-  const subject = state.storage && state.files ? 'Storage and files are' : state.storage ? 'Storage is' : 'Your file limit is';
+  const titles = [];
+  if (state.storage) titles.push((state.storage === 'full' ? 'Your storage is full: ' : 'Your storage is nearly full: ') + roomSize(room.bytes) + ' of ' + roomSize(room.limitBytes) + ' used.');
+  if (state.files) titles.push((state.files === 'full' ? 'You have reached your file limit: ' : 'You are close to your file limit: ') + room.files + ' of ' + room.limitFiles + ' files.');
   return {
     kind: 'warn',
-    title: subject + (full ? ' full: ' : ' nearly full: ') + bits.join(', ') + '.',
+    title: titles.join(' '),
     body: hosted
       ? (full ? 'Links you shared still work. Make room, or move to a plan with more.' : 'Make room now, or move to a plan with more.')
       : 'Make room, or raise STORAGE_LIMIT_MB or MAX_LIVE_FILES on the server and restart it.',
@@ -430,7 +431,7 @@ function renderBanners() {
 
 // Buttons that cannot work look off and say why. They stay focusable, so the reason can be found.
 const NEW_ACTIONS = '[data-new], #vFile [data-act=dup]';
-const REPLACE_ACTIONS = '#vFile [data-act=replace], #vFile [data-act=rebuild], [data-version-restore]';
+const REPLACE_ACTIONS = '#vFile [data-act=replace], #vFile [data-act=rebuild], #vFile [data-act=pv-up], #vFile [data-act=pv-regen], [data-version-restore]';
 const offReason = (el) => {
   if (el.matches(NEW_ACTIONS)) return publishBlock();
   return S.limits.mode && S.limits.mode !== 'active' ? publishBlock() : '';

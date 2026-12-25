@@ -260,12 +260,12 @@
         <div class="page-head"><div><h1 id="setTitle">Settings</h1></div></div>
         <div class="set-layout">
           <nav class="set-nav" aria-label="Settings sections" id="setNav">
-            <a href="#settings/you" data-sec="you"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg><span><b>You</b><small data-now="you"></small></span><svg class="i go" aria-hidden="true"><use href="#i-chev"/></svg></a>
-            <a href="#settings/room" data-sec="room"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span><b>Room left</b><small data-now="room"></small></span><svg class="i go" aria-hidden="true"><use href="#i-chev"/></svg></a>
-            <a href="#settings/sharing" data-sec="sharing"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg><span><b>What people see</b><small data-now="sharing"></small></span><svg class="i go" aria-hidden="true"><use href="#i-chev"/></svg></a>
-            <a href="#settings/brand" data-sec="brand"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg><span><b>Your name and logo</b><small data-now="brand"></small></span><svg class="i go" aria-hidden="true"><use href="#i-chev"/></svg></a>
-            <a href="#settings/files" data-sec="files"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg><span><b>Your files</b><small data-now="files"></small></span><svg class="i go" aria-hidden="true"><use href="#i-chev"/></svg></a>
-            <a href="#settings/about" data-sec="about"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg><span><b>About</b><small data-now="about"></small></span><svg class="i go" aria-hidden="true"><use href="#i-chev"/></svg></a>
+            <a href="#settings/you" data-sec="you"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg><span><b>You</b><small data-now="you"></small></span><svg class="i set-go" aria-hidden="true"><use href="#i-chev"/></svg></a>
+            <a href="#settings/room" data-sec="room"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span><b>Room left</b><small data-now="room"></small></span><svg class="i set-go" aria-hidden="true"><use href="#i-chev"/></svg></a>
+            <a href="#settings/sharing" data-sec="sharing"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg><span><b>What people see</b><small data-now="sharing"></small></span><svg class="i set-go" aria-hidden="true"><use href="#i-chev"/></svg></a>
+            <a href="#settings/brand" data-sec="brand"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg><span><b>Your name and logo</b><small data-now="brand"></small></span><svg class="i set-go" aria-hidden="true"><use href="#i-chev"/></svg></a>
+            <a href="#settings/files" data-sec="files"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg><span><b>Your files</b><small data-now="files"></small></span><svg class="i set-go" aria-hidden="true"><use href="#i-chev"/></svg></a>
+            <a href="#settings/about" data-sec="about"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg><span><b>About</b><small data-now="about"></small></span><svg class="i set-go" aria-hidden="true"><use href="#i-chev"/></svg></a>
           </nav>
           <div class="set-body">
             <div class="set-sec" data-sec="you" hidden>
@@ -286,7 +286,7 @@
                 <div class="set-row"><div><b>Sign out everywhere</b><p class="hint">Every browser you are signed in on. Use it after a lost phone or a shared computer.</p></div><button class="btn btn-danger" type="button" id="logout">Sign out everywhere</button></div>
               </div>
               <form class="panel" id="pwForm" novalidate>
-                <div id="pwFields">
+                <div id="pwFields" class="set-stack">
                   <h3 class="set-h">Password</h3>
                   <p class="hint">Changing it signs out every other device.</p>
                   <input type="text" autocomplete="username" id="pwUser" hidden>
@@ -348,7 +348,7 @@
                     <label><input type="radio" name="pvw" value="desktop" checked><span>Computer</span></label>
                     <label><input type="radio" name="pvw" value="phone"><span>Phone</span></label>
                     <label><input type="radio" name="pvw" value="password"><span>Password</span></label>
-                    <label><input type="radio" name="pvw" value="dead"><span>Dead link</span></label>
+                    <label><input type="radio" name="pvw" value="dead"><span>Broken link</span></label>
                   </div>
                   <div class="pvw" id="pvw"></div>
                   <p class="hint" id="pvwNote" hidden></p>
@@ -396,7 +396,7 @@
                   <div class="field">
                     <label for="brandFooter">Line at the bottom of the password page</label>
                     <input type="text" id="brandFooter" maxlength="160" autocomplete="off" aria-describedby="brandFooterHint brandErrFooterText">
-                    <span class="hint" id="brandFooterHint">Optional. Also shown on the page of a dead link.</span>
+                    <span class="hint" id="brandFooterHint">Optional. Also shown on the page of a link that does not work.</span>
                     <span class="fielderr" id="brandErrFooterText" role="status"></span>
                   </div>
                   <details class="more-opts" id="brandPaths">
