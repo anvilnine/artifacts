@@ -290,6 +290,9 @@ refused.
 
 Automatic preview images count toward storage but are never refused. A `closed` server draws none.
 
+Files that no record names, such as a site folder left by a crash, do not count. On local storage an hourly
+clean-up removes such site folders once they are an hour old.
+
 ## Storage backends
 
 By default artifacts are plain files under `DATA_DIR` — back up that directory and you have
