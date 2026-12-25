@@ -67,6 +67,13 @@ function pop(n = 1) {
   show(false);
 }
 const home = () => pop(stack.length - 1);
+// Back to the search after a rename: what was renamed stays on screen, under its new name.
+function homeTo(key, name) {
+  home();
+  if (rows.some((r) => r.key === key)) return;
+  input.value = name;
+  draw(key);
+}
 function show(forward, first) {
   const v = top();
   peek = false;
@@ -157,10 +164,13 @@ function draw(keep) {
   emptyText.textContent = waits ? 'Loading…' : problem || (text ? 'No matches' : v.empty || 'Nothing here yet');
   moreText.hidden = !more;
   drawPicks();
-  select(rows.find((r) => r.key === keep) || rows.find((r) => !r.off) || null, true);
+  // Among a file's actions, Enter is for the one whose name is being typed, wherever it sits.
+  const asTyped = stack.length > 1 && text && rows.find((r) => !r.off && foldText(r.label).startsWith(foldText(text)));
+  select(rows.find((r) => r.key === keep) || asTyped || rows.find((r) => !r.off) || null, true);
   if (!keep) list.scrollTop = 0;
   if (!rows.length) say(emptyText.textContent);
-  else if (text) say(count(rows.length, 'result') + (more ? ' or more' : '') + (shownFilters.length ? '. Filters: ' + shownFilters.map((r) => r.label).join(', ') : ''));
+  // Saving the search and finishing a filter are offers, not results.
+  else if (text) say(count(rows.filter((r) => !r.offer).length, 'result') + (more ? ' or more' : '') + (shownFilters.length ? '. Filters: ' + shownFilters.map((r) => r.label).join(', ') : ''));
   else if (stack.length > 1) say((v.note ? v.note + ' ' : '') + v.title + '. ' + count(rows.length, 'choice'));
   // The library itself may still be coming.
   clearTimeout(waitTimer);
@@ -269,7 +279,7 @@ function drawSide() {
   const about = r?.file || (v?.about && bySlug(v.about));
   const on = !!about && (peek || always) && !(v?.body && !v.about);
   side.hidden = !on;
-  dialog.classList.toggle('peek', on && peek);
+  dialog.classList.toggle('peeking', on && peek);
   const key = on ? about.slug + about.updatedAt + peek : '';
   if (key === sideKey) return;
   sideKey = key;
@@ -396,6 +406,12 @@ function askFirst({ title, body, ok, danger = true, files = [] }) {
         into.innerHTML = `<div class="pal-ask" role="alertdialog" aria-label="${esc(title)}" aria-describedby="palAskB"><div id="palAskB"><p>${esc(body)}</p>${files.length > 1 ? `<ul tabindex="0" aria-label="Files">${files.map((a) => `<li>${esc(nameOf(a))}</li>`).join('')}</ul>` : ''}</div><div class="dlg-f"><button class="btn" type="button" data-no>Cancel</button><button class="btn ${danger ? 'btn-danger solid' : 'btn-blue'}" type="button" data-yes>${esc(ok)}</button></div></div>`;
         qs('[data-no]', into).onclick = () => pop();
         qs('[data-yes]', into).onclick = () => { resolve(true); pop(); };
+        // Safari's Tab passes over buttons, so Tab and the arrows move between these two here.
+        qs('.dlg-f', into).onkeydown = (e) => {
+          if (!['Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+          e.preventDefault();
+          qs(e.target.matches('[data-no]') ? '[data-yes]' : '[data-no]', into).focus();
+        };
         return qs('[data-no]', into);
       },
     });
@@ -555,7 +571,8 @@ function lazy(name, read) {
     read().then((r) => {
       entry.done = true;
       if (!mine()) return;
-      if (!r.error) entry.rows = r.rows;
+      if (r.error) entry.error = r.error;
+      else entry.rows = r.rows;
       if (stack.length === 1) draw(selected?.key);
     });
   }
@@ -583,7 +600,7 @@ function rootRows(text, words) {
     const want = foldText(c.value);
     const written = (v) => c.key + ':' + (/\s/.test(v) ? '"' + v + '"' : v);
     hints = [{ title: 'Filter by ' + c.key, items: values.filter((v) => foldText(v) !== want && foldText(v).includes(want)).slice(0, 8).map((v) => ({
-      key: 'fill:' + v, label: written(v), icon: 'tag', stay: true, verb: 'Add filter',
+      key: 'fill:' + v, label: written(v), icon: 'tag', stay: true, verb: 'Add filter', offer: true,
       run: () => { input.value = text.slice(0, c.at) + written(v) + ' '; nav = false; draw(); },
     })) }];
   }
@@ -612,7 +629,7 @@ function rootRows(text, words) {
   if (!named) sections.push(...files);
   if (!early) sections.push(...hints);
   if ((found.named.length || found.understood.length) && !prefs.saved.some((s) => s.query === text.trim())) {
-    sections.push({ title: 'This search', items: [link('save', 'Save this search', 'star', () => saveView(text.trim()))] });
+    sections.push({ title: 'This search', items: [link('save', 'Save this search', 'star', () => saveView(text.trim()), { offer: true })] });
   }
   let waiting = false;
   if (!query.explicit.length && !query.problems.length && fold.length > 1) {
@@ -620,6 +637,8 @@ function rootRows(text, words) {
     sections.push({ title: 'Keys', items: keys.rows.map(keyRow).filter((r) => has(words, r.label, r.sub)).slice(0, 5) });
     sections.push({ title: 'In Trash', items: searchArtifacts(trash.rows, text).slice(0, 5).map(trashRow) });
     waiting = !keys.done || !trash.done;
+    const unread = ['keys', 'trash'].filter((n) => asked.get(n).error);
+    if (unread.length) sections.push({ title: '', items: [{ key: 'reread', label: 'Search ' + unread.map((n) => (n === 'keys' ? 'keys' : 'Trash')).join(' and ') + ' again', sub: 'It could not be read just now.', icon: 'refresh', stay: true, offer: true, run: () => { unread.forEach((n) => asked.delete(n)); draw(); } }] });
   }
   Object.assign(sections, libraryState());
   // Keys and Trash are asked for separately: until they answer, nothing is known to be missing.
@@ -778,7 +797,7 @@ const renameView = (a) => form({
     if (after?.app) delete after.app.autoTitle;
     renderAll();
     toast('Renamed.');
-    if (still()) home();
+    if (still()) homeTo('file:' + a.slug, to);
   },
 });
 function moveView(files) {
@@ -937,7 +956,7 @@ function copy(text, message) {
   copyText(ready).then((ok) => {
     if (ok) return toast(message);
     if (value) return copyByHand(value, 'Text to copy');
-    text.catch((err) => toast(err.message + '. Nothing was copied. Try again.', { error: true }));
+    text.catch((err) => toast(sentence(err.message) + ' Nothing was copied. Try again.', { error: true }));
   });
 }
 function copyView(a) {
@@ -1157,7 +1176,7 @@ function projectView(path) {
           const still = guard();
           if (to !== path && !await renameProject(path, to)) return 'The project is not renamed.';
           if (to !== path) toast('Renamed to ' + leafOf(to) + '.');
-          if (still()) home();
+          if (still()) homeTo('project:' + to, leafOf(to));
         },
       })),
       link('move', 'Move into', 'move', () => projectMoveView(path)),
@@ -1208,7 +1227,12 @@ async function send(specs) {
   links.then((text) => copied.then((ok) => {
     const first = done()[0];
     if (!ok) return copyByHand(text, 'Link');
-    toast(done().length > 1 ? 'Links copied.' : copyMessage(bySlug(first.slug) || { visibility: first.spec.fields.visibility }, text));
+    const message = done().length > 1 ? 'Links copied.' : copyMessage(bySlug(first.slug) || { visibility: first.spec.fields.visibility }, text);
+    // The result on screen says it in its own button; a message over it would hide the rest.
+    const button = $('dDone').open && qs('#dDone [data-tcopy], #dDone [data-copyall]');
+    if (!button) return toast(message);
+    markCopied(button);
+    announce(message);
   }), () => {});
 }
 function publish({ files, text }) {
@@ -1393,7 +1417,7 @@ dialog.addEventListener('closed', () => {
   live.textContent = '';
   input.value = '';
   input.removeAttribute('aria-activedescendant');
-  dialog.classList.remove('peek', 'dropping');
+  dialog.classList.remove('peeking', 'dropping');
 });
 // A link followed from a message over the palette goes where it says.
 addEventListener('hashchange', () => { if (dialog.open) dialog.close(); });

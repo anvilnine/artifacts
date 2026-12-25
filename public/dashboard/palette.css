@@ -94,7 +94,7 @@
 .pal-side dt { color: var(--muted); }
 .pal-side dd { margin: 0; overflow-wrap: anywhere; }
 .pal-side-acts { display: none; gap: var(--s2); flex-wrap: wrap; }
-.pal.peek .pal-side-acts { display: flex; }
+.pal.peeking .pal-side-acts { display: flex; align-self: start; align-content: start; }
 
 .pal-drop { position: absolute; inset: var(--s2); z-index: 3; display: none; place-content: center; justify-items: center; gap: var(--s2); border-radius: var(--r-panel); border: 2px dashed var(--acc-t); background: color-mix(in srgb, var(--paper) 92%, transparent); font: var(--t-strong); pointer-events: none; }
 .pal-drop svg.i { width: var(--i-l); height: var(--i-l); color: var(--acc-t); }
@@ -109,8 +109,8 @@
   #dCommands:is([data-view=confirm], [data-view=form]):not(:has(.pal-side:not([hidden]))) .dlg { width: var(--dlg); }
 }
 @media (min-width: 761px) and (max-width: 899px) {
-  .pal.peek .pal-pane { display: none; }
-  .pal.peek .pal-side { flex: 1; }
+  .pal.peeking .pal-pane { display: none; }
+  .pal.peeking .pal-side { flex: 1; }
 }
 @media (min-width: 900px) {
   #dCommands { --pal-side: 1; }
@@ -118,11 +118,11 @@
   .pal-side { width: var(--side); border-left: 1px solid var(--line); }
   .command-list [data-kind=file] .pal-meta span:first-child { display: none; }
   /* Space opens the same sheet larger, over the list. */
-  .pal.peek .pal-pane { display: none; }
-  .pal.peek .pal-side:not([hidden]) { flex: 1; width: auto; border: 0; display: grid; grid-template: auto auto auto 1fr / minmax(0, 1fr) 240px; column-gap: var(--s6); }
-  .pal.peek .pal-sheet { grid-row: 1 / -1; align-self: start; }
-  .pal.peek .pal-shot.pv { height: calc(var(--pal-h) - var(--s8)); }
-  .pal.peek .pal-side h3 { margin-top: 0; }
+  .pal.peeking .pal-pane { display: none; }
+  .pal.peeking .pal-side:not([hidden]) { flex: 1; width: auto; border: 0; display: grid; grid-template: auto auto auto 1fr / minmax(0, 1fr) 240px; column-gap: var(--s6); }
+  .pal.peeking .pal-sheet { grid-row: 1 / -1; align-self: start; }
+  .pal.peeking .pal-shot.pv { height: calc(var(--pal-h) - var(--s8)); }
+  .pal.peeking .pal-side h3 { margin-top: 0; }
 }
 @media (max-width: 760px) {
   #dCommands { --pal-h: min(82dvh, var(--vvh, 100dvh) - var(--s3)); }
