@@ -186,7 +186,7 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `preview_failed` | 502 | The browser on the server could not draw the preview. |
 | `storage_timeout` | 503 | The storage did not answer in time. The change may still have been saved. |
 
-These come only from [`artifacts connect`](auth.md#connect-a-terminal), its page and its routes under `/api/auth/connect`:
+These come only from [`artifacts connect`](auth.md#connect-a-terminal), its page and its routes under `/api/auth/connect`. The page for [MCP clients](auth.md#sign-in-for-mcp-clients) uses `unavailable` and `review_expired` too:
 
 | `code` | Status | Meaning |
 |---|---|---|

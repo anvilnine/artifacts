@@ -155,6 +155,42 @@ All answers are JSON. Errors have a `code` from [the list](api.md#errors).
 
 Limits: 5 requests per address and 60 per server in five minutes, 5 wrong codes per session and 10 per address in five minutes, and 60 collection tries per address in a minute. After that the answer is `429` with `Retry-After`.
 
+### Sign-in for MCP clients
+
+Off by default. Set `MCP_OAUTH=1` and restart, and an MCP client that supports OAuth needs only the address of your server. You sign in on your own dashboard and allow it there. No other service takes part, and the server calls nobody.
+
+| Client | What to do |
+|---|---|
+| Claude Code | `claude mcp add --transport http --scope user dropkiln https://artifacts.example.com/mcp`, then `claude mcp login dropkiln` |
+| Codex | `codex mcp add dropkiln --url https://artifacts.example.com/mcp`. The sign-in opens by itself |
+| Hermes Agent | `hermes mcp add dropkiln --url https://artifacts.example.com/mcp --auth oauth` |
+| T3 Code | Add the server in **Settings**, **Tools**, with `t3-code` as the ID of the **OAuth client** and no secret |
+
+Claude Code 2.1.358 and Codex CLI 0.180.0 were tested up to the connection. Hermes Agent and T3 Code were not tested, their steps come from their own guides. Any other client uses a key.
+
+The page names the client and the address on your computer that gets the answer. The name is not proof: any program on that computer can use it. **Only allow what you started yourself just now.** If a page or a person asks you to copy an address out of your browser, and it is not the app you started, stop.
+
+What the client gets:
+
+- **One hour.** Then it asks you again. Access that renews itself does not exist yet.
+- **The `publish` scope**, and never another one. It can do what a [connected terminal](#connect-a-terminal) can.
+- **`/mcp` only.** The API, the keys and your session do not accept it.
+
+It is listed under **Connect** with the name of the client. **Remove** or **Turn off** there ends it with the next request, and so does `claude mcp logout dropkiln`. `codex mcp logout` only makes Codex forget it. Signing out or changing the password ends an approval that the client has not collected yet, and leaves access it already has, as with keys. Keys and `artifacts connect` work as before, with this on or off.
+
+What the server needs: `BASE_URL` as an `https` address or `localhost`, with no path after the host, or it does not start. A proxy in front must pass on the `Host` header and send `/.well-known/` and `/oauth/` to this server. Waiting sign-ins are kept in memory, so run one process. The proxy should not log the query of `/oauth/authorize`.
+
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| `GET` | `/.well-known/oauth-protected-resource/mcp` | client | where to sign in for `/mcp` |
+| `GET` | `/.well-known/oauth-authorization-server` | client | the addresses below and what they accept |
+| `GET` | `/oauth/authorize` | you, in a browser | the page where you allow or deny |
+| `POST` | `/api/auth/oauth/decide` | signed-in page | your answer |
+| `POST` | `/oauth/token` | client | trade the code for access, once, within a minute. PKCE with `S256` and `resource` are required |
+| `POST` | `/oauth/revoke` | client | end its own access |
+
+A code that is used twice ends the access it gave. After 30 refused calls in a minute from one address, `/oauth/token` and `/oauth/revoke` answer `429` with `Retry-After`. A refused call to `/mcp` has a `WWW-Authenticate` header that says where to sign in. A row of `GET /api/keys` for such access has `signedInApp`.
+
 ### Redirect counts and broken keys
 
 `redirects` is how many stored [redirect artifacts](formats.md#redirects) that key has published,
