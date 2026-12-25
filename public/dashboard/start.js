@@ -542,6 +542,17 @@ async function finishRun() {
     if (loads) job.el.insertAdjacentHTML('beforeend', `<p class="result-loads">${esc(loads)}</p>`);
     if (job.warn) job.el.insertAdjacentHTML('beforeend', `<p class="err" role="alert">${esc(job.warn)}</p>`);
   }
+  // Several files share one place for the two lines, under the last of them.
+  if (RUN.jobs.length > 1) {
+    qs('#tickets > .result-links')?.remove();
+    const asked = done.filter((j) => !j.problem && !j.replaced).map((j) => bySlug(j.slug)).find((a) => a && canAsk(a));
+    if (asked) {
+      const said = document.createElement('div');
+      said.className = 'result-links';
+      $('tickets').append(said);
+      sayLinks(said, asked);
+    }
+  }
   const every = (key) => failed.every((j) => j[key]);
   const waiting = failed.filter((j) => j.signedOut && !j.unsure).length;
   const chooses = failed.filter((j) => j.waits).length;
@@ -584,7 +595,7 @@ async function finishRun() {
   if (broken.length) return readyToast(broken.length === 1 ? '“' + broken[0].spec.name + '” was published, but it cannot be shown yet.' : broken.length + ' pages cannot be shown yet.', 'Show', () => openDlg($('dDone'), $('dDoneT')));
   if (done.length) {
     const a = bySlug(done[0].slug) || { slug: done[0].slug }, url = shareUrlFor(a, done[0].url);
-    readyToast('“' + labelOf(a) + '” is ready.', copyWords(url), (button) => { const ready = lasting(a, url); ready.then(noteCopied); copyInto(button, ready, copyWords(url)); });
+    readyToast('“' + labelOf(a) + '” is ready.', liveWords(a, url), (button) => { const ready = lasting(a, url); ready.then(noteCopied); copyInto(button, ready, liveWords(a, url)).then((ok) => { if (ok) ready.then((got) => offerFirst(a, got)); }); });
   }
 }
 const nounOf = (type) => (['html', 'md', 'jsx', 'tsx'].includes(type) ? 'page' : type === 'zip' ? 'site' : type === 'redirect' ? 'short link' : 'file');
@@ -736,17 +747,22 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
   el.innerHTML = `<div class="stage"><div class="page"><div class="pv" aria-hidden="true">${miniature(a)}</div></div>${moment === 'first' ? `<div class="stage-kiln">${kilnSvg('fed')}</div>` : ''}</div>
     <div class="result-name"><p class="result-title" dir="auto">${esc(titleOf(a))}</p><p class="result-file">${esc(fileName(a))}</p></div>
     ${opts.stays ? '' : `<div class="result-acts">
-      <button class="btn btn-blue" type="button" data-tcopy>${ic('copy')}${copyWords(url)}</button>
-      ${ask ? `<button class="btn" type="button" data-tanswer>${ic('note')}Ask for an answer</button>` : ''}
+      <button class="btn btn-blue" type="button" data-tcopy>${ic('copy')}${liveWords(a, url)}</button>
+      ${ask ? `<button class="btn" type="button" data-tanswer>${ic('note')}${REVIEW_WORDS}</button>` : ''}
       ${navigator.share && TOUCH ? `<button class="btn" type="button" data-tshare>${ic('share')}Share</button>` : ''}
       ${opts.password && a.visibility === 'password' ? `<button class="btn result-both" type="button" data-tboth>${ic('key')}Copy link and password</button>` : ''}
-    </div>
-    ${ask ? `<p class="result-ask">${ASK_SAYS}</p>` : ''}`}
+    </div>`}
     <p class="result-who">${esc(whoLine(a, url))}</p>
     <p class="result-change"><a data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open</a><span aria-hidden="true"> ·&nbsp;</span><a href="#a/${encodeURIComponent(a.slug)}" data-close>Change who can open it</a></p>
     ${here ? reachNote(here) : ''}`;
   const copy = qs('[data-tcopy]', el);
-  if (copy) copy.addEventListener('click', () => { ready.then(noteCopied); copyInto(copy, ready, copyWords(url), () => copyMessage(a, url)).then((ok) => { if (ok) offerSender(); }); });
+  if (copy) copy.addEventListener('click', () => { ready.then(noteCopied); copyInto(copy, ready, liveWords(a, url), () => copyMessage(a, url)).then((ok) => { if (ok) offerFirst(a, url); }); });
+  if (ask && !opts.stays) {
+    const said = document.createElement('div');
+    said.className = 'result-links';
+    qs('.result-acts', el).after(said);
+    sayLinks(said, a);
+  }
   if (opts.stays) qs('.result-name', el).after(leftLinks(a, opts.stays));
   ready.then(() => { if (el.isConnected) qs('.result-who', el).textContent = whoLine(a, url); });
   const answer = qs('[data-tanswer]', el);
@@ -766,11 +782,11 @@ function fillRow(el, a, mintedUrl, replaced, stays) {
   el.className = 'slip done';
   el.innerHTML = `<p class="result-title" dir="auto">${esc(titleOf(a))}</p><p class="fname">${esc(fileName(a))}${replaced ? ' ·\u00a0new version, same link' : ''}</p>
     <p class="result-who">${esc(whoLine(a, url))}</p>
-    <div class="slip-acts">${stays ? '' : `<button class="btn sm" type="button" data-tcopy>${copyWords(url)}</button>${canAsk(a) ? '<button class="btn sm btn-ghost" type="button" data-tanswer>Ask for an answer</button>' : ''}`}<a class="btn sm btn-ghost" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open</a></div>`;
+    <div class="slip-acts">${stays ? '' : `<button class="btn sm" type="button" data-tcopy>${liveWords(a, url)}</button>${canAsk(a) ? `<button class="btn sm btn-ghost" type="button" data-tanswer>${REVIEW_WORDS}</button>` : ''}`}<a class="btn sm btn-ghost" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open</a></div>`;
   el.dataset.url = url;
   if (stays) qs('.slip-acts', el).before(leftLinks(a, stays));
   const copy = qs('[data-tcopy]', el);
-  if (copy) copy.addEventListener('click', () => { ready.then(noteCopied); copyInto(copy, ready, copyWords(url), () => copyMessage(a, url)).then((ok) => { if (ok) offerSender(); }); });
+  if (copy) copy.addEventListener('click', () => { ready.then(noteCopied); copyInto(copy, ready, liveWords(a, url), () => copyMessage(a, url)).then((ok) => { if (ok) offerFirst(a, url); }); });
   const answer = qs('[data-tanswer]', el);
   if (answer) answer.addEventListener('click', () => askForAnswer(bySlug(a.slug) || a, answer));
   openWithKey(qs('[data-topen]', el), a);
@@ -875,7 +891,7 @@ function nextSteps() {
   // Copying is not looking: the step is ticked only by the person who looked.
   const tried = START.copied === a.slug
     ? ['Copied. Open ' + name + ' in a private window, then say so here', '<button class="btn sm" type="button" data-step="seen">I saw it</button>']
-    : ['Open ' + name + ' in a private window to see what others see', `<button class="btn sm" type="button" data-step="try">${copyWords(url)}</button>`];
+    : ['Open ' + name + ' in a private window to see what others see', `<button class="btn sm" type="button" data-step="try">${liveWords(a, url)}</button>`];
   const rows = [
     tried,
     [(TOUCH ? 'Choose a ' : 'Drop a ') + (app ? 'new build' : 'new version') + ' of ' + name + '. The link stays the same', `<button class="btn sm" type="button" data-step="version">${TOUCH ? 'Choose file' : 'Open'}</button>`],

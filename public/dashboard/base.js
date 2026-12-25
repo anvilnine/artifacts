@@ -346,7 +346,7 @@ const canonicalLink = (a) => (S.artifactUrl || S.baseUrl) + '/a/' + a.slug + (a.
 const hostOf = () => { try { return new URL(S.baseUrl).host; } catch { return location.host; } };
 
 // Can somebody else open this address? This is the one answer every Copy, Share, QR code, embed and
-// "Ask for an answer" goes by. Asked of the text being shared, wherever the owner is working.
+// "Copy review link" goes by. Asked of the text being shared, wherever the owner is working.
 function localAddress(hostname) {
   const host = hostname.replace(/\.$/, '');
   return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || host === '[::]'
@@ -368,8 +368,6 @@ function reachText(host) {
   const content = S.artifactUrl && S.artifactUrl !== S.baseUrl && S.artifactUrl.endsWith('//' + host);
   return says + ' Set ' + (content ? 'CONTENT_URL' : 'BASE_URL') + ' to a reachable address and restart the server.';
 }
-// A link that nobody else can open is offered for what it is good for.
-const copyWords = (url) => (onlyHere(url) ? 'Copy for testing' : 'Copy link');
 // The same answer for the addresses this server hands out, before any one link is made.
 const localServer = () => onlyHere((S.artifactUrl || S.baseUrl) + '/');
 const reachHelp = () => (S.cfg && S.cfg.hosted ? '' : ' <a href="https://github.com/anvilnine/artifacts/blob/main/docs/deploy.md#links-point-to-localhost" target="_blank" rel="noopener noreferrer">How to set it</a>');
@@ -992,6 +990,15 @@ function openMenu(anchor, items, label) {
     b.setAttribute('role', 'menuitem');
     b.innerHTML = ic(it.icon || 'chev') + '<span></span>';
     b.lastChild.textContent = it.label;
+    // A second line says what the item gives; `later` rewrites it once that is known.
+    if (it.sub) {
+      b.lastChild.className = 'mi-tx';
+      const line = document.createElement('span');
+      line.className = 'mi-sub';
+      line.textContent = it.sub;
+      b.lastChild.append(line);
+      it.later?.((words) => { line.textContent = words; });
+    }
     b.addEventListener('click', () => { closeMenu(true); it.act(); });
     m.appendChild(b);
   }

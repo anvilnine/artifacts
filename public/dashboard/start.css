@@ -81,7 +81,8 @@ body.dk-drag:has(#vEmpty:not([hidden])) .dragmask div { display: none; }
 .result-acts .btn { height: var(--ctl-touch); }
 .result-acts .btn { flex: 1 1 auto; }
 .result .fresh { margin-top: var(--s4); text-align: left; }
-.result-ask { margin-top: var(--s2); font: var(--t-small); color: var(--muted); }
+.result-links .two-links { text-align: center; }
+.result-links .two-links div { justify-content: center; }
 .result-who { margin-top: var(--s3); max-width: 44ch; font: var(--t-small); color: var(--muted); text-wrap: balance; }
 /* One row, so the dot stays between the two: a long link wraps inside itself. */
 .result-change { display: flex; justify-content: center; align-items: center; margin-top: var(--s2); font: var(--t-label); }
@@ -104,7 +105,7 @@ body.dk-drag:has(#vEmpty:not([hidden])) .dragmask div { display: none; }
 @keyframes gone { to { opacity: 0; visibility: hidden; } }
 .result.moment-first .page { z-index: 1; transform-origin: 50% 80%; animation: emerge var(--moment-page) var(--moment-page) var(--ease) both; }
 @keyframes emerge { from { transform: scale(.12) translateY(30%); opacity: 0; } 30% { opacity: 1; } }
-.result.moment-first :is(.result-name, .result-acts, .result-ask, .result-who, .result-change, .local) { animation: fade-in var(--move) calc(var(--moment-page) + var(--move)) var(--ease) both; }
+.result.moment-first :is(.result-name, .result-acts, .result-links, .result-who, .result-change, .local) { animation: fade-in var(--move) calc(var(--moment-page) + var(--move)) var(--ease) both; }
 dialog.flare { animation: round-flare var(--moment-first) var(--ease); }
 @keyframes round-flare { 35% { filter: var(--glow-far); } }
 

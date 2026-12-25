@@ -334,13 +334,13 @@ function whoSentence(a) {
   if (S.limits.mode === 'closed') return 'Nobody can open it while ' + closedWhat() + ' is closed.';
   const end = linkEnd(a);
   const until = end ? ' until ' + (end - Date.now() < 2 * DAY ? fmtFull(end) : fmtDate(end, true)) : '';
-  if (a.visibility === 'private') return 'Anyone with a link you copy now can open it' + until + ', also if it is forwarded.';
+  if (a.visibility === 'private') return 'Anyone with a ' + (canAsk(a) ? 'live link' : 'link') + ' you copy now can open it' + until + ', also if it is forwarded.';
   const tail = until || ', with no end date';
   if (a.visibility === 'password') return 'Anyone with this address and the password can open it' + tail + '.';
   return 'Anyone with this address can open it' + tail + '.';
 }
 const VIS_WORDS = {
-  private: 'Only a private link opens it. Copy link makes one.',
+  private: 'Only a private link opens it. Copying the link makes one.',
   password: 'The address asks for a password. Send the password separately.',
   public: 'The plain address opens it. It is never listed, and search engines are told not to index it.',
 };
@@ -391,18 +391,18 @@ function linkHtml(a) {
   return `<div class="linkbox">
     <div class="linkchip big"><code title="${esc(url)}" aria-label="${kind}">${linkChipText(url)}${a.visibility === 'private' ? '<span class="k">?k=…</span>' : ''}</code></div>
     <div class="go-row">
-      <button class="btn${(a.shows === false && !off) || (FILE.fresh && FILE.revised && ask) ? '' : ' btn-blue'}" type="button" data-act="copy"${off ? ' disabled' : ''}>${ic('copy')}${copyWords(url)}</button>
-      ${ask ? `<button class="btn ask-btn" type="button" data-act="ask">${ic('note')}Ask for an answer</button>` : ''}
+      <button class="btn${(a.shows === false && !off) || (FILE.fresh && FILE.revised && ask) ? '' : ' btn-blue'}" type="button" data-act="copy"${off ? ' disabled' : ''}${ask ? ' aria-describedby="links-live"' : ''}>${ic('copy')}${liveWords(a, url)}</button>
+      ${ask ? `<button class="btn ask-btn" type="button" data-act="ask" aria-describedby="links-review">${ic('note')}${REVIEW_WORDS}</button>` : ''}
       <button class="btn" type="button" data-act="open"${off ? ' disabled' : ''}>${ic('open')}Open</button>
       ${navigator.share && TOUCH && !off ? `<button class="btn" type="button" data-act="share">${ic('share')}Share</button>` : ''}
       ${newVersionButton(a)}
     </div>
+    ${ask ? linksSay(reviewSays(reviewEnds(a, FILE.pins, currentRevision())), 'links') : ''}
     <p class="who-can">${esc(whoSentence(a))}</p>
     ${FILE.password && a.visibility === 'password' && !off ? `<button class="btn sm with-password" type="button" data-act="copy-both">${ic('key')}Copy link and password</button>` : ''}
     ${!a.disabled && !expired(a) && locks(a.visibility) && isShared(a.project) ? `<p class="shared-note">${esc(sharedSays(a.project))}</p>` : ''}
     ${here ? reachNote(here) : ''}
-    ${linkEnding(a) ? `<p class="local">A link you sent ends ${esc(dayWords(ts(a.linkEndsAt)))}. ${copyWords(url)} gives a new one.</p>` : ''}
-    ${ask && Array.isArray(FILE.pins) && !FILE.pins.length && !notes ? `<p class="hint ask-says">${ASK_SAYS}</p>` : ''}
+    ${linkEnding(a) ? `<p class="local">A link you sent ends ${esc(dayWords(ts(a.linkEndsAt)))}. ${liveWords(a, url)} gives a new one.</p>` : ''}
     ${a.type === 'zip' && !off ? '<p class="hint ask-says">Answers work for single pages, not for zipped sites yet.</p>' : ''}
     ${notes ? `<p class="waiting"><button class="linkbtn" type="button" data-act="notes">${plural(notes, 'answer')}</button> from your pinned links.</p>` : ''}
   </div>`;
@@ -411,15 +411,15 @@ function freshHtml(a) {
   if (!FILE.fresh) return '';
   if (FILE.revised) return revisedHtml(a);
   const message = a.type === 'redirect' || linkShut(a) ? '' : `<button class="btn sm" type="button" data-act="message">${ic('note')}Copy a message</button>`;
-  const ask = canAsk(a) ? `<button class="btn sm" type="button" data-act="ask">${ic('note')}${FILE.again ? 'Ask ' + esc(FILE.again) + ' again' : 'Ask for an answer'}</button>` : '';
-  const copy = FILE.copy && !linkShut(a) ? `<button class="btn sm" type="button" data-act="copy">${ic('copy')}${copyWords(canonicalLink(a))}</button>` : '';
+  const ask = canAsk(a) ? `<button class="btn sm" type="button" data-act="ask">${ic('note')}${REVIEW_WORDS}${FILE.again ? ' for ' + esc(FILE.again) : ''}</button>` : '';
+  const copy = FILE.copy && !linkShut(a) ? `<button class="btn sm" type="button" data-act="copy">${ic('copy')}${liveWords(a)}</button>` : '';
   return `<div class="fresh" role="status"><p>${ic('check')}<b>${esc(FILE.fresh)}</b></p>${copy || message || ask ? `<div class="acts-row">${copy}${message}${ask}</div>` : ''}<button class="btn btn-ghost sm ib fresh-x" type="button" data-act="fresh-close" aria-label="Dismiss">${ic('x')}</button></div>`;
 }
 // After a revision for somebody who answered: what their link shows now, and which link to send.
 function revisedHtml(a, { link } = FILE.revised, says = FILE.fresh, own = true) {
   const ask = canAsk(a);
   const send = (act, words, icon, first) => `<button class="btn sm${first ? ' btn-blue' : ''}" type="button" data-act="${act}">${ic(icon)}${words}</button>`;
-  const links = linkShut(a) ? '' : `<div class="acts-row">${ask ? send('send-review', 'Copy a new review link', 'note', true) : ''}${send('send-live', 'Copy the live link', 'copy')}</div>`;
+  const links = linkShut(a) ? '' : `<div class="acts-row">${ask ? send('send-review', REVIEW_WORDS, 'note', true) : ''}${send('send-live', liveWords(a), 'copy')}</div>`;
   const then = link && !linkShut(a) ? `<p class="sent-link" role="status">${esc(link.said)}</p><div class="acts-row">${send('send-message', 'Copy a message', 'note')}</div>` : '';
   const close = own ? `<button class="btn btn-ghost sm ib fresh-x" type="button" data-act="fresh-close" aria-label="Dismiss">${ic('x')}</button>` : '';
   return `<div class="fresh revised"${own ? ' id="freshResult" tabindex="-1"' : ''}><p role="status">${ic('check')}<b>${esc(says)}</b></p>${links}${then}${close}</div>`;
@@ -436,7 +436,10 @@ function leftLinks(a, { says, revision, after }) {
   const box = document.createElement('div');
   box.className = 'left-links';
   const revised = { revision, link: null };
-  const draw = () => { box.innerHTML = revisedHtml(a, revised, says, false); };
+  const draw = () => {
+    box.innerHTML = revisedHtml(a, revised, says, false);
+    if (canAsk(a)) sayLinks(qs('.fresh', box), a);
+  };
   box.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
@@ -502,6 +505,8 @@ function notesHtml() {
   if (!FILE.notes || !FILE.notes.length) return '';
   const a = current();
   const send = a && a.type !== 'redirect' && !linkShut(a) && (!S.limits.mode || S.limits.mode === 'active');
+  // A yes is not a signature, and the owner is told beside the newest one.
+  const yes = [...FILE.notes].reverse().find((n) => n.decision === 'looks-good');
   const rows = [...FILE.notes].reverse().map((n) => {
     const about = n.revision && n.revision === currentRevision() ? 'About the current version' : 'About the version from ' + fmtFull(n.savedAt);
     const meta = [FILE.unseen.has(n.id) ? '<span class="new">New</span>' : '', n.note && DECISIONS[n.decision] ? `<b class="${n.decision}">${DECISIONS[n.decision]}</b>` : '', n.pinName ? `<span dir="auto">${esc(n.pinName)}</span>` : '', n.name ? `<span>Signed <bdi>${esc(n.name)}</bdi></span>` : '', `<span>${timeHtml(n.createdAt)}</span>`].filter(Boolean).join('');
@@ -518,6 +523,7 @@ function notesHtml() {
     ${FILE.notes.length > 1 ? `<button class="btn btn-ghost sm" type="button" data-act="note-del-all">Delete all ${FILE.notes.length}</button>` : ''}
   </section>`;
 }
+const pinWords = (p) => (onlyHere(p.url) ? 'Copy for testing' : p.feedback ? REVIEW_WORDS : 'Copy link');
 const canPinNow = (a) => PINNABLE.has(a.type) && !!FILE.pins && typeof currentRevision() === 'string' && !linkShut(a) && (!S.limits.mode || S.limits.mode === 'active');
 function pinsHtml() {
   if (FILE.pins?.failed) return `<section class="panel" aria-labelledby="pinsHead"><h2 id="pinsHead" tabindex="-1">Pinned copies</h2><p class="hint" role="alert">Could not load your pinned copies. The links you sent are not affected.</p><button class="btn sm" type="button" data-act="reload">Try again</button></section>`;
@@ -538,7 +544,7 @@ function pinsHtml() {
     return `<li><p class="row-top"><b dir="auto" title="Version ${esc(String(p.revision || '').slice(0, 6))}">${esc(label)}</b></p>
     <p class="hint">${esc(what)}Ends ${esc(fmtFull(p.expiresAt))}. ${p.feedback ? 'Takes answers.' : 'The reader can only look.'}</p>
     <div class="acts-row">
-      <button class="btn sm" type="button" data-act="pin-copy" data-id="${esc(p.id)}" aria-label="${copyWords(p.url)}: ${esc(label)}">${ic('copy')}${copyWords(p.url)}</button>
+      <button class="btn sm" type="button" data-act="pin-copy" data-id="${esc(p.id)}" aria-label="${pinWords(p)}: ${esc(label)}">${ic('copy')}${pinWords(p)}</button>
       <button class="btn btn-ghost sm" type="button" data-act="pin-date" data-id="${esc(p.id)}" aria-label="Change the name or date: ${esc(label)}">Edit</button>
       <button class="btn btn-ghost sm" type="button" data-act="pin-answers" data-id="${esc(p.id)}">${p.feedback ? 'Stop answers' : 'Allow answers'}</button>
       <button class="btn btn-ghost sm" type="button" data-act="pin-end" data-id="${esc(p.id)}">End it</button>
@@ -1008,9 +1014,9 @@ async function saveTitle(a, form) {
   if (r.ok) done();
   else qs('#vFile [data-f=title]')?.focus();
 }
-function linkBox(a, url, note) {
+function linkBox(a, url, note, words = liveWords(a, url)) {
   const box = document.createElement('div');
-  box.innerHTML = `<div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button">${ic('copy')}${copyWords(url)}</button></div><p class="cstate" role="status"></p>`;
+  box.innerHTML = `<div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button">${ic('copy')}${words}</button></div><p class="cstate" role="status"></p>`;
   qs('button', box).addEventListener('click', () => copyText(url).then((ok) => {
     const st = qs('.cstate', box);
     st.className = 'cstate ' + (ok ? 'ok' : 'bad');
@@ -1359,7 +1365,7 @@ async function published(slug, message, warn, answer, asked, found) {
   // checked for comes with its link.
   if (FILE.slug !== slug && found && !warn) {
     // It carries a link, so it names the file, and it goes with the page it was said on.
-    const said = readyToast(message.replace(/^Your version is live\./, () => '“' + labelOf(live || { slug }) + '” is live.'), copyWords(canonicalLink(live || { slug })), () => copyLink(bySlug(slug)));
+    const said = readyToast(message.replace(/^Your version is live\./, () => '“' + labelOf(live || { slug }) + '” is live.'), liveWords(live || { slug }), () => copyLink(bySlug(slug)));
     addEventListener('hashchange', () => said.remove(), { once: true });
   }
   else if (FILE.slug !== slug) toast([message, warn].filter(Boolean).join(' '), warn ? { error: true } : undefined);
@@ -1430,8 +1436,45 @@ addEventListener('dragend', endFileDrag);
 // ---------------------------------------------------------------------------------------------
 // Pinned copies and answers
 // ---------------------------------------------------------------------------------------------
-const ASK_SAYS = '“Ask for an answer” sends this version. Your client can say yes or no.';
 const canAsk = (a) => PINNABLE.has(a.type) && !linkShut(a) && a.shows !== false && (!S.limits.mode || S.limits.mode === 'active');
+
+// ---- the two links, each said before it is copied ----
+// A link that nobody else can open is offered for what it is good for. Beside a review link the other
+// one is the live link; a file that takes no answers has only a link.
+const liveWords = (a, url = canonicalLink(a)) => (onlyHere(url) ? 'Copy for testing' : canAsk(a) ? 'Copy live link' : 'Copy link');
+const REVIEW_WORDS = 'Copy review link';
+const LIVE_SAYS = 'Latest version, no replies.';
+const OPENS_WITHOUT = 'Anyone with this review link can open this version without the password.';
+const longDay = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+// When a review link copied now stops: the one this version already has, else a week from now, and
+// never after the file itself.
+function reviewEnds(a, pins, revision) {
+  const open = revision && Array.isArray(pins) && pins.filter((p) => p.feedback && p.revision === revision).pop();
+  const max = S.cfg && S.cfg.linkMaxDays;
+  const at = Date.parse(open ? open.expiresAt : aWeek(max ? new Date(Date.now() + max * DAY).toISOString() : ''));
+  const file = Date.parse(a.expiresAt);
+  return file < at ? file : at;
+}
+const reviewSays = (at) => 'This version, replies until ' + longDay.format(at) + '.';
+// Where the links of a file are not loaded: what was last seen, then what the server has now.
+const REVIEW_ENDS = new Map();
+const reviewLine = (a) => reviewSays(REVIEW_ENDS.get(a.slug) || reviewEnds(a));
+function lookReviewEnds(a, then) {
+  Promise.all([api('GET', fileApi(a, '/pins')), api('GET', fileApi(a, '/versions'))]).then(([pins, versions]) => {
+    if (!pins.ok || !versions.ok) return;
+    const before = reviewLine(a);
+    REVIEW_ENDS.set(a.slug, reviewEnds(a, pins.data.pins, versions.data.revision));
+    if (reviewLine(a) !== before) then(reviewLine(a));
+  });
+}
+// The two names and what each gives, under the buttons that copy them.
+const linksSay = (review, id = '') => `<dl class="two-links"><div><dt>Live link</dt><dd${id && ` id="${id}-live"`}>${LIVE_SAYS}</dd></div><div><dt>Review link</dt><dd data-review-says${id && ` id="${id}-review"`}>${esc(review)}</dd></div></dl>`;
+// The same block for a result, filled in once the file's links are known.
+function sayLinks(box, a) {
+  box.insertAdjacentHTML('beforeend', linksSay(reviewLine(a)));
+  const line = qs(':scope > .two-links:last-child [data-review-says]', box);
+  lookReviewEnds(a, (says) => { line.textContent = says; });
+}
 
 // ---- when a pinned link ends: the end of a day, said with the reader's own clock and zone ----
 const cutoffFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
@@ -1471,7 +1514,7 @@ async function linkDialog(a, pin, { title, copied, had } = {}) {
   const done = here ? 'Copied for testing.' : 'Link copied.';
   const box = document.createElement('div');
   box.innerHTML = nameField(pin.name);
-  const link = linkBox(a, pin.url, done);
+  const link = linkBox(a, pin.url, done, pinWords(pin));
   if (copied) Object.assign(qs('.cstate', link), { className: 'cstate ok', textContent: done });
   box.append(link);
   if (here) box.insertAdjacentHTML('beforeend', reachNote(here));
@@ -1522,9 +1565,16 @@ async function reviewLink(a, { another, expected, after, name, feedback = true }
   if (!r.ok) throw new Error(pinWhy(r));
   return { pin: r.data, had: false };
 }
-// One press: that link, made and in the hand.
+// One press: that link, made and in the hand. It opens without the password, so a password file
+// asks first, and the copy starts inside the press that agrees.
 let asking = false;
 async function copyReviewLink(a, button, options) {
+  if (a.visibility !== 'password') return makeReviewLink(a, button, options);
+  let made = null;
+  await ask({ title: REVIEW_WORDS, body: OPENS_WITHOUT, okText: REVIEW_WORDS, validate: async () => { made = await makeReviewLink(a, null, options); return ''; } });
+  return made;
+}
+async function makeReviewLink(a, button, options) {
   if (asking) return null;
   asking = true;
   const stop = busy(button, 'Making the link…');
@@ -1595,7 +1645,7 @@ async function pinNew(a, versionId) {
   box.insertAdjacentHTML('beforeend', '<label class="radio-card"><input type="checkbox" checked><div><b>Allow answers</b><span>The reader can say yes or no and write a few words. No account needed.</span></div></label>');
   const name = qs('input[data-name]', box);
   let pin = null, copied = false;
-  const ok = await ask({ title: 'Pin this version', body: 'You get a private link that keeps showing this version, even after you change the file. Anyone with the link can open it.' + (versionId ? ' It shows the file’s title as it is now.' : ''), node: box, okText: 'Pin this version', focus: name,
+  const ok = await ask({ title: 'Pin this version', body: 'You get a private link that keeps showing this version, even after you change the file. Anyone with the link can open it' + (a.visibility === 'password' ? ', without the password.' : '.') + (versionId ? ' It shows the file’s title as it is now.' : ''), node: box, okText: 'Pin this version', focus: name,
     validate: async () => {
       const cut = end.read();
       if (cut.error) return cut.error;
@@ -1622,7 +1672,12 @@ async function pinChange(a, id, what) {
   const after = async (message) => { await loadFile(a); repaint(); focusPart(qs('#pinsHead') ? 'pinsHead' : 'versionHeading'); toast(message); };
   if (what === 'copy') {
     if (S.limits.mode === 'closed') return toast(closedWords(), { error: true });
-    if (!(await copyText(pin.url))) return copyByHand(pin.url, 'Link');
+    let copied = false;
+    if (a.visibility === 'password' && pin.feedback) {
+      const agreed = await ask({ title: REVIEW_WORDS, body: OPENS_WITHOUT, okText: REVIEW_WORDS, validate: async () => { copied = await copyText(pin.url); return ''; } });
+      if (agreed === null) return;
+    } else copied = await copyText(pin.url);
+    if (!copied) return copyByHand(pin.url, 'Link');
     const here = onlyHere(pin.url);
     toast(here ? 'Copied ' + called + ' for testing. ' + reachText(here) : 'Copied ' + called + '. It ends on ' + fmtFull(pin.expiresAt) + '.');
     return offerFirst(a, pin.url);
@@ -2013,7 +2068,7 @@ async function inspectFile(slug) {
   // One file has nothing to step to.
   $('inspectPrev').hidden = $('inspectNext').hidden = $('inspectIndex').hidden = S.shown.length < 2;
   $('inspectDetails').href = '#a/' + encodeURIComponent(slug);
-  $('inspectLinks').innerHTML = `<button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(labelOf(a))} in a new tab"${shut(a) ? ' disabled' : ''}>${ic('open')}Open</button><button class="btn btn-blue" type="button" data-copy="${esc(a.slug)}" aria-label="${copyWords(canonicalLink(a))} to ${esc(labelOf(a))}"${shut(a) ? ' disabled' : ''}>${ic('copy')}${copyWords(canonicalLink(a))}</button>`;
+  $('inspectLinks').innerHTML = `<button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(labelOf(a))} in a new tab"${shut(a) ? ' disabled' : ''}>${ic('open')}Open</button><button class="btn btn-blue" type="button" data-copy="${esc(a.slug)}" aria-label="${liveWords(a)} to ${esc(labelOf(a))}"${shut(a) ? ' disabled' : ''}>${ic('copy')}${liveWords(a)}</button>`;
   const body = $('inspectBody');
   const readable = ['html', 'md', 'jsx', 'tsx', 'bpmn'].includes(a.type) && !a.disabled && !expired(a);
   body.innerHTML = `${which ? `<p class="which" dir="auto">${esc(which)}</p>` : ''}<p>${esc(pathLabel(a.project))} ·&nbsp;${esc(subLine(a))}</p><p class="hint pv-line">${accessHtml(a)}<span aria-hidden="true">·</span>${timeHtml(shownAt(a))}</p>

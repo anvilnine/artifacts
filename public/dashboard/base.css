@@ -237,6 +237,15 @@ html.large-text { --bnav: calc(var(--s8) * 2); }
 .mi:hover, .mi:focus-visible { background: var(--hover); }
 .mi:active { background: var(--wash); }
 .mi svg { color: var(--muted); }
+.mi:has(.mi-sub) { padding-block: var(--s2); }
+.mi-tx { display: flex; flex-direction: column; min-width: 0; }
+.mi-sub { color: var(--muted); font: var(--t-small); }
+
+/* The live link and the review link, each with what it gives, under the buttons that copy them. */
+.two-links { margin: var(--s2) 0 0; color: var(--muted); font: var(--t-small); text-align: left; }
+.two-links div { display: flex; flex-wrap: wrap; column-gap: var(--s2); }
+.two-links dt { color: var(--ink); font-weight: 600; }
+.two-links dd { margin: 0; }
 .mi.mi-danger, .mi.mi-danger:hover { color: var(--danger); }
 .mi.mi-danger svg { color: currentColor; }
 #menu .mi { overflow-wrap: anywhere; }

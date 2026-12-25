@@ -357,7 +357,7 @@ in between, what was held is dropped.
 
 ## Private pins
 
-Press **Ask for an answer** on a file in the dashboard, use the routes below or the `pin_artifact`
+Press **Copy review link** on a file in the dashboard, use the routes below or the `pin_artifact`
 [MCP tool](mcp.md). The signed link opens a pinned copy that says which day's version it is and until
 when it is open.
 

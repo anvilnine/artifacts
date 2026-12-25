@@ -28,6 +28,7 @@
 .pal-sub.which { white-space: normal; overflow-wrap: anywhere; color: var(--ink); }
 .pal-name { font: var(--t-strong); }
 .pal-sub { font: var(--t-small); color: var(--muted); }
+.pal-sub.wraps { white-space: normal; }
 .pal-meta { display: flex; gap: var(--s3); flex: none; max-width: 48%; overflow: hidden; white-space: nowrap; font: var(--t-small); color: var(--muted); }
 .command-list .on { background: var(--tint); }
 .command-list .on .pal-name, .command-list .on svg.i { color: var(--acc-t); }

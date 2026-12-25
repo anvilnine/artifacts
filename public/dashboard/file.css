@@ -79,12 +79,12 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
 .row-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s1) var(--s3); }
 .row-top span { color: var(--muted); font: var(--t-small); }
 /* A client's words first and large; the choice, the link's name and the time under them. */
+.ask-says { margin-top: var(--s2); }
 .answer-words { font: var(--t-lead); white-space: pre-wrap; overflow-wrap: anywhere; }
 .answer-meta { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); margin-top: var(--s1); color: var(--muted); font: var(--t-small); overflow-wrap: anywhere; }
 .looks-good { color: var(--ok); }
 .needs-changes { color: var(--warn); }
 .answer-meta b { font: var(--t-label); }
-.ask-says { margin-top: var(--s2); }
 .links-end { display: block; margin-top: var(--s2); }
 .note { margin-top: var(--s2); padding-left: var(--s3); border-left: 2px solid var(--edge); white-space: pre-wrap; overflow-wrap: anywhere; }
 .vid { font: var(--t-code); color: var(--faint); }
