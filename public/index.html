@@ -69,7 +69,8 @@ html[data-theme=dark] #broken button { background: #6450F7; }
     var b = document.body;
     b.dataset.frame = document.querySelector('meta[name="artifacts-csrf"]') ? 'app' : 'lock';
     var h = location.hash;
-    b.dataset.boot = /^(#(library)?)?$/.test(h) ? 'library' : h.indexOf('#a/') === 0 ? 'file' : 'other';
+    var page = /^#(connect|settings|trash)(\/|$)/.exec(h);
+    b.dataset.boot = /^(#(library)?)?$/.test(h) ? 'library' : h.indexOf('#a/') === 0 ? 'file' : page ? page[1] : 'other';
     try { if (!localStorage.getItem('dk-has-files')) b.classList.add('dk-arriving'); } catch (e) {}
   })();
 </script>
