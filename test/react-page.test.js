@@ -58,6 +58,12 @@ test('TSX strips hook type arguments and keeps runtime enum values', async () =>
   assert.equal((await load(code)).default(), 'ready0');
 });
 
+// The record keeps the reason, and every list reads every record.
+test('a reason that quotes a huge name stays short', () => {
+  const { problem } = reactPageImports({ error: { message: `Identifier '${'a'.repeat(1e6)}' has already been declared.`, line: 1 } }, {}, base);
+  assert.ok(problem.length > 20 && problem.length <= 300, String(problem.length));
+});
+
 test('source and import errors keep their text without creating markup', () => {
   const source = 'throw new Error("</ScRiPt><p>message</p>")';
   const imports = { '</script>': 'https://example.com' };
