@@ -132,6 +132,9 @@ works on `POST /api/artifacts`, `/api/artifacts/zip`, `/api/artifacts/app` and `
 The answer has a `state`: `published` (with the fields of the first answer), `running`, `absent` or
 `trash`. It says `absent` for every file that this key did not send with this id.
 
+Ask this first when you do not know what happened. It also finds a file that was renamed since, and it works while
+uploads are paused. A second try finds a renamed file only when its old address is taken again.
+
 An older server ignores the header and stores a second file.
 
 ## Errors
