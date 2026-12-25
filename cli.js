@@ -34,6 +34,7 @@ Usage:
   artifacts --version
   artifacts connect <address> [--only agent] [--expires 30d] [--no-browser] [--dry-run]
   artifacts disconnect <address> [--local-only] [--dry-run]
+  artifacts doctor [address] [--json]
   artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable]
   artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
   artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
@@ -68,6 +69,9 @@ Maintenance (runs on the server host against its own storage, not over HTTP):
 
 connect lets Claude Code, Codex and OpenCode on this computer publish to your server. You allow it
 once in the browser and never handle a key. disconnect undoes all of it.
+
+doctor checks from this computer why publishing does not work, and says what to do. It changes
+nothing and exits 1 when something needs doing.
 
 --json on deploy, publish, update and delete prints one result or error. With or
 without it, exit 3 means the server confirmed a missing artifact. --upsert creates only on that response.
@@ -183,8 +187,8 @@ try {
 const [command, ...args] = positionals;
 // The commands that tell a missing file apart, with exit code 3.
 const JSON_COMMANDS = ['publish', 'deploy', 'update', 'delete'];
-if (opts.json && !JSON_COMMANDS.includes(command)) {
-  fail('--json requires publish, deploy, update or delete');
+if (opts.json && !JSON_COMMANDS.includes(command) && command !== 'doctor') {
+  fail('--json requires publish, deploy, update, delete or doctor');
 }
 
 if (opts.help) {
@@ -205,6 +209,11 @@ if (!command) {
 if (['connect', 'disconnect', 'mcp-stdio'].includes(command)) {
   const { runConnect } = await import('./lib/connect-cli.js');
   process.exit(await runConnect(command, args, opts));
+}
+// It picks the key itself, so that no key reaches an address it does not belong to.
+if (command === 'doctor') {
+  const { runDoctor } = await import('./lib/doctor.js');
+  process.exit(await runDoctor(args, opts));
 }
 // Otherwise `delete x --dry-run` would delete.
 const connectOnly = ['only', 'no-browser', 'dry-run', 'local-only'].find((name) => opts[name] !== undefined);

@@ -8,7 +8,7 @@ On macOS or Linux, with Claude Code, Codex or OpenCode, one command does it:
 npm i -g github:anvilnine/artifacts && artifacts connect https://artifacts.example.com
 ```
 
-Allow it in the browser and start a new agent session. You never handle a key. `artifacts disconnect` with the same address undoes it. Details: [Connect your agents](cli.md#connect-your-agents).
+Allow it in the browser and start a new agent session. You never handle a key. `artifacts disconnect` with the same address undoes it. Details: [Connect your agents](cli.md#connect-your-agents). If it does not work, `artifacts doctor` with that address [says why](cli.md#when-something-does-not-work).
 
 An agent that has only your address can read `<address>/llms.txt`, which says all this for your server. See [what a server says about itself](api.md#what-a-server-says-about-itself).
 

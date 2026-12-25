@@ -45,7 +45,23 @@ This removes the entries it added and the key on the server. Only the server its
 
 The other commands on this page use this connection too, so `artifacts publish page.html` works right after. A key from `--key` or `ARTIFACTS_API_KEY` comes first. With more than one connection, add `--url`. Deleting files and managing keys need a key with more rights, set as below.
 
-If your server has a certificate from your own authority, the agents have to know it too, for example through `NODE_EXTRA_CA_CERTS`. If they do not, `connect` says that its test failed and undoes everything.
+If your server has a certificate from your own authority, `connect` may not work: it tests the bridge without `NODE_EXTRA_CA_CERTS`. If Node does not trust your authority by itself, `connect` says that its test failed and undoes everything. Set `NODE_EXTRA_CA_CERTS` and use a key, set as in [Configuration](#configuration).
+
+## When something does not work
+
+```bash
+artifacts doctor https://artifacts.example.com
+```
+
+It checks from your computer and prints one line for each check, with what to do for each fault. Leave the address out when you are connected to one server.
+
+It looks at the address and its certificate, whether the server answers and how old it is, whether `BASE_URL` is the address you use, the saved connection or your key, whether MCP answers and lists its tools, whether uploads are open, the `dropkiln` entries that `connect` added, other programs named `artifacts` in `PATH`, and your Node version. How much room is left shows only with a `full` key.
+
+- It changes nothing. The server notes when a key was last used, as for any request.
+- It never prints a key. A saved key goes only to the server it was made for. `ARTIFACTS_API_KEY` goes only to `ARTIFACTS_URL`. No key goes over plain http, except to localhost.
+- The exit code is `0` when all is well and `1` when something needs doing. A line marked `note` does not change it.
+- `--json` prints `{ok, address, checks: [{check, name, status, detail, fix}]}`. `status` is `ok`, `note`, `skip` or `fail`.
+- It does not start an agent. It does not look at T3 Code or Cursor entries, which you add by hand. On Windows it skips the saved connection, the entries and `PATH`.
 
 ## Configuration
 
