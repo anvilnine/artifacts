@@ -716,7 +716,7 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
       ${navigator.share && TOUCH ? `<button class="btn" type="button" data-tshare>${ic('share')}Share</button>` : ''}
       ${opts.password && a.visibility === 'password' ? `<button class="btn result-both" type="button" data-tboth>${ic('key')}Copy link and password</button>` : ''}
     </div>
-    ${ask ? `<p class="result-ask">${ASK_SAYS}</p>` : ''}`}
+    ${ask ? `<p class="result-ask">${askSays()}</p>` : ''}`}
     <p class="result-who">${esc(whoLine(a, url))}</p>
     <p class="result-change"><a data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open</a><span aria-hidden="true"> ·&nbsp;</span><a href="#a/${encodeURIComponent(a.slug)}" data-close>Change who can open it</a></p>
     ${here ? reachNote(here) : ''}`;
