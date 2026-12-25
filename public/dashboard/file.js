@@ -126,7 +126,7 @@ async function liveDocument(slug, type) {
   }
   const source = await get('/api/artifacts/' + encodeURIComponent(slug) + '/source');
   if (source === null || type === 'html') return source;
-  return '<!doctype html><meta charset="utf-8"><pre style="font:20px/1.5 system-ui;white-space:pre-wrap;padding:32px">' + esc(source) + '</pre>';
+  return '<!doctype html><meta charset="utf-8"><pre style="white-space:pre-wrap;zoom:1.6;margin:24px">' + esc(source) + '</pre>';
 }
 function fitFrame(box) { if (box.clientWidth) box.style.setProperty('--fit', box.clientWidth / 1000); }
 const liveSizer = 'ResizeObserver' in window ? new ResizeObserver((entries) => { for (const e of entries) fitFrame(e.target); }) : null;

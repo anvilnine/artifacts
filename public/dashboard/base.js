@@ -266,7 +266,7 @@ function expiryParts(v) {
   const time = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
   return { day: dayOf(d), time: time === '23:59' ? '' : time };
 }
-const fmtFull = (v) => { const t = ts(v); return t ? dateTime.format(t) : ''; };
+const fmtFull = (v) => { const t = typeof v === 'number' ? v : ts(v); return t ? dateTime.format(t) : ''; };
 function slugify(name) {
   let s = String(name).replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').replace(/-{2,}/g, '-');
   if (s.length < 3) s = (s ? s + '-' : 'file-') + Math.random().toString(36).slice(2, 6);
@@ -318,6 +318,31 @@ const bySlug = (slug) => S.items.find((a) => a.slug === slug);
 // reverse proxy or an IP address in the bar does not change the address a visitor gets.
 const canonicalLink = (a) => (S.artifactUrl || S.baseUrl) + '/a/' + a.slug + (a.type === 'zip' ? '/' : '');
 const hostOf = () => { try { return new URL(S.baseUrl).host; } catch { return location.host; } };
+
+// A link that opens only on the machine that serves it. Asked of the text being shared, not of
+// this page's address; an owner working on that machine is not told what they know.
+function localAddress(hostname) {
+  const host = hostname.replace(/\.$/, '');
+  return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || host === '[::]'
+    || host === '0.0.0.0' || /^127(?:\.\d+){3}$/.test(host) || /^\[::ffff:7f[0-9a-f]{2}:/.test(host);
+}
+// The host of the first such address in `text`, or ''.
+function onlyHere(text) {
+  if (localAddress(location.hostname)) return '';
+  for (const [link] of String(text).matchAll(/(?:https?:)?\/\/[^\s"'<>]+|(?<![\w.-])(?:localhost|127(?:\.\d+){3}):\d+(?=\/)/gi)) {
+    try {
+      const url = new URL(/^https?:/i.test(link) ? link : 'http://' + link.replace(/^\/\//, ''));
+      if (localAddress(url.hostname)) return url.host;
+    } catch {}
+  }
+  return '';
+}
+function reachText(host) {
+  const says = 'It points to ' + host + ', so other devices cannot open it.';
+  if (S.cfg && S.cfg.hosted) return says;
+  const content = S.artifactUrl && S.artifactUrl !== S.baseUrl && S.artifactUrl.endsWith('//' + host);
+  return says + ' Set ' + (content ? 'CONTENT_URL' : 'BASE_URL') + ' to a reachable address and restart the server.';
+}
 
 // A capability link's key is a signed JSON payload; its exp is the honest "works until".
 function keyExpiry(url) {
@@ -491,7 +516,9 @@ function fallbackCopy(text) {
   ta.value = text;
   ta.setAttribute('readonly', '');
   ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
-  document.body.appendChild(ta);
+  // Inside the open dialog, when there is one: outside it the browser keeps the focus away, and
+  // nothing is copied.
+  toastHost().appendChild(ta);
   ta.select();
   let ok = false;
   try { ok = document.execCommand('copy'); } catch {}
@@ -531,6 +558,8 @@ function copyByHand(url, what) {
 
 // What every Copy says, by kind of link. The message is the truth about what was copied.
 function copyMessage(a, url) {
+  const here = onlyHere(url);
+  if (here) return 'Link copied. ' + reachText(here);
   // A closed account answers every link as if it were not there, so nothing is promised.
   if (S.limits.mode === 'closed') return 'Link copied, but it does not open while ' + closedWhat() + ' is closed.';
   if (a.visibility === 'private') {
@@ -573,8 +602,11 @@ function shareFile(a) {
   if (S.limits.mode === 'closed') return toast('Shared links do not open while ' + closedWhat() + ' is closed.', { error: true });
   if (a.disabled || expired(a)) return toast('“' + titleOf(a) + '” is ' + (a.disabled ? 'disabled' : 'expired') + ' and cannot be shared.', { error: true });
   const send = (url) => navigator.share({ title: titleOf(a), url });
-  const p = a.visibility === 'private' ? mintLink(a).then(send) : send(canonicalLink(a));
-  p.catch((err) => { if (err.name !== 'AbortError') toast('Could not share this file. Copy its link instead.', { error: true }); });
+  const failed = (err) => { if (err.name !== 'AbortError') toast('Could not share this file. Copy its link instead.', { error: true }); };
+  const share = () => (a.visibility === 'private' ? mintLink(a).then(send) : send(canonicalLink(a))).catch(failed);
+  const here = onlyHere(canonicalLink(a));
+  if (!here) return void share();
+  confirmDlg('Share this link?', reachText(here), 'Share anyway').then((ok) => { if (ok) share(); });
 }
 // On this page's own address the sign-in opens a gated file, and a key would leave access behind
 // after signing out. On another address, or one this page has not heard yet, the owner needs a key.
