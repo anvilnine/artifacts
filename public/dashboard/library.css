@@ -198,7 +198,7 @@
 .tbl .c-pick > svg.i { vertical-align: middle; color: var(--faint); }
 .tbl .c-who { width: max(160px, 10rem); }
 .tbl .c-proj { width: max(240px, 15rem); color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
-.tbl .c-upd { width: max(96px, 6rem); font: var(--t-code); color: var(--muted); white-space: nowrap; }
+.tbl .c-upd { width: max(calc(var(--s8) * 2), 6rem); font: var(--t-code); color: var(--muted); white-space: nowrap; }
 .tbl th.c-upd { font: var(--t-micro); }
 .tbl .act { width: calc(var(--ctl-s) * 3 + var(--s5)); }
 .tbl .act > div { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-row); }
