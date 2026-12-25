@@ -233,7 +233,7 @@ $('newForm').addEventListener('submit', async (e) => {
   if (!failure || !$('dDone').open || document.body.dataset.state !== 'app') return;
   $('dDone').close();
   $('newErr').textContent = errText(failure, 'Publish failed');
-  const conflict = failure.status === 409 && failure.data.code !== 'no_room_files' && !!slug;
+  const conflict = failure.data.code === 'name_taken' && !!slug;
   if (conflict) $('slug').setAttribute('aria-invalid', 'true');
   openDlg($('dNew'), conflict ? $('slug') : $('newErr'));
 });
@@ -348,9 +348,9 @@ async function publishSpec(spec, onProgress, single) {
   let slug = spec.slug;
   // A name already on the desk is known here, so ask before sending rather than after a 409.
   const taken = spec.autoSlug && (!!bySlug(slug) || PUBLISHED_NOW.has(slug));
-  let r = taken ? { ok: false, status: 409, data: {} } : await sendSpec(spec, slug, onProgress);
-  // A full library answers 409 too, and another name would not help.
-  if (r.status === 409 && r.data.code !== 'no_room_files' && spec.autoSlug) {
+  let r = taken ? { ok: false, status: 409, data: { code: 'name_taken' } } : await sendSpec(spec, slug, onProgress);
+  // Other refusals answer 409 too, and another name would not help or would leave a second copy.
+  if (r.data.code === 'name_taken' && spec.autoSlug) {
     if (single) {
       const rep = await replaceInstead(spec, slug, onProgress);
       if (rep && rep.cancelled) return { ok: false, status: 0, data: { error: 'Not published: you cancelled.' }, cancelled: true };
