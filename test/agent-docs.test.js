@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { request } from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { LEFT_OUT, llmsTxt, openApi } from '../lib/agent-docs.js';
 import { startServer } from './helpers/server.js';
+import { tmpDir } from './helpers/tmp.js';
 
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 const sample = {
@@ -109,4 +113,26 @@ test('AGENT_DOCS=off removes both, and the artifact address never has them', asy
     assert.equal((await asHost(split.base, path, own)).status, 200, path);
   }
   assert.ok(!(await (await fetch(`${off.base}/robots.txt`)).text()).includes('Allow:'));
+});
+
+// Something else answers these for a server that sleeps: it writes them once for a stand-in address
+// and puts each copy's address in its place.
+test('scripts/agent-docs.mjs writes what a server answers, with the address in one plain form', async (t) => {
+  const settings = { ALLOWED_TYPES: 'html,pdf,zip,apk', UPLOAD_MAX_MB: '3', ZIP_MAX_FILES: '7', ZIP_MAX_UNPACKED_MB: '2', APP_MAX_MB: '4' };
+  const write = async (baseUrl) => {
+    const folder = await tmpDir('agent-docs-');
+    execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/agent-docs.mjs', import.meta.url)), folder], {
+      env: { PATH: process.env.PATH, ...settings, BASE_URL: baseUrl }, stdio: 'pipe',
+    });
+    return ['llms.txt', 'openapi.json', 'robots.txt'].map((name) => [name, readFileSync(path.join(folder, name), 'utf8')]);
+  };
+  const standIn = 'https://copy.example.invalid';
+  const other = 'https://desk.example.org:8443';
+  const files = await write(standIn);
+  assert.deepEqual(files.map(([name, text]) => [name, text.replaceAll(standIn, other)]), await write(other));
+  assert.doesNotMatch(files.map(([, text]) => text.replaceAll(standIn, '')).join(''), /copy\.example/);
+
+  const server = await startServer({ ...settings, BASE_URL: standIn });
+  t.after(() => server.stop());
+  for (const [name, text] of files) assert.equal(await (await fetch(`${server.base}/${name}`)).text(), text, name);
 });
