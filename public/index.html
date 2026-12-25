@@ -6,6 +6,19 @@
 <meta name="robots" content="noindex, nofollow">
 <title>{{DOC_TITLE}}</title>{{FAVICON}}
 <script>
+  // Signing in elsewhere ends at /#connect/code. The code is typed on /connect, so go there before
+  // anything is drawn, and keep this address out of the history.
+  (function () {
+    function toCode() {
+      if (location.hash !== '#connect/code') return false;
+      location.replace('/connect');
+      return true;
+    }
+    addEventListener('hashchange', function (event) { if (toCode()) event.stopImmediatePropagation(); });
+    if (toCode()) document.documentElement.hidden = true;
+  })();
+</script>
+<script>
   // Theme before first paint, so a dark-theme reader never sees a flash of paper. A stored choice
   // wins over the OS; storage can throw (private mode, blocked cookies), which means "no choice".
   (function () {
@@ -239,7 +252,7 @@
 
       <!-- CONNECT -->
       <section class="view" id="vConnect" hidden aria-labelledby="conTitle">
-        <div class="page-head"><div><h1 id="conTitle">Connect</h1><p>MCP is how AI tools talk to other apps. Paste one thing and your agent can publish here for you.</p></div></div>
+        <div class="page-head"><div><h1 id="conTitle">Connect</h1><p>MCP is how AI tools talk to other apps. Paste one thing and your agent can publish here for you.</p></div><a class="con-enter" href="/connect" target="_blank" rel="noopener">Enter a code from your terminal</a></div>
         <div class="con">
           <div class="con-main">
             <div class="con-phone" id="conPhone" hidden>
@@ -253,6 +266,7 @@
                   <div class="con-tools" role="radiogroup" aria-labelledby="toolTitle" id="conTools">
                   <label><input type="radio" name="conTool" value="claude-code" checked><span>Claude Code</span></label>
                   <label><input type="radio" name="conTool" value="codex"><span>Codex</span></label>
+                  <label><input type="radio" name="conTool" value="opencode"><span>OpenCode</span></label>
                   <label><input type="radio" name="conTool" value="t3"><span>T3 Code</span></label>
                   <label><input type="radio" name="conTool" value="claude"><span>Claude.ai</span></label>
                   <label><input type="radio" name="conTool" value="cursor"><span>Cursor</span></label>
@@ -260,11 +274,21 @@
                   <label><input type="radio" name="conTool" value="ci"><span>CI</span></label>
                   <label><input type="radio" name="conTool" value="other"><span>Other</span></label>
                   </div>
+                  <p class="hint" id="conWhy" hidden></p>
                   <p class="hint">ChatGPT on the web cannot use a key yet, so it is not listed.</p>
+                </div>
+              </li>
+              <li class="step" id="stepRun" hidden><span class="step-n" aria-hidden="true">2</span><h2 id="runTitle">Run this in your terminal</h2>
+                <div class="step-body">
+                  <div class="con-use" id="conRun"></div>
+                  <div id="runWait"></div>
+                  <details class="con-help"><summary><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>Not working?</summary><dl id="runHelpList"></dl></details>
+                  <div class="con-acts"><button class="btn btn-ghost sm" type="button" id="conByHand">Do it by hand</button></div>
                 </div>
               </li>
               <li class="step" id="stepKey"><span class="step-n" aria-hidden="true">2</span><h2 id="keyTitle">Make a key</h2>
                 <div class="step-body">
+                  <div class="con-acts" id="conOneCommand" hidden><button class="btn btn-ghost sm" type="button">Use one command instead</button></div>
                   <p class="con-paused" id="conPaused" hidden></p>
                   <p class="hint" id="keyNeedless" hidden></p>
                   <form id="keyForm" class="kform" novalidate>

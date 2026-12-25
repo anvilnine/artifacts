@@ -120,9 +120,11 @@ artifacts keys revoke "${KEY_ID:?Set KEY_ID to the ID to revoke}"
 `artifacts connect https://artifacts.example.com` gets a key without anyone copying one:
 
 1. The terminal shows a code and a computer name made of two random words.
-2. Open `/connect` on your dashboard, signed in, and enter the code.
-3. Check that the page shows the same name and code, then select **Allow publishing**.
-4. The terminal collects the key. It is an ordinary managed key, listed under **Connect** by that computer name, and you can turn it off or remove it there.
+2. Open `/connect` on your dashboard, signed in, and type the code. Small letters work, with or without the dash, and you can paste the whole line from the terminal. A full code goes on by itself.
+3. Check that the page shows the same name and code, then select **Allow publishing**. **Deny** has the focus, and neither answer counts in the first moment after the page changes, so a double click cannot approve.
+4. The terminal collects the key. It is an ordinary managed key, listed under **Connect** by that computer name and marked **Made by artifacts connect**, and you can turn it off or remove it there.
+
+For Claude Code, Codex and OpenCode, **Connect** shows the whole command with your server's address in it. **Do it by hand** has the steps with a key. When another service signs you in, it can send you back to `/#connect/code`, which opens `/connect`.
 
 Only approve a code from a command you ran yourself just now. If someone sends you a code or a link, stop.
 
