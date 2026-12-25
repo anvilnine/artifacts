@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 
 import AdmZip from 'adm-zip';
 
+import { startServer, TEST_KEY } from './helpers/server.js';
 import { tmpDir } from './helpers/tmp.js';
 
 test('CLI replaces a zip with one PUT and sends link lifetimes to the right endpoints', async (t) => {
@@ -56,4 +57,25 @@ test('CLI replaces a zip with one PUT and sends link lifetimes to the right endp
   assert.equal(requests[5].method, 'PUT');
   assert.equal(requests[5].url, '/api/projects/access');
   assert.deepEqual(JSON.parse(requests[5].body), { path: 'Sites/Gallery', access: 'shared' });
+});
+
+test('source gives the files of a site as a ZIP, never the page the site has at that address', async (t) => {
+  const srv = await startServer({ DEFAULT_VISIBILITY: 'public' });
+  t.after(() => srv.stop());
+  const zip = new AdmZip();
+  zip.addFile('index.html', Buffer.from('home'));
+  zip.addFile('source/index.html', Buffer.from('a page'));
+  await srv.api('POST', '/api/artifacts/zip?slug=custom', zip.toBuffer(), { 'Content-Type': 'application/zip' });
+  await srv.api('POST', '/api/artifacts', { slug: 'plain', type: 'md', content: '# text' });
+  const dir = await tmpDir('dropkiln-cli-source-');
+  const script = fileURLToPath(new URL('../cli.js', import.meta.url));
+  const run = (key, ...args) => promisify(execFile)(process.execPath, [script, 'source', ...args], { env: { PATH: process.env.PATH, ARTIFACTS_URL: srv.base, ...(key && { ARTIFACTS_API_KEY: key }) } });
+  await run(TEST_KEY, 'custom', '-o', join(dir, 'a.zip'));
+  assert.deepEqual(new AdmZip(join(dir, 'a.zip')).getEntries().map((e) => e.entryName).sort(), ['index.html', 'source/index.html']);
+  await assert.rejects(run('', 'custom', '-o', join(dir, 'b.zip')));
+  await assert.rejects(readFile(join(dir, 'b.zip')), { code: 'ENOENT' });
+  for (const key of ['', 'wrong-key']) assert.equal((await run(key, 'plain')).stdout, '# text');
+  await srv.api('POST', '/api/artifacts', { slug: 'letters', type: 'html', content: 'PK example <h1>Title</h1>' });
+  await assert.rejects(run(TEST_KEY, 'letters', '-o', join(dir, 'c.zip')), /did not come back as a ZIP/);
+  await assert.rejects(readFile(join(dir, 'c.zip')), { code: 'ENOENT' });
 });

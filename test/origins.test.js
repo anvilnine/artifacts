@@ -2,7 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { fileURLToPath } from 'node:url';
 
+import { fixture } from './helpers/app-builds.js';
 import { startServer } from './helpers/server.js';
 
 // fetch() refuses to set Host, so these go through http.request at the server's real address.
@@ -67,7 +69,7 @@ test('with CONTENT_URL set, artifacts and the dashboard answer on different addr
     const { cookie } = await signIn(server);
     const stranger = await ask(server, 'dash', '/a/secret-page');
     assert.equal(stranger.headers.location, `http://files.localhost:${port}/a/secret-page`);
-    const owner = await ask(server, 'dash', '/a/secret-page', { headers: { cookie } });
+    const owner = await ask(server, 'dash', '/a/secret-page', { headers: { cookie, 'sec-fetch-site': 'none' } });
     const link = new URL(owner.headers.location);
     assert.equal(link.host, `files.localhost:${port}`);
     const key = JSON.parse(Buffer.from(link.searchParams.get('k').split('.')[0], 'base64url'));
@@ -103,8 +105,14 @@ test('only the owner\'s own click gets a key for a private link', async (t) => {
   await server.api('POST', '/api/artifacts', { slug: 'secret-page', type: 'html', content: 'x' });
   const { cookie } = await signIn(server);
   const open = async (site) => (await ask(server, 'dash', '/a/secret-page', { headers: { cookie, ...(site && { 'sec-fetch-site': site }) } })).headers.location;
-  for (const site of [undefined, 'none', 'same-origin']) assert.match(await open(site), /[?&]k=/, String(site));
-  for (const site of ['same-site', 'cross-site']) assert.doesNotMatch(await open(site), /[?&]k=/, site);
+  for (const site of ['none', 'same-origin']) assert.match(await open(site), /[?&]k=/, site);
+  // Over plain HTTP a browser sends no Sec-Fetch-Site, also when another page asks.
+  for (const site of [undefined, 'same-site', 'cross-site']) assert.doesNotMatch(await open(site), /[?&]k=/, String(site));
+  // A page can have the browser load the link early. That says "none" too.
+  for (const early of [{ 'sec-purpose': 'prefetch' }, { 'sec-purpose': 'prefetch;prerender' }, { purpose: 'prefetch' }]) {
+    const res = await ask(server, 'dash', '/a/secret-page', { headers: { cookie, 'sec-fetch-site': 'none', ...early } });
+    assert.deepEqual([res.status, res.headers.location], [503, undefined]);
+  }
 });
 
 test('a cookie another page planted does not hide the real unlock', async (t) => {
@@ -116,6 +124,40 @@ test('a cookie another page planted does not hide the real unlock', async (t) =>
   const planted = `${real.split('=')[0]}=junk`;
   for (const cookie of [`${planted}; ${real}`, `${real}; ${planted}`]) {
     assert.match((await ask(server, 'files', '/a/secret-page?raw=1', { headers: { cookie } })).text, /mine/);
+  }
+});
+
+test('the dashboard session opens nothing on the files address', async (t) => {
+  const server = await startServer(split);
+  t.after(() => server.stop());
+  await server.api('POST', '/api/artifacts', { slug: 'secret-page', type: 'md', content: 'x' });
+  await server.api('POST', '/api/artifacts/app?slug=secret-build', fixture('sample.apk'));
+  // One host name with two ports shares its cookies, so the browser can send this one.
+  const { cookie } = await signIn(server);
+  for (const route of ['/a/secret-page', '/a/secret-page?raw=1', '/a/secret-page/source', '/a/secret-build', '/a/secret-build/source']) {
+    assert.equal((await ask(server, 'files', route, { headers: { cookie } })).status, 404, route);
+  }
+});
+
+test('the dashboard opens a private file through a key that ends soon and an unlock that does not', async (t) => {
+  const server = await startServer(split);
+  t.after(() => server.stop());
+  await server.api('POST', '/api/artifacts', { slug: 'secret-page', type: 'html', content: 'x' });
+  const link = new URL((await (await server.api('GET', '/api/artifacts/secret-page/link?open=1')).json()).url);
+  assert.ok(JSON.parse(Buffer.from(link.searchParams.get('k').split('.')[0], 'base64url')).exp - Date.now() <= 5 * 60_000);
+  const opened = await ask(server, 'files', link.pathname + link.search);
+  assert.ok(Number(/Max-Age=(\d+)/.exec(opened.headers['set-cookie'].at(-1))[1]) > 24 * 60 * 60);
+});
+
+test('the loopback address shows artifacts only to the browser that draws previews', async (t) => {
+  const chromium = fileURLToPath(new URL('./helpers/fake-chromium.js', import.meta.url));
+  const server = await startServer((port) => ({ BASE_URL: `http://127.0.0.1:${port}`, CONTENT_URL: `http://files.localhost:${port}`, PREVIEW_CHROMIUM: chromium }));
+  t.after(() => server.stop());
+  for (const visibility of ['public', 'private']) {
+    await server.api('POST', '/api/artifacts', { slug: `${visibility}-page`, type: 'html', content: '<p>mine</p>', visibility });
+    assert.equal((await fetch(`${server.base}/a/${visibility}-page?raw=1`, { redirect: 'manual' })).status, 302);
+    assert.equal((await server.api('POST', `/api/artifacts/${visibility}-page/preview/refresh`)).status, 200);
+    assert.match(await (await server.api('GET', `/api/artifacts/${visibility}-page/preview`)).text(), /page:200[^]*mine/);
   }
 });
 

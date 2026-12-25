@@ -57,7 +57,7 @@ Mobile builds (`.apk`, `.aab`, `.ipa`) and [desktop packages](formats.md#desktop
 artifacts update kiln-beta build/ios/ipa/Kiln.ipa
 ```
 
-For private or password-protected artifacts, `source` uses your configured read key. Public source still works without a key.
+With a key set, `source` reads through the API, so private files work and a zip site comes back as a ZIP. Public files other than sites work without a key.
 
 `--notes` adds [release notes](formats.md#release-notes) to the build. An `update` without it clears the old ones.
 

@@ -139,3 +139,11 @@ test('the dashboard page carries the token only for a top-level navigation', asy
   assert.equal(/artifacts-csrf" content="([^"]+)"/.exec((await rawGet(`${srv.base}/`, { Cookie: s.cookie })).body)?.[1], s.csrf);
 });
 
+test('a cookie another page planted does not hide the real session', async (t) => {
+  const srv = await startServer({ ARTIFACTS_ADMIN_USERNAME: ADMIN.username, ARTIFACTS_ADMIN_PASSWORD: ADMIN.password });
+  t.after(() => srv.stop());
+  const real = await login(srv);
+  for (const cookie of [`artifacts_session=junk; ${real.cookie}`, `${real.cookie}; artifacts_session=junk`]) {
+    assert.equal((await asSession(srv, { cookie, csrf: real.csrf }, 'GET', '/api/artifacts')).status, 200, cookie.slice(0, 24));
+  }
+});

@@ -123,7 +123,7 @@ What to know before turning it on:
 | `ARTIFACTS_ADMIN_USERNAME` | no | — | Seed the admin account on first boot (else use the dashboard setup screen) |
 | `ARTIFACTS_ADMIN_PASSWORD` | no | — | Password for the seeded admin account |
 | `LOGIN_TICKET_PUBLIC_KEY`, `LOGIN_TICKET_URL` | no | unset | Let another service sign the owner in with a one-time ticket, in place of the password. See [Sign-in from another service](auth.md#sign-in-from-another-service) |
-| `BASE_URL` | recommended | `http://localhost:3000` | Public origin in returned URLs; an `https://` value marks the session cookie `Secure` |
+| `BASE_URL` | recommended | `http://localhost:3000` | Public origin in returned URLs, with `http://` or `https://` in front; an `https://` value marks the session cookie `Secure` |
 | `CONTENT_URL` | no | unset | Serve artifacts from an address of their own, such as `https://files.example.net`. See [A separate address for artifacts](#a-separate-address-for-artifacts) |
 | `STORAGE_BACKEND` | no | `local` | Storage backend: `local`, `s3`, `git`, `postgres`, or `sqlite` |
 | `DATA_DIR` | no | `/data` | `local` backend only — directory of plain files |
@@ -246,7 +246,8 @@ origin as the page you are signed in to. Set `CONTENT_URL` to give artifacts ano
 
 1. Point a second hostname at this server. Use a different domain from the dashboard, for example
    `artifacts.example.com` and `artifacts.example.net`. Two names under one domain still share cookies
-   set for that domain.
+   set for that domain, and a page can set so many that the dashboard stops answering (error 431) until
+   you clear them.
 2. Set `CONTENT_URL` to it and restart. Your proxy must pass the original `Host` header.
 
 Artifacts share the new address with each other. A page you publish can still read another private
@@ -254,8 +255,16 @@ artifact that the same visitor has already unlocked, so do not publish pages you
 private ones.
 
 New links use that address. Links you already shared on the dashboard's address redirect to it and keep
-their key. The dashboard, the API and MCP stop answering on the artifact address. Leave `CONTENT_URL`
-unset to keep one address for everything.
+their key. The dashboard, the API and MCP stop answering on the artifact address, and your sign-in
+counts for nothing there. Leave `CONTENT_URL` unset to keep one address for everything.
+
+Open private and password files from the dashboard, which asks for a key first. If you type a file's
+dashboard address instead, you also get in over HTTPS. Over plain HTTP most browsers do not say who opened
+the link, except on `localhost`. The server then gives no key: a private file answers 404 and a password
+file asks for its password.
+
+Signing out does not close files you already opened in that browser. They can stay open there for up to
+7 days. Rotate a file's link to end that sooner.
 
 ### Limits
 
@@ -275,7 +284,14 @@ too big or does not fit. A value the server cannot read stops it at start. **Set
 what is used and what is left. With `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` set, uploads are written one
 at a time. These limits cover one process, so replicas sharing a store can go over them together.
 
-Automatic preview images count toward storage but are never refused.
+An upload may ask for a few KB more than it ends up using, and a replacement needs room for the new file
+before the old one goes. Changes to details, such as a longer title or a move to Trash, count but are never
+refused.
+
+Automatic preview images count toward storage but are never refused. A `closed` server draws none.
+
+Files that no record names, such as a site folder left by a crash, do not count. On local storage an hourly
+clean-up removes such site folders once they are an hour old.
 
 ## Storage backends
 
