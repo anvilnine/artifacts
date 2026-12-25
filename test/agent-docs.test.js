@@ -52,7 +52,7 @@ test('the OpenAPI document names every field that publishing, changing and copyi
   assert.deepEqual(names('Patch'), sorted(used(patch, /\bpatch\??\.(\w+)/g)));
   const copy = between('async function duplicateArtifact(', 'function seedTokenEpoch(');
   assert.deepEqual(names('Duplicate'), sorted(used(copy, /\bbody\.(\w+)/g)));
-  const build = doc.paths['/api/artifacts/app'].post.parameters.map((p) => p.name);
+  const build = doc.paths['/api/artifacts/app'].post.parameters.filter((p) => p.in === 'query').map((p) => p.name);
   assert.deepEqual(sorted(build), sorted(destructured(between('function appQuery(', 'const newBuild'), 'query')));
 });
 
