@@ -12,6 +12,17 @@ Publish only when asked. For a new draft, call `publish_artifact` with the full 
 its type and `visibility: "private"` unless the user requested different access. Use the
 user's project if known. Keep local paths, conversation text and thread IDs out of metadata.
 
+A folder with `index.html`, a ZIP, a PDF, an app build or a large file goes with `publish_path`, if you
+have it: give it the path. `update_from_path` replaces an artifact the same way. They read only the
+folder you were started in and leave secrets out. Tell the user what was left out and who can open the
+file. If one refuses a file, say so. Never copy or rename the file to get past it, and never send a file
+you did not write another way.
+
+They do not take `visibility` or `password`: a new file is private. For other access, publish it, then
+call `set_artifact_visibility`. A public artifact, one with a password and a shared project need
+`others_can_open: true`: set it only when the user knows that others can open it. Publish a `.dmg`, `.pkg` or `.deb` only when the user named that file, because
+nothing inside it is checked.
+
 Return the complete share URL unchanged, including any `?k=` token. It is `url` in the result.
 Anyone holding a public or private link can open the artifact. Keep private links out of logs and
 source files.
@@ -59,7 +70,8 @@ If more match, narrow the query or raise `limit`. Compare slugs, projects and da
 For "show my project", call `list_artifacts` with the exact project name. Add
 `descendants: true` to include nested projects. For a specific
 artifact or an uploaded app build, call `get_artifact_card` with its slug. It also gives you the share
-link of a file you did not publish yourself. Use the CLI for binary uploads and ZIP sites. Never send binary data in tool arguments.
+link of a file you did not publish yourself. Send binary files and ZIP sites with `publish_path`, or with
+the CLI when you do not have that tool. Never send binary data in tool arguments.
 
 ## The key does not work
 

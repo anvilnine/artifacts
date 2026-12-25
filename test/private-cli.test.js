@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -135,6 +135,32 @@ test('a second publish names the first file, and a folder is sent to deploy, in 
   await assert.rejects(run('publish', dir), /artifacts deploy/);
   await writeFile(join(dir, 'a.png'), 'x');
   await assert.rejects(run('publish', join(dir, 'a.png')), /PNG files cannot be published/);
+});
+
+// People and CI jobs deploy whole build folders. A site that loses a file with exit code 0 is broken in silence.
+test('deploy keeps every ordinary file, warns about what looks secret, and leaves hidden and key files here', async (t) => {
+  const srv = await startServer();
+  t.after(() => srv.stop());
+  const dir = await realpath(await tmpDir());
+  const outside = await realpath(await tmpDir());
+  await writeFile(join(outside, 'other.html'), 'other');
+  const sent = { 'index.html': 'home', 'env.json': '{}', 'locales/en/passwords.json': '{}', 'docs/secrets/index.html': 'x', 'docs/secrets/a.txt': 'x',
+    'node_modules/lib/a.js': 'x', '.well-known/security.txt': 'x', 'v2/a.html': 'x', 'guide.html': 'AKIAIOSFODNN7EXAMPLE', 'app.js': `sk_live_${'x1Y2z3W4'.repeat(3)}` };
+  for (const [name, text] of Object.entries({ ...sent, '.env': 'A=1', 'server.pem': 'x', '.claude/settings.json': '{}' })) {
+    await mkdir(join(dir, dirname(name)), { recursive: true });
+    await writeFile(join(dir, name), text);
+  }
+  await symlink('v2', join(dir, 'latest'));
+  await symlink('.', join(dir, 'loop'));
+  await symlink(join(outside, 'other.html'), join(dir, 'other.html'));
+  const script = fileURLToPath(new URL('../cli.js', import.meta.url));
+  const run = (...args) => promisify(execFile)(process.execPath, [script, ...args], { env: { PATH: process.env.PATH, ARTIFACTS_URL: srv.base, ARTIFACTS_API_KEY: TEST_KEY } });
+  const { stdout, stderr } = await run('deploy', dir, '--slug', 'whole-site', '--json');
+  assert.deepEqual(JSON.parse(stdout).leftOut.map(({ path }) => path).sort(), ['.claude/', '.env', 'loop/', 'other.html', 'server.pem']);
+  assert.match(stderr, /app\.js \(a Stripe key\)/);
+  assert.doesNotMatch(stderr, /guide\.html|passwords\.json/);
+  const got = new AdmZip(Buffer.from(await (await srv.api('GET', '/api/artifacts/whole-site/source')).arrayBuffer())).getEntries().map((e) => e.entryName).sort();
+  assert.deepEqual(got, [...Object.keys(sent), 'latest/a.html'].sort());
 });
 
 test('source gives the files of a site as a ZIP, never the page the site has at that address', async (t) => {

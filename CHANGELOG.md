@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.11.0, not released yet
+
+### Before you upgrade
+
+- `artifacts deploy <folder>` now leaves out hidden files, env and key files, and links that lead out of the folder. It names them on stderr. A script that needs those files adds `--include-hidden`. See [What deploy leaves out](docs/cli.md#what-deploy-leaves-out).
+
+### Added
+
+- **Agents publish from disk.** An agent set up with `artifacts connect` has `publish_path` and `update_from_path`: a page or document, a folder or ZIP as a website, or an app build, without the command line. They read only the folder the agent was started in, leave secrets out and list them. A new file is private, and they add to what others can open only when the call says so. See [Publish from disk](docs/mcp.md#publish-from-disk).
+- `GET /api/config` names the largest upload of each kind in `limits.max`.
+- `artifacts publish` and `deploy` warn when a file looks like a secret.
+
 ## Unreleased
 
 - **A revision reaches the client who asked for it.** "Publish a revision" under an answer shows what was asked, says what their pinned link still shows, and copies a new review link or the live one. Send stays in view on a small phone. Undo after making a private file public brings the sent links back.

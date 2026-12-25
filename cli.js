@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { writeSync } from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -13,8 +14,11 @@ import { brandingPatchFromFlags } from './lib/branding.js';
 import { previewReach } from './lib/social.js';
 import { PREVIEW_MAX_BYTES, sniffImageType } from './lib/preview.js';
 import { artifactExpired } from './lib/expiry.js';
-import { KEY_IS_DEAD, savedConnection } from './lib/profiles.js';
+import { deployFiles } from './lib/local-files.js';
+import { KEY_IS_DEAD, profilesDir, savedConnection } from './lib/profiles.js';
+import { EXT_TYPES, isUpload, publishContent, REVISION_CHECK_HEADER, uploadParams } from './lib/publish-files.js';
 import { safeLine, safeText } from './lib/safe-text.js';
+import { leftOutReason, secretInside } from './lib/secret-files.js';
 import { createStorage } from './storage/index.js';
 
 // Set once it is known, so that no answer that repeats it can bring it to the screen.
@@ -35,8 +39,8 @@ Usage:
   artifacts connect <address> [--only agent] [--expires 30d] [--no-browser] [--dry-run]
   artifacts disconnect <address> [--local-only] [--dry-run]
   artifacts doctor [address] [--json]
-  artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable]
-  artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
+  artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable] [--include-hidden]
+  artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw] [--include-hidden]
   artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
   artifacts deploy <dir|zip> --slug s --upsert [create options]
   artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--notes text] [--require-installable]
@@ -70,6 +74,10 @@ Maintenance (runs on the server host against its own storage, not over HTTP):
 connect lets Claude Code, Codex and OpenCode on this computer publish to your server. You allow it
 once in the browser and never handle a key. disconnect undoes all of it.
 
+deploy leaves hidden files, env and key files, and links out of the folder here and
+names them on stderr. --include-hidden sends every file. publish and deploy warn when
+a file looks like a secret.
+
 doctor checks from this computer why publishing does not work, and says what to do. It changes
 nothing and exits 1 when something needs doing.
 
@@ -92,20 +100,13 @@ Connection (flags override env):
 The key can be a managed key (scoped) or the bootstrap ARTIFACTS_API_KEY.
 Minting keys (keys create/list/revoke) requires the bootstrap admin key.`;
 
-const EXT_TYPES = {
-  '.html': 'html', '.htm': 'html', '.jsx': 'jsx', '.tsx': 'tsx', '.md': 'md', '.markdown': 'md',
-  '.bpmn': 'bpmn', '.pdf': 'pdf',
-  ...Object.fromEntries(APP_TYPES.map((type) => ['.' + type, type])),
-};
-
 // App builds go to their own endpoint as the raw file, with the other settings in the query
 // string, the way a zip deploy does.
 async function sendAppBuild(method, apiPath, file, bytes, type, settings) {
   // Checked before the upload, because the notes go up after it.
   let releaseNotes;
   try { releaseNotes = parseReleaseNotes(opts.notes ?? ''); } catch (err) { fail(err.message.replace('releaseNotes', '--notes')); }
-  const params = new URLSearchParams({ type, filename: path.basename(file) });
-  for (const [k, v] of Object.entries(settings)) if (v !== undefined && v !== '') params.set(k, v);
+  const params = uploadParams({ type, filename: path.basename(file), ...settings });
   const out = confirmUpload(parse(await api(method, `${apiPath}${opts['require-installable'] ? '/installable' : ''}?${params}`, {
     body: bytes,
     contentType: 'application/octet-stream',
@@ -170,6 +171,7 @@ const parser = {
     preview: { type: 'string' },
     notes: { type: 'string' },
     'require-installable': { type: 'boolean' },
+    'include-hidden': { type: 'boolean' },
     'without-password': { type: 'boolean' },
     clear: { type: 'boolean' },
     only: { type: 'string' },
@@ -231,6 +233,7 @@ if (opts.upsert && command !== 'deploy') fail('--upsert requires deploy');
 if (opts.replace && opts.upsert) fail('choose either --replace or --upsert');
 if (opts.replace && command !== 'deploy') fail('--replace requires deploy');
 if (opts['require-installable'] && !['publish', 'update'].includes(command)) fail('--require-installable requires publish or update');
+if (opts['include-hidden'] && !['publish', 'deploy'].includes(command)) fail('--include-hidden requires publish or deploy');
 if (opts['without-password'] && !['publish', 'deploy', 'update', 'rename', 'visibility', 'rotate'].includes(command)) {
   fail('--without-password requires publish, deploy, update, rename, visibility, or rotate');
 }
@@ -317,10 +320,7 @@ async function api(method, apiPath, { body, contentType, auth = true, onHeaders,
 // An answer that is not from this API must not pass for a stored upload. Its text stays out of the
 // message, because it can hold a private link.
 function confirmUpload(out, slug) {
-  const valid = typeof out?.slug === 'string' && (slug === undefined || out.slug === slug)
-    && typeof out.url === 'string' && out.url.includes(`/a/${out.slug}`)
-    && (out.visibility === undefined || ['public', 'private', 'password'].includes(out.visibility));
-  if (!valid) fail('The server did not confirm the upload. Check the server URL, then check the file before you retry.', 200);
+  if (!isUpload(out, slug)) fail('The server did not confirm the upload. Check the server URL, then check the file before you retry.', 200);
   stored = out;
   const hidden = out.disabled ? 'disabled' : out.expired ? 'expired' : '';
   if (hidden) console.error(`warning: ${out.slug} is ${hidden}, so its link does not open`);
@@ -411,11 +411,6 @@ function inferType(file) {
   return type;
 }
 
-// The API takes PDF bytes as base64 in the same field as text uploads.
-function publishContent(bytes, type) {
-  return bytes.toString(type === 'pdf' ? 'base64' : 'utf8');
-}
-
 function need(count, hint) {
   if (args.length < count) fail(`usage: artifacts ${command} ${hint}`);
 }
@@ -484,6 +479,28 @@ async function linkToPrint(out) {
   return link.url_without_password;
 }
 
+// A file named by hand is sent, whatever it is. One that looks like a secret is said out loud.
+function warnSecretFile(file, bytes, type) {
+  if (opts['include-hidden']) return;
+  const name = path.basename(file);
+  const named = leftOutReason(name, false);
+  const found = !named && !isAppType(type) && secretInside(bytes);
+  const what = named ?? (found && `a file that holds ${found}`);
+  if (what) console.error(`warning: ${name} is ${what}. It is published because you named it.`);
+}
+
+// A folder as a ZIP, without hidden, env and key files.
+async function packFolder(target) {
+  const dir = profilesDir({ platform: process.platform, env: process.env, home: os.homedir() });
+  const { files, leftOut, looks } = await deployFiles(await fs.realpath(target), { closed: [dir] }).catch((err) => fail(`${target} cannot be read (${err.code ?? err.message}).`));
+  const zip = new AdmZip();
+  for (const file of files) zip.addFile(file.name, file.data);
+  const list = (items) => items.slice(0, 50).map((item) => `${item.path} (${item.why})`).join(', ') + (items.length > 50 ? ` and ${items.length - 50} more` : '');
+  if (leftOut.length) console.error(`Left out, not uploaded (${leftOut.length}): ${list(leftOut)}. --include-hidden sends every file.`);
+  if (looks.length) console.error(`warning: uploaded, but this looks like a secret (${looks.length}): ${list(looks)}. If it is one, remove it and make a new one.`);
+  return { bytes: zip.toBuffer(), leftOut };
+}
+
 // Delay JSON output until any notes and preview image have also succeeded.
 let result;
 try {
@@ -498,6 +515,7 @@ switch (command) {
     }
     const bytes = await readInput(args[0]);
     const publishType = inferType(args[0]);
+    warnSecretFile(args[0], bytes, publishType);
     if (isAppType(publishType)) {
       result = await sendAppBuild('POST', '/api/artifacts/app', args[0], bytes, publishType, {
         slug: opts.slug,
@@ -552,17 +570,20 @@ switch (command) {
       fail('--visibility must be public, private, or password');
     }
     if (opts.replace) {
-      const extra = Object.keys(opts).find((k) => !['url', 'key', 'slug', 'replace', 'ttl', 'json', 'without-password'].includes(k));
+      const extra = Object.keys(opts).find((k) => !['url', 'key', 'slug', 'replace', 'ttl', 'json', 'without-password', 'include-hidden'].includes(k));
       if (extra) fail(`--replace keeps existing settings. Omit --${extra}`);
     }
     const target = args[0];
     let zipBuffer;
-    if ((await fs.stat(target).catch((err) => readInputError(err, target))).isDirectory()) {
+    let leftOut = [];
+    if (!(await fs.stat(target).catch((err) => readInputError(err, target))).isDirectory()) {
+      zipBuffer = await readInput(target);
+    } else if (opts['include-hidden']) {
       const zip = new AdmZip();
       zip.addLocalFolder(target);
       zipBuffer = zip.toBuffer();
     } else {
-      zipBuffer = await readInput(target);
+      ({ bytes: zipBuffer, leftOut } = await packFolder(target));
     }
     const params = new URLSearchParams({ filename: path.basename(target) });
     if (opts.slug && !opts.replace) params.set('slug', opts.slug);
@@ -590,6 +611,7 @@ switch (command) {
     if (!out.visibility && !opts.json) console.log(out.url);
     if (!out.visibility) fail('The server did not say who can open the site. Update the server.', 200);
     result = out;
+    if (leftOut.length) out.leftOut = leftOut;
     const link = await linkToPrint(out);
     if (opts.json) break;
     // A file count appended to a captured ?k= URL becomes part of the token.
@@ -602,6 +624,7 @@ switch (command) {
     need(2, '<slug> <file> [--title t] [--type t]');
     const bytes = await readInput(args[1]);
     const updateType = inferType(args[1]);
+    warnSecretFile(args[1], bytes, updateType);
     if (isAppType(updateType)) {
       if (expectedRevision !== undefined) fail('App builds do not support --expected-revision');
       result = await sendAppBuild('PUT', `/api/artifacts/${args[0]}/app`, args[1], bytes, updateType, {
@@ -621,7 +644,7 @@ switch (command) {
       // An older server ignores the field and overwrites, so ask before the write. This header came with
       // the revision check, and the list answers whatever state the file is in.
       let checks;
-      await api('GET', '/api/artifacts?limit=1', { onHeaders: (headers) => { checks = headers.has('X-More-Matches'); } });
+      await api('GET', '/api/artifacts?limit=1', { onHeaders: (headers) => { checks = headers.has(REVISION_CHECK_HEADER); } });
       if (!checks) fail('this server is too old to check --expected-revision. Nothing was changed. Update the server, or omit the option to overwrite.');
     }
     const query = new URLSearchParams({ filename: path.basename(args[1]) });
