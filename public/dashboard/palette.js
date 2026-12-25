@@ -534,7 +534,8 @@ function commands() {
     adds({ key: 'cmd:options', label: 'New file with options', icon: 'upload', run: () => openNew({}), words: 'publish address tags end date link preview' }),
     { key: 'cmd:project', label: 'New project', icon: 'folder-plus', run: () => newProject(currentProject()), words: 'create folder' },
     offers('redirect') && adds(link('cmd:short', 'New short link', 'link', () => shortLinkView(''), { words: 'redirect address url create' })),
-    link('cmd:setup', 'Connect a tool', 'plug', setupView, { words: 'agent mcp codex cursor claude code t3 terminal cli ci set up config snippet' }),
+    link('cmd:setup', 'Connect a tool', 'plug', setupView, { words: 'agent mcp codex cursor claude code opencode t3 terminal cli ci set up config snippet' }),
+    { key: 'cmd:code', label: 'Enter a code from your terminal', icon: 'code', run: () => window.open('/connect', '_blank', 'noopener'), words: 'approve allow connect device' },
     { key: 'cmd:new-key', label: 'New key', icon: 'key', stay: true, deeper: true, run: openCommandKey, words: 'create token api key' },
     link('cmd:keys', 'Manage keys', 'key', keysView, { words: 'api tokens turn off remove' }),
     link('cmd:trash', 'Find in Trash', 'trash', trashView, { words: 'deleted restore recover undelete' }),
@@ -1132,7 +1133,7 @@ function keyView(k) {
     if (!CON.keys) takeKeys([k]);
     after(removeKey(k));
   };
-  const facts = k.broken ? 'It cannot be used. Remove it and make a new one.' : [keyWords(k), usedWords(k.lastUsedAt), endWords(k.expiresAt)].join('. ') + '.';
+  const facts = k.broken ? 'It cannot be used. Remove it and make a new one.' : [keyWords(k), k.connectedFrom !== undefined && 'Made by artifacts connect', usedWords(k.lastUsedAt), endWords(k.expiresAt)].filter(Boolean).join('. ') + '.';
   return { name: 'key', title: 'Key “' + k.name + '”', label: 'Actions for the key ' + k.name, placeholder: 'Search actions', note: facts, rows: (text, words) => [{ title: '', items: matching(words, [
     !k.broken && !(k.expiresAt && Date.parse(k.expiresAt) <= Date.now()) && { key: 'toggle', label: k.disabled ? 'Turn on…' : 'Turn off…', icon: k.disabled ? 'check' : 'off', stay: true, words: 'enable disable', run: toggle },
     { key: 'remove', label: 'Remove…', icon: 'trash', danger: true, stay: true, words: 'revoke delete', run: remove },
@@ -1319,11 +1320,12 @@ const savedView = (s) => ({ name: 'actions', title: s.name, label: 'Actions for 
   } },
 ]) }] });
 
-// ---- the three steps of Connect: the tool, its key, what to paste ----
+// ---- the steps of Connect: the tool, then one command, or a key and what to paste ----
 function setupView() {
-  return { name: 'setup', title: 'Connect a tool', placeholder: 'Search tools', note: 'Step 1 of 3: choose the tool.', rows: (text, words) => [{ title: '', items: matching(words, Object.entries(TOOLS).map(([id, tool]) =>
-    link('tool:' + id, tool.name, id === 'terminal' || id === 'ci' ? 'code' : 'plug', () => toolView(id), { sub: tool.head, verb: 'Choose', words: id }))) }] };
+  return { name: 'setup', title: 'Connect a tool', placeholder: 'Search tools', note: 'Step 1: choose the tool.', rows: (text, words) => [{ title: '', items: matching(words, Object.entries(TOOLS).map(([id, tool]) =>
+    link('tool:' + id, tool.name, id === 'terminal' || id === 'ci' ? 'code' : 'plug', () => toolView(id), { sub: CONNECTS.has(id) ? 'One command in your terminal' : tool.head, verb: 'Choose', words: id }))) }] };
 }
+const lower = (words) => words.replace(/^./, (ch) => ch.toLowerCase());
 function toolView(id) {
   const tool = TOOLS[id];
   return { name: 'snippet', title: 'Connect ' + (id === 'other' ? 'your tool' : tool.name), body(into) {
@@ -1337,12 +1339,21 @@ function toolView(id) {
     const open = node('<button class="btn btn-ghost" type="button">Open Connect</button>');
     open.onclick = () => { dialog.close(); visit('#connect'); };
     if (problem) {
-      box.append(node(`<p class="hint">${esc(problem)}</p>`));
-      box.append(open);
+      box.append(node(`<p class="hint">${esc(problem)}</p>`), open);
       return open;
     }
+    const byHand = (on) => { CON.byHand = on; renderConnect(); show(false); };
+    const swap = (label, on) => { const b = node(`<button class="btn btn-ghost" type="button">${label}</button>`); b.onclick = () => byHand(on); return b; };
+    const acts = (...buttons) => { const row = node('<div class="acts-row"></div>'); row.append(...buttons); return row; };
+    // Where Connect offers one command, so does this, and no key is made here.
+    if (oneCommand()) {
+      box.append(node('<p class="kick">Step 2: run this in your terminal</p>'), ...commandNodes(tool), acts(swap('Do it by hand', true), open));
+      return qs('.con-copy', box);
+    }
+    const why = noCommandWhy(), other = commandFits() ? [swap('Use one command instead', false)] : [];
+    if (why) box.append(node(`<p class="hint">${esc(why)}</p>`));
     if (!made) {
-      box.append(node('<p class="kick">Step 2 of 3: make a key</p>'), node(`<p class="hint">The key can add and change files, cannot delete them, and has no end date. It is shown once, inside what you paste.</p>`), node('<p class="err" role="alert"></p>'));
+      box.append(node('<p class="kick">Step 2: make a key</p>'), node('<p class="hint">The key can add and change files, cannot delete them, and has no end date. It is shown once, inside what you paste.</p>'), node('<p class="err" role="alert"></p>'));
       const make = node(`<button class="btn btn-blue" type="button">${ic('key')}Make a key for ${esc(id === 'other' ? 'your tool' : tool.name)}</button>`);
       make.onclick = async () => {
         const still = guard(), done = busy(make, 'Making…');
@@ -1359,16 +1370,14 @@ function toolView(id) {
         if (still()) show(false);
         else toast('The key for ' + tool.name + ' is ready on Connect.');
       };
-      const acts = node('<div class="dlg-f"></div>');
-      acts.append(open, make);
-      box.append(acts);
+      box.append(acts(make, ...other, open));
       return make;
     }
     const c = { base: S.baseUrl, mcp: S.baseUrl + '/mcp', server: mcpName(), key: made.key, again: !!CON.keys && CON.keys.some((k) => k.id !== made.id && k.name.replace(/ \d+$/, '') === tool.name) };
-    box.append(node(`<p class="kick">Step 3 of 3: ${esc(tool.head.replace(/^./, (ch) => ch.toLowerCase()))}</p>`));
+    box.append(node(`<p class="kick">Step 3: ${esc(lower(tool.head))}</p>`));
     box.append(...tool.parts(c).filter(Boolean).map((p) => drawPart(p, tool)));
     if (tool.then) box.append(node(`<p class="hint">${esc(tool.then)}: “${esc(trySentence())}”</p>`));
-    box.append(node('<p class="hint">This key is shown only once. Copy it before you close this tab.</p>'), open);
+    box.append(node('<p class="hint">This key is shown only once. Copy it before you close this tab.</p>'), acts(...other, open));
     return qs('.con-copy', box) || open;
   } };
 }
