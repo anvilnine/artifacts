@@ -188,7 +188,7 @@ function reportTitle(left, op) {
 }
 function reportRow(item) {
   const a = item.current || item.a;
-  const next = item.unknown ? '' : item.retry ? 'You can try this one again.'
+  const next = item.unknown || item.hint === '' ? '' : item.retry ? 'You can try this one again.'
     : item.current ? 'Look at it before you change it again. <a href="#a/' + encodeURIComponent(item.a.slug) + '" data-close>Open file</a>'
       : item.state === 'In Trash' || item.state === 'Still in Trash' ? '<a href="#trash" data-close>Open Trash</a>' : '';
   return `<li><b>${esc(titleOf(a))}</b><code>${esc(fileName(a))}</code><p><span class="batch-state">${esc(item.state)}.</span> ${esc(item.why || '')}</p>${next ? `<p class="hint">${next}</p>` : ''}</li>`;
@@ -201,8 +201,9 @@ function reportChanges(left, changed, undoable, op) {
   const unknown = left.some((item) => item.unknown);
   const retry = left.filter((item) => item.retry).length;
   $('batchTitle').textContent = reportTitle(left, op);
-  $('batchSum').textContent = [changed ? plural(changed, 'file') + ' changed.' : 'Nothing changed.', unknown ? 'The server did not answer, so it is not known how these are.' : ''].filter(Boolean).join(' ');
-  $('batchList').innerHTML = left.map(reportRow).join('');
+  $('batchSum').textContent = op.rename ? 'Rename the project again to move what is left.'
+    : [changed ? plural(changed, 'file') + ' changed.' : 'Nothing changed.', unknown ? 'The server did not answer, so it is not known how these are.' : ''].filter(Boolean).join(' ');
+  $('batchList').innerHTML = left.map((item) => reportRow(op.rename ? { ...item, hint: '' } : item)).join('');
   $('batchList').scrollTop = 0;
   undo.hidden = !undoable;
   undo.textContent = 'Undo ' + plural(undoable, 'change');
@@ -214,6 +215,12 @@ function reportChanges(left, changed, undoable, op) {
   d.returnValue = '';
   openDlg(d, $('batchList'));
   return new Promise((resolve) => d.addEventListener('closed', () => resolve(d.returnValue), { once: true }));
+}
+
+// A project rename that stopped: the files still in the old one.
+function reportStopped(left, from, r) {
+  const rows = left.map((a) => ({ a, current: a, done: false, retry: false, unknown: false, state: 'Still in ' + pathLabel(a.project), why: whyNot(r) }));
+  reportChanges(rows, 0, 0, { rename: true });
 }
 
 function changeMany(list, op) {
@@ -319,8 +326,8 @@ async function trashFiles(list) {
 async function restoreFiles(list) {
   const ok = await changeMany(list, {
     restore: true,
-    doing: 'Putting ' + plural(list.length, 'file') + ' back',
-    message: (done) => 'Put back ' + fileNames(done) + '.' + (hadPrivate(done) ? ' Copy a new link: the private ones sent before stay off.' : ''),
+    doing: 'Restoring ' + plural(list.length, 'file'),
+    message: (done) => 'Restored ' + fileNames(done) + '.' + (hadPrivate(done) ? ' Copy a new link: the private ones sent before stay off.' : ''),
   });
   if (S.route.name === 'trash') await loadTrash();
   return ok;

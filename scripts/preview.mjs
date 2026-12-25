@@ -370,7 +370,7 @@ const DASHBOARD = [
   ['dialog-commands', on('#library', call(() => { commands(); }))],
   ['dialog-commands-api-key', on('#library', call(() => { commands(); }), call(() => { openCommandKey(); }))],
   ['library-list', on('#library', call(() => { document.querySelector('input[name=view][value=list]').click(); })), ['one', 'many']],
-  ['library-compact', on('#library', click('#density')), ['many']],
+  ['library-compact', on('#library', (p) => p.locator('input[name=view][value=compact]').check({ force: true })), ['many']],
   ['library-search', on('#library', (p) => p.fill('#search', 'report')), ['many']],
   ['library-no-match', on('#library', (p) => p.fill('#search', 'nothing has this name')), ['one', 'many']],
   ['library-selection', on('#library', pick), ['many']],

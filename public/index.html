@@ -77,6 +77,12 @@
   <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M10 4v16"/></symbol>
   <symbol id="i-markdown" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15V9l2.5 3L12 9v6M17 9v6M15 13l2 2 2-2"/></symbol>
   <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 18a9 9 0 1 1 16 0M12 14l4-4M12 14v.01"/></symbol>
+  <symbol id="i-page" viewBox="0 0 24 24"><path d="M14 3v4a1 1 0 0 0 1 1h4M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2zM9 13h6M9 17h4"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+  <symbol id="i-flow" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="5" rx="1"/><rect x="14" y="15" width="7" height="5" rx="1"/><path d="M6.5 9v5a3 3 0 0 0 3 3H14"/></symbol>
+  <symbol id="i-zip" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM12 7v2M12 11v2M12 15v2"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4a2 2 0 0 1-2-2zM8 9h8M8 12h5"/></symbol>
   <symbol id="i-grid-small" viewBox="0 0 24 24"><path d="M4 4h4v4H4zM10 4h4v4h-4zM16 4h4v4h-4zM4 10h4v4H4zM10 10h4v4h-4zM16 10h4v4h-4zM4 16h4v4H4zM10 16h4v4h-4zM16 16h4v4h-4z"/></symbol>
 </svg>
 
@@ -142,9 +148,9 @@
       <section class="view" id="vLibrary" aria-labelledby="libTitle">
         <div id="libCrumbs"></div>
         <div class="page-head">
-          <div><h1 id="libTitle">Library</h1><p id="libSub"></p></div>
+          <div class="head-name"><h1 id="libTitle">Library</h1><p id="libSub"></p></div>
           <div class="head-acts" id="libActs">
-            <button class="btn" type="button" id="projMenuBtn" hidden aria-haspopup="menu" aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg>Project</button>
+            <button class="btn" type="button" id="projMenuBtn" hidden aria-haspopup="menu" aria-expanded="false" aria-label="Project actions"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg><span>Project</span></button>
             <button class="btn btn-blue" type="button" data-new><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New file</button>
           </div>
         </div>
@@ -152,19 +158,20 @@
         <div class="tools" id="libTools">
           <div class="search" role="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
             <label class="sr" for="search">Search files</label>
-            <input id="search" type="search" placeholder="Search titles, slugs, tags" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">/</kbd></div>
+            <input id="search" type="search" placeholder="Search all files" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">/</kbd></div>
+          <button type="button" id="filterBtn" class="btn ib" aria-label="Sort and filter" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg><b id="filterCount" aria-hidden="true"></b></button>
           <span class="grow"></span>
-          <button type="button" id="density" class="btn ib" title="Compact cards" aria-label="Compact cards" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-grid-small"/></svg></button>
           <label class="sr" for="sort">Sort by</label>
           <select id="sort">
-            <option value="updated">Recently updated</option>
-            <option value="created">Recently created</option>
+            <option value="updated">Recently changed</option>
+            <option value="created">Newest</option>
             <option value="title">Title, A to Z</option>
             <option value="type">Type</option>
           </select>
-          <div class="seg" role="radiogroup" aria-label="View">
-            <label><input type="radio" name="view" value="grid" checked><span><svg class="i" aria-hidden="true"><use href="#i-grid"/></svg>Desk</span></label>
-            <label><input type="radio" name="view" value="list"><span><svg class="i" aria-hidden="true"><use href="#i-list"/></svg>List</span></label>
+          <div class="seg viewseg" role="radiogroup" aria-label="View">
+            <label title="Cards"><input type="radio" name="view" value="grid" aria-label="Cards" checked><span><svg class="i" aria-hidden="true"><use href="#i-grid"/></svg><em>Cards</em></span></label>
+            <label title="Small cards"><input type="radio" name="view" value="compact" aria-label="Small cards"><span><svg class="i" aria-hidden="true"><use href="#i-grid-small"/></svg><em>Small</em></span></label>
+            <label title="List"><input type="radio" name="view" value="list" aria-label="List"><span><svg class="i" aria-hidden="true"><use href="#i-list"/></svg><em>List</em></span></label>
           </div>
         </div>
         <div class="tab-strip">
@@ -173,25 +180,30 @@
           <button class="btn ib" type="button" id="tabProjects" data-projects title="Open project picker" aria-label="Open project picker" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
         </div>
         <div class="folder" id="folder">
-          <div class="filters" id="filters">
-            <span class="fsel"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><label class="sr" for="fType">Filter by type</label><select id="fType" data-k="type"><option value="">Type</option></select></span>
-            <span class="fsel"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><label class="sr" for="fVis">Filter by access</label><select id="fVis" data-k="vis"><option value="">Access</option></select></span>
-            <span class="fsel"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><label class="sr" for="fTag">Filter by tag</label><select id="fTag" data-k="tag"><option value="">Tag</option></select></span>
-            <span class="fsel" id="fProjWrap"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><label class="sr" for="fProj">Filter by project</label><select id="fProj" data-k="proj"><option value="">Project</option></select></span>
+          <div class="filters quiet" id="filters">
+            <span class="fsel"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><label class="sr" for="fType">Filter by type</label><select id="fType" data-k="type"><option value="-">Type</option></select></span>
+            <span class="fsel"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><label class="sr" for="fVis">Filter by access</label><select id="fVis" data-k="vis"><option value="-">Access</option></select></span>
+            <span class="fsel"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><label class="sr" for="fTag">Filter by tag</label><select id="fTag" data-k="tag"><option value="-">Tag</option></select></span>
+            <span class="fsel" id="fProjWrap"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><label class="sr" for="fProj">Filter by project</label><select id="fProj" data-k="proj"><option value="-">Project</option></select></span>
             <span id="chips" style="display:contents"></span>
             <span class="count" id="count" role="status" aria-live="polite"></span>
           </div>
           <!-- Fixed to the bottom of the screen, but here in the reading order: right after the filters, before the files. -->
           <div class="bulk" id="bulk" role="region" aria-label="Bulk actions" hidden>
             <strong id="selCount" tabindex="-1"></strong>
-            <button class="btn" type="button" id="bCopy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>Copy links</button>
-            <button class="btn" type="button" id="bMove"><svg class="i" aria-hidden="true"><use href="#i-move"/></svg>Move</button>
-            <button class="btn" type="button" id="bTag"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>Tag</button>
-            <button class="btn" type="button" id="bVis"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Access</button>
-            <button class="btn" type="button" id="bDisable"><svg class="i" aria-hidden="true"><use href="#i-off"/></svg>Disable</button>
-            <button class="btn" type="button" id="bTrash">Trash</button>
-            <button class="btn btn-danger" type="button" id="bDelete"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Delete</button>
+            <button class="btn" type="button" id="bCopy"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy links</span></button>
+            <button class="btn" type="button" id="bMove"><svg class="i" aria-hidden="true"><use href="#i-move"/></svg><span>Move</span></button>
+            <button class="btn wide-only" type="button" id="bTag"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg><span>Tag</span></button>
+            <button class="btn wide-only" type="button" id="bVis"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Access</span></button>
+            <button class="btn wide-only" type="button" id="bDisable"><svg class="i" aria-hidden="true"><use href="#i-off"/></svg><span>Turn off</span></button>
+            <button class="btn wide-only" type="button" id="bTrash"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg><span>Trash</span></button>
+            <button class="btn" type="button" id="bMore" aria-label="More actions" aria-haspopup="menu" aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg><span>More</span></button>
             <button class="btn ib" type="button" id="bClear" aria-label="Clear selection"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+          </div>
+          <!-- Over the files and taking no room, so nothing moves when one of these appears. -->
+          <div class="floating">
+            <button class="btn sm" type="button" id="arrivals" hidden><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span></span></button>
+            <p class="offline" id="offline" role="status" hidden><svg class="i" aria-hidden="true"><use href="#i-off"/></svg><span></span><button class="btn sm" type="button" id="offlineRetry">Try again</button></p>
           </div>
           <div id="items"></div>
         </div>
@@ -219,7 +231,7 @@
 
       <!-- FILE DETAIL -->
       <section class="view" id="vTrash" hidden>
-        <div class="page-head"><div><h1>Trash</h1><p>Links stop working in Trash. Restore files within 30 days to keep their addresses.</p></div></div>
+        <div class="page-head"><div><h1 tabindex="-1">Trash</h1><p>Links stop working in Trash. Restore a file within 30 days to keep its address.</p></div></div>
         <div id="trashList" class="panel" aria-live="polite"></div>
       </section>
       <section class="view" id="vFile" hidden></section>
@@ -609,6 +621,7 @@
     </div>
     <div id="commandList" class="command-list" role="listbox" aria-label="Results"></div>
     <p id="commandEmpty" role="status" hidden>No matches</p>
+    <p id="commandMore" class="hint" role="status" hidden>More match. Keep typing to narrow the list.</p>
     <div class="command-foot" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> Navigate <kbd>↵</kbd> Select</div>
   </div>
   <div id="commandKey" hidden>
@@ -673,6 +686,7 @@
 </div></dialog>
 
 <script src="/dashboard/base.js"></script>
+<script src="/dashboard/search.js"></script>
 <script src="/dashboard/shell.js"></script>
 <script src="/dashboard/changes.js"></script>
 <script src="/dashboard/library.js"></script>

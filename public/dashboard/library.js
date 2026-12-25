@@ -1,10 +1,11 @@
-// The library: previews and miniatures, projects, trash, tabs, cards and rows, selection, drag.
+// The library: cards, rows, filters, search, Trash, projects, selection, and keeping the list fresh.
+// Changing files (and what a failed change says) is in changes.js.
 'use strict';
 
 // Preview pictures are fetched with the CSRF header (the server refuses a cookie-only read of
 // one), kept as data: URLs per slug and version (the page's CSP allows data: images, not blob:),
 // and loaded only when a card comes near the screen. A new version replaces the old entry.
-// Anything that fails shows the drawn miniature instead.
+// Anything that fails shows the drawing of its type instead.
 const pvVer = (a) => (a.preview && a.preview.updatedAt) || a.updatedAt || '';
 const PV = new Map(); // slug -> { v, url, p }
 function loadPreview(slug, v) {
@@ -30,65 +31,62 @@ function pvImg(a, cls, alt) {
 function showPreview(img) {
   loadPreview(img.dataset.pv, img.dataset.v).then((url) => { if (img.isConnected) img.src = url; }, () => pvFail(img));
 }
+// The real page of a file without a stored picture goes in `.pv[data-live]`. Whoever can draw one
+// sets CARD_PAGE.draw = (holder, file) => {}; until then the drawing of its type stays.
+const CARD_PAGE = { draw: null };
+const PAGE_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'zip', 'pdf']);
 const pvObserver = 'IntersectionObserver' in window
-  ? new IntersectionObserver((entries) => { for (const en of entries) if (en.isIntersecting) { pvObserver.unobserve(en.target); showPreview(en.target); } }, { rootMargin: '400px 0px' })
+  ? new IntersectionObserver((entries) => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      pvObserver.unobserve(en.target);
+      comeNear(en.target);
+    }
+  }, { rootMargin: '400px 0px' })
   : null;
+function comeNear(el) {
+  if (el.dataset.pv) return showPreview(el);
+  const a = bySlug(el.dataset.live);
+  if (a && CARD_PAGE.draw) CARD_PAGE.draw(el, a);
+}
 function wirePreviews(root) {
-  for (const img of qsa('img[data-pv]:not([src])', root)) pvObserver ? pvObserver.observe(img) : showPreview(img);
+  for (const el of qsa(CARD_PAGE.draw ? 'img[data-pv]:not([src]), [data-live]' : 'img[data-pv]:not([src])', root)) pvObserver ? pvObserver.observe(el) : comeNear(el);
 }
 
 // ---------------------------------------------------------------------------------------------
-// Miniatures and stamps
+// The drawing of a type: what a file is, never what its page looks like.
 // ---------------------------------------------------------------------------------------------
-function hashOf(s) { let h = 7; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; }
+const DRAWINGS = {
+  html: ['code', 'Web page'], md: ['markdown', 'Document'], jsx: ['code', 'React page'], tsx: ['code', 'React page'],
+  pdf: ['page', 'PDF'], bpmn: ['flow', 'Process map'], zip: ['zip', 'Zipped site'], redirect: ['link', 'Short link'],
+  apk: ['phone', 'Android app'], aab: ['phone', 'Android bundle'], ipa: ['phone', 'iPhone app'],
+  dmg: ['monitor', 'Mac app'], pkg: ['monitor', 'Mac installer'], msix: ['monitor', 'Windows app'], deb: ['monitor', 'Linux app'],
+};
 function miniature(a) {
-  const h = hashOf(a.slug);
-  switch (a.type) {
-    case 'html': {
-      const bars = [0, 1, 2, 3, 4].map((i) => `<em style="--h:${30 + ((h >>> (i * 3)) % 64)}%"></em>`).join('');
-      return `<i class="ln-h"></i><i class="ln s"></i><div class="bars">${bars}</div>`;
-    }
-    case 'md':
-      return `<i class="ln-h"></i><i class="ln"></i><i class="ln m"></i><i class="ln s"></i><i class="ln-h" style="width:38%;height:8px;opacity:.6;margin-top:4px"></i><i class="ln"></i><i class="ln m"></i>`;
-    case 'jsx': case 'tsx': {
-      const name = (titleOf(a).replace(/[^A-Za-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase() + w.slice(1)).join('') || 'App').slice(0, 14);
-      return `<div class="code"><i>export default</i> function\n  ${esc(name)}()${a.type === 'tsx' ? ': JSX.Element' : ''} {\n  return &lt;View\n    {...props} /&gt;\n}</div>`;
-    }
-    case 'pdf':
-      return `<div class="slide"><b>${esc(titleOf(a))}</b><i></i><i style="width:30%"></i><u>PDF</u></div>`;
-    case 'bpmn':
-      return `<svg class="flow" viewBox="0 0 124 40" aria-hidden="true"><circle cx="7" cy="20" r="5.5"/><path d="M13 20h7"/><rect x="20" y="11" width="24" height="18" rx="3" class="on"/><path d="M44 20h8"/><path d="M61 11l9 9-9 9-9-9z"/><path d="M70 20h8"/><rect x="78" y="11" width="24" height="18" rx="3"/><path d="M102 20h8"/><circle cx="116" cy="20" r="5.5" class="end"/></svg>`;
-    case 'redirect': {
-      let to = '';
-      try { const u = new URL(a.target); to = u.host + (u.pathname === '/' ? '' : u.pathname); } catch { to = a.target || 'somewhere'; }
-      return `<div class="go"><b>301</b><span>→ ${esc(to)}</span></div>`;
-    }
-    case 'zip':
-      return `<div class="zipf"><i></i><i></i><b></b></div>`;
-    default:
-      if (Object.hasOwn(DESKTOP_TYPES, a.type)) return `<div class="phone monitor"><span class="app"></span><span class="get">Get ${a.type.toUpperCase()}</span></div>`;
-      if (APP_TYPES.has(a.type)) return `<div class="phone"><span class="app"></span>${a.app && a.app.version ? `<span class="ver">v${esc(a.app.version)}</span>` : '<span class="nm"></span>'}<span class="get">${a.type === 'ipa' ? 'Install' : a.type === 'aab' ? 'Get AAB' : 'Get APK'}</span></div>`;
-      return `<i class="ln-h"></i><i class="ln"></i><i class="ln m"></i>`;
+  const [icon, word] = DRAWINGS[a.type] || ['page', TYPES[a.type] || a.type];
+  let more = a.app && a.app.version ? 'Version ' + a.app.version : '';
+  if (a.type === 'redirect' && a.target) {
+    try { more = new URL(a.target).host; } catch { more = a.target; }
   }
+  return `<div class="draw">${ic(icon)}<b>${esc(word)}</b>${more ? `<span>${esc(more)}</span>` : ''}</div>`;
 }
-// The real preview when there is one. A failed load falls back to the miniature (see pvFail).
+// The stored picture when there is one. A failed load falls back to the drawing (see pvFail).
 function pvInner(a) {
   if (a.preview) return `<div class="shotwrap">${pvImg(a, 'shot')}</div>`;
   return miniature(a);
 }
+// The file page's header.
 function stampsHtml(a, withPublic) {
   let s = '';
-  if (a.disabled) s += `<span class="stamp s-disabled">${ic('off')}Disabled</span>`;
+  if (a.disabled) s += `<span class="stamp s-disabled">${ic('off')}Turned off</span>`;
   if (a.visibility === 'private' || a.visibility === 'password') s += `<span class="stamp s-${a.visibility}">${ic(a.visibility === 'private' ? 'lock' : 'key')}${VIS[a.visibility]}</span>`;
   else if (withPublic) s += `<span class="stamp s-public">${ic('globe')}Public</span>`;
-  if (typeof a.expiresAt === 'string' && a.expiresAt) s += expired(a) ? `<span class="tag-exp gone">Expired ${esc(fmtDate(a.expiresAt))}</span>` : `<span class="tag-exp"><span>Expires in ${timeLeft(a.expiresAt)}<br>${esc(fmtDate(a.expiresAt))}</span></span>`;
+  if (typeof a.expiresAt === 'string' && a.expiresAt) s += expired(a) ? `<span class="tag-exp gone">Ended ${esc(fmtDate(a.expiresAt))}</span>` : `<span class="tag-exp"><span>Ends in ${timeLeft(a.expiresAt)}<br>${esc(fmtDate(a.expiresAt))}</span></span>`;
   return s;
 }
 function pvFail(img) {
   if (!img.isConnected) return;
   const a = bySlug(img.dataset.pv || '');
-  const slip = img.closest('.fc-slip');
-  if (slip) { slip.innerHTML = SLIP_LINES; return; }
   const wrap = img.closest('.shotwrap') || img;
   if (wrap.closest('.pvwrap')) { wrap.replaceWith(Object.assign(document.createElement('div'), { className: 'pv', innerHTML: a ? miniature(a) : '' })); return; }
   const host = document.createElement('div');
@@ -100,6 +98,28 @@ document.addEventListener('error', (e) => {
   const img = e.target;
   if (img instanceof HTMLImageElement && img.dataset.pv) pvFail(img);
 }, true);
+
+// ---------------------------------------------------------------------------------------------
+// Who can open a file, and the one mark for what needs attention.
+// ---------------------------------------------------------------------------------------------
+const closedNow = () => S.limits.mode === 'closed';
+const shut = (a) => a.disabled || expired(a) || closedNow();
+function whoText(a) {
+  if (a.disabled || expired(a)) return 'No one can open it';
+  if (closedNow()) return 'No one while closed';
+  return a.visibility === 'private' ? 'Private' : a.visibility === 'password' ? 'With password' : 'Public';
+}
+// On a narrow card "No one" says it.
+const whoShort = (a) => esc(whoText(a)).replace(/^No one( .*)$/, 'No one<span class="rest">$1</span>');
+const whoIcon = (a) => (shut(a) ? 'off' : a.visibility === 'private' ? 'lock' : a.visibility === 'password' ? 'key' : 'globe');
+function markOf(a) {
+  if (expired(a)) return { tone: 'bad', icon: 'hourglass', text: 'Ended', title: 'Ended ' + fmtDate(a.expiresAt) };
+  if (a.disabled) return { tone: 'bad', icon: 'off', text: 'Turned off', title: 'Turned off. Its link shows nothing.' };
+  if (expiring(a)) return { tone: 'warn', icon: 'hourglass', text: 'Ends in ' + timeLeft(a.expiresAt), title: 'Ends ' + fmtDate(a.expiresAt) };
+  if (a.visibility === 'password') return { tone: '', icon: 'key', text: 'Password', title: 'It asks for a password.' };
+  return null;
+}
+const markHtml = (m) => (m ? `<span class="flag ${m.tone}" title="${esc(m.title)}">${ic(m.icon)}${esc(m.text)}</span>` : '');
 
 // ---------------------------------------------------------------------------------------------
 // Projects: a path of segments, "Acme/Website/Q4". The registry (GET /api/projects) lets a folder
@@ -173,7 +193,7 @@ async function loadData() {
   ]);
   if (!list.ok) {
     if (list.status === 401) return sessionLost();
-    if (!S.loaded) S.loadError = errText(list);
+    if (!S.loaded) S.loadError = list.status === 0 ? 'There is no connection to the server.' : 'The server answered with an error: ' + errText(list);
     else toast('Could not refresh the list: ' + errText(list), { error: true });
     return false;
   }
@@ -190,6 +210,9 @@ async function loadData() {
     }
   }
   S.loaded = true;
+  S.loadError = '';
+  FRESH.at = Date.now();
+  FRESH.waiting.clear();
   return true;
 }
 // A list from the server replaces what the page holds. Order stays; new files land first.
@@ -208,9 +231,11 @@ function keepPlace(slugs) {
   return () => {
     if (at < 0 || !isDesk(S.route)) return;
     requestAnimationFrame(() => {
-      if (document.activeElement && document.activeElement !== document.body && document.activeElement.getClientRects().length) return;
+      const held = document.activeElement;
+      // Focus on the bulk bar goes with the bar.
+      if (held && held !== document.body && held.getClientRects().length && !held.closest('#bulk')) return;
       const next = fileElements.get(S.shown?.[Math.min(at, S.shown.length - 1)]);
-      (next ? qs('.ttl', next) : $('vLibrary').hidden ? $('main') : $('search')).focus();
+      (next ? qs('.ttl, .t a', next) : $('vLibrary').hidden ? $('main') : $('search')).focus();
     });
   };
 }
@@ -218,7 +243,13 @@ function loadErrorHtml() {
   return `<div class="empty-desk"><h2>Could not load your files</h2><p>${esc(S.loadError)}</p><button class="btn" type="button" data-reload>Try again</button></div>`;
 }
 async function refresh() { if (await loadData() || !S.loaded) renderAll(); }
-document.addEventListener('click', (e) => { if (e.target.closest('[data-reload]')) refresh(); });
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-reload]');
+  if (!b) return;
+  const done = busy(b, 'Trying…');
+  await refresh();
+  done();
+});
 
 // Order is decided when the list loads or the sort changes, never by an edit: changing a tag
 // does not send the card to the top under the pointer. New files land first.
@@ -234,47 +265,74 @@ function resort() {
 }
 const byRank = (a, b) => (S.rank.get(a.slug) ?? -1e9) - (S.rank.get(b.slug) ?? -1e9);
 
-let trashRequest = 0;
+// ---------------------------------------------------------------------------------------------
+// Trash: restore without asking, since nothing is lost by it. Delete asks once, by name.
+// ---------------------------------------------------------------------------------------------
+let trashRequest = 0, trashRows = [];
+const trashBusy = new Set();
+const trashKey = (a) => a.slug + ' ' + a.trashedAt;
+function trashRowHtml(a) {
+  return `<li class="trash-row" data-at="${esc(trashKey(a))}"><div class="tr-what"><b>${esc(titleOf(a))}</b><p class="hint"><code>${esc(fileName(a))}</code><span>Deleted for good on ${esc(fmtDate(a.purgeAt, true))}</span></p></div>
+    <div class="tr-acts"><button class="btn" type="button" data-download aria-label="Download ${esc(nameOf(a))}">${ic('download')}<span>Download</span></button><button class="btn" type="button" data-restore aria-label="Restore ${esc(nameOf(a))}">${ic('rotate')}<span>Restore</span></button><button class="btn btn-danger" type="button" data-purge aria-label="Delete permanently ${esc(nameOf(a))}">${ic('trash')}<span>Delete permanently</span></button></div></li>`;
+}
 async function loadTrash() {
   const request = ++trashRequest;
   const box = $('trashList');
-  box.textContent = 'Loading…';
+  if (!qs('.trash-row', box)) box.innerHTML = '<p class="sr" role="status">Reading Trash…</p><div aria-hidden="true"><span class="skel-line"></span><span class="skel-line"></span><span class="skel-line"></span></div>';
   const r = await api('GET', '/api/trash');
   if (request !== trashRequest || S.route.name !== 'trash') return;
-  if (!r.ok) { box.textContent = errText(r); return; }
+  if (!r.ok || !Array.isArray(r.data)) {
+    const why = r.status === 0 ? 'There is no connection to the server.' : errText(r);
+    if (qs('.trash-row', box)) return toast('Could not read Trash. ' + why, { error: true });
+    box.innerHTML = `<div class="empty-desk"><h2>Could not read Trash</h2><p>${esc(why)}</p><button class="btn" type="button" data-retrash>Try again</button></div>`;
+    return;
+  }
   S.trashCount = r.data.length;
   syncViews();
-  box.replaceChildren();
-  if (!r.data.length) box.textContent = 'Trash is empty.';
-  for (const a of r.data) {
-    const row = document.createElement('div');
-    row.className = 'trash-row';
-    row.innerHTML = `<div><b>${esc(titleOf(a))}</b><div class="hint">${esc(a.slug)} · Deletes ${esc(fmtDate(a.purgeAt, true))}</div></div>
-        <button class="btn" type="button" data-download aria-label="Download ${esc(titleOf(a))}">${ic('download')}Download</button><button class="btn" type="button" data-restore>Restore</button><button class="btn btn-danger" type="button" data-purge>Delete permanently</button>`;
-    row.onclick = async e => {
-      const button = e.target.closest('button');
-      if (!button) return;
-      if (button.hasAttribute('data-download')) {
-        const problem = await ownerDownload('trash', a.type === 'zip' ? a.slug + '.zip' : a.slug + (a.type === 'redirect' ? '.txt' : '.' + a.type), a.slug);
-        return toast(problem ? 'Could not download ' + titleOf(a) + ': ' + problem : 'Download started.', { error: Boolean(problem) });
-      }
-      const purge = button.hasAttribute('data-purge');
-      const action = purge ? 'Delete permanently' : 'Restore';
-      const message = purge ? 'This deletes the file permanently. You cannot undo it.' : 'The same address will use its previous access settings. Old key links stay revoked.';
-      if (!await confirmDlg(action + ' “' + titleOf(a) + '”?', message, action, purge)) return;
-      const url = '/api/trash/' + encodeURIComponent(a.slug) + (purge ? '' : '/restore') + '?trashedAt=' + encodeURIComponent(a.trashedAt);
-      const result = await api(purge ? 'DELETE' : 'POST', url);
-      if (!result.ok) return toast(errText(result), { error: true });
-      if (purge) forget(a.slug);
-      await refresh();
-      if (S.route.name === 'trash') await loadTrash();
-      toast(purge ? 'Deleted permanently.' : 'Restored the file.');
-    };
-    box.append(row);
-  }
+  // The list is read aloud when it changes, so it is left alone when it did not.
+  if (r.data.length && qsa('.trash-row', box).map((x) => x.dataset.at).join('\n') === r.data.map(trashKey).join('\n')) return;
+  trashRows = r.data;
+  box.innerHTML = r.data.length ? `<ul class="trash-list">${r.data.map(trashRowHtml).join('')}</ul>`
+    : `<div class="empty-desk"><h2>Trash is empty</h2><p>A file you move here stays for 30 days, so you can have it back.</p><a class="btn" href="#library">${ic('back')}Back to the library</a></div>`;
 }
+$('trashList').addEventListener('click', async (e) => {
+  if (e.target.closest('[data-retrash]')) return loadTrash();
+  const button = e.target.closest('button');
+  const row = button && button.closest('.trash-row');
+  const a = row && trashRows.find((x) => trashKey(x) === row.dataset.at);
+  if (!a || trashBusy.has(a.slug)) return;
+  if (button.hasAttribute('data-download')) {
+    const done = busy(button, 'Downloading…');
+    const problem = await ownerDownload('trash', a.type === 'zip' ? a.slug + '.zip' : a.type === 'redirect' ? a.slug + '.txt' : fileName(a), a.slug);
+    done();
+    return toast(problem ? 'Could not download ' + nameOf(a) + ': ' + problem : 'Download started.', { error: Boolean(problem) });
+  }
+  const at = qsa('.trash-row', $('trashList')).indexOf(row);
+  const purge = button.hasAttribute('data-purge');
+  if (purge && !(await confirmDlg('Delete ' + nameOf(a) + ' permanently?', 'You cannot undo this.', 'Delete permanently', true))) return;
+  if (trashBusy.has(a.slug)) return;
+  trashBusy.add(a.slug);
+  const mine = () => qs(`.trash-row[data-at="${CSS.escape(trashKey(a))}"]`, $('trashList'));
+  for (const b of qsa('button', mine() || row)) b.setAttribute('aria-disabled', 'true');
+  if (purge) {
+    const r = await api('DELETE', '/api/trash/' + encodeURIComponent(a.slug) + '?trashedAt=' + encodeURIComponent(a.trashedAt));
+    if (r.ok) { forget(a.slug); toast('Deleted ' + nameOf(a) + ' permanently.'); }
+    else toast('Could not delete ' + nameOf(a) + '. ' + whyNot(r), { error: true });
+    await loadTrash();
+  } else {
+    await restoreFiles([a]);
+  }
+  trashBusy.delete(a.slug);
+  for (const b of qsa('button', mine() || document.createElement('div'))) b.removeAttribute('aria-disabled');
+  // Focus moves to the neighbour of what left, and stays put when nothing did.
+  if (S.route.name !== 'trash') return;
+  if (document.activeElement !== document.body && $('vTrash').contains(document.activeElement)) return;
+  const rows = qsa('.trash-row', $('trashList'));
+  (rows.length ? qs(purge ? '[data-purge]' : '[data-restore]', rows[Math.min(at, rows.length - 1)]) : qs('#trashList a, #trashList button'))?.focus();
+});
+
 // ---------------------------------------------------------------------------------------------
-// The desk
+// What the desk shows: the place, the filters and the search
 // ---------------------------------------------------------------------------------------------
 const filtering = () => !!(S.q.trim() || S.chips.length);
 // Every file that could show here once a filter is on: a project includes its whole subtree.
@@ -287,16 +345,17 @@ function inScope(a) {
 // With no filter a project shows only its own files; its sub-projects show as folders.
 const direct = (a) => S.route.name !== 'project' || a.project === S.route.path;
 function stateWords(a) {
-  const w = [accessText(a).toLowerCase(), VIS[a.visibility] ? a.visibility : 'public'];
-  if (a.disabled) w.push('disabled');
-  if (expired(a)) w.push('expired');
+  const w = [VIS[a.visibility] ? a.visibility : 'public'];
+  if (a.disabled) w.push('disabled', 'turned off');
+  if (expired(a)) w.push('expired', 'ended');
   return w;
 }
-function matches(a) {
-  const terms = S.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (terms.length) {
-    const hay = [a.slug, a.title, a.type, TYPES[a.type], typeof a.target === 'string' ? a.target : '', a.project, ...(a.tags || []), ...stateWords(a), a.description, a.app && a.app.name].filter(Boolean).join(' ').toLowerCase();
-    if (!terms.every((t) => hay.includes(t))) return false;
+function matches(a, found) {
+  const query = foldText(S.q);
+  if (query && !found.has(a)) {
+    // Past the name, tags and project: the type, the address of a short link, the state.
+    const hay = foldText([a.slug, a.title, fileName(a), a.type, TYPES[a.type], typeof a.target === 'string' ? a.target : '', a.project, ...(a.tags || []), ...stateWords(a), a.description, a.app && a.app.name].filter(Boolean).join(' '));
+    if (!query.split(' ').every((t) => hay.includes(t))) return false;
   }
   const g = {};
   for (const c of S.chips) (g[c.k] = g[c.k] || []).push(c.v);
@@ -309,53 +368,83 @@ function matches(a) {
   return true;
 }
 const CHIP_LABEL = { type: 'Type', vis: 'Access', tag: 'Tag', proj: 'Project' };
-const VIS_FILTERS = { public: 'Public', private: 'Private', password: 'Password', expiring: 'Expires within 30 days', expired: 'Expired', disabled: 'Disabled' };
+const VIS_FILTERS = { public: 'Public', private: 'Private', password: 'With password', expiring: 'Ends within 30 days', expired: 'Ended', disabled: 'Turned off' };
 const chipValue = (c) => c.k === 'type' ? TYPES[c.v] || c.v : c.k === 'vis' ? VIS_FILTERS[c.v] : c.k === 'proj' ? pathLabel(c.v) : c.v;
 
+// What each filter offers here. '' is "no project", so "any" has a value of its own.
+function filterChoices(scope) {
+  return {
+    type: [...new Set(scope.map((a) => a.type))].sort().map((t) => [t, TYPES[t] || t]),
+    vis: Object.entries(VIS_FILTERS),
+    tag: [...new Set(scope.flatMap((a) => a.tags || []))].sort().map((t) => [t, t]),
+    proj: S.route.name === 'library' && S.projects.size ? [...allPaths().map((p) => [p, pathLabel(p)]), ['', 'No project']] : [],
+  };
+}
 function fillFilters(scope) {
-  const types = [...new Set(scope.map((a) => a.type))].sort();
-  $('fType').innerHTML = '<option value="">Type</option>' + types.map((t) => `<option value="${esc(t)}">${esc(TYPES[t] || t)}</option>`).join('');
-  $('fVis').innerHTML = '<option value="">Access</option>' + Object.entries(VIS_FILTERS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
-  const tags = [...new Set(scope.flatMap((a) => a.tags || []))].sort();
-  $('fTag').innerHTML = '<option value="">Tag</option>' + tags.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
-  $('fTag').parentElement.hidden = !tags.length;
-  const showProj = S.route.name === 'library' && S.projects.size > 0;
-  $('fProjWrap').hidden = !showProj;
-  // The full path is the option's name, so two leaves called "Website" can be told apart by ear.
-  if (showProj) $('fProj').innerHTML = '<option value="">Project</option>' + allPaths().map((p) => `<option value="${esc(p)}" label="${esc(pathLabel(p))}">${'\u2003'.repeat(depthOf(p) - 1)}${esc(leafOf(p))}</option>`).join('') + '<option value="" data-none="1">No project</option>';
+  const choices = filterChoices(scope);
+  const fill = (id, label, list) => { $(id).innerHTML = `<option value="-">${label}</option>` + list.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join(''); };
+  fill('fType', 'Type', choices.type);
+  fill('fVis', 'Access', choices.vis);
+  fill('fTag', 'Tag', choices.tag);
+  fill('fProj', 'Project', choices.proj);
+  $('fTag').parentElement.hidden = !choices.tag.length;
+  $('fProjWrap').hidden = !choices.proj.length;
 }
 function addChip(c) {
   if (!S.chips.some((x) => x.k === c.k && x.v === c.v)) S.chips.push(c);
   refilter();
 }
 qsa('#filters select').forEach((s) => s.addEventListener('change', () => {
-  const opt = s.selectedOptions[0];
-  const none = opt && opt.dataset.none;
-  if (!s.value && !none) return;
-  const c = { k: s.dataset.k, v: none ? '' : s.value };
-  s.value = '';
+  if (s.value === '-') return;
+  const c = { k: s.dataset.k, v: s.value };
+  s.value = '-';
   addChip(c);
   s.focus();
 }));
 function renderChips() {
   const query = S.q.trim();
-  const searchChip = query ? `<span class="chip"><span>Search: ${esc(query)}</span><button type="button" data-rmchip="search" aria-label="Clear search">${ic('x')}</button></span>` : '';
-  $('chips').innerHTML = searchChip + S.chips.map((c, i) => `<span class="chip"><span>${esc(CHIP_LABEL[c.k])}: ${esc(chipValue(c))}</span><button type="button" data-rmchip="${i}" aria-label="Remove filter ${esc(CHIP_LABEL[c.k])} ${esc(chipValue(c))}">${ic('x')}</button></span>`).join('')
+  $('chips').innerHTML = S.chips.map((c, i) => `<span class="chip"><span>${esc(CHIP_LABEL[c.k])}: ${esc(chipValue(c))}</span><button type="button" data-rmchip="${i}" aria-label="Remove filter ${esc(CHIP_LABEL[c.k])} ${esc(chipValue(c))}">${ic('x')}</button></span>`).join('')
     + (S.chips.length + Number(!!query) > 1 ? `<button class="btn btn-ghost sm" type="button" data-rmchip="all">Clear all</button>` : '');
+  const n = S.chips.length;
+  $('filterCount').textContent = n || '';
+  $('filterBtn').setAttribute('aria-label', 'Sort and filter' + (n ? ', ' + plural(n, 'filter') + ' on' : ''));
+  $('filters').classList.toggle('quiet', !n && !query);
 }
 function clearFilters() { S.chips = []; S.q = ''; $('search').value = ''; refilter(); }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-rmchip]');
   if (b) {
     if (b.dataset.rmchip === 'all') clearFilters();
-    else if (b.dataset.rmchip === 'search') { $('search').value = S.q = ''; refilter(); }
     else { S.chips.splice(+b.dataset.rmchip, 1); refilter(); }
-    $('fType').focus();
+    if (!b.closest('dialog')) ($('fType').getClientRects().length ? $('fType') : $('search')).focus();
     return;
   }
   // A tag on a card or a row filters by it.
   const t = e.target.closest('[data-tagf]');
   if (t) { addChip({ k: 'tag', v: t.dataset.tagf }); announce('Showing files tagged ' + t.dataset.tagf); }
+});
+
+// On a phone everything that orders and narrows the list is behind one button.
+$('filterBtn').addEventListener('click', () => {
+  const choices = filterChoices(S.items.filter(inScope));
+  const box = document.createElement('div');
+  const current = (k) => { const c = S.chips.find((x) => x.k === k); return c ? c.v : '-'; };
+  const field = (label, attr, list, value) => `<label class="field"><span>${label}</span><select ${attr}>${list.map(([v, l]) => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+  box.innerHTML = field('Show as', 'data-sheet="view"', [['grid', 'Cards'], ['list', 'List']], S.view)
+    + field('Sort by', 'data-sheet="sort"', qsa('#sort option').map((o) => [o.value, o.textContent]), S.sort)
+    + Object.entries(choices).filter(([, list]) => list.length).map(([k, list]) => field(CHIP_LABEL[k], `data-k="${k}"`, [['-', 'Any'], ...list], current(k))).join('')
+    + '<button class="btn btn-ghost" type="button" data-clear>Clear filters</button>';
+  const shown = () => { $('dAskOk').textContent = 'Show ' + plural(S.shown?.length || 0, 'file'); qs('[data-clear]', box).hidden = !S.chips.length; };
+  box.addEventListener('change', (e) => {
+    const s = e.target;
+    if (s.dataset.sheet === 'view') setView(s.value, false);
+    else if (s.dataset.sheet === 'sort') setSort(s.value);
+    else { S.chips = S.chips.filter((c) => c.k !== s.dataset.k); if (s.value !== '-') S.chips.push({ k: s.dataset.k, v: s.value }); refilter(); }
+    shown();
+  });
+  qs('[data-clear]', box).addEventListener('click', () => { S.chips = []; refilter(); qsa('select[data-k]', box).forEach((s) => { s.value = '-'; }); shown(); $('dAskOk').focus(); });
+  ask({ title: 'Sort and filter', node: box, noCancel: true });
+  shown();
 });
 
 const tabs = $('tabs');
@@ -484,24 +573,39 @@ function moveTabs(from, to) {
   }
 }
 
-// Tags, clickable to filter. Out of the tab order on cards (five stops a card is enough; the
-// Tag filter does the same from the keyboard), in it on list rows.
-function tagsHtml(a, focusable) {
+// Tags, clickable to filter. Out of the tab order on cards (the Tag filter does the same from the
+// keyboard), in it on list rows.
+function tagsHtml(a, focusable, most) {
   const t = a.tags || [];
   if (!t.length) return '';
-  return `<div class="ctags">${t.map((x) => `<button class="ctag" type="button" data-tagf="${esc(x)}"${focusable ? '' : ' tabindex="-1"'} title="Show files tagged ${esc(x)}"><span class="sr">Filter by tag </span>#${esc(x)}</button>`).join('')}</div>`;
+  const shown = most ? t.slice(0, most) : t;
+  return `<span class="ctags">${shown.map((x) => `<button class="ctag" type="button" data-tagf="${esc(x)}"${focusable ? '' : ' tabindex="-1"'} title="Show files tagged ${esc(x)}"><span class="sr">Filter by tag </span>#${esc(x)}</button>`).join('')}${t.length > shown.length ? `<span class="more" title="${esc(t.slice(shown.length).map((x) => '#' + x).join(' '))}">+${t.length - shown.length}</span>` : ''}</span>`;
 }
 const timeHtml = (v) => `<time datetime="${esc(v || '')}" title="${esc(fmtFull(v))}">${esc(ago(v))}</time>`;
 function appLineOf(a) {
   if (Object.hasOwn(DESKTOP_TYPES, a.type)) return TYPES[a.type] + ' · ' + a.type.toUpperCase();
   return a.app ? [a.app.name, a.app.version ? 'v' + a.app.version + (a.app.build && a.app.build !== a.app.version ? ' (' + a.app.build + ')' : '') : '', a.app.id].filter(Boolean).join(' · ') : '';
 }
-// The second line of a list row, and what a card says in words: where a shortlink goes, which build.
+// The small line under a title: the file name, where a short link goes, which build.
 function subLine(a) {
   if (a.type === 'redirect' && typeof a.target === 'string' && a.target) return '→ ' + a.target;
-  if (APP_TYPES.has(a.type) && a.app) return appLineOf(a);
+  if (APP_TYPES.has(a.type) && a.app && a.app.version) return 'v' + a.app.version + (a.app.build && a.app.build !== a.app.version ? ' (' + a.app.build + ')' : '') + ' · ' + fileName(a);
   return fileName(a);
 }
+const noteCount = (a) => a.feedbackCount || 0;
+const notesLink = (a) => noteCount(a) ? `<a class="notes" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${plural(noteCount(a), 'review note')} on ${esc(nameOf(a))}">${ic('note')}${plural(noteCount(a), 'note')}</a>` : '';
+// The file page moves focus to its list of notes.
+addEventListener('click', (e) => { const link = e.target.closest?.('[data-notes]'); if (link) S.showFeedback = link.dataset.notes; });
+// New since the last visit, or arrived while this page was open, and not opened here yet.
+function isNew(a) {
+  if (recent.includes(a.slug)) return false;
+  if (FRESH.arrived.has(a.slug)) return true;
+  const info = typeof START === 'undefined' ? null : START.info;
+  const since = ts(info?.previousVisitAt);
+  return !!since && ts(a.createdAt) > since && ts(a.createdAt) <= ts(info.lastVisitAt);
+}
+const newHtml = (a) => (isNew(a) ? '<span class="new">New</span>' : '');
+
 const inspector = $('inspect');
 let sourceRequest;
 async function inspectFile(slug) {
@@ -514,7 +618,7 @@ async function inspectFile(slug) {
   $('inspectIndex').textContent = (index + 1) + ' / ' + S.shown.length;
   $('inspectPrev').disabled = $('inspectNext').disabled = S.shown.length < 2;
   $('inspectDetails').href = '#a/' + encodeURIComponent(slug);
-  $('inspectLinks').innerHTML = fileActions(a);
+  $('inspectLinks').innerHTML = `<button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}Open</button><button class="btn btn-blue" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}">${ic('copy')}Copy link</button>`;
   const body = $('inspectBody');
   body.innerHTML = `<p>${esc(pathLabel(a.project))} · ${esc(subLine(a))}</p><p class="hint">${accessHtml(a)} · ${timeHtml(a.updatedAt)}</p>`;
   openDlg(inspector, $('inspectTitle'));
@@ -565,11 +669,8 @@ $('items').addEventListener('click', e => {
 });
 
 function accessHtml(a) {
-  const date = a.expiresAt ? ` <span class="hint">${expired(a) ? 'on ' + esc(fmtDate(a.expiresAt)) : 'expires in ' + timeLeft(a.expiresAt) + ' · ' + esc(fmtDate(a.expiresAt))}</span>` : '';
-  return `<span class="acc ${accessClass(a)}">${ic(accessIcon(a))}${esc(accessText(a))}</span>${date}`;
-}
-function previewButton(a, cls) {
-  return `<button class="${cls}" type="button" data-inspect="${esc(a.slug)}" title="Preview (Space)" aria-label="Preview ${esc(titleOf(a))}" aria-haspopup="dialog">${ic('eye')}</button>`;
+  const date = a.expiresAt ? ` <span class="hint">${expired(a) ? 'ended ' + esc(fmtDate(a.expiresAt)) : 'ends in ' + timeLeft(a.expiresAt) + ' · ' + esc(fmtDate(a.expiresAt))}</span>` : '';
+  return `<span class="acc ${accessClass(a)}">${ic(whoIcon(a))}${esc(whoText(a))}</span>${date}`;
 }
 function renameTitle(a) {
   const row = fileElements.get(a.slug);
@@ -591,17 +692,27 @@ function renameTitle(a) {
     e.preventDefault();
     const title = input.value.trim();
     if (!title || title === titleOf(a)) return cancel();
-    if (input.disabled) return;
-    input.disabled = true;
-    const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), { title });
-    if (!r.ok) { input.disabled = false; input.focus(); return toast(errText(r), { error: true }); }
+    if (input.readOnly) return;
+    input.readOnly = true;
+    const r = await api('PATCH', changeUrl(a), { title });
+    // What was typed stays in the box.
+    if (!r.ok) {
+      input.readOnly = false;
+      input.focus();
+      if (r.data.code !== 'changed_elsewhere') return toast('The title is not saved. ' + whyNot(r), { error: true });
+      const list = await api('GET', '/api/artifacts');
+      const fresh = list.ok && list.data.find((x) => x.slug === a.slug);
+      if (fresh) Object.assign(a, fresh);
+      return toast('This file was changed somewhere else. Press Enter to save your title over it.', { error: true });
+    }
     a.title = title;
-    a.updatedAt = new Date().toISOString();
+    if (r.data.updatedAt) a.updatedAt = r.data.updatedAt;
+    else await readStamps([{ a, saved: a }]);
     if (isDesk(S.route)) {
       renderLibrary();
       fileElements.get(a.slug)?.querySelector('.ttl, .t a')?.focus();
     }
-    toast('Renamed title');
+    toast('Renamed.');
   };
 }
 // The browser downloads it, from a one-time address. Turned off and expired files too: they are
@@ -614,22 +725,34 @@ async function downloadFile(a, button) {
   if (problem) toast('Could not download ' + titleOf(a) + ': ' + problem, { error: true });
   else toast('Download started: ' + name);
 }
+function toggleSelect(slug) {
+  const before = S.sel.size;
+  S.sel.has(slug) ? S.sel.delete(slug) : S.sel.add(slug);
+  lastPick = slug;
+  markPicked(slug);
+  selectionChanged(before);
+}
 function fileMenu(anchor, a) {
+  if (!a) return;
   openMenu(anchor, [
     { head: titleOf(a) },
-    { label: 'Preview', icon: 'eye', act: () => { anchor.focus(); inspectFile(a.slug); } },
-    { label: 'Details', icon: 'files', act: () => { location.hash = '#a/' + encodeURIComponent(a.slug); } },
-    { label: 'Copy link (C)', icon: 'copy', act: () => copyLink(a) },
+    { label: 'Copy link', icon: 'copy', act: () => copyLink(a) },
     ...(navigator.share ? [{ label: 'Share', icon: 'share', act: () => shareFile(a) }] : []),
     { label: 'Open in new tab', icon: 'open', act: () => openFile(a) },
-    { label: 'Download', icon: 'download', act: () => downloadFile(a) },
+    { label: 'Preview', icon: 'eye', act: () => { anchor.focus(); inspectFile(a.slug); } },
+    { label: 'Details', icon: 'files', act: () => { location.hash = '#a/' + encodeURIComponent(a.slug); } },
+    { label: S.sel.has(a.slug) ? 'Deselect' : 'Select', icon: 'check', act: () => toggleSelect(a.slug) },
     { label: stars.has(a.slug) ? 'Unstar' : 'Star', icon: 'star', act: () => toggleStar(a) },
-    { label: 'Move to Trash', icon: 'trash', act: () => trashFiles([a]) },
-    { label: 'Rename title (F2)', icon: 'edit', act: () => renameTitle(a) },
+    { label: 'Download', icon: 'download', act: () => downloadFile(a) },
+    { sep: true },
+    { label: 'Rename title', icon: 'edit', act: () => renameTitle(a) },
     { label: 'Move to…', icon: 'move', act: async () => {
-      const dest = await pickProject('Move ' + titleOf(a), a.project || '');
+      const dest = await pickProject('Move ' + nameOf(a), a.project || '');
       if (dest !== null) moveFiles([a.slug], dest);
     } },
+    a.disabled ? { label: 'Turn on', icon: 'check', act: () => turnOn([a]) } : { label: 'Turn off', icon: 'off', act: () => turnOff([a]) },
+    { sep: true },
+    { label: 'Move to Trash', icon: 'trash', danger: true, act: () => trashFiles([a]) },
   ], 'File menu');
 }
 $('items').addEventListener('contextmenu', e => {
@@ -647,204 +770,218 @@ $('items').addEventListener('click', e => {
 function fileMenuButton(a) {
   return `<button type="button" class="btn btn-ghost sm ib file-more" data-file-menu="${esc(a.slug)}" aria-label="File menu for ${esc(titleOf(a))}" aria-haspopup="menu" aria-expanded="false">${ic('dots')}</button>`;
 }
-function fileActions(a) {
-  return `<button class="btn" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}" title="Copy link">${ic('copy')}</button><button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab" title="Open in new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}</button>`;
+const pickHtml = (a) => `<label class="pick" title="Select"><input type="checkbox" data-pick="${esc(a.slug)}"${S.sel.has(a.slug) ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></label>`;
+function actionsHtml(a, cls) {
+  return `<button class="${cls}" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}" title="Copy link">${ic('copy')}</button><button class="${cls}" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab" title="Open in new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}</button>`;
 }
+const star = (a) => (stars.has(a.slug) ? '<span class="star" aria-label="Starred">★</span> ' : '');
+// Picture, title, file name, then who can open it and when it changed. One mark at most.
 function cardHtml(a) {
-  const sel = S.sel.has(a.slug);
   const off = a.disabled || expired(a);
-  const proj = a.project ? leafOf(a.project) : 'No project';
-  const extra = a.type === 'redirect' && a.target ? ', goes to ' + a.target : APP_TYPES.has(a.type) && a.app ? ', ' + appLineOf(a) : '';
-  const sr = ', ' + (TYPES[a.type] || a.type) + ', ' + accessText(a) + (typeof a.expiresAt === 'string' && a.expiresAt && !expired(a) ? ', expires in ' + timeLeft(a.expiresAt) + ', ' + fmtDate(a.expiresAt) : '') + extra;
-  const tip = a.type === 'redirect' && a.target ? ` title="${esc('Goes to ' + a.target)}"` : '';
-  return `<li class="card${sel ? ' sel' : ''}${off ? ' off' : ''}${S.landed.has(a.slug) ? ' landed' : ''}" data-s="${esc(a.slug)}" draggable="true"><div class="sheet">
-      ${fileMenuButton(a)}<span class="fname">${stars.has(a.slug) ? "★ " : ""}${esc(fileName(a))}</span>
-      <div class="pv">${pvInner(a)}${a.disabled ? '<span class="hatch"></span>' : ''}<div class="stamps" aria-hidden="true">${stampsHtml(a, true)}</div>${previewButton(a, 'peek')}</div>
-      <a class="ttl" href="#a/${encodeURIComponent(a.slug)}"${tip}>${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>
-      ${tagsHtml(a, false)}
-      <div class="foot"><span class="meta"><span class="mp">${esc(proj)} · </span>${timeHtml(a.updatedAt)}</span>
-        ${fileActions(a)}
-        <label class="pick" title="Select"><input type="checkbox" data-pick="${esc(a.slug)}"${sel ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></label>
-      </div></div></li>`;
+  const mark = markOf(a);
+  const sr = ', ' + (TYPES[a.type] || a.type) + ', ' + whoText(a) + (mark ? ', ' + mark.text : '') + (a.type === 'redirect' && a.target ? ', goes to ' + a.target : '') + (isNew(a) ? ', new' : '');
+  const live = !a.preview && !off && PAGE_TYPES.has(a.type) ? ` data-live="${esc(a.slug)}"` : '';
+  return `<li class="card${S.sel.has(a.slug) ? ' sel' : ''}${off ? ' off' : ''}${S.landed.has(a.slug) ? ' landed' : ''}" data-s="${esc(a.slug)}" draggable="true"><div class="sheet">
+      <div class="thumb"><div class="pv"${live} aria-hidden="true">${pvInner(a)}</div>
+        <button class="peek" type="button" data-inspect="${esc(a.slug)}" tabindex="-1" aria-label="Preview ${esc(titleOf(a))}" aria-haspopup="dialog">${ic('eye')}</button>
+        ${markHtml(mark)}${pickHtml(a)}<span class="quick">${actionsHtml(a, 'btn')}</span></div>
+      <div class="name">${star(a)}<a class="ttl" href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>${fileMenuButton(a)}</div>
+      <p class="fname"><span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>${tagsHtml(a, false, 1)}</p>
+      <p class="can">${newHtml(a)}${ic(whoIcon(a))}<span class="w">${whoShort(a)}</span><span aria-hidden="true">·</span>${timeHtml(a.updatedAt)}${notesLink(a)}</p>
+    </div></li>`;
 }
-const SLIP_LINES = `<i class="ln-h" style="height:8px"></i><i class="ln"></i><i class="ln m"></i><i class="ln s"></i>`;
-function slipHtml(a) {
-  return `<div class="fc-slip">${a.preview ? pvImg(a, 'shot') : SLIP_LINES}</div>`;
-}
-function folderCardHtml(p) {
-  const info = S.projects.get(p) || { descendants: 0 };
-  const kids = childrenOf(p).length;
-  const files = S.items.filter((a) => under(a.project, p)).sort((x, y) => ts(y.updatedAt) - ts(x.updatedAt)).slice(0, 3);
-  const meta = info.descendants ? [plural(info.descendants, 'file'), kids ? plural(kids, 'folder') : '', ago(info.updatedAt)].filter(Boolean).join(' · ') : (kids ? plural(kids, 'folder') + ' · no files' : 'Empty');
-  return `<li class="fcard" data-drop="${esc(p)}" data-dragproj="${esc(p)}" draggable="true"><div class="fc-in">
-      <span class="fc-back" aria-hidden="true"></span>
-      <div class="fc-slips" aria-hidden="true">${files.slice().reverse().map(slipHtml).join('')}</div>
-      <div class="fc-front"><a class="fc-name" href="${esc(projHash(p))}">${esc(leafOf(p))}<span class="sr">, project, ${esc(meta)}</span></a>
-        <div class="fc-meta"><span>${esc(meta)}</span><button class="btn" type="button" data-pmenu="${esc(p)}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for project ${esc(leafOf(p))}">${ic('dots')}</button></div>
-      </div></div></li>`;
-}
+// A row says the same things in one line each. The phone line under the name stands in for the columns.
 function rowHtml(a) {
-  const sel = S.sel.has(a.slug);
-  return `<tr class="${sel ? 'sel' : ''}" data-s="${esc(a.slug)}">
-      <td><label class="pick" title="Select"><input type="checkbox" data-pick="${esc(a.slug)}"${sel ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></label></td>
-      <td class="t">${fileMenuButton(a)}${stars.has(a.slug) ? "★ " : ""}<a href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}</a><div class="sub" title="${esc(subLine(a))}">${esc(subLine(a))}</div>${tagsHtml(a, true)}</td>
-      <td class="c-type"><span class="ty">${esc(a.type)}</span></td>
-      <td class="c-proj">${esc(a.project ? pathLabel(a.project) : '')}</td>
-      <td class="access">${accessHtml(a)}</td>
+  const mark = markOf(a);
+  const who = `${ic(whoIcon(a))}<span>${whoShort(a)}</span>`;
+  const extra = mark && mark.text !== 'Password' ? `<span class="soft ${mark.tone}" title="${esc(mark.title)}">${esc(mark.text)}</span>` : '';
+  return `<tr class="${S.sel.has(a.slug) ? 'sel' : ''}${a.disabled || expired(a) ? ' off' : ''}" data-s="${esc(a.slug)}" draggable="true">
+      <td class="c-pick">${pickHtml(a)}</td>
+      <td class="t"><div class="l1">${star(a)}<a href="#a/${encodeURIComponent(a.slug)}" title="${esc(titleOf(a))}">${esc(titleOf(a))}</a>${newHtml(a)}${notesLink(a)}</div>
+        <div class="rsub"><span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>${tagsHtml(a, true, 2)}</div>
+        <div class="line">${who}${extra}<span aria-hidden="true">·</span>${timeHtml(a.updatedAt)}</div></td>
+      <td class="c-who"><div class="who-cell">${who}</div>${extra}</td>
+      <td class="c-proj" title="${esc(a.project ? pathLabel(a.project) : '')}">${esc(a.project ? pathLabel(a.project) : '')}</td>
       <td class="c-upd">${timeHtml(a.updatedAt)}</td>
-      <td class="act">${previewButton(a, 'btn')}${fileActions(a)}</td>
+      <td class="act"><div>${actionsHtml(a, 'btn')}${fileMenuButton(a)}</div></td>
     </tr>`;
 }
-function folderRowHtml(p) {
+const folderMeta = (p) => {
   const info = S.projects.get(p) || { descendants: 0 };
-  return `<tr data-fold="${esc(p)}" data-drop="${esc(p)}"><td></td><td class="t"><a class="fold" href="${esc(projHash(p))}">${ic('folder')}${esc(leafOf(p))}</a><div class="sub">${esc(plural(info.descendants, 'file'))}</div></td><td class="c-type"><span class="ty">folder</span></td><td class="c-proj"></td><td></td><td class="c-upd">${timeHtml(info.updatedAt)}</td><td class="act"><button class="btn" type="button" data-pmenu="${esc(p)}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for project ${esc(leafOf(p))}">${ic('dots')}</button></td></tr>`;
+  const kids = childrenOf(p).length;
+  return info.descendants ? [plural(info.descendants, 'file'), ago(info.updatedAt)].filter(Boolean).join(' · ') : kids ? plural(kids, 'project') + ', no files' : 'Empty';
+};
+const projectButton = (p) => `<button class="btn btn-ghost sm ib" type="button" data-pmenu="${esc(p)}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for project ${esc(leafOf(p))}">${ic('dots')}</button>`;
+function folderCardHtml(p) {
+  return `<li class="fcard" data-drop="${esc(p)}" data-dragproj="${esc(p)}" draggable="true">${ic('folder')}<div><a class="fc-name" href="${esc(projHash(p))}">${esc(leafOf(p))}<span class="sr">, project</span></a><p class="fc-meta">${esc(folderMeta(p))}</p></div>${projectButton(p)}</li>`;
+}
+function folderRowHtml(p) {
+  return `<tr data-fold="${esc(p)}" data-drop="${esc(p)}"><td class="c-pick">${ic('folder')}</td><td class="t"><div class="l1"><a class="fold" href="${esc(projHash(p))}">${esc(leafOf(p))}</a></div><div class="rsub">${esc(folderMeta(p))}</div></td><td class="c-who"></td><td class="c-proj"></td><td class="c-upd"></td><td class="act"><div>${projectButton(p)}</div></td></tr>`;
 }
 
-// Keep the whole scope in sort order, but draw each file only when it first becomes visible.
+// ---------------------------------------------------------------------------------------------
+// The desk
+// ---------------------------------------------------------------------------------------------
 const deskKey = () => locKey(S.route) + '|' + S.view;
 const fileElements = new Map();
 let deskFiles = [];
-function setDensity(dense) {
-  $('density').setAttribute('aria-pressed', String(dense));
-  $('items').classList.toggle('dense', dense);
+S.dense = store.get('dk-dense') === 'true';
+function setView(value, redraw = true) {
+  S.view = value === 'list' ? 'list' : 'grid';
+  if (value !== 'list') S.dense = value === 'compact';
+  store.set('dk-view', S.view);
+  store.set('dk-dense', String(S.dense));
+  if (redraw !== 'none') renderLibrary();
 }
-setDensity(store.get('dk-dense') === 'true');
-$('density').onclick = () => {
-  const dense = !$('items').classList.contains('dense');
-  setDensity(dense);
-  store.set('dk-dense', String(dense));
+function setSort(value) {
+  S.sort = value;
+  store.set('dk-sort', S.sort);
+  resort();
+  renderLibrary();
+  announce('Sorted: ' + qsa('#sort option').find((o) => o.value === value)?.textContent);
+}
+const emptyDesk = (title, text, action) => `<div class="empty-desk"><h2>${title}</h2><p>${text}</p>${action}</div>`;
+const toAll = () => `<a class="btn" href="#library">${ic('back')}All files</a>`;
+const VIEW_EMPTY = {
+  recent: ['Nothing opened here yet', 'Files you open in this browser show up here.'],
+  starred: ['No starred files', 'Choose Star in a file’s menu to keep it here.'],
+  unfiled: ['Every file is in a project', 'A file with no project shows here.'],
+  expiring: ['No link ends soon', 'Files that end within 30 days show here.'],
+  disabled: ['Nothing is turned off', 'A file you turn off shows here, so you can turn it on again.'],
 };
+function headText(r) {
+  if (!S.loaded) return '';
+  if (r.name === 'project') {
+    const info = S.projects.get(r.path);
+    if (!info) return '';
+    const deeper = info.descendants - info.count;
+    return plural(info.count, 'file') + (deeper ? ', ' + deeper + ' more inside' : '');
+  }
+  return plural(views.has(r.name) ? S.items.filter(views.get(r.name).has).length : S.items.length, 'file');
+}
+function renderHead() {
+  const r = S.route;
+  $('libTitle').textContent = r.name === 'project' ? leafOf(r.path) : views.get(r.name)?.label || 'Library';
+  // No count before the list has arrived, or when it never did.
+  $('libSub').textContent = headText(r);
+}
 function renderLibrary() {
   const r = S.route;
   const scope = S.items.filter(inScope);
   const box = qs('#items');
   box.dataset.built = '';
+  box.classList.toggle('dense', S.view === 'grid' && S.dense);
   fileElements.clear();
   deskFiles = [];
-  // Head
-  if (r.name === 'project') {
-    const info = S.projects.get(r.path);
-    $('libTitle').textContent = leafOf(r.path);
-    if (!info) {
-      $('libSub').textContent = 'This project does not exist, or it was renamed.';
-    } else {
-      const here = info.count, deeper = info.descendants - info.count;
-      $('libSub').textContent = [plural(here, 'file') + ' here', deeper ? plural(deeper, 'more file') + ' in sub-projects' : '', info.updatedAt ? 'updated ' + ago(info.updatedAt) : ''].filter(Boolean).join(' · ');
-    }
-  } else if (views.has(r.name)) {
-    $('libTitle').textContent = views.get(r.name).label;
-    $('libSub').textContent = views.get(r.name).hint.replace(/\.$/, '');
-  } else {
-    $('libTitle').textContent = 'Library';
-    const soon = S.items.filter(expiring).length;
-    $('libSub').textContent = [plural(S.items.length, 'file'), S.projects.size ? plural(S.projects.size, 'project') : '', soon ? plural(soon, 'link') + ' expiring within 30 days' : ''].filter(Boolean).join(' · ');
-  }
-  $('density').hidden = S.view !== 'grid';
-  const searchScope = r.name === 'project' ? pathLabel(r.path) + ' and sub-projects' : views.get(r.name)?.label || 'All files';
-  $('search').placeholder = r.name === 'project' ? 'Search ' + leafOf(r.path) + ' and below' : 'Search ' + searchScope;
-  $('search').title = 'Search ' + searchScope;
-  $('search').setAttribute('aria-label', $('search').title);
-  $('libSub').textContent += currentProject() ? ' · Upload to ' + pathLabel(currentProject()) : ' · Uploads start with no project';
-  // No counts before the list has arrived, or when it never did.
-  if (!S.loaded) $('libSub').textContent = '';
+  renderHead();
+  const searchScope = r.name === 'project' ? leafOf(r.path) + ' and below' : views.get(r.name)?.label || 'all files';
+  $('search').placeholder = 'Search ' + searchScope;
+  $('search').setAttribute('aria-label', 'Search ' + searchScope);
   $('projMenuBtn').hidden = r.name !== 'project' || !S.projects.has(r.path);
   renderTabs();
   fillFilters(scope);
   $('sort').hidden = r.name === 'recent';
   $('sort').value = S.sort;
-  qsa('input[name=view]').forEach((x) => { x.checked = x.value === S.view; });
-  if (!S.loaded) { renderChips(); $('count').textContent = ''; box.innerHTML = S.loadError ? loadErrorHtml() : `<ul class="desk" aria-busy="true">${'<li class="skel"></li>'.repeat(6)}</ul>`; return; }
+  const view = S.view === 'list' ? 'list' : S.dense ? 'compact' : 'grid';
+  qsa('input[name=view]').forEach((x) => { x.checked = x.value === view; });
+  if (!S.loaded) {
+    renderChips();
+    $('count').textContent = '';
+    box.innerHTML = S.loadError ? loadErrorHtml() : `<p class="sr" role="status">Loading your files…</p><ul class="desk" aria-hidden="true">${'<li class="skel"></li>'.repeat(8)}</ul>`;
+    return;
+  }
   if (r.name === 'project' && !S.projects.has(r.path)) {
     renderChips();
     $('count').textContent = '';
-    box.innerHTML = `<div class="empty-desk"><h2>Nothing at this address</h2><p>The project may have been renamed or deleted.</p><a class="btn" href="#library">${ic('back')}Back to the library</a></div>`;
+    box.innerHTML = emptyDesk('No project at this address', 'It may have been renamed or deleted.', toAll());
     S.shown = [];
     syncBulk();
     return;
   }
-  deskFiles = scope.sort(r.name === 'recent' ? (a,b) => recent.indexOf(a.slug) - recent.indexOf(b.slug) : byRank);
+  deskFiles = scope.sort(r.name === 'recent' ? (a, b) => recent.indexOf(a.slug) - recent.indexOf(b.slug) : byRank);
   const folders = r.name === 'project' ? childrenOf(r.path) : [];
   let html = '';
   if (S.view === 'grid') {
-    if (folders.length) html += `<div data-sec="folders"><p class="sec-label">Sub-projects</p><ul class="desk" aria-label="Sub-projects">${folders.map(folderCardHtml).join('')}${depthOf(r.path) < 4 ? `<li><button class="addfolder" type="button" data-newproj="${esc(r.path)}">${ic('folder-plus')}New sub-project</button></li>` : ''}</ul></div><p class="sec-label" data-sec="fileslabel">Files</p>`;
-    html += `<ul class="desk" aria-label="Files" data-sec="files"></ul>`;
-    if (folders.length) html += `<p class="hint" data-sec="nofiles" style="text-align:center;padding:8px 0 4px">No files at this level. Open a sub-project, or drop files here to publish them into ${esc(leafOf(r.path))}.</p>`;
+    if (r.name === 'project' && S.projects.has(r.path)) {
+      const add = depthOf(r.path) < 4 ? `<button class="btn btn-ghost sm" type="button" data-newproj="${esc(r.path)}">${ic('folder-plus')}New sub-project</button>` : '';
+      if (folders.length) html += `<div data-sec="folders"><div class="sec-label"><h2>Projects inside</h2>${add}</div><ul class="desk folders" aria-label="Projects inside">${folders.map(folderCardHtml).join('')}</ul></div><div class="sec-label" data-sec="fileslabel"><h2>Files</h2></div>`;
+    }
+    html += `<ul class="desk files" aria-label="Files" data-sec="files"></ul>`;
   } else {
-    html = `<div class="tbl-wrap" data-sec="files"><table class="tbl"><caption class="sr">Files</caption><thead><tr><th><label class="pick" title="Select all"><input type="checkbox" data-pickall aria-label="Select all files shown"></label></th><th>Title</th><th class="c-type">Type</th><th class="c-proj">Project</th><th>Access</th><th class="c-upd">Updated</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}</tbody></table></div>`;
+    html = `<div class="tbl-wrap" data-sec="files"><table class="tbl"><caption class="sr">Files</caption><thead><tr><th class="c-pick"><label class="pick" title="Select all"><input type="checkbox" data-pickall aria-label="Select all files shown"></label></th><th>Name</th><th class="c-who">Who can open it</th><th class="c-proj">Project</th><th class="c-upd">Changed</th><th class="act"><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}</tbody></table></div>`;
   }
   html += `<div data-sec="empty" hidden></div>`;
   box.innerHTML = html;
   box.dataset.built = deskKey();
-  wirePreviews(box);
   applyFilter();
   S.landed.clear();
 }
-// Show what the search and chips let through, in place, and keep the selection to it: a bulk
-// action or a drag never reaches a file the person cannot see.
+// Show what the search and filters let through, in place, and keep the selection to it: a bulk
+// action or a drag never reaches a file the person cannot see. A search puts exact names first.
 function applyFilter() {
   const r = S.route;
   const box = qs('#items');
   const filt = filtering();
   const files = qs(S.view === 'grid' ? 'ul[data-sec="files"]' : 'tbody', box);
-  const vis = new Set();
-  let total = 0;
-  let html = '';
-  // Insert each run of new matches before the next existing file, after any folder rows.
-  function insertFiles(before) {
-    if (!html) return;
-    const template = document.createElement('template');
-    template.innerHTML = html;
-    const batch = template.content;
-    for (const el of batch.children) fileElements.set(el.dataset.s, el);
-    wirePreviews(batch);
-    files.insertBefore(batch, before);
-    html = '';
-  }
-  for (const a of deskFiles) {
+  const query = S.q.trim();
+  const ranked = query ? searchArtifacts(deskFiles, query) : [];
+  const found = new Set(ranked);
+  const order = query ? ranked.concat(deskFiles.filter((a) => !found.has(a))) : deskFiles;
+  const shown = [];
+  const made = [];
+  let total = 0, html = '';
+  for (const a of order) {
     // A bulk move can change a file's project before the next redraw.
     const here = inScope(a) && (filt || direct(a));
     if (here) total++;
-    const on = here && (!filt || matches(a));
-    if (on) vis.add(a.slug);
+    const on = here && (!filt || matches(a, found));
+    if (on) shown.push(a.slug);
     const el = fileElements.get(a.slug);
-    if (el) {
-      insertFiles(el);
-      el.hidden = !on;
-    } else if (on) {
-      html += S.view === 'grid' ? cardHtml(a) : rowHtml(a);
-    }
+    if (el) el.hidden = !on;
+    else if (on) { html += S.view === 'grid' ? cardHtml(a) : rowHtml(a); made.push(a.slug); }
   }
-  insertFiles(null);
-  const shown = [...vis];
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  [...template.content.children].forEach((el, i) => fileElements.set(made[i], el));
+  wirePreviews(template.content);
+  // Put them in order, moving only what is out of place.
+  let at = [...files.children].find((el) => el.dataset.s) || null;
+  for (const a of order) {
+    const el = fileElements.get(a.slug);
+    if (!el) continue;
+    if (el === at) at = el.nextElementSibling;
+    else files.insertBefore(el, at);
+  }
   S.shown = shown;
   const folders = r.name === 'project' && !filt ? childrenOf(r.path) : [];
-  const sec = (n) => qs(`[data-sec="${n}"]`, box);
-  const showSec = (n, on) => { const el = sec(n); if (el) el.hidden = !on; };
+  const showSec = (n, on) => { const el = qs(`[data-sec="${n}"]`, box); if (el) el.hidden = !on; };
   qsa('tr[data-fold]', box).forEach((tr) => { tr.hidden = !folders.length; });
   showSec('folders', !!folders.length);
   showSec('fileslabel', !!folders.length && !!shown.length);
-  showSec('nofiles', !!folders.length && !shown.length);
   showSec('files', !!shown.length || (S.view === 'list' && !!folders.length));
-  const empty = sec('empty');
+  const empty = qs('[data-sec="empty"]', box);
   const none = !shown.length && !folders.length;
   if (empty) {
     empty.hidden = !none;
+    let content = '';
     if (none) {
-      if (filt) empty.innerHTML = `<div class="empty-desk"><h2>No files match</h2><p>Nothing here matches ${S.q.trim() ? '“' + esc(S.q.trim()) + '”' : 'these filters'}${r.name === 'project' ? ' in this project or below it' : ''}.</p><button class="btn" type="button" data-rmchip="all">Clear search and filters</button></div>`;
-      else if (r.name === 'project') empty.innerHTML = `<div class="empty-desk"><h2>An empty folder</h2><p>${matchMedia('(max-width: 760px)').matches ? 'Publish a file here with New file, or move files in from the library.' : 'Drop files anywhere on this page to publish them here, or drag files onto this project in the rail.'}</p><div class="acts-row" style="justify-content:center"><button class="btn btn-blue" type="button" data-new>${ic('plus')}New file</button>${depthOf(r.path) < 4 ? `<button class="btn" type="button" data-newproj="${esc(r.path)}">${ic('folder-plus')}New sub-project</button>` : ''}</div></div>`;
-      else if (views.has(r.name)) empty.innerHTML = `<div class="empty-desk"><h2>Nothing here yet</h2><a href="#library">All files</a></div>`;
-      else empty.innerHTML = `<div class="empty-desk"><h2>Nothing here yet</h2><p>Drop files anywhere on this page to publish them.</p><button class="btn btn-blue" type="button" data-new>${ic('plus')}New file</button></div>`;
-    } else empty.innerHTML = '';
+      if (filt) content = emptyDesk(query ? 'No file matches “' + esc(query) + '”' : 'No file matches these filters', r.name === 'project' ? 'Looked in ' + esc(leafOf(r.path)) + ' and the projects inside it.' : views.has(r.name) ? 'Looked in ' + esc(views.get(r.name).label) + '.' : 'Looked at every file.', `<button class="btn" type="button" data-rmchip="all">${query && !S.chips.length ? 'Clear the search' : 'Show every file'}</button>`);
+      else if (r.name === 'project') content = emptyDesk('No files in ' + esc(leafOf(r.path)) + ' yet', 'A file you publish here is filed in it.', `<button class="btn btn-blue" type="button" data-new>${ic('plus')}New file</button>`);
+      else if (views.has(r.name)) content = emptyDesk(...VIEW_EMPTY[r.name].map(esc), toAll());
+      else content = emptyDesk('No files yet', 'A file you publish shows up here.', `<button class="btn btn-blue" type="button" data-new>${ic('plus')}New file</button>`);
+    }
+    if (empty.innerHTML !== content) empty.innerHTML = content;
   }
   let dropped = 0;
+  const visible = new Set(shown);
   for (const slug of S.sel) {
-    if (vis.has(slug)) continue;
+    if (visible.has(slug)) continue;
     S.sel.delete(slug);
     dropped++;
     markPicked(slug);
   }
   if (dropped && S.sel.size) announce(plural(S.sel.size, 'file') + ' still selected; the filter hides the rest.');
-  $('count').textContent = filt ? 'Showing ' + shown.length + ' of ' + total : plural(total, 'file') + (folders.length ? ' · ' + plural(folders.length, 'folder') : '');
+  $('count').textContent = filt ? 'Showing ' + shown.length + ' of ' + total : '';
   renderChips();
   syncBulk();
 }
@@ -856,13 +993,21 @@ function refilter() {
 let searchTimer = null;
 $('search').addEventListener('input', () => {
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { S.q = $('search').value; refilter(); }, 160);
+  searchTimer = setTimeout(() => { S.q = $('search').value; refilter(); }, 100);
 });
 $('search').addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('search').value) { e.preventDefault(); e.stopPropagation(); clearTimeout(searchTimer); $('search').value = ''; S.q = ''; refilter(); }
+  // Enter opens the first match, which is the exact name when there is one.
+  if (e.key === 'Enter' && !e.isComposing) {
+    e.preventDefault();
+    clearTimeout(searchTimer);
+    S.q = $('search').value;
+    refilter();
+    if (S.q.trim() && S.shown?.length) location.hash = '#a/' + encodeURIComponent(S.shown[0]);
+  }
 });
-$('sort').addEventListener('change', () => { S.sort = $('sort').value; store.set('dk-sort', S.sort); resort(); renderLibrary(); announce('Sorted by ' + $('sort').selectedOptions[0].textContent); });
-qsa('input[name=view]').forEach((x) => x.addEventListener('change', () => { S.view = x.value; store.set('dk-view', S.view); renderLibrary(); }));
+$('sort').addEventListener('change', () => setSort($('sort').value));
+qsa('input[name=view]').forEach((x) => x.addEventListener('change', () => setView(x.value)));
 addEventListener('keydown', (e) => {
   if (e.key !== '/' || e.target.closest('input,textarea,select,[contenteditable]') || document.querySelector('dialog[open]')) return;
   e.preventDefault();
@@ -882,6 +1027,133 @@ document.addEventListener('click', (e) => {
   if (np) newProject(np.dataset.newproj || '');
 });
 $('projMenuBtn').addEventListener('click', () => projectMenu($('projMenuBtn'), S.route.path));
+
+// ---------------------------------------------------------------------------------------------
+// Fresh: the list is read again on coming back to the tab and every 30 seconds while it is looked
+// at. What changed is redrawn where it is. A new file waits behind a button, and nothing moves
+// under the pointer.
+// ---------------------------------------------------------------------------------------------
+const FRESH = { at: 0, busy: false, waiting: new Map(), arrived: new Set() };
+const EVERY = 30000;
+const held = () => $('items').matches(':hover') || ($('items').contains(document.activeElement) && document.activeElement.matches(':focus-visible'));
+function offline(text) {
+  const el = $('offline');
+  el.hidden = !text;
+  if (text) qs('span', el).textContent = text;
+}
+async function lookAgain(asked) {
+  if (FRESH.busy || document.hidden || document.body.dataset.state !== 'app' || !S.loaded || !isDesk(S.route)) return;
+  if (!asked && (Date.now() - FRESH.at < 5000 || changeQueue || qs('dialog[open]') || !$('menu').hidden || qs('.inline-title'))) return;
+  FRESH.busy = true;
+  let res = null, rows = null, registry = null;
+  try {
+    // 'no-cache' asks every time; an unchanged list costs a 304.
+    res = await fetch('/api/artifacts', { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache' });
+    if (res.ok) rows = await res.json();
+    if (rows && S.projectsApi) {
+      const p = await fetch('/api/projects', { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache' });
+      if (p.ok) registry = await p.json();
+    }
+  } catch {}
+  FRESH.busy = false;
+  if (res && res.status === 401) return sessionLost();
+  if (!Array.isArray(rows)) {
+    return offline((res ? 'The server did not answer.' : 'No connection.') + ' These are the files as of ' + new Date(FRESH.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '.');
+  }
+  FRESH.at = Date.now();
+  offline('');
+  // Something the person did meanwhile is newer than this answer.
+  if (changeQueue) return;
+  if (Array.isArray(registry)) S.registry = new Set(registry.map((p) => p.path).filter(Boolean));
+  mergeRows(rows);
+}
+function mergeRows(rows) {
+  const incoming = new Map(rows.filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug)).map((a) => [a.slug, a]));
+  const desk = isDesk(S.route) && $('items').dataset.built === deskKey();
+  let gone = 0;
+  for (const a of S.items) {
+    const next = incoming.get(a.slug);
+    if (!next) { gone++; continue; }
+    incoming.delete(a.slug);
+    if (JSON.stringify(a) === JSON.stringify(next)) continue;
+    for (const key of Object.keys(a)) if (!(key in next)) delete a[key];
+    Object.assign(a, next);
+    if (desk) redraw(a);
+  }
+  if (gone) {
+    const here = new Set(rows.map((a) => a.slug));
+    const under_ = held();
+    for (const a of S.items.filter((x) => !here.has(x.slug))) {
+      const el = fileElements.get(a.slug);
+      S.sel.delete(a.slug);
+      if (!el) continue;
+      // Under the pointer the card stays, and says so. It leaves at the next redraw.
+      if (under_) { el.classList.add('gone'); el.setAttribute('inert', ''); el.title = 'No longer here'; }
+      else { el.remove(); fileElements.delete(a.slug); S.shown = S.shown.filter((s) => s !== a.slug); }
+    }
+    S.items = S.items.filter((a) => here.has(a.slug));
+    deskFiles = deskFiles.filter((a) => here.has(a.slug));
+  }
+  FRESH.waiting = incoming;
+  deriveProjects();
+  renderTree();
+  syncViews();
+  renderTabs();
+  renderHead();
+  $('nLib').textContent = S.items.length || '';
+  syncArrivals();
+  syncBulk();
+  // Nothing on screen to keep still: the whole page can say what is true now.
+  if (!S.items.length || (gone && !S.shown?.length)) renderAll();
+}
+function redraw(a) {
+  const el = fileElements.get(a.slug);
+  if (!el || qs('.inline-title', el)) return;
+  const t = document.createElement('template');
+  t.innerHTML = S.view === 'grid' ? cardHtml(a) : rowHtml(a);
+  const next = t.content.firstElementChild;
+  next.hidden = el.hidden;
+  const focus = el.contains(document.activeElement) && document.activeElement;
+  const mark = focus && ['data-pick', 'data-copy', 'data-open', 'data-file-menu', 'data-tagf', 'data-notes'].find((n) => focus.hasAttribute(n));
+  wirePreviews(t.content);
+  el.replaceWith(next);
+  fileElements.set(a.slug, next);
+  if (focus) (mark ? qs(`[${mark}="${CSS.escape(focus.getAttribute(mark))}"]`, next) : qs('.ttl, .t a', next))?.focus({ preventScroll: true });
+}
+// A new file shows as a button until it is asked for, so nothing jumps.
+function syncArrivals() {
+  const n = [...FRESH.waiting.values()].filter(inScope).length;
+  const button = $('arrivals');
+  button.hidden = !n || !isDesk(S.route);
+  if (n) qs('span', button).textContent = plural(n, 'new file');
+}
+$('arrivals').addEventListener('click', () => {
+  const fresh = [...FRESH.waiting.values()];
+  FRESH.waiting.clear();
+  for (const a of fresh) {
+    S.items.push(a);
+    FRESH.arrived.add(a.slug);
+    S.landed.add(a.slug);
+    S.rank.set(a.slug, -(++S.rankSeq));
+  }
+  renderAll();
+  syncArrivals();
+  const first = fileElements.get(S.shown.find((s) => fresh.some((a) => a.slug === s)));
+  if (first) {
+    first.scrollIntoView({ block: 'nearest' });
+    qs('.ttl, .t a', first)?.focus({ preventScroll: true });
+  }
+  setTimeout(() => qsa('.card.landed').forEach((c) => c.classList.remove('landed')), 1700);
+});
+$('offlineRetry').addEventListener('click', async (e) => {
+  const done = busy(e.currentTarget, 'Trying…');
+  await lookAgain(true);
+  done();
+});
+setInterval(() => lookAgain(), EVERY);
+addEventListener('focus', () => lookAgain());
+addEventListener('online', () => lookAgain());
+document.addEventListener('visibilitychange', () => lookAgain());
 
 // ---------------------------------------------------------------------------------------------
 // Selection and the bulk bar
@@ -955,12 +1227,20 @@ const bulkRO = 'ResizeObserver' in window ? new ResizeObserver(() => {
   if (h) document.body.style.setProperty('--bulk-h', h + 'px');
 }) : null;
 if (bulkRO) bulkRO.observe($('bulk'));
+let bulkFocus = null;
 function syncBulk() {
   const n = S.sel.size;
+  const working = !!CHANGING.doing;
   const on = !!n && isDesk(S.route) && !$('vLibrary').hidden;
   $('bulk').hidden = !on;
   document.body.classList.toggle('has-bulk', on);
-  $('selCount').textContent = plural(n, 'file') + ' selected';
+  $('selCount').textContent = working ? CHANGING.doing + '…' + (CHANGING.total > 1 ? ' ' + CHANGING.done + ' of ' + CHANGING.total : '') : n + ' selected';
+  // A disabled button drops focus. Hold it on the status, then give it back.
+  if (working && $('bulk').contains(document.activeElement) && document.activeElement !== $('selCount')) { bulkFocus = document.activeElement; $('selCount').focus({ preventScroll: true }); }
+  for (const b of qsa('button', $('bulk'))) b.disabled = working;
+  if (!working && bulkFocus) { if (document.activeElement === $('selCount') && on) bulkFocus.focus({ preventScroll: true }); bulkFocus = null; }
+  const list = selected();
+  qs('span', $('bDisable')).textContent = list.length && list.every((a) => a.disabled) ? 'Turn on' : 'Turn off';
   const pa = qs('[data-pickall]');
   if (pa) {
     const shown = S.shown || [];
@@ -968,12 +1248,15 @@ function syncBulk() {
     pa.indeterminate = !pa.checked && shown.some((s) => S.sel.has(s));
   }
 }
+document.addEventListener('changes', syncBulk);
 // What a bulk action acts on: the files that are both selected and on screen.
 const selected = () => { const vis = new Set(S.shown || []); return S.items.filter((a) => S.sel.has(a.slug) && vis.has(a.slug)); };
+const sharedProject = (list) => { const ps = [...new Set(list.map((a) => a.project || ''))]; return ps.length === 1 ? ps[0] : null; };
+const cleanTag = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/^-+/, '').slice(0, 32);
 $('bClear').addEventListener('click', () => { clearSelection(); announce('Selection cleared.'); $('search').focus(); });
 $('bCopy').addEventListener('click', () => {
   const picked = selected(), list = picked.filter((a) => !a.disabled && !expired(a));
-  if (!list.length) return toast('Disabled and expired files have no working link to copy.', { error: true });
+  if (!list.length) return toast('Turned off and ended files have no working link to copy.', { error: true });
   const lines = (urls) => urls.length === 1 ? urls[0] : list.map((a, i) => titleOf(a) + (a.app && a.app.version ? ' ' + a.app.version + (a.app.build && a.app.build !== a.app.version ? ' (' + a.app.build + ')' : '') : '') + '\n' + urls[i]).join('\n\n');
   let text = '';
   const p = Promise.all(list.map((a) => a.visibility === 'private' ? mintLink(a) : canonicalLink(a))).then((urls) => (text = lines(urls)));
@@ -984,18 +1267,18 @@ $('bCopy').addEventListener('click', () => {
       return toast([plural(list.length, 'link') + ' copied.',
         list.some((a) => a.visibility === 'private') && 'Anyone with a private link can open that file.',
         list.some((a) => a.visibility === 'password') && 'Send passwords separately.',
-        left && plural(left, 'disabled or expired file') + ' left out.'].filter(Boolean).join(' '));
+        left && plural(left, 'turned off or ended file') + ' left out.'].filter(Boolean).join(' '));
     }
     if (text) return copyByHand(text, 'Links');
     p.catch((err) => toast(err.message + '. No links were copied. Try again.', { error: true }));
   });
 });
-$('bMove').addEventListener('click', async () => {
+async function bulkMove() {
   const list = selected();
   const to = await pickProject('Move ' + fileNames(list), sharedProject(list));
   if (to !== null) moveFiles(list.map((a) => a.slug), to);
-});
-$('bTag').addEventListener('click', async () => {
+}
+async function bulkTag() {
   const list = selected();
   const box = document.createElement('div');
   const tags = [...new Set(S.items.flatMap((a) => a.tags || []))].sort();
@@ -1003,26 +1286,44 @@ $('bTag').addEventListener('click', async () => {
   const input = qs('input', box);
   const tag = await ask({ title: 'Tag ' + fileNames(list), node: box, read: () => cleanTag(input.value), okText: 'Add tag', focus: input, validate: (v) => v ? '' : 'Type a tag first.' });
   if (tag) tagFiles(list, tag);
-});
-$('bVis').addEventListener('click', () => askAccess(selected()));
-$('bDisable').addEventListener('click', () => turnOff(selected()));
-$('bTrash').addEventListener('click', () => trashFiles(selected()));
-$('bDelete').addEventListener('click', async () => {
+}
+const bulkToggle = () => { const list = selected(); return list.every((a) => a.disabled) ? turnOn(list) : turnOff(list); };
+async function bulkDelete() {
   const list = selected();
-  if (!(await confirmDlg('Delete ' + fileNames(list) + '?', 'Their links stop working for everyone, and the files are removed. You have a few seconds to undo.', 'Delete ' + plural(list.length, 'file'), true))) return;
-  S.sel.clear();
+  if (!(await confirmDlg('Delete ' + fileNames(list) + ' permanently?', 'Their links stop working for everyone. They do not go to Trash. You have a few seconds to undo.', 'Delete permanently', true))) return;
+  clearSelection();
   // The bar goes away under the keyboard: focus moves to Undo, which holds the timer while it
   // has focus, so a keyboard user can take it back.
   const row = deleteLater(list);
   const u = row && qs('[data-u]', row);
   if (u) setTimeout(() => u.focus(), 40);
+}
+$('bMove').addEventListener('click', bulkMove);
+$('bTag').addEventListener('click', bulkTag);
+$('bVis').addEventListener('click', () => askAccess(selected()));
+$('bDisable').addEventListener('click', bulkToggle);
+$('bTrash').addEventListener('click', () => trashFiles(selected()));
+// The rest of the actions. On a phone the bar keeps Copy and Move, and these move in here.
+$('bMore').addEventListener('click', () => {
+  const phone = matchMedia('(max-width: 760px)').matches;
+  const off = selected().every((a) => a.disabled);
+  openMenu($('bMore'), [
+    { head: plural(selected().length, 'file') },
+    ...(phone ? [
+      { label: 'Tag', icon: 'tag', act: bulkTag },
+      { label: 'Who can open', icon: 'lock', act: () => askAccess(selected()) },
+      { label: off ? 'Turn on' : 'Turn off', icon: off ? 'check' : 'off', act: bulkToggle },
+      { sep: true },
+      { label: 'Move to Trash', icon: 'trash', act: () => trashFiles(selected()) },
+    ] : []),
+    { label: 'Delete permanently', icon: 'trash', danger: true, act: bulkDelete },
+  ], 'More actions');
 });
-const sharedProject = (list) => { const ps = [...new Set(list.map((a) => a.project || ''))]; return ps.length === 1 ? ps[0] : null; };
-const cleanTag = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/^-+/, '').slice(0, 32);
 
 // ---------------------------------------------------------------------------------------------
 // Moving and project actions
 // ---------------------------------------------------------------------------------------------
+
 // A list of every project, radio buttons, plus "new project inside the one picked".
 function pickProject(title, current, opts) {
   opts = opts || {};
@@ -1101,11 +1402,20 @@ async function renameProject(from, to, opts) {
     let merge = false;
     if (S.projects.has(to)) { if (!(await offer())) return false; merge = true; }
     let r = await api('POST', '/api/projects/rename', merge ? { from, to, merge } : { from, to });
-    if (r.status === 409 && !merge && /merge/i.test(errText(r))) {
+    // By code, never by the words. A server without codes answers 409 for this only.
+    if (r.status === 409 && !merge && (r.data.code === 'name_taken' || !r.data.code)) {
       if (!(await offer())) return false;
       r = await api('POST', '/api/projects/rename', { from, to, merge: true });
     }
-    if (!r.ok) { toast(errText(r), { error: true }); return false; }
+    if (!r.ok) {
+      // A rename that stopped part way leaves files in both. Each one still in the old project is named.
+      await loadData();
+      renderAll();
+      const left = S.items.filter((x) => under(x.project, from));
+      if (left.length && S.items.some((x) => under(x.project, to))) reportStopped(left, from, r);
+      else toast(leafOf(from) + ' is not renamed. ' + whyNot(r), { error: true });
+      return false;
+    }
   } else {
     const list = S.items.filter((a) => under(a.project, from));
     if (!(await changeMany(list, { patch: (a) => ({ project: to + a.project.slice(from.length) }), doing: 'Renaming the project' }))) return false;
