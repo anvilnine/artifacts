@@ -85,12 +85,12 @@ async function sendChanges(items, op) {
       if (!r.ok) continue;
       item.done = true;
       if (body) {
-        const { password, ...local } = body;
+        const { password, undo, ...local } = body;
         if ('project' in local) local.project = local.project || undefined;
         if ('disabled' in local) local.disabled = local.disabled || undefined;
         // The server's stamp, never one of our own.
         local.updatedAt = r.data.updatedAt;
-        item.saved = { ...a, ...local, pinsHeld: r.data.pinsHeld, pinsRestored: r.data.pinsRestored };
+        item.saved = { ...a, ...local, pinsHeld: r.data.pinsHeld, pinsRestored: r.data.pinsRestored, linksRestored: r.data.linksRestored };
         const live = bySlug(a.slug);
         if (live) Object.assign(live, local);
       } else {
@@ -422,24 +422,31 @@ async function changeAccess(list, visibility, password) {
     visibility,
     patch: () => (password ? { visibility, password } : { visibility }),
     doing: 'Making ' + plural(list.length, 'file') + ' ' + words,
-    message: (done) => fileNames(done) + (done.length === 1 ? ' is' : ' are') + ' now ' + words + '.',
+    message: (done) => fileNames(done) + (done.length === 1 ? ' is' : ' are') + ' now ' + words + '.'
+      + (visibility === 'private' && done.some((a) => before.get(a.slug) === 'public') ? ' Links you sent before do not open any more. Copy ' + (done.length === 1 ? 'a new one.' : 'new ones.') : ''),
     canUndo: (done) => visibility === 'public' || done.every((a) => before.get(a.slug) === 'public'),
     undoable: (done) => (visibility === 'public' ? done.filter((a) => before.get(a.slug) !== 'public') : done),
     undo: (done) => (visibility === 'public' ? closeAgain(done, before) : changeAccess(done, 'public')),
   });
 }
-// Takes back a change to public. A password is gone, so those files become private; and a private
-// link sent before stays off (the server ends it when a file leaves private).
+// Takes back a change to public: a file that was private gets the links it sent back. A password is
+// gone, so a file that had one becomes private and its password has to be set again.
 function closeAgain(list, before) {
   const had = list.filter((a) => before.get(a.slug) === 'password').length;
   return changeMany(list, {
     visibility: 'private',
-    patch: () => ({ visibility: 'private' }),
+    patch: (a) => ({ visibility: 'private', ...(before.get(a.slug) === 'private' && { undo: true }) }),
     doing: 'Making ' + plural(list.length, 'file') + ' private',
-    message: (done) => fileNames(done) + (done.length === 1 ? ' is' : ' are') + ' private again. Copy new links: the ones sent before stay off.'
-      + (had ? ' ' + plural(had, 'file') + ' had a password, so set it again.' : ''),
+    message: (done) => {
+      const back = done.filter((a) => a.linksRestored).length;
+      const links = back === done.length ? ' The links you sent work again.'
+        : (back ? ' The links you sent for ' + plural(back, 'file') + ' work again.' : '') + ' Links you sent before do not open. Copy new ones.';
+      return fileNames(done) + (done.length === 1 ? ' is' : ' are') + ' private again.' + links + (had ? ' ' + plural(had, 'file') + ' had a password, so set it again.' : '');
+    },
   });
 }
+// Asked before a private file is made public, by every place that can do it.
+const publicAgain = (list) => ' Private links you sent keep working while ' + (list.length === 1 ? 'it is' : 'they are') + ' public. If you make ' + (list.length === 1 ? 'it' : 'them') + ' private again, they stop.';
 async function askAccess(list) {
   const v = await ask({
     title: 'Who can open ' + fileNames(list) + '?', okText: 'Change access', choices: [
@@ -454,7 +461,7 @@ async function askAccess(list) {
     password = await ask({ title: 'Set one password for ' + fileNames(list), input: { label: 'Password', type: 'password', autocomplete: 'new-password' }, okText: 'Protect', validate: (x) => (x ? '' : 'Type a password first.') });
     if (!password) return false;
   }
-  if (v === 'public' && list.some(gated) && !(await confirmDlg('Make ' + fileNames(list) + ' public?', 'Anyone with the address can open ' + (list.length === 1 ? 'it' : 'them') + '.', 'Make public'))) return false;
+  if (v === 'public' && list.some(gated) && !(await confirmDlg('Make ' + fileNames(list) + ' public?', 'Anyone with the address can open ' + (list.length === 1 ? 'it' : 'them') + '.' + (hadPrivate(list) ? publicAgain(list) : ''), 'Make public'))) return false;
   return changeAccess(list, v, password);
 }
 
