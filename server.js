@@ -70,7 +70,7 @@ import { compareVersion, readVersion, setVersionLimit, versionList, writeContent
 import { addFeedback, deleteFeedback, FEEDBACK_NOTICE, parseFeedback, readFeedback } from './lib/review-notes.js';
 import { carryHeld, heldBack, heldCount, openPins, putBackPins, setHeld, undoUntil } from './lib/undo.js';
 import { activePins, cleanPins, commitPins, createPin, pinExpiry, pinKey, pinName, retirePins, suggestedPinName } from './lib/pins.js';
-import { purgeTrash, trashDeadline } from './lib/trash.js';
+import { heldAddress, purgeTrash, trashDeadline } from './lib/trash.js';
 import { createUsage, parseReportUrl } from './lib/usage-report.js';
 import { createLimits, recordSize } from './lib/limits.js';
 import { readTicketKey, verifyLoginTicket } from './lib/login-ticket.js';
@@ -2344,11 +2344,11 @@ async function checkSettled(slug, meta) {
   }
 }
 
-const listTrash = () => listArtifactMetas({ trash: true });
+const listTrash = async () => (await listArtifactMetas({ trash: true })).filter((meta) => !heldAddress(meta.trashedAt));
 
 // Deleted for good, or past its last day in Trash, with the folder still to be removed. Nothing may
 // hand it out any more. See endForGood.
-const goneForGood = (meta) => trashDeadline(meta?.trashedAt) <= Date.now();
+const goneForGood = (meta) => heldAddress(meta?.trashedAt) || trashDeadline(meta?.trashedAt) <= Date.now();
 
 function trashItem(meta) {
   const { slug, type, title, trashedAt, visibility } = meta;
@@ -2392,11 +2392,12 @@ async function changeTrash(slug, action, expected, createdAt, { undo = false } =
       if ((action === 'delete' || undo || expected !== undefined) && expected !== meta.trashedAt) {
         throw new ApiError(409, 'Trash changed. Reload and try again.', 'changed_elsewhere');
       }
+      if (heldAddress(meta.trashedAt)) throw new ApiError(404, 'artifact not found');
       if (action === 'delete') {
         await removeArtifact(slug);
         return { deleted: slug };
       }
-      if (!(trashDeadline(meta.trashedAt) > Date.now())) throw new ApiError(404, 'artifact not found');
+      if (goneForGood(meta)) throw new ApiError(404, 'artifact not found');
       const hold = undo ? heldBack(meta, 'trash') : null;
       const kept = hold?.at === meta.trashedAt ? hold : null;
       delete meta.trashedAt;

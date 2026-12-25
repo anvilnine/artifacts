@@ -196,4 +196,16 @@ test('nothing of a file in Trash or turned off opens, also after a restart and o
   await json('PATCH', '/api/artifacts/last', { rotateToken: true });
   await json('PATCH', '/api/artifacts/last', { disabled: false });
   await check(one, liveOnly, 'after a new link');
+
+  // ---- a 1970 date only holds an address: it is no Trash, so nothing lists, restores or empties it ----
+  await json('POST', '/api/artifacts/last/trash');
+  const record = path.join(DATA_DIR, 'artifacts', 'last', 'meta.json');
+  const stored = JSON.parse(await readFile(record, 'utf8'));
+  const held = '1970-01-01T00:00:00.000Z';
+  await writeFile(record, JSON.stringify({ ...stored, trashedAt: held }));
+  assert.ok(!(await json('GET', '/api/trash')).some((row) => row.slug === 'last'));
+  assert.equal((await undo('last', held)).status, 404);
+  assert.equal((await one.api('DELETE', `/api/trash/last?trashedAt=${held}`)).status, 404);
+  const everything = new AdmZip(Buffer.from(await (await one.api('GET', '/api/export')).arrayBuffer()));
+  assert.ok(!JSON.parse(everything.readAsText('files.json')).files.some((file) => file.slug === 'last'));
 });
