@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
 
+import { readRecords } from './read-many.js';
 import { assertSafeKey, UnsafeKeyError } from './index.js';
 
 function isMissing(err) {
@@ -248,32 +249,57 @@ export async function createAt(root) {
       }
     },
 
-    async listMetas() {
+    async listMetas({ strict = false, previous } = {}) {
       let entries;
       try {
         entries = await fs.readdir(root, { withFileTypes: true });
       } catch (err) {
-        if (isMissing(err)) return [];
+        if (!strict && isMissing(err)) return [];
         throw err;
       }
       const slugs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
-      const metas = await Promise.all(
-        slugs.map(async (slug) => {
-          const buffer = await this.getBuffer(`${slug}/meta.json`).catch(() => null);
-          return buffer ? { slug, buffer } : null;
-        }),
-      );
-      return metas.filter(Boolean);
+      return readRecords(slugs, async slug => {
+        const key = `${slug}/meta.json`;
+        if (!previous) {
+          const buffer = await this.getBuffer(key);
+          return buffer && { slug, buffer };
+        }
+        // A folder without a record is an unfinished upload. Once we see the record,
+        // losing it before we can read it makes this count uncertain.
+        let st;
+        try {
+          st = await fs.lstat(resolveKey(key), { bigint: true });
+        } catch (err) {
+          if (isMissing(err)) return null;
+          throw err;
+        }
+        if (!st.isFile()) throw new Error('Invalid record file');
+        const stamp = fingerprint(st);
+        const known = previous.get(slug);
+        if (known?.stamp === stamp) {
+          // A failed replacement can leave a changed source under the old record.
+          if (strict) {
+            for (const [name, size] of known.sizes) {
+              const file = await fs.lstat(resolveKey(name));
+              if (!file.isFile() || file.size !== size) return { ...known, sizes: new Map() };
+            }
+          }
+          return known;
+        }
+        const buffer = await this.getBuffer(key);
+        if (!buffer) throw new Error('Record disappeared during count');
+        return { slug, buffer, stamp, sizes: new Map() };
+      }, strict);
     },
 
-    async listKeys(folder) {
+    async listKeys(folder, { strict = false } = {}) {
       const keys = [];
       async function walk(key) {
         let entries;
         try {
           entries = await fs.readdir(resolveKey(key), { withFileTypes: true });
         } catch (err) {
-          if (isMissing(err)) return;
+          if (!strict && isMissing(err)) return;
           throw err;
         }
         for (const entry of entries) {

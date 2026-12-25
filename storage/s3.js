@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 
 import { AwsClient } from 'aws4fetch';
 
+import { readRecords, reuseRecord } from './read-many.js';
 import { assertSafeKey, STORAGE_TIMEOUT_MS } from './index.js';
 
 // Mirror of server.js SLUG_RE — used to skip anything in a bucket that is not an artifact
@@ -106,8 +107,16 @@ export async function create() {
   // slow reader holds the response open and a deadline here would cut a healthy download in
   // half. It gets sendForStream below, which puts the same deadline on the wait for the
   // response headers and none on the body.
-  function send(url, init = {}) {
-    return client.fetch(url, { ...init, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) });
+  // The hosted store has one writer and returns sizes without ETags. Forget its
+  // copy on every attempted change, even if the reply was lost.
+  const hosted = process.env.HOSTED === '1';
+  const stamps = new Map();
+  async function send(url, init = {}, changedKey) {
+    try {
+      return await client.fetch(url, { ...init, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) });
+    } finally {
+      if (stamps.size && changedKey) stamps.delete(changedKey.split('/')[0]);
+    }
   }
 
   function sendForStream(url, init = {}) {
@@ -125,7 +134,7 @@ export async function create() {
 
   // Paginated ListObjectsV2. `delimiter` groups by "folder" (returns CommonPrefixes);
   // without it, returns every Key under the prefix. Handles >1000 keys via continuation.
-  async function* listPages(fullPrefix, delimiter) {
+  async function* listPages(fullPrefix, delimiter, strict = false) {
     let token;
     do {
       const u = new URL(`${endpoint}/${bucket}`);
@@ -139,10 +148,18 @@ export async function create() {
         throw new Error(`s3 list failed: ${res.status}`);
       }
       const xml = await res.text();
+      const truncated = xml.match(/<IsTruncated>\s*(true|false)\s*<\/IsTruncated>/)?.[1];
+      const next = truncated === 'true' ? decodeXml(xml.match(/<NextContinuationToken>(.*?)<\/NextContinuationToken>/s)?.[1] ?? '') : undefined;
+      if (strict && (!truncated || !/<ListBucketResult[ >]/.test(xml) || !/<\/ListBucketResult>\s*$/.test(xml) ||
+          (truncated === 'true' && (!next || next === token)))) throw new Error('Incomplete storage listing');
+      if (strict) {
+        const entries = (xml.match(/<Contents>/g) || []).length;
+        const count = xml.match(/<KeyCount>(\d+)<\/KeyCount>/)?.[1];
+        if (entries !== (xml.match(/<\/Contents>/g) || []).length || xml.includes('<CommonPrefixes>') ||
+            (count !== undefined && Number(count) !== entries)) throw new Error('Incomplete storage listing');
+      }
       yield xml;
-      token = /<IsTruncated>\s*true\s*<\/IsTruncated>/.test(xml)
-        ? decodeXml(xml.match(/<NextContinuationToken>(.*?)<\/NextContinuationToken>/s)?.[1] ?? '')
-        : undefined;
+      token = next;
     } while (token);
   }
 
@@ -161,11 +178,12 @@ export async function create() {
   }
 
   // Every storage key (slug/relpath) under one slug namespace.
-  async function listKeys(slug) {
+  async function listKeys(slug, { strict = false } = {}) {
     const keys = [];
-    for await (const xml of listPages(`${prefix}${slug}/`, undefined)) {
+    for await (const xml of listPages(`${prefix}${slug}/`, undefined, strict)) {
       for (const block of xml.matchAll(/<Contents>(.*?)<\/Contents>/gs)) {
         const k = block[1].match(/<Key>(.*?)<\/Key>/s)?.[1];
+        if (strict && !k) throw new Error('Missing storage key');
         if (k != null) keys.push(decodeXml(k).slice(prefix.length));
       }
     }
@@ -176,7 +194,7 @@ export async function create() {
     const res = await send(objectUrl(destKey), {
       method: 'PUT',
       headers: { 'x-amz-copy-source': `/${bucket}/${encodeKey(prefix + srcKey)}` },
-    });
+    }, destKey);
     if (!res.ok) {
       await drain(res);
       throw new Error(`s3 copy ${srcKey} -> ${destKey}: ${res.status}`);
@@ -186,7 +204,7 @@ export async function create() {
 
   async function deleteKeys(keys) {
     for (const key of keys) {
-      const res = await send(objectUrl(key), { method: 'DELETE' });
+      const res = await send(objectUrl(key), { method: 'DELETE' }, key);
       if (!res.ok && res.status !== 404) {
         await drain(res);
         throw new Error(`s3 delete ${key}: ${res.status}`);
@@ -259,7 +277,7 @@ export async function create() {
       const body = typeof data === 'string' ? Buffer.from(data) : data;
       const headers = {};
       if (contentType) headers['Content-Type'] = contentType;
-      const res = await send(objectUrl(key), { method: 'PUT', headers, body });
+      const res = await send(objectUrl(key), { method: 'PUT', headers, body }, key);
       if (!res.ok) {
         const detail = await res.text().catch(() => '');
         throw new Error(`s3 put ${key}: ${res.status} ${detail}`.trim());
@@ -267,15 +285,45 @@ export async function create() {
       await drain(res);
     },
 
-    async listMetas() {
-      const slugs = await listSlugs();
-      const metas = await Promise.all(
-        slugs.map(async (slug) => {
-          const buffer = await this.getBuffer(`${slug}/meta.json`).catch(() => null);
-          return buffer ? { slug, buffer } : null; // skip in-flight/corrupt items
-        }),
-      );
-      return metas.filter(Boolean);
+    async listMetas({ strict = false, previous } = {}) {
+      if (!previous) {
+        return readRecords(await listSlugs(), async slug => {
+          const buffer = await this.getBuffer(`${slug}/meta.json`);
+          return buffer && { slug, buffer };
+        }, strict);
+      }
+      // One paged LIST supplies both record validators and content lengths.
+      // Keep only the keys needed for counting, even on a site with many assets.
+      const rows = new Map();
+      for await (const xml of listPages(prefix, undefined, true)) {
+        for (const [, block] of xml.matchAll(/<Contents>(.*?)<\/Contents>/gs)) {
+          const key = decodeXml(block.match(/<Key>(.*?)<\/Key>/s)?.[1] ?? '');
+          if (!key || !key.startsWith(prefix)) throw new Error('Missing storage key');
+          const relative = key.slice(prefix.length);
+          const [slug, file] = relative.split('/', 2);
+          if (!SLUG_LIKE.test(slug) || !file || file.startsWith('site')) continue;
+          const size = Number(block.match(/<Size>(\d+)<\/Size>/)?.[1]);
+          if (!Number.isSafeInteger(size)) throw new Error('Missing storage size');
+          if (!rows.has(slug)) rows.set(slug, { slug, sizes: new Map() });
+          const row = rows.get(slug);
+          row.sizes.set(relative, size);
+          if (relative !== `${slug}/meta.json`) continue;
+          row.size = size;
+          row.stamp = block.match(/<ETag>(.+?)<\/ETag>/s)?.[1];
+          if (!row.stamp && hosted) {
+            if (!stamps.has(slug)) stamps.set(slug, {});
+            row.stamp = stamps.get(slug);
+          }
+        }
+      }
+      for (const slug of stamps.keys()) if (!rows.has(slug)) stamps.delete(slug);
+      return readRecords([...rows.values()].filter(row => row.size !== undefined), async row => {
+        const cached = reuseRecord(row, previous.get(row.slug));
+        if (cached.buffer) return cached;
+        row.buffer = await this.getBuffer(`${row.slug}/meta.json`);
+        if (row.buffer?.length !== row.size) throw new Error('Record changed during count');
+        return row;
+      }, strict);
     },
 
     // Rename a whole namespace. No atomic multi-object rename exists on S3, so: copy every
