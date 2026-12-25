@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { pipeline, Readable } from 'node:stream';
+import { finished, pipeline, Readable } from 'node:stream';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -3621,8 +3621,9 @@ async function exportRecords() {
   return { metas, skipped };
 }
 
-// One at a time: it reads the whole library. A reader that stops taking bytes is cut off, or it
-// would hold the only place for good.
+// One at a time: it reads the whole library. The place is given back when the response closes and not
+// when the reading ends, which can be long after or never: a read of storage cannot be taken back. A
+// reader that stops taking bytes is cut off, or it would hold the only place for good.
 let exporting = false;
 const EXPORT_IDLE_MS = 5 * 60 * 1000;
 
@@ -3641,15 +3642,17 @@ app.get('/api/export', downloadAuth('full'), async (req, res, next) => {
       throw new ApiError(429, ALREADY_PACKING, 'export_running');
     }
     exporting = true;
+    finished(res, () => { exporting = false; });
+    res.setTimeout(EXPORT_IDLE_MS, () => res.destroy());
     let records;
     try {
       records = await exportRecords();
     } catch (err) {
-      exporting = false;
       res.removeHeader('Content-Disposition');
       throw err;
     }
-    res.type('application/zip').setTimeout(EXPORT_IDLE_MS, () => res.destroy());
+    if (res.destroyed) return; // the caller left while the files were being listed
+    res.type('application/zip');
     const entries = libraryEntries({
       storage,
       ...records,
@@ -3662,7 +3665,6 @@ app.get('/api/export', downloadAuth('full'), async (req, res, next) => {
     // pipeline and not pipe: it stops the reading when the caller goes away, and it cuts the
     // connection on an error, so half a download never looks complete.
     pipeline(Readable.from(zipOut(entries, { date: date.getTime() })), res, (err) => {
-      exporting = false;
       if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('Could not finish a download of everything', err);
     });
   } catch (err) {
@@ -4069,6 +4071,10 @@ app.delete('/api/artifacts/:slug/preview', requireAuth('publish'), async (req, r
 app.get('/api/artifacts/:slug/preview', requireAuth('read'), async (req, res, next) => {
   try {
     const meta = await previewTarget(req.params.slug);
+    // A picture of the page shows what is on it, so the rule of /source holds here too.
+    const owner = hasScope(req.principal.scopes, 'full');
+    if (meta.disabled && !owner) return notFound(res);
+    if (isExpired(meta) && !owner) return expiredFor(req, res);
     const preview = cleanPreview(meta.preview);
     const bytes = preview ? await storage.getBuffer(previewKey(meta.slug, preview.type)) : null;
     if (!bytes) throw new ApiError(404, `"${meta.slug}" has no preview image`);
