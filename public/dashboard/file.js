@@ -219,6 +219,7 @@ function rebuildText(live, hunks) {
 // The page. It is painted part by part: a part is rewritten only when what it says changes, and
 // what somebody has typed but not saved is carried over.
 // ---------------------------------------------------------------------------------------------
+const SOUGHT = { slug: '', at: 0, busy: false };
 const FILE = { slug: '', key: '', versions: null, pins: null, pinEnd: '', notes: null, fresh: '', msg: {}, titling: false, pending: '', unseen: new Set() };
 const fileApi = (a, tail = '') => '/api/artifacts/' + encodeURIComponent(a.slug) + tail;
 const current = () => bySlug(FILE.slug);
@@ -640,7 +641,16 @@ function renderDetail(slug) {
   if (!S.loaded || !a) {
     FILE.slug = '';
     S.detailDirty = false;
-    v.innerHTML = !S.loaded
+    // A tool may have published it after this page was loaded, so the server is asked once.
+    const look = S.loaded && !(SOUGHT.slug === slug && (SOUGHT.busy || Date.now() - SOUGHT.at < 5000));
+    if (look) {
+      Object.assign(SOUGHT, { slug, busy: true });
+      loadData().finally(() => {
+        Object.assign(SOUGHT, { busy: false, at: Date.now() });
+        if (S.route.name === 'file' && S.route.slug === slug) renderAll();
+      });
+    }
+    v.innerHTML = !S.loaded || (SOUGHT.slug === slug && SOUGHT.busy)
       ? crumbsHtml(null) + (S.loadError ? loadErrorHtml() : `<div class="skel file-skel"></div>`)
       : crumbsHtml(null) + `<div class="empty-desk"><h1>Nothing at this address</h1><p>No file is called “${esc(slug)}”. It may have been renamed or deleted.</p><a class="btn" href="#library">${ic('back')}Back to the library</a></div>`;
     return;
