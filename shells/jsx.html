@@ -1,72 +1,46 @@
 <!doctype html>
-<html class="dk-wait">
+<html lang="en" class="dk-wait">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>{{TITLE}}</title>{{FAVICON}}
-<!-- Ahead of the CDN scripts, which hold the first paint: in dark mode the wait is dark. Both go
-     once the app draws, so the app owns the page's colours. -->
 <meta id="__scheme" name="color-scheme" content="light dark">
 <style>
   html.dk-wait { background: Canvas; color-scheme: light dark; }
+  body { margin: 0; }
   #__loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; font: 14px/1.4 system-ui, sans-serif; color: GrayText; animation: dk-appear .3s .25s both; }
   @keyframes dk-appear { from { opacity: 0; } }
 </style>
-<script src="https://cdn.tailwindcss.com"></script>
-<script type="importmap">
-{{IMPORT_MAP}}
-</script>
-<script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7/babel.min.js"></script>
-<style>
-  body { margin: 0; }
-  /* Tailwind + Babel load from external CDNs (see script tags above); the React
-     artifact owns its own body styling, so we only theme the error readout here. */
-  #__artifact_error { display: none; font-family: "IBM Plex Mono", ui-monospace, monospace; color: {{ERROR}}; padding: 16px; white-space: pre-wrap; }
-</style>
+<script async src="https://cdn.tailwindcss.com"></script>
+<script type="importmap">{{IMPORT_MAP}}</script>
+<script defer src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.29.21/babel.min.js"></script>
 </head>
 <body>
 <div id="root"></div>
-<div id="__artifact_error"></div>
 <div id="__loading" role="status">Opening</div>
-<script>
-  (function () {
-    var note = document.getElementById('__loading');
-    var root = document.getElementById('root');
-    var html = document.documentElement;
-    var slow;
-    function done() {
-      clearTimeout(slow);
-      watch.disconnect();
-      note.remove();
-      html.classList.remove('dk-wait');
-      var scheme = document.getElementById('__scheme');
-      if (scheme) scheme.remove();
-    }
-    var watch = new MutationObserver(done);
-    // The preview renderer takes a picture, and a picture of "Opening" is worse than none.
-    if (/HeadlessChrome/.test(navigator.userAgent)) return done();
-    watch.observe(root, { childList: true });
-    window.addEventListener('error', done);
-    slow = setTimeout(function () { note.textContent = 'Still opening. If nothing appears, check your connection and reload.'; }, 12000);
-  })();
-</script>
-<script>
-  window.addEventListener('error', function (e) {
-    // Read by the automatic preview renderer (lib/preview.js), which then stores nothing.
-    document.documentElement.setAttribute('data-render-failed', '');
-    var el = document.getElementById('__artifact_error');
-    el.style.display = 'block';
-    el.textContent = {{ERROR_LABEL}} + e.message;
-  });
-</script>
-<script type="text/babel" data-type="module" data-presets="react,typescript" data-filename="artifact.tsx">
-import React from 'react';
-import { createRoot } from 'react-dom/client';
-
-{{SOURCE}}
-
-createRoot(document.getElementById('root')).render(<__ArtifactDefault />);
+<div id="__artifact_error" class="lift" role="alert" hidden>
+  <main class="sheet">
+    {{SENDER}}
+    <h1></h1>
+    <pre></pre>
+    <p class="lead">If someone shared this page with you, ask them for an updated link.</p>{{FOOTER}}
+  </main>
+</div>
+<template id="__error_style">
+  <style>
+{{PAGE_CSS}}
+    #__artifact_error h1 { margin: 0 0 var(--s3); font: 800 28px/1.15 var(--disp); letter-spacing: -.02em; }
+    #__artifact_error pre { margin: var(--s4) 0; font: 14px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  </style>
+</template>
+<script type="application/json" id="__source">{{SOURCE}}</script>
+<script type="module">
+{{RUNTIME}}
+openReactPage({
+  source: JSON.parse(document.getElementById('__source').textContent),
+  errorLabel: {{ERROR_LABEL}},
+});
 </script>
 </body>
 </html>
