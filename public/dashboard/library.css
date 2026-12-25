@@ -1,4 +1,4 @@
-/* The library: tools, tabs, cards, folders, the table, empty desk, first run, selection bar, drag, trash. */
+/* The library: tools, tabs, cards, folders, the table, empty desk, selection bar, drag, trash. */
 .file-more { float: right; position: relative; z-index: 2; }
 .sheet > .file-more { position: absolute; top: 1px; right: 12px; }
 @media (pointer: coarse) { .sheet > .file-more { top: -5px; right: 6px; } }
@@ -208,16 +208,6 @@ body.has-bulk main { padding-bottom: calc(var(--bulk-h, 56px) + 64px); }
 .dragmask b { display: block; font: 800 30px/1 var(--disp); font-stretch: 88%; letter-spacing: -.03em; }
 .dragmask span { display: block; margin-top: 10px; color: var(--muted); font-weight: 600; overflow-wrap: anywhere; }
 
-/* first run */
-.empty { max-width: 980px; margin: 12px auto 0; }
-.empty .lift { max-width: 640px; margin: 0 auto 44px; }
-.empty .h1 { font-size: clamp(38px, 5vw, 58px); line-height: .94; margin: 14px 0 12px; }
-.empty .lead { color: var(--muted); margin: 0 0 18px; font-size: 16px; }
-.paths { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
-.paths .panel { margin: 0; }
-.paths h2 { font-size: 17px; margin: 4px 0 6px; }
-.paths p { color: var(--muted); }
-
 @media (min-width: 761px) and (max-width: 900px) {
   .tbl .c-upd { display: none; }
 }
@@ -269,8 +259,6 @@ body.has-bulk main { padding-bottom: calc(var(--bulk-h, 56px) + 64px); }
   .bulk #bCopy { grid-column: 1 / -1; }
   .bulk #bClear { position: absolute; top: 6px; right: 6px; width: 40px; height: 40px; }
   body.has-bulk main { padding-bottom: calc(110px + var(--bulk-h, 160px) + env(safe-area-inset-bottom)); }
-  .paths { grid-template-columns: minmax(0, 1fr); }
-  .empty .lift { margin-bottom: 26px; }
   .foot { gap: 0; }
 }
 @media (max-width: 480px) {

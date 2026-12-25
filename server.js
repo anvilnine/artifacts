@@ -53,7 +53,7 @@ import { libraryEntries } from './lib/export.js';
 import { zipOut } from './lib/zip-out.js';
 import { createConfigStore } from './lib/config.js';
 import { createFeedback, httpUrl } from './lib/feedback.js';
-import { createStartStore } from './lib/getting-started.js';
+import { START_MARKS, createStartStore } from './lib/getting-started.js';
 import { fileName, guessArtifactTitle } from './lib/artifact-title.js';
 import { ApiError, clientFacingError } from './lib/errors.js';
 import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
@@ -3486,12 +3486,17 @@ app.post('/api/feedback', requireSession, jsonFeedback, async (req, res, next) =
 
 async function startStatus(req, res, next) {
   try {
-    const hidden = req.method === 'PUT' ? req.body?.hidden : undefined;
-    if (req.method === 'PUT' && typeof hidden !== 'boolean') {
-      throw new ApiError(400, 'Send hidden as true or false.');
+    const { hidden, seen } = req.method === 'PUT' ? req.body ?? {} : {};
+    if (req.method === 'PUT') {
+      if (seen !== undefined && !START_MARKS.includes(seen)) {
+        throw new ApiError(400, `Send seen as one of: ${START_MARKS.join(', ')}.`);
+      }
+      if (typeof hidden !== 'boolean' && (hidden !== undefined || seen === undefined)) {
+        throw new ApiError(400, 'Send hidden as true or false.');
+      }
     }
     const metas = await listArtifactMetas({ own: true });
-    const state = await readStart({ visit: req.method === 'GET', hidden });
+    const state = await readStart({ visit: req.method === 'GET', hidden, seen });
     res.set('Cache-Control', 'no-store').json({
       ...state,
       steps: {
@@ -4259,7 +4264,8 @@ const DASHBOARD_FONTS = new Map(
 app.get('/fonts/:file', (req, res, next) => {
   const font = DASHBOARD_FONTS.get(req.params.file);
   if (!font) return next();
-  res.set({ 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
+  // Any origin may use them: a page previewed in a sandbox has none of its own.
+  res.set({ 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Origin': '*' });
   res.type('font/woff2').send(font);
 });
 

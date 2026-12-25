@@ -21,6 +21,7 @@
 <link rel="stylesheet" href="/dashboard/file.css">
 <link rel="stylesheet" href="/dashboard/connect.css">
 <link rel="stylesheet" href="/dashboard/settings.css">
+<link rel="stylesheet" href="/dashboard/start.css">
 <style>{{BRAND_STYLE}}</style>
 </head>
 <body data-state="boot">
@@ -109,6 +110,7 @@
     </div>
     <nav class="nav rail-tools" aria-label="Tools">
       <a href="#connect" data-r="connect" title="Connect"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg><span>Connect</span></a>
+      <button class="navbtn" type="button" data-help title="Help and feedback" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg><span>Help and feedback</span></button>
       <a href="#settings" data-r="settings" title="Settings"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg><span>Settings</span></a>
     </nav>
     <div class="rail-foot">
@@ -128,6 +130,7 @@
     <main id="main" tabindex="-1">
       <!-- What the owner needs to know on every screen: closed, paused, nearly full. -->
       <div id="banners" class="banners" role="region" aria-label="Notices"></div>
+      <p class="arriving" role="status">Opening your files…</p>
       <!-- LIBRARY (also a project, and the unfiled pile) -->
       <section class="view" id="vLibrary" aria-labelledby="libTitle">
         <div id="libCrumbs"></div>
@@ -138,6 +141,7 @@
             <button class="btn btn-blue" type="button" data-new><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New file</button>
           </div>
         </div>
+        <div id="startTop"></div>
         <div class="tools" id="libTools">
           <div class="search" role="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
             <label class="sr" for="search">Search files</label>
@@ -188,17 +192,20 @@
 
       <!-- FIRST RUN: nothing published yet -->
       <section class="view" id="vEmpty" hidden aria-labelledby="emTitle">
-        <div class="empty">
-          <div class="lift"><div class="lift-in">
-            <p class="fname">your-first-file.html</p>
-            <p class="h1" id="emTitle" role="heading" aria-level="1">Drop a file.<br>Get a link.</p>
-            <p class="lead">Your desk is empty. HTML, Markdown, React, PDF, BPMN, a zipped site or an app build. Files live on this server, and new ones stay private until you say otherwise.</p>
-            <div class="drop" id="emptyDrop"><svg class="i" style="width:28px;height:28px;color:var(--acc-t)" aria-hidden="true"><use href="#i-upload"/></svg><p class="hint">Drag a file anywhere on this page, paste with Ctrl+V, or</p><button class="btn btn-blue" type="button" data-new>Choose a file</button></div>
-          </div></div>
-          <div class="paths">
-            <div class="panel"><p class="kick">1 · Browser</p><h2>Drop or paste</h2><p>Drop a file here, or paste HTML or Markdown. You get a private link back.</p></div>
-            <div class="panel"><p class="kick">2 · Terminal</p><h2>Use the CLI</h2><pre class="slab" style="padding-top:14px;font-size:12px"><span class="p">$</span> artifacts publish report.html</pre></div>
-            <div class="panel"><p class="kick">3 · Agent</p><h2>Connect an agent</h2><p>Create a Publish key, add the MCP server, and ask for a page. <a href="#connect">Set it up</a></p></div>
+        <div class="first-lift">
+          <div class="first-sheet" id="firstSheet">
+            <div id="firstKiln"></div>
+            <h1 id="emTitle">Drop a file.<br>Get a link.</h1>
+            <p class="first-lead">Your page stays private until you share its link.</p>
+            <div class="first-acts">
+              <button class="btn btn-blue" type="button" id="firstPick" data-publishes>Choose a file</button>
+              <button class="btn" type="button" id="firstPaste" data-publishes>Paste text</button>
+            </div>
+            <p class="first-err" id="firstErr" role="alert"></p>
+            <p class="first-hint">Drop it anywhere on this page.</p>
+            <p class="first-formats" id="firstFormats"></p>
+            <p class="first-local" id="firstLocal" hidden></p>
+            <p class="first-sample" id="firstSampleRow">Nothing at hand? <button class="linkbtn" type="button" id="firstSample" data-publishes>Publish a sample page</button></p>
           </div>
         </div>
       </section>
@@ -465,7 +472,7 @@
 
 <div class="toasts" id="toasts">
   <div id="undoStack"></div>
-  <div class="toast" id="toast" role="status" aria-live="polite"><span class="dot"></span><span class="msg" id="toastMsg"></span><button class="btn btn-ghost sm ib" type="button" id="toastX" aria-label="Dismiss"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"><span class="dot"></span><span class="msg" id="toastMsg"></span><button class="btn sm" type="button" id="toastReport" hidden>Report this</button><button class="btn btn-ghost sm ib" type="button" id="toastX" aria-label="Dismiss"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
 </div>
 <div class="sr" id="live" aria-live="polite"></div>
 <div class="dragmask" id="dragmask" aria-hidden="true"><div><b>Drop to publish</b><span id="dragWhere"></span></div></div>
@@ -555,8 +562,8 @@
   <div class="dlg-f" id="inspectLinks"></div>
 </div></dialog>
 
-<dialog id="dDone" aria-labelledby="dDoneT"><div class="dlg">
-  <div class="dlg-h"><h2 id="dDoneT" tabindex="-1">On your desk</h2><button class="btn btn-ghost ib" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+<dialog id="dDone" aria-labelledby="dDoneT"><div class="dlg narrow">
+  <div class="dlg-h"><h2 id="dDoneT" tabindex="-1">Publishing…</h2><button class="btn btn-ghost ib" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
   <div id="tickets"></div>
   <div id="doneNext"></div>
   <div class="dlg-f" id="doneFoot"></div>
@@ -583,6 +590,38 @@
   </div>
 </div></dialog>
 
+<input type="file" id="quickIn" class="sr" multiple tabindex="-1" aria-label="Choose files to publish">
+
+<!-- HELP AND FEEDBACK -->
+<dialog id="dHelp" aria-labelledby="dHelpT"><div class="dlg">
+  <div class="dlg-h"><h2 id="dHelpT">Help and feedback</h2><button class="btn btn-ghost ib" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div id="helpMain">
+    <div class="help-links">
+      <a class="btn sm" id="helpGuides" target="_blank" rel="noopener noreferrer">Read the guides</a>
+      <button class="btn sm" type="button" id="helpStart">Getting started</button>
+      <button class="btn sm" type="button" id="helpKeysBtn" aria-expanded="false" aria-controls="helpKeys">Keyboard shortcuts</button>
+    </div>
+    <dl class="help-keys" id="helpKeys" hidden></dl>
+    <form id="helpForm" novalidate>
+      <fieldset><legend>Tell us something</legend>
+        <div class="kinds">
+          <label><input type="radio" name="helpKind" value="bug" checked><span>Something is broken</span></label>
+          <label><input type="radio" name="helpKind" value="idea"><span>I have an idea</span></label>
+          <label><input type="radio" name="helpKind" value="question"><span>I have a question</span></label>
+        </div>
+      </fieldset>
+      <div class="field"><label for="helpText" id="helpTextLabel">What happened, and what did you expect?</label><textarea id="helpText" rows="5" maxlength="3500" aria-describedby="helpTextErr"></textarea><p class="err" id="helpTextErr" role="alert"></p></div>
+      <div class="help-details"><label><input type="checkbox" id="helpDetails" checked> Add technical details</label><button class="linkbtn" type="button" id="helpSee" aria-expanded="false" aria-controls="helpSeen">See them</button></div>
+      <pre class="help-seen" id="helpSeen" hidden></pre>
+      <div class="help-fail" id="helpFail" role="alert" hidden></div>
+      <p class="help-note" id="helpNote"></p>
+      <p class="help-note" id="helpSecurity" hidden>A security problem? <a href="https://github.com/anvilnine/artifacts/security/advisories/new" target="_blank" rel="noopener noreferrer">Report it privately.</a></p>
+      <div class="dlg-f"><button class="btn btn-blue" type="submit" id="helpSend">Send</button></div>
+    </form>
+  </div>
+  <div class="help-thanks" id="helpThanks" hidden role="status"><p></p><button class="btn" type="button" data-close>Close</button></div>
+</div></dialog>
+
 <!-- GENERIC: confirm, prompt, choices, QR, embed, move -->
 <dialog id="dAsk" aria-labelledby="dAskT"><div class="dlg narrow">
   <form id="askForm" novalidate>
@@ -601,6 +640,7 @@
 <script src="/dashboard/file.js"></script>
 <script src="/dashboard/connect.js"></script>
 <script src="/dashboard/settings.js"></script>
+<script src="/dashboard/start.js"></script>
 <script src="/dashboard/boot.js"></script>
 </body>
 </html>

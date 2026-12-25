@@ -75,9 +75,10 @@ async function showApp() {
   renderConnect.loaded = false;
   $('keyReveal').innerHTML = '';
   route(true);
-  await Promise.all([loadConfig(), loadData()]);
+  await Promise.all([loadConfig(), loadData(), loadStart()]);
   if (S.route.name === 'file' && bySlug(S.route.slug)) remember(S.route.slug);
   renderAll();
+  arrive();
 }
 (async () => {
   try {

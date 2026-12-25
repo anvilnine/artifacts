@@ -32,4 +32,8 @@ test('concurrent visits count once an hour and keep the previous visit after a r
   assert.equal(second.previousVisitAt, first.lastVisitAt);
   assert.deepEqual(await reopened({ visit: true }), second);
   assert.equal(writes, 3);
+  // A moment that was seen stays seen, or the first run would play again after a later change.
+  await reopened({ seen: 'door' });
+  await reopened({ hidden: false });
+  assert.deepEqual((await createStartStore(storage, clock)()).seen, ['door']);
 });

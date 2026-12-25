@@ -432,7 +432,7 @@ function renderBanners() {
 }
 
 // Buttons that cannot work look off and say why. They stay focusable, so the reason can be found.
-const NEW_ACTIONS = '[data-new], #vFile [data-act=dup]';
+const NEW_ACTIONS = '[data-new], [data-publishes], #vFile [data-act=dup]';
 const REPLACE_ACTIONS = '#vFile [data-act=replace], #vFile [data-act=rebuild], #vFile [data-act=pv-up], #vFile [data-act=pv-regen], [data-version-restore]';
 const offReason = (el) => {
   if (el.matches(NEW_ACTIONS)) return publishBlock();
