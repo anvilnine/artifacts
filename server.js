@@ -3950,7 +3950,7 @@ app.get('/api/uploads', requireAuth('publish'), async (req, res) => {
   const upload = uploadFrom(req);
   if (!upload) throw new ApiError(400, `send the header ${UPLOAD_ID_HEADER}`);
   const wanted = wantedSlug(req.query.slug);
-  if (wanted !== undefined && !SLUG_RE.test(wanted)) throw new ApiError(400, SLUG_MESSAGE);
+  if (wanted !== undefined && !SLUG_RE.test(wanted)) throw slugError(wanted);
   const slug = wanted ?? upload.address;
   const mark = upload.mark(slug);
   if (uploading.has(mark)) return res.json({ state: 'running' });

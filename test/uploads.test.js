@@ -111,6 +111,10 @@ test('an id finds nothing that another key sent, and says nothing about a file i
   for (const text of [asRead, asVisitor]) assert.ok(!text.includes(id) && !/"upload"/.test(text));
   assert.equal((await server.api('GET', '/api/uploads?slug=mine', undefined, { 'X-Upload-Id': id, Authorization: `Bearer ${reader}` })).status, 403);
   assert.equal((await send(server, 'short', KINDS.text('other'))).status, 400);
+  // A question that cannot be answered says why.
+  const oddAddress = await server.api('GET', '/api/uploads?slug=My%20file', undefined, { 'X-Upload-Id': id });
+  assert.deepEqual([oddAddress.status, /has a character/.test((await oddAddress.json()).error)], [400, true]);
+  assert.equal((await server.api('GET', '/api/uploads')).status, 400);
 
   // A file the owner moved to Trash stays there, and no second one is made.
   await server.api('POST', '/api/artifacts/mine/trash', {});
