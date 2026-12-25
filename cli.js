@@ -160,7 +160,9 @@ try {
 }
 
 const [command, ...args] = positionals;
-if (opts.json && !['publish', 'deploy', 'update', 'delete'].includes(command)) {
+// The commands that tell a missing file apart, with exit code 3.
+const JSON_COMMANDS = ['publish', 'deploy', 'update', 'delete'];
+if (opts.json && !JSON_COMMANDS.includes(command)) {
   fail('--json requires publish, deploy, update or delete');
 }
 
@@ -201,10 +203,16 @@ async function request(apiPath, options) {
   }
 }
 
-function failResponse(res, body) {
-  if (res.status === 401) fail('Check ARTIFACTS_API_KEY because the server refused your key.');
-  if (res.status === 403 && body.includes('requires \\"')) fail('This command needs an API key with permission to run it.');
-  fail(`${res.status} ${res.statusText}: ${body.trim()}`);
+const installHint = (message) => message.replace('Send it to the /app route without /installable', 'Upload it without --require-installable');
+
+function failResponse(res, body, exitCode = 1) {
+  let detail;
+  try { detail = JSON.parse(body); } catch {}
+  let message = `${res.status} ${res.statusText}: ${installHint(detail?.error || body.trim())}`;
+  if (res.status === 401) message = 'Check ARTIFACTS_API_KEY because the server refused your key.';
+  const scope = res.status === 403 && /requires (".+" scope)/.exec(detail?.error)?.[1];
+  if (scope) message = `This command needs an API key with ${scope}.`;
+  fail(message, res.status, detail, exitCode);
 }
 
 async function api(method, apiPath, { body, contentType, auth = true, onHeaders, allowMissing = false } = {}) {
@@ -220,19 +228,18 @@ async function api(method, apiPath, { body, contentType, auth = true, onHeaders,
     let detail;
     try { detail = JSON.parse(text); } catch {}
     // An older server or a proxy can return 404 without confirming a free address.
-    const missing = res.status === 404 && detail?.code === 'artifact_not_found';
+    const missing = res.status === 404 && detail?.code === 'artifact_not_found' && JSON_COMMANDS.includes(command);
     if (allowMissing && missing) return null;
     if (allowMissing && res.status === 404) {
       fail('404 without confirmation that the slug is free. Check the server URL and version before retrying --upsert.', 404, detail);
     }
     // An older server has no route for a checked build, so it stored nothing.
-    if (res.status === 404 && !detail?.code && opts['require-installable']) {
+    if (res.status === 404 && (!detail?.code || detail.code === 'route_not_found') && opts['require-installable']) {
       fail('this server is too old to check --require-installable. Nothing was uploaded. Update the server, or upload without the option.', 404);
     }
-    if (!opts.json && [401, 403].includes(res.status)) failResponse(res, text);
-    const status = `${res.status} ${res.statusText}`;
-    let message = opts.json ? detail?.error || status : `${status}: ${text.trim()}`;
-    if (detail?.code === 'build_not_installable') message = message.replace('Send it to the /app route without /installable', 'Upload it without --require-installable');
+    if (!opts.json) failResponse(res, text, missing ? 3 : 1);
+    let message = detail?.error || `${res.status} ${res.statusText}`;
+    if (detail?.code === 'build_not_installable') message = installHint(message);
     fail(message, res.status, detail, missing ? 3 : 1);
   }
   onHeaders?.(res.headers);
@@ -290,12 +297,17 @@ function isZip(bytes) {
 function fail(message, status = null, detail, code = 1) {
   if (opts.json) {
     printJson({
-      error: message, status, code: detail?.code, currentRevision: detail?.currentRevision,
+      error: message, status, code: detail?.code, next_step: detail?.next_step, docs_url: detail?.docs_url,
+      retry_after: detail?.retry_after, currentRevision: detail?.currentRevision,
       ...(stored && { stored: true, slug: stored.slug, url: stored.url }),
     });
     process.exit(code);
   }
   console.error(`artifacts: ${message.replace(/[\r\n]+/g, ' ')}`);
+  if (typeof detail?.next_step === 'string') {
+    const wait = Number.isFinite(detail.retry_after) ? ` (retry_after: ${detail.retry_after} seconds)` : '';
+    console.error(`next: ${detail.next_step.replace(/[\r\n]+/g, ' ')}${wait}`);
+  }
   process.exit(code);
 }
 

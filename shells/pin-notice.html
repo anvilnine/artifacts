@@ -1,41 +1,109 @@
+<div class="pinrow{{ASK_CLASS}}" id="pinrow">
+  <p class="pinline">
+    <strong>Pinned copy</strong>
+    <span>The version from <time id="pinDate" datetime="{{SAVED_ISO}}">{{SAVED_DATE}}</time>, kept as it was.</span>
+    <span class="answered" id="answered" hidden>Your answer was sent.</span>
+  </p>{{ASK_BUTTON}}
+</div>
+<template id="endedPage">
+  <div class="lift">
+    <main class="sheet" tabindex="-1">
+      {{SENDER}}
+      <h1>This copy is no longer shared</h1>
+      <p class="lead">Its link has ended. If you still need it, ask the person who sent it.</p>
+      <div class="kept" id="kept" hidden>
+        <label for="keptNote">Your answer was not sent. Copy it, so you can send it another way.</label>
+        <textarea id="keptNote" rows="6" readonly dir="auto"></textarea>
+        <button class="line-btn" id="keptCopy" type="button">Copy it</button>
+        <p role="status" id="keptStatus"></p>
+      </div>{{FOOTER}}
+    </main>
+  </div>
+</template>
 <style>
-  .fixed { flex: 0 0 auto; padding: 6px 12px; text-align: center; background: var(--paper); color: var(--muted); font-size: 13px; border-bottom: 1px solid var(--hair); }
+  .pinrow {
+    flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3);
+    min-height: 40px; padding: var(--s2) var(--s3) var(--s2) var(--s4);
+    background: var(--paper); border-bottom: 1px solid var(--hair);
+  }
+  .pinline { flex: 1 1 11rem; min-width: 0; margin: 0; color: var(--muted); font-size: .8125rem; line-height: 1.45; }
+  .pinline strong { color: var(--ink); font-weight: 600; margin-right: var(--s2); }
+  .pinline time { white-space: nowrap; }
+  .pinline .answered { display: block; color: var(--ink); font-weight: 600; }
+  .answered::before { content: '✓ '; color: var(--acc-t); }
+  .pinrow button { flex: 0 0 auto; margin-left: auto; }
+  /* On a phone the answer is one press from the thumb: its own row at the bottom. */
+  @media (max-width: 699px) {
+    .pinrow.ask { order: 9; border-bottom: 0; border-top: 1px solid var(--hair); padding: var(--s2) var(--s2) max(var(--s2), env(safe-area-inset-bottom)) var(--s3); }
+    .pinrow.ask .pinline { flex-basis: 9rem; font-size: .75rem; }
+    .pinrow.ask .pinline strong { display: block; font-size: .8125rem; }
+    body.answering .pinrow.ask { display: none; }
+  }
+
+{{PAPER_CSS}}
+  body.ended { display: block; height: auto; min-height: 100vh; min-height: 100dvh; overflow: auto; }
+  body.ended .lift { margin: 0 auto; max-width: 440px; padding: var(--s6) var(--s4); }
+  .kept { margin-top: var(--s5); }
+  .kept label { display: block; margin-bottom: var(--s2); font-weight: 600; }
+  .kept textarea { display: block; width: 100%; margin-bottom: var(--s3); padding: var(--s3); border: 1.5px solid var(--edge); border-radius: 10px; background: var(--raised); color: var(--ink); font: 400 1rem/1.45 var(--sans); resize: vertical; }
+  .kept p { margin: var(--s2) 0 0; font-size: .875rem; }
 </style>
 <script>
 (() => {
+  // The date in the reader's own time zone, before the page is first drawn.
+  const time = document.getElementById('pinDate');
+  const saved = new Date(time.dateTime);
+  if (!Number.isNaN(saved.getTime())) {
+    time.textContent = saved.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+    time.title = 'Saved ' + saved.toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short' });
+  }
+
   let checking = false, ended = false;
+  // The link ended: the copy leaves the screen, and whatever was not sent is handed back.
+  function end() {
+    ended = true;
+    clearInterval(timer);
+    const note = (document.getElementById('answerNote')?.value || '').trim();
+    const decision = document.querySelector('.choice[aria-pressed="true"]')?.textContent.trim() || '';
+    const unsent = [decision, note].filter(Boolean).join('\n\n');
+    const page = document.getElementById('endedPage').content.cloneNode(true);
+    // The sheet's styles sit beside this row, and would leave with the rest of the page.
+    document.head.append(...document.body.querySelectorAll('style'));
+    document.body.replaceChildren(page);
+    document.body.className = 'ended';
+    document.title = 'This copy is no longer shared';
+    const sheet = document.querySelector('.sheet');
+    if (unsent) {
+      const field = document.getElementById('keptNote');
+      const status = document.getElementById('keptStatus');
+      field.value = unsent;
+      document.getElementById('kept').hidden = false;
+      document.getElementById('keptCopy').addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(unsent);
+          status.textContent = 'Copied.';
+        } catch {
+          field.focus();
+          field.select();
+          status.textContent = document.execCommand('copy') ? 'Copied.' : 'This browser blocked the copy. The text is selected, so you can copy it yourself.';
+        }
+      });
+    }
+    sheet.focus({ preventScroll: true });
+  }
   async function check() {
     if (checking || ended) return;
     checking = true;
     try {
       const r = await fetch(location.pathname, { method: 'HEAD', cache: 'no-store' });
-      if (r.status === 404) {
-        ended = true; // Checking again would replace the note below.
-        document.title = 'Link unavailable';
-        const message = document.createElement('main');
-        message.textContent = 'This fixed copy is no longer available.';
-        message.style.cssText = 'margin:auto;padding:2rem;line-height:1.5;text-align:center';
-        const typed = document.querySelector('#feedback textarea')?.value.trim();
-        if (typed) {
-          const kept = document.createElement('textarea');
-          kept.readOnly = true;
-          kept.value = typed;
-          kept.rows = 8;
-          kept.style.cssText = 'display:block;width:min(560px,100%);margin:.5rem auto 0;padding:.5rem;font:inherit';
-          const label = document.createElement('label');
-          label.append('This note was still in the form. Copy it if you need it.', kept);
-          label.style.cssText = 'display:block;margin-top:1.5rem';
-          message.append(label);
-        }
-        document.body.replaceChildren(message);
-        clearInterval(timer);
-      }
-    } catch { /* Retry after a network interruption. */ }
+      if (r.status === 404) end();
+    } catch { /* Try again after a network break. */ }
     finally { checking = false; }
   }
   const timer = setInterval(check, 10000);
   addEventListener('pageshow', check);
   addEventListener('focus', check);
+  addEventListener('online', check);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
 })();
 </script>

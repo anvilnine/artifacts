@@ -119,7 +119,8 @@ Use `http://localhost:3001` in the rest of the quick start.
 
 ### `unauthorized`
 
-The key is empty, wrong, expired, disabled or revoked. Run the `Publish key:` command again in the
+The key is empty, wrong, expired, disabled or revoked. The `code` in the answer says which: `key_missing`,
+`key_ended` for an expired or disabled one, or `key_invalid`. Run the `Publish key:` command again in the
 shell you publish from and paste the key. If that fails, look at the key in **Connect**. Enable it if it
 is disabled. Otherwise create a new one.
 

@@ -27,7 +27,8 @@ printf 'Publish key: '; read -rs ARTIFACTS_API_KEY; echo; export ARTIFACTS_API_K
 ## Commands
 
 Run `artifacts --help` for usage or `artifacts --version` for the installed version.
-The CLI sends errors to stderr and exits with status `1`.
+The CLI sends errors to stderr and exits with status `1`. When the server says what to do next, that follows
+on a second line that starts with `next:`.
 
 ```
 artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable]
@@ -249,12 +250,13 @@ stored and its link does not open. A delete returns `deleted`. Keep the result p
 access token.
 
 Errors include `error` and the HTTP `status` (`null` for local or network
-failures). Some errors also give a `code` or `currentRevision`. If the file was
+failures). An error from the server also has its [`code`](api.md#errors) and, where they apply, `next_step`,
+`docs_url`, `retry_after` and `currentRevision`. If the file was
 stored and a later step failed, such as the notes or the preview image, the error
 has `stored: true` with the `slug` and `url`. Do not upload it again as a new file.
 
 ```json
-{"error":"slug \"pr-42\" not found","status":404,"code":"artifact_not_found"}
+{"error":"slug \"pr-42\" not found","status":404,"code":"artifact_not_found","next_step":"Look for the file in the list. If it is not there, ask the person before you publish it again, because it may be in Trash."}
 ```
 
 Exit 0 means success. Exit 3 means the server confirmed the artifact was
