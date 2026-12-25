@@ -33,10 +33,10 @@ const PRODUCT = ((qs('[data-product]') || {}).textContent || '').trim() || 'Drop
 // Routes: #library  #project/<path>  #unfiled  #a/<slug>  #connect  #settings[/<section>]
 // ---------------------------------------------------------------------------------------------
 const views = new Map([
-  ['recent', { label: 'Recent', icon: 'clock', hint: 'Last 50 files opened or previewed in this browser.', has: a => recent.includes(a.slug) }],
+  ['recent', { label: 'Recent', icon: 'history', hint: 'Last 50 files opened or previewed in this browser.', has: a => recent.includes(a.slug) }],
   ['starred', { label: 'Starred', icon: 'star', hint: 'Files starred from the file menu in this browser.', has: a => stars.has(a.slug) }],
-  ['unfiled', { label: 'Unfiled', icon: 'files', hint: 'Files without a project.', has: a => !a.project }],
-  ['expiring', { label: 'Expiring soon', icon: 'clock', hint: 'Links that expire within 30 days.', has: expiring }],
+  ['unfiled', { label: 'No project', icon: 'inbox', hint: 'Files without a project.', has: a => !a.project }],
+  ['expiring', { label: 'Expiring soon', icon: 'hourglass', hint: 'Links that expire within 30 days.', has: expiring }],
   ['disabled', { label: 'Disabled', icon: 'off', hint: 'Enable a file in Details to make its link work again.', has: a => a.disabled }],
 ]);
 let recent = [], stars = new Set();
@@ -60,12 +60,35 @@ function forget(slug, replacement) {
 function toggleStar(a) {
   if (!stars.delete(a.slug)) stars.add(a.slug);
   saveLists();
+  syncViews();
   renderLibrary();
   (fileElements.get(a.slug)?.querySelector('[data-file-menu]') || $('search')).focus();
 }
 
 $('railViews').innerHTML = [...views, ['trash', { label: 'Trash', icon: 'trash' }]].map(([key, view]) =>
-  `<a href="#${key}" data-r="${key}"${key === 'unfiled' ? ' data-drop=""' : ''}>${ic(view.icon)}<span>${view.label}</span></a>`).join('');
+  `<a href="#${key}" data-r="${key}" title="${view.label}"${key === 'unfiled' ? ' data-drop=""' : ''} hidden>${ic(view.icon)}<span>${view.label}</span></a>`).join('');
+
+// The sidebar shows only what holds something: a new owner sees Library, Connect, Help and
+// Settings. The view on screen stays, so its link never vanishes from under the person.
+function syncViews() {
+  const has = { trash: S.trashCount > 0 };
+  for (const [key, view] of views) has[key] = S.items.some(view.has);
+  // "No project" means something only once there are projects.
+  has.unfiled = has.unfiled && S.projects.size > 0;
+  let shown = 0;
+  for (const a of qsa('[data-r]', $('railViews'))) {
+    a.hidden = !has[a.dataset.r] && S.route.name !== a.dataset.r;
+    if (!a.hidden) shown++;
+  }
+  $('viewsFold').hidden = !shown;
+  $('sidebar').classList.toggle('bare', S.loaded && !S.items.length && !S.projects.size);
+}
+// A short window folds the views away, unless one of them is open.
+$('viewsFold').addEventListener('click', () => {
+  const open = !$('railViews').classList.contains('open');
+  $('railViews').classList.toggle('open', open);
+  $('viewsFold').setAttribute('aria-expanded', String(open));
+});
 
 function parseRoute() {
   let h = location.hash.slice(1);
@@ -186,7 +209,8 @@ addEventListener('beforeunload', (e) => {
 function renderAll() {
   if (document.body.dataset.state !== 'app') return;
   renderTree();
-  $('nLib').textContent = S.loaded ? S.items.length : '';
+  syncViews();
+  $('nLib').textContent = S.loaded && S.items.length ? S.items.length : '';
   const r = S.route;
   const empty = S.loaded && !S.items.length && !S.projects.size;
   $('vLibrary').hidden = !(isDesk(r) && !(empty && r.name === 'library'));
@@ -217,7 +241,7 @@ function syncRail() {
   document.documentElement.classList.toggle('compact', !desktop.matches || collapsed);
   railToggle.setAttribute('aria-expanded', String(!collapsed));
   const label = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
-  railToggle.title = label + ' (Ctrl or Cmd + B)';
+  railToggle.title = withKeys(label, 'B');
   railToggle.setAttribute('aria-label', label);
 }
 railToggle.addEventListener('click', () => {
@@ -244,8 +268,8 @@ function treeBranch(parent) {
 }
 function renderTree() {
   let html = treeBranch('');
-  if (!S.projects.size) html = `<li class="tree-empty">No projects yet.</li>`;
-  html += `<li><button class="tree-new" type="button" data-newproj="">${ic('folder-plus')}New project</button></li>`;
+  if (!S.loaded) html = S.loadError ? '' : '<li aria-hidden="true"><span class="skel-line"></span><span class="skel-line"></span><span class="skel-line"></span></li>';
+  else if (!S.projects.size) html = `<li class="tree-empty">No projects yet.</li>`;
   const focused = $('tree').contains(document.activeElement) && document.activeElement.hash;
   $('tree').innerHTML = html;
   if (focused) qsa('a', $('tree')).find(a => a.hash === focused)?.focus({ preventScroll: true });
@@ -277,13 +301,13 @@ function openProjectsSheet() {
   for (const [key, view] of views) rows.push(['#' + key, view.label, S.items.filter(view.has).length]);
   rows.push(['#trash', 'Trash', '']);
   box.innerHTML = `<label class="field"><input type="search" aria-label="Search project paths" placeholder="Search project paths" autocomplete="off"></label>
-      <ul class="plist" style="max-height:min(50dvh,460px)"></ul>
+      <ul class="plist"></ul>
       <button class="btn" type="button" data-newproj="" data-close>${ic('folder-plus')}New project</button>`;
   const input = qs('input', box), list = qs('ul', box);
   function filter() {
     const query = input.value.trim().toLowerCase().replace(/\s*\/\s*/g, '/');
     list.innerHTML = rows.filter(([, name]) => name.toLowerCase().replaceAll(' / ', '/').includes(query))
-      .map(([href, name, n]) => `<li><a class="mi" title="${esc(name)}" href="${esc(href)}"${href === locKey(S.route) ? ' aria-current="page"' : ''} data-close>${ic(href === '#library' ? 'files' : href === '#trash' ? 'trash' : views.get(href.slice(1))?.icon || 'folder')}<span class="nm" style="flex:1">${esc(name)}</span><b class="mono" style="font-weight:500;color:var(--faint);font-size:12px">${n}</b></a></li>`).join('')
+      .map(([href, name, n]) => `<li><a class="mi" title="${esc(name)}" href="${esc(href)}"${href === locKey(S.route) ? ' aria-current="page"' : ''} data-close>${ic(href === '#library' ? 'files' : href === '#trash' ? 'trash' : views.get(href.slice(1))?.icon || 'folder')}<span class="nm">${esc(name)}</span><span class="n">${n}</span></a></li>`).join('')
       || '<li role="status">No matches</li>';
     list.scrollTop = 0;
   }
@@ -420,9 +444,9 @@ async function signOut() {
 }
 $('logout').addEventListener('click', signOut);
 async function signOutHere(button) {
-  if (button) button.classList.add('busy');
+  const done = busy(button, 'Signing out…');
   const r = await api('POST', '/api/auth/logout', { here: true });
-  if (button) button.classList.remove('busy');
+  done();
   if (!r.ok) return toast('Sign out failed. Check your connection and try again.', { error: true });
   SETUP = false;
   CSRF = '';

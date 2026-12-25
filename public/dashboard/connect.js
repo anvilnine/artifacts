@@ -223,15 +223,10 @@ function copyButton(label, text, { main, onCopy, aria } = {}) {
   b.lastChild.textContent = label;
   if (aria) b.setAttribute('aria-label', aria);
   b.addEventListener('click', () => {
-    // Held at its width while it says "Copied", so nothing beside it moves.
-    b.style.minWidth = b.offsetWidth + 'px';
+    // copyText() says "Copied" in the button, at the same width.
     copyText(text).then((ok) => {
       if (!ok) return copyByHand(text, label.replace(/^Copy ?/, '') || 'Text');
-      clearTimeout(b._back);
-      qs('use', b).setAttribute('href', '#i-check');
-      b.lastChild.textContent = 'Copied';
       announce('Copied.');
-      b._back = setTimeout(() => { qs('use', b).setAttribute('href', '#i-copy'); b.lastChild.textContent = label; }, 1600);
     });
     if (onCopy) onCopy();
   });
@@ -477,12 +472,8 @@ function bindKeyForm(form, { suggest, toolId, onMade }) {
     errorOf('day', day, dayProblem());
     if (nameProblem()) return name.focus();
     if (dayProblem()) { more.open = true; return day.focus(); }
-    const words = qs('[data-submit]', form);
-    const label = words.textContent;
     const forTool = toolId();
-    words.textContent = 'Making the key…';
     const r = await api('POST', '/api/keys', { name: name.value.trim(), scopes: [scope()], expiresAt: day.value ? endOfDay(day.value) : undefined });
-    words.textContent = label;
     if (!r.ok || !r.data.key) return errorOf('form', null, 'Could not make the key. ' + errText(r, 'The server did not answer') + '. Try again.');
     onMade(r.data, forTool);
   });
@@ -677,10 +668,10 @@ $('keyList').addEventListener('click', async (e) => {
   if (e.target.closest('[data-kremove]')) return removeKey(key);
   const t = e.target.closest('[data-ktoggle]');
   if (!t) return;
-  t.classList.add('busy');
-  t.textContent = key.disabled ? 'Turning on…' : 'Turning off…';
+  const done = busy(t, key.disabled ? 'Turning on…' : 'Turning off…');
   const r = await api('PATCH', '/api/keys/' + encodeURIComponent(key.id), { disabled: !key.disabled });
   if (!r.ok) {
+    done();
     CON.listSig = '';
     renderKeys();
     return toast(errText(r, 'Could not change the key'), { error: true });

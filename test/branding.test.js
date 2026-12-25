@@ -215,6 +215,15 @@ test('footerText collapses whitespace and refuses markup', () => {
   assert.throws(() => parseFooterText('<a href=x>y</a>'), /footerText/);
 });
 
+// A dark brand colour used as a button fill would vanish into the dark paper without this.
+test('the dashboard button fill reads 3:1 on dark paper and still carries a white label', () => {
+  for (const accentColor of ['#000000', '#2E16DF', '#0B5FFF']) {
+    const css = dashboardBrandSlots({ accentColor }).BRAND_STYLE;
+    const fill = /\[data-theme="dark"\] \{ --dk-accent: (#[0-9a-f]{6});/.exec(css)[1];
+    assert.ok(contrastOn(fill, '#201F37') >= 3 && contrastOn('#FFFFFF', fill) >= 4.5, `${accentColor} -> ${fill}`);
+  }
+});
+
 // .env.example promises a valid BRAND_* var supplies the value and an invalid one is logged and
 // ignored rather than stopping the boot. Nothing pinned that until now.
 test('BRAND_ env vars supply the values, and a bad one warns and is ignored', async () => {

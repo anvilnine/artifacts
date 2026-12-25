@@ -3,6 +3,7 @@
 //   node scripts/preview.mjs                      # about 40 files, stays up until Ctrl+C
 //   node scripts/preview.mjs --state empty|one|many
 //   node scripts/preview.mjs --shots <folder>     # screenshot every view, dialog and visitor page
+//   node scripts/preview.mjs --shots <folder> --all-widths   # also at 820x1180 and 1920x1080
 //
 // Data goes under .tmp/ and is deleted on exit. --shots needs Chrome, or the Chromium that
 // `npx playwright-core install chromium` downloads.
@@ -26,6 +27,10 @@ const STATES = ['empty', 'one', 'many'];
 const VIEWPORTS = [
   { name: '390x844', width: 390, height: 844, phone: true },
   { name: '1440x900', width: 1440, height: 900, phone: false },
+];
+const MORE_VIEWPORTS = [
+  { name: '820x1180', width: 820, height: 1180, phone: true },
+  { name: '1920x1080', width: 1920, height: 1080, phone: false },
 ];
 const THEMES = ['light', 'dark'];
 
@@ -403,7 +408,7 @@ const DASHBOARD = [
   ['dialog-rename-address', on('#a/launch-checklist', act('rename')), ['one', 'many']],
   ['dialog-repoint', on('#a/supplier-portal', act('retarget')), ['many']],
   ['dialog-new-build', on('#a/field-app-ios', act('rebuild')), ['many']],
-  ['dialog-published', on('#library', call(() => { openNew({ text: '<!doctype html><title>Fresh page</title><h1>Fresh page</h1>' }); }), click('#newForm [type=submit]'), (p) => p.waitForSelector('#dDone .linkchip')), ['changes']],
+  ['dialog-published', on('#library', call(() => { openNew({ text: '<!doctype html><title>Fresh page</title><h1>Fresh page</h1>' }); }), click('#newForm [type=submit]'), (p) => p.waitForSelector('#dDone [data-tcopy]')), ['changes']],
   ['toast', on('#library', call(() => { toast('Copied.'); })), ['many']],
 ];
 
@@ -456,15 +461,16 @@ async function settle(p) {
 
 // Takes every shot into `out`, and returns the sideways overflows and console errors it saw.
 // `now` pins the clock the pages read, so two runs over the same data give the same pictures.
-export async function shoot({ base, out, state, setupBase, now, only }) {
+export async function shoot({ base, out, state, setupBase, now, only, allWidths }) {
   await mkdir(out, { recursive: true });
   const browser = await launch();
   const problems = [];
   const failed = [];
   let count = 0;
   try {
-    const pairs = VIEWPORTS.flatMap((viewport) => THEMES.map((theme) => [viewport, theme]));
-    // The four size and theme pairs run side by side: their shots only read the data.
+    const viewports = allWidths ? [...VIEWPORTS, ...MORE_VIEWPORTS] : VIEWPORTS;
+    const pairs = viewports.flatMap((viewport) => THEMES.map((theme) => [viewport, theme]));
+    // The size and theme pairs run side by side: their shots only read the data.
     await Promise.all(pairs.map(async ([viewport, theme]) => {
       const options = {
         viewport: { width: viewport.width, height: viewport.height },
@@ -584,7 +590,7 @@ export async function shoot({ base, out, state, setupBase, now, only }) {
 // ---------------------------------------------------------------------------
 
 async function main() {
-  const { values } = parseArgs({ options: { state: { type: 'string', default: 'many' }, shots: { type: 'string' } } });
+  const { values } = parseArgs({ options: { state: { type: 'string', default: 'many' }, shots: { type: 'string' }, 'all-widths': { type: 'boolean' } } });
   if (!STATES.includes(values.state)) throw new Error(`--state is one of ${STATES.join(', ')}`);
   await mkdir(path.join(ROOT, '.tmp'), { recursive: true });
   const dataDir = await mkdtemp(path.join(ROOT, '.tmp', 'preview-'));
@@ -606,7 +612,7 @@ async function main() {
     const setup = await startServer({ dataDir: path.join(dataDir, 'setup'), port: await freePort(), admin: false });
     servers.push(setup);
     const out = path.resolve(values.shots);
-    const { count, problems, failed } = await shoot({ base: server.base, setupBase: setup.base, out, state: values.state });
+    const { count, problems, failed } = await shoot({ base: server.base, setupBase: setup.base, out, state: values.state, allWidths: values['all-widths'] });
     console.log(problems.length ? `\nSideways overflow and console errors (${problems.length}):\n${problems.join('\n')}` : '\nNo sideways overflow and no console errors.');
     if (failed.length) console.log(`\nShots that could not be taken (${failed.length}):\n${failed.join('\n')}`);
     console.log(`\n${count} screenshots in ${out}`);

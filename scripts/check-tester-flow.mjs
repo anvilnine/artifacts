@@ -221,7 +221,7 @@ try {
   await d.setInputFiles('#fileIn', { name: 'fresh.apk', mimeType: 'application/octet-stream', buffer: build(700) });
   await d.fill('#releaseNotes', '改'.repeat(4000));
   await d.click('#publish');
-  await d.waitForSelector('#tickets .linkchip');
+  await d.waitForSelector('#tickets [data-tcopy]');
   assert.equal((await record('fresh')).app.releaseNotes.length, 4000);
   await d.keyboard.press('Escape');
   console.log('release notes save from New, Details and Upload new build');

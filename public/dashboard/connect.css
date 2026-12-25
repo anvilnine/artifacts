@@ -73,10 +73,10 @@
 .wait-words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .wait-h { font: var(--t-strong); }
 .wait-s { font: var(--t-small); color: var(--muted); }
-.wait-dot { flex: none; width: var(--s2); height: var(--s2); margin: 6px var(--s1) 0; border-radius: var(--r-pill); background: var(--flame); }
+.wait-dot { flex: none; width: var(--s2); height: var(--s2); margin: calc(var(--s3) / 2) var(--s1) 0; border-radius: var(--r-pill); background: var(--flame); }
 .wait-dot.on { animation: con-blink var(--slow) var(--ease); }
 .wait.arrived { background: var(--ok-bg); box-shadow: inset 0 0 0 1px var(--ok); }
-.wait.arrived > svg { color: var(--ok); margin-top: 1px; }
+.wait.arrived > svg { color: var(--ok); }
 .wait.arrived .wait-h { font: var(--t-section); }
 .wait.arrived .con-acts { margin-top: var(--s3); }
 @keyframes con-in { from { opacity: 0; transform: translateY(var(--s2)); } }
@@ -108,7 +108,7 @@
 .con-keys .con-none { display: grid; gap: var(--s2); justify-items: center; text-align: center; }
 .con-keys .con-none b { font: var(--t-strong); color: var(--ink); }
 .con-keys #keyListErr:not(:empty) { margin-bottom: var(--s2); }
-.kskel { height: 96px; margin-top: var(--s2); border-radius: var(--r-panel); background: var(--panel); }
+.kskel { height: calc(var(--s8) * 2); margin-top: var(--s2); border-radius: var(--r-panel); background: var(--panel); }
 
 /* ---- the phone's card ---- */
 .con-phone { display: grid; gap: var(--s3); padding: var(--s5); }
@@ -132,7 +132,3 @@
   .con-tools label { flex: 1 0 auto; }
   .con-tools span { justify-content: center; }
 }
-
-/* ---- still used by Settings (usage report) and by the empty library ---- */
-.slab { position: relative; border-radius: 12px; background: var(--slab); color: var(--slab-ink); padding: 48px 16px 14px; font: 500 12.5px/1.75 var(--mono); overflow-x: auto; margin: 10px 0 0; box-shadow: inset 0 0 0 1.5px var(--slab-line); white-space: pre; }
-.slab .p { color: var(--flame); }
