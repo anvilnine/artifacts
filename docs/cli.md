@@ -8,6 +8,45 @@ Ships with the repo (`cli.js`, no extra dependencies). Run it via `node cli.js`,
 npx github:anvilnine/artifacts --help
 ```
 
+## Connect your agents
+
+```bash
+npm i -g github:anvilnine/artifacts && artifacts connect https://artifacts.example.com
+```
+
+The command shows a code and opens your server's `/connect` page. Sign in, type the code and allow it. Your agents on this computer can then publish, and you never see or copy a key.
+
+- **Claude Code**, **Codex** and **OpenCode** are set up for you. **T3 Code** and **Cursor** get the lines to add by hand. Start a new session afterwards.
+- It works on macOS and Linux. On Windows, make a key on the **Connect** page.
+- Over SSH it prints the address and the code. Open the address on any device.
+- The address must be the `BASE_URL` of the server: https, or plain http for localhost only.
+- An entry called `dropkiln` that something else made is reported and left alone.
+- Run it again to repair a missing entry. It keeps the same key.
+- It needs an installed command, because your agents start it. `npx` is refused. The install needs Node 22, Git and a global npm folder you may write to.
+- Without a supported agent it connects only this command, so `artifacts publish` works.
+- An entry you turned off or gave options of your own keeps them.
+
+| Flag | What it does |
+|---|---|
+| `--only codex` | Sets up one agent. Names: `claude-code`, `codex`, `opencode`, `t3-code`, `cursor`, or several with commas |
+| `--expires 30d` | Asks for a key that ends after 1 to 365 days. Without it the key works until you remove it |
+| `--no-browser` | Prints the address and opens nothing |
+| `--dry-run` | Shows what would change |
+
+To undo it:
+
+```bash
+artifacts disconnect https://artifacts.example.com
+```
+
+This removes the entries it added and the key on the server. Only the server itself can confirm that the key has ended. Until it does, `disconnect` says that the key still works and keeps it for the next try, and no other command uses it. Run it again later, or remove the key on the **Connect** page first. `--local-only` cleans up this computer and leaves the key on the server.
+
+**Where the key is.** It is in one file that only you can read, under `~/Library/Application Support/Dropkiln/` on macOS and `~/.config/dropkiln/` on Linux. Programs that run as you can read it. The agents' own settings hold only a command, `artifacts mcp-stdio <id>`, which adds the key itself. The key can read your private files and what reviewers wrote, publish and replace files, change who can open a file, end links and take files offline. It cannot delete files, change settings or manage keys.
+
+The other commands on this page use this connection too, so `artifacts publish page.html` works right after. A key from `--key` or `ARTIFACTS_API_KEY` comes first. With more than one connection, add `--url`. Deleting files and managing keys need a key with more rights, set as below.
+
+If your server has a certificate from your own authority, the agents have to know it too, for example through `NODE_EXTRA_CA_CERTS`. If they do not, `connect` says that its test failed and undoes everything.
+
 ## Configuration
 
 In **Connect**, create a **Publish** key. While the key is visible, **Copy** under
@@ -27,9 +66,12 @@ printf 'Publish key: '; read -rs ARTIFACTS_API_KEY; echo; export ARTIFACTS_API_K
 ## Commands
 
 Run `artifacts --help` for usage or `artifacts --version` for the installed version.
-The CLI sends errors to stderr and exits with status `1`.
+The CLI sends errors to stderr and exits with status `1`. When the server says what to do next, that follows
+on a second line that starts with `next:`.
 
 ```
+artifacts connect <address> [--only agent] [--expires 30d] [--no-browser] [--dry-run]
+artifacts disconnect <address> [--local-only] [--dry-run]
 artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable]
 artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
 artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
@@ -249,12 +291,13 @@ stored and its link does not open. A delete returns `deleted`. Keep the result p
 access token.
 
 Errors include `error` and the HTTP `status` (`null` for local or network
-failures). Some errors also give a `code` or `currentRevision`. If the file was
+failures). An error from the server also has its [`code`](api.md#errors) and, where they apply, `next_step`,
+`docs_url`, `retry_after` and `currentRevision`. If the file was
 stored and a later step failed, such as the notes or the preview image, the error
 has `stored: true` with the `slug` and `url`. Do not upload it again as a new file.
 
 ```json
-{"error":"slug \"pr-42\" not found","status":404,"code":"artifact_not_found"}
+{"error":"slug \"pr-42\" not found","status":404,"code":"artifact_not_found","next_step":"Look for the file in the list. If it is not there, ask the person before you publish it again, because it may be in Trash."}
 ```
 
 Exit 0 means success. Exit 3 means the server confirmed the artifact was

@@ -205,9 +205,8 @@ try {
   const record = async (slug) => (await (await s.api('GET', '/api/artifacts')).json()).find((a) => a.slug === slug);
   assert.equal((await record('kiln-beta')).app.releaseNotes, NOTES);
   for (const [notes, expected] of [['Third build', 'Third build'], ['', undefined]]) {
-    const chooser = d.waitForEvent('filechooser');
     await d.click('[data-act=rebuild]');
-    await (await chooser).setFiles({ name: 'kiln.apk', mimeType: 'application/octet-stream', buffer: build(500) });
+    await d.setInputFiles('#dAsk input[type=file]', { name: 'kiln.apk', mimeType: 'application/octet-stream', buffer: build(500) });
     await d.fill('#dAsk textarea', notes);
     if (notes) await shot(d, 'upload-build');
     await d.click('#dAskOk');

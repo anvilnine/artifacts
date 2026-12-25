@@ -183,7 +183,7 @@ for method in PATCH POST DELETE; do
   path="$item"
   if [ "$method" = POST ]; then path="$item/trash"; fi
   out=$(curl -s -w '%{http_code}' -X "$method" "$path?updatedAt=$old" -H "$AUTH" -H "$JSON" -d '{"title":"Stale"}')
-  case "$out" in *'"code":"changed_elsewhere"}409') ;; *) fail "stale $method: $out" ;; esac
+  case "$out" in *'"code":"changed_elsewhere"'*'}409') ;; *) fail "stale $method: $out" ;; esac
 done
 [ "$(list_field ci-stamp title)" = Keep ] || fail "a stale write changed or removed the file"
 curl -sf -X POST "$item/trash?updatedAt=$stamp" -H "$AUTH" >/dev/null
@@ -1446,8 +1446,11 @@ const call = (method, url, body, auth = 'Bearer ' + process.env.KEY) => fetch(ur
   method, body: JSON.stringify(body), headers: { Authorization: auth, 'Content-Type': 'application/json' },
 });
 const unlock = async url => (await fetch(url, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
-const send = (url, cookie, body, headers) => fetch(url.split('?')[0] + '/feedback', {
-  method: 'POST', body: JSON.stringify(body), headers: { cookie, 'Content-Type': 'application/json', ...headers },
+const pinPage = (url, cookie, headers) => fetch(url.split('?')[0], { headers: { cookie, ...headers } }).then(r => r.text());
+const tokenOf = async (url, cookie) => /data-token="([^"]+)"/.exec(await pinPage(url, cookie))?.[1] ?? '';
+const send = async (url, cookie, body, headers) => fetch(url.split('?')[0] + '/feedback', {
+  method: 'POST', body: JSON.stringify(body),
+  headers: { cookie, 'Content-Type': 'application/json', 'X-Answer-Token': cookie ? await tokenOf(url, cookie) : '', ...headers },
 });
 const read = async () => (await call('GET', feedback, undefined, publish)).json();
 const updatedAt = async () => (await (await call('GET', item + '/versions')).json()).updatedAt;
@@ -1464,6 +1467,14 @@ try {
   for (const other of ['', plainCookie, await unlock(live)]) assert.equal((await send(pin.url, other, { note })).status, 404);
   assert.equal((await send(live, await unlock(live), { note })).status, 404, 'an ordinary link stays read-only');
   assert.equal((await send(pin.url, cookie, { note }, { 'Sec-Fetch-Site': 'same-site' })).status, 403);
+  // Another page of this server holds the cookie too. It must get neither the form nor a send.
+  assert.ok(!(await pinPage(pin.url, cookie, { 'Sec-Fetch-Dest': 'empty' })).includes('data-token'), 'a script must not read the answer token');
+  for (const token of ['', await tokenOf(pin.url, await unlock(pin.url))]) {
+    assert.equal((await send(pin.url, cookie, { note }, { 'X-Answer-Token': token })).status, 403);
+  }
+  assert.match(await pinPage(pin.url, cookie), /<iframe [^>]*sandbox="(?![^"]*same-origin)/, 'the copy must not reach the answer form');
+  const inside = await fetch(pin.url.split('?')[0] + '/view', { headers: { cookie } });
+  assert.match(inside.headers.get('content-security-policy'), /; sandbox (?!.*same-origin)/);
   assert.equal((await send(pin.url, cookie, { note }, { 'Content-Type': 'text/plain' })).status, 400);
   assert.equal((await send(pin.url, cookie, { note: ' ' })).status, 400);
   assert.equal((await send(pin.url, cookie, { note: 'x'.repeat(2001) })).status, 400);
@@ -1581,9 +1592,9 @@ for route in source link; do
   expect_code 404 "$code" "trashed $route unavailable"
 done
 out=$(curl -s -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$trash_body")
-case "$out" in *'"code":"name_taken"}409') ;; *) fail "Trash reserves the slug: $out" ;; esac
+case "$out" in *'"code":"name_taken"'*'}409') ;; *) fail "Trash reserves the slug: $out" ;; esac
 out=$(curl -s -w '%{http_code}' -X PUT "$trash_item" -H "$AUTH" -H "$JSON" -d '{"content":"replacement","type":"html"}')
-case "$out" in *'"code":"artifact_in_trash"}404') ;; *) fail "replace cannot overwrite Trash: $out" ;; esac
+case "$out" in *'"code":"artifact_in_trash"'*'}404') ;; *) fail "replace cannot overwrite Trash: $out" ;; esac
 code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$trash_row?trashedAt=2000-01-01T00:00:00.000Z" -H "$AUTH")
 expect_code 409 "$code" "stale Trash view cannot delete a later copy"
 curl -sf -X POST "$trash_row/restore?trashedAt=$stamp" -H "$AUTH" > /dev/null
@@ -1611,10 +1622,21 @@ echo 'p{}' > "$OWN/site/css/a.css"
 (cd "$OWN/site" && zip -qr ../site.zip .)
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
   -d '{"slug":"ci-own-off","type":"md","content":"# turned off","title":"Own: notes","project":"Own/Work","visibility":"public"}' > /dev/null
-curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
-  -d '{"slug":"ci-own-trash","type":"html","content":"in the trash","title":"Own: notes","visibility":"private"}' > /dev/null
 curl -sf -X POST "$BASE/api/artifacts/zip?slug=ci-own-old&visibility=public&title=Own+site" -H "$AUTH" \
   -H "Content-Type: application/zip" --data-binary @"$OWN/site.zip" > /dev/null
+# Pins a published file and leaves a note on the pinned copy, as a reviewer would.
+noted() { # noted <slug> <body of the publish>
+  local rev pin cookie token
+  rev=$(curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$2" | sed -n 's/.*"revision":"\([^"]*\)".*/\1/p')
+  pin=$(curl -sf -X POST "$BASE/api/artifacts/$1/pins" -H "$AUTH" -H "$JSON" \
+    -d "{\"expectedRevision\":\"$rev\",\"feedback\":true}" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+  cookie=$(curl -s -D - -o /dev/null "$pin" | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p')
+  token=$(curl -s "${pin%%\?*}" -H "Cookie: $cookie" | sed -n 's/.*data-token="\([^"]*\)".*/\1/p')
+  curl -sf -X POST "${pin%%\?*}/feedback" -H "Cookie: $cookie" -H "X-Answer-Token: $token" -H "$JSON" -d "{\"note\":\"note on $1\"}" > /dev/null \
+    || fail "no note could be left on $1"
+}
+noted ci-own-trash '{"slug":"ci-own-trash","type":"html","content":"in the trash","title":"Own: notes","visibility":"private"}'
+noted ci-own-noted '{"slug":"ci-own-noted","type":"md","content":"pinned text","title":"Own noted"}'
 curl -sf -X PATCH "$BASE/api/artifacts/ci-own-off" -H "$AUTH" -H "$JSON" -d '{"disabled":true}' > /dev/null
 curl -sf -X PATCH "$BASE/api/artifacts/ci-own-old" -H "$AUTH" -H "$JSON" -d '{"expiresAt":"2020-01-01"}' > /dev/null
 curl -sf -X POST "$BASE/api/artifacts/ci-own-trash/trash" -H "$AUTH" > /dev/null
@@ -1654,21 +1676,27 @@ node -e '
   const read = (name) => fs.readFileSync(`${dir}/${name}`);
   const list = JSON.parse(read("files.json")).files;
   const fail = (why) => { console.error(why); process.exit(1); };
+  const beside = list.flatMap((f) => [...(f.notes ? [f.notes.path] : []), ...(f.pinnedCopies || []).map((c) => c.path)]);
   for (const f of list) {
     const held = f.type === "zip" ? names.filter((n) => n.startsWith(f.path)) : names.filter((n) => n === f.path);
     const size = held.reduce((total, n) => total + read(n).length, 0);
     if (!held.length || size !== f.size) fail(`${f.slug}: files.json does not match the zip`);
   }
-  if (names.length !== list.reduce((n, f) => n + (f.type === "zip" ? names.filter((x) => x.startsWith(f.path)).length : 1), 1)) fail("the zip holds a file files.json does not name");
+  if (names.length !== list.reduce((n, f) => n + (f.type === "zip" ? names.filter((x) => x.startsWith(f.path)).length : 1), 1 + beside.length)) fail("the zip holds a file files.json does not name");
   const row = (slug) => list.find((f) => f.slug === slug) || fail(`${slug} is missing`);
   const off = row("ci-own-off"), old = row("ci-own-old"), bin = row("ci-own-trash");
   if (off.state !== "turned_off" || off.path !== "Own/Work/Own- notes.md" || String(read(off.path)) !== "# turned off") fail("turned off file: " + JSON.stringify(off));
   if (old.state !== "expired" || old.path !== "Own site/" || !names.includes("Own site/css/a.css")) fail("expired site: " + JSON.stringify(old));
   if (bin.state !== "trash" || bin.path !== "Trash/Own- notes.html" || String(read(bin.path)) !== "in the trash") fail("trashed file: " + JSON.stringify(bin));
+  const noted = row("ci-own-noted");
+  const [copy] = noted.pinnedCopies || [];
+  if (!copy || String(read(copy.path)) !== "pinned text") fail("pinned copy: " + JSON.stringify(noted));
+  for (const f of [noted, bin]) if (!f.notes || !String(read(f.notes.path)).includes(`    note on ${f.slug}`)) fail("notes: " + JSON.stringify(f));
+  if (bin.pinnedCopies) fail("a file in Trash kept a pinned copy");
 ' "$OWN/all" "$OWN/all.names" || fail "the export does not hold what files.json says"
-echo "ok: the owner downloads turned off, expired and trashed files, one by one and all at once"
+echo "ok: the owner downloads turned off, expired and trashed files, pinned copies and notes, one by one and all at once"
 curl -sf -X DELETE "$BASE/api/keys/$ownkeyid" -H "$AUTH" > /dev/null
-for slug in ci-own-off ci-own-old ci-own-trash; do curl -sf -X DELETE "$BASE/api/artifacts/$slug" -H "$AUTH" > /dev/null; done
+for slug in ci-own-off ci-own-old ci-own-trash ci-own-noted; do curl -sf -X DELETE "$BASE/api/artifacts/$slug" -H "$AUTH" > /dev/null; done
 curl -sf -X DELETE "$BASE/api/projects?path=Own/Work" -H "$AUTH" > /dev/null || true
 curl -sf -X DELETE "$BASE/api/projects?path=Own" -H "$AUTH" > /dev/null || true
 rm -rf "$OWN"
@@ -2240,6 +2268,20 @@ printf '%s' "$mcp_unavailable" | grepq '"isError":true' || fail "MCP card offere
 curl -sf -X DELETE "$BASE/api/artifacts/ci-vis-default" -H "$AUTH" > /dev/null
 echo "ok: MCP cards keep private access and refuse disabled artifacts"
 
+# A refusal has to carry its code and what to do next, or an agent with only these tools is stuck. The
+# library answers a wrong argument itself, so an update of it can drop the fields there.
+mcp_refusal() { # mcp_refusal <id> <tool> <args-json> -> "<status> <code>", if text and next_step are there
+  mcp_call "$1" tools/call "{\"name\":\"$2\",\"arguments\":$3}" | sed -n 's/^data: //p' | node -e '
+    const { isError, content, structuredContent: s } = JSON.parse(require("node:fs").readFileSync(0, "utf8")).result;
+    if (isError && s.next_step && content[0].text.includes(s.code) && content[0].text.includes(s.next_step)) console.log(s.status, s.code);'
+}
+[ "$(mcp_refusal 87 publish_artifact '{"slug":"ci-mcp","content":"x"}')" = '409 name_taken' ] || fail "MCP refusal of a taken name"
+[ "$(mcp_refusal 88 update_artifact '{"slug":"ci-mcp","content":"x","expectedRevision":"old"}')" = '409 content_changed' ] || fail "MCP refusal of a stale edit"
+[ "$(mcp_refusal 89 publish_artifact '{"type":"html"}')" = '400 invalid_request' ] || fail "MCP refusal of a wrong argument"
+expect_code '404 application/json; charset=utf-8' "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$BASE/api/no-such-route" -H "$AUTH")" "unknown API route"
+expect_code '404 application/json; charset=utf-8' "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$BASE/api/artifacts/ci-no-such/source" -H "$AUTH")" "source of a missing file"
+echo "ok: refusals over MCP and the API say what to do next"
+
 # publish sits one rank above read. The refusal arrives as a tool result carrying isError,
 # not as a JSON-RPC error, so a check for '"error"' would never match it.
 mcp_denied=$(mcp_call_as "$mcp_read_key" 9 tools/call \
@@ -2392,6 +2434,16 @@ pvreadkey=$(printf '%s' "$resp" | node -e 'let s="";process.stdin.on("data",d=>s
 pvreadid=$(printf '%s' "$resp" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).id))')
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview" -H "Authorization: Bearer $pvreadkey")
 expect_code 200 "$code" "read key fetches a preview"
+# The picture shows the page, so a read key loses it where it loses /source. The owner keeps it.
+for state in '{"disabled":true} 404 {"disabled":false}' '{"expiresAt":"2020-01-01"} 410 {"expiresAt":null}'; do
+  read -r off refused on <<< "$state"
+  curl -sf -X PATCH "$BASE/api/artifacts/ci-pv" -H "$AUTH" -H "$JSON" -d "$off" > /dev/null
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview" -H "Authorization: Bearer $pvreadkey")
+  expect_code "$refused" "$code" "read key cannot fetch the preview after $off"
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH")
+  expect_code 200 "$code" "the owner keeps the preview after $off"
+  curl -sf -X PATCH "$BASE/api/artifacts/ci-pv" -H "$AUTH" -H "$JSON" -d "$on" > /dev/null
+done
 code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" \
   -H "Authorization: Bearer $pvreadkey" -H "Content-Type: image/png" --data-binary @"$PV_DIR/p.png")
 expect_code 403 "$code" "read key cannot upload a preview"
@@ -2728,7 +2780,7 @@ cmp -s "$APP_DL" "$APP_FIXTURE" || fail "the apk download is not the uploaded fi
 # This server makes no APK from a bundle, so the install check refuses one and the APK stays up.
 out=$(curl -s -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-apk/app/installable" \
   -H "$AUTH" --data-binary "@$REPO_DIR/test/fixtures/app/sample.aab")
-case "$out" in *'"code":"build_not_installable"}422') ;; *) fail "the install check took an aab: $out" ;; esac
+case "$out" in *'"code":"build_not_installable"'*'}422') ;; *) fail "the install check took an aab: $out" ;; esac
 curl -sf -o "$APP_DL" "$BASE/a/ci-apk/app.apk" || fail "a refused build took the last one down"
 cmp -s "$APP_DL" "$APP_FIXTURE" || fail "a refused build changed the last one"
 rm "$APP_DL"

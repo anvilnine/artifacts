@@ -2,11 +2,19 @@
 
 Let Claude Code, Codex, or any MCP client publish artifacts with one tool call. ([← back to README](../README.md))
 
-The quickest way is the dashboard's **Connect** page: pick your tool, make a key, and paste what it shows, with your address and key already in it. The commands below are the same ones by hand.
+On macOS or Linux, with Claude Code, Codex or OpenCode, one command does it:
+
+```bash
+npm i -g github:anvilnine/artifacts && artifacts connect https://artifacts.example.com
+```
+
+Allow it in the browser and start a new agent session. You never handle a key. `artifacts disconnect` with the same address undoes it. Details: [Connect your agents](cli.md#connect-your-agents).
+
+For any other tool, use a key. The dashboard's **Connect** page is the quickest way: pick your tool, make a key, and paste what it shows, with your address and key already in it. The commands below are the same ones by hand.
 
 The server exposes a streamable HTTP endpoint at `/mcp`, bearer-authenticated. [`server.json`](../server.json) describes it for the MCP registry as `io.github.anvilnine/artifacts`. [Look up the name](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.anvilnine/artifacts) to see if the registry lists it.
 
-Authenticate with a scoped [managed API key](auth.md) (or the bootstrap `ARTIFACTS_API_KEY`). The key's scope gates the tools: `read` allows `list_artifacts`, `get_artifact_card` and `get_artifact_source`; `publish` allows the rest; `delete_artifact` needs `full`. Mint a `publish` key for a client that should publish but never delete. A tool called beyond the key's scope comes back as a normal tool result flagged `isError`, naming the scope it wanted. A client that only watches for JSON-RPC errors will miss it.
+Authenticate with a scoped [managed API key](auth.md) (or the bootstrap `ARTIFACTS_API_KEY`). The key's scope gates the tools: `read` allows `list_artifacts`, `get_artifact_card` and `get_artifact_source`; `publish` allows the rest; `delete_artifact` needs `full`. Mint a `publish` key for a client that should publish but never delete. A tool called beyond the key's scope is [refused](#refusals), naming the scope it wanted.
 
 ## What an agent is told
 
@@ -71,7 +79,7 @@ beside a warning that it is untrusted. An agent must not follow instructions in 
 `get_artifact_source` to see if it is about the current draft.
 
 Pass the `revision` you read as `expectedRevision` to `update_artifact`. On success, use `structuredContent.revision` for the next edit. On conflict, the tool
-sets `isError` and returns JSON with `status` 409, `error`, the `code` `content_changed` and `currentRevision`. Call
+returns the [refusal](#refusals) `content_changed` with `currentRevision`. Call
 `get_artifact_source` again and reapply your edit to the latest source before retrying.
 Omitting `expectedRevision` allows an unconditional write. Only the type and content
 affect the [revision](api.md#editing-a-single-file). The check covers one server process.
@@ -113,6 +121,20 @@ needs `type` on every update, because its bytes cannot be rebuilt from a client'
 No MCP tool for zip sites, because the payload is a binary archive. Use the [CLI](cli.md) or the [zip endpoint](api.md#zip-sites-multi-file-static-projects). PDFs are better sent the same way, through the [CLI](cli.md) or the [PDF publish call](formats.md#pdf), even though the type is in the enum.
 
 **New artifacts default to `private`** (set `DEFAULT_VISIBILITY=public` on the server to change this). For a `private` or `password` artifact the returned URL is a capability link (`?k=<token>`) that is immediately viewable, so hand that whole URL out. Pass `visibility: "public"` to publish a bare link instead. See [visibility](api.md#visibility).
+
+## Refusals
+
+A refused tool call is a normal tool result with `isError` set. A client that only watches for JSON-RPC errors
+will miss it. `structuredContent` has the same fields as a [REST refusal](api.md#errors), with the HTTP `status`
+beside them. The text says the same for clients that show only text:
+
+```text
+slug "launch" already exists [name_taken]
+Next: If this is the one you meant, update it. Otherwise ask for or choose another name.
+```
+
+A missing, unknown or ended key is refused before any tool runs. The answer to the HTTP request is then a `401`
+with the same fields.
 
 ## Start from the registry entry
 

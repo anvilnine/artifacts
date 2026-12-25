@@ -139,10 +139,10 @@ test('pins and their feedback work on the files address, and only there', async 
   assert.equal((await ask(server, 'dash', pathname + search)).headers.location, pin.url, 'an older link on the dashboard address keeps its key');
 
   const cookie = (await ask(server, 'files', pathname + search)).headers['set-cookie'][0].split(';')[0];
-  assert.match((await ask(server, 'files', pathname, { headers: { cookie: `pin=junk; ${cookie}` } })).text, /id="feedback"/);
+  const token = /data-token="([^"]+)"/.exec((await ask(server, 'files', pathname, { headers: { cookie: `pin=junk; ${cookie}` } })).text)[1];
   assert.match((await ask(server, 'files', `${pathname}/view`, { headers: { cookie } })).text, /draft A/);
   const send = (host, route, headers) => ask(server, host, route, {
-    method: 'POST', headers: { 'content-type': 'application/json', origin: files, cookie, ...headers }, body: JSON.stringify({ note: 'n' }),
+    method: 'POST', headers: { 'content-type': 'application/json', origin: files, cookie, 'x-answer-token': token, ...headers }, body: JSON.stringify({ note: 'n' }),
   });
   assert.equal((await send('files', `${pathname}/feedback`)).status, 201);
   assert.equal((await send('files', `${pathname}/feedback`, { cookie: '' })).status, 404);
@@ -222,3 +222,29 @@ test('a CONTENT_URL that would not separate anything stops the start', async () 
   }
   await assert.rejects(startServer((port) => ({ CONTENT_URL: `http://127.0.0.1:${port}` })), /CONTENT_URL/);
 });
+
+// The dashboard draws a Markdown file from this, so it must answer the signed-in owner and nobody else.
+for (const [name, env] of [['one address', {}], ['CONTENT_URL set', split]]) {
+  test(`the finished page of a file is for the signed-in owner only, with ${name}`, async (t) => {
+    const server = await startServer(env);
+    t.after(() => server.stop());
+    for (const [slug, type, content] of [['notes-page', 'md', '# Heading'], ['html-page', 'html', '<p>x</p>']]) {
+      assert.equal((await server.api('POST', '/api/artifacts', { slug, type, content })).status, 201);
+    }
+    assert.equal((await server.api('PATCH', '/api/artifacts/notes-page', { disabled: true })).status, 200);
+    const { cookie, csrf } = await signIn(server);
+    const owner = { cookie, 'x-artifacts-csrf': csrf };
+    const page = (slug, headers) => ask(server, 'dash', `/api/artifacts/${slug}/page`, { headers });
+    assert.equal((await page('notes-page', {})).status, 401);
+    assert.equal((await page('notes-page', { authorization: 'Bearer test-bootstrap-key-0123456789' })).status, 401, 'no key opens it');
+    assert.equal((await page('notes-page', { cookie })).status, 401, 'a cookie alone is not enough');
+    const shown = await page('notes-page', owner);
+    assert.equal(shown.status, 200, 'the owner sees a file that is turned off');
+    assert.match(shown.text, /<h1[^>]*>Heading<\/h1>/);
+    assert.match(shown.headers['content-type'], /^text\/plain/);
+    assert.equal(shown.headers['cache-control'], 'no-store');
+    assert.equal(shown.headers['x-content-type-options'], 'nosniff');
+    assert.match(shown.headers['content-security-policy'], /sandbox/);
+    for (const slug of ['html-page', 'no-such-file']) assert.equal((await page(slug, owner)).status, 404, slug);
+  });
+}
