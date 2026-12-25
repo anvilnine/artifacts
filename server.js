@@ -3058,7 +3058,10 @@ async function sendOriginal(req, res, meta, authenticated) {
     type = 'application/pdf';
     res.set(ARTIFACT_HEADERS);
     res.set('Content-Disposition', `attachment; filename="${pdfDownloadName(meta)}"`);
+  } else if (wantsPdfDownload(req.query.download)) {
+    res.set('Content-Disposition', `attachment; filename="${meta.slug}.${SOURCE_EXT[meta.type]}"`);
   }
+  // Set before the 304 is decided, so that an unchanged answer names its revision too.
   res.set('X-Artifact-Revision', contentRevision(meta.type, bytes));
   if (meta.type === 'redirect') {
     setArtifactCache(res, meta, authenticated);

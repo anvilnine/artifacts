@@ -46,7 +46,7 @@ GET    /a/:slug?raw=1        bare artifact without the frame
 GET    /api/artifacts/:slug/source  original source with read scope; a zip site comes back as a new zip of its files
 GET    /api/export           one zip with the original of every file, and files.json   [full]
 POST   /api/downloads        {what: "everything" | "file" | "trash", slug?} → {url, expiresIn: 60}, a one-time address   [dashboard session]
-GET    /a/:slug/source       original uploaded source, text/plain (for a redirect, the stored target; for a pdf, the file as an attachment)
+GET    /a/:slug/source       original uploaded source, text/plain (for a redirect, the stored target; for a pdf, the file as an attachment). `?download=1` sends any single file as an attachment
 GET    /a/:slug/file.pdf     a pdf artifact's file, application/pdf (?download=1 for an attachment; a falsy value renders inline)
 GET    /a/:slug/<Name>-<version>.<ext>  an app build's file as an attachment; also at /a/:slug/app.<ext> (?t=<install token> on private/password builds)
 GET    /a/:slug/manifest.plist  an ipa's install manifest for itms-services (?t=<install token> on private/password builds)
@@ -141,7 +141,8 @@ The zip is made while it is sent. If something fails on the way, the connection 
 
 ## Editing a single file
 
-Read `X-Artifact-Revision` from `GET /a/:slug/source` or `GET /api/artifacts/:slug/source`.
+Read `X-Artifact-Revision` from `GET /a/:slug/source` or `GET /api/artifacts/:slug/source`. A `HEAD`
+request and a `304` answer carry it too.
 The body still contains the source alone. Send that value as `expectedRevision` in the JSON
 body of `PUT /api/artifacts/:slug`, along with the original `type` and your edited `content`.
 A successful publish or update returns `revision` for your next edit.
@@ -207,6 +208,7 @@ active pins with their signed URLs. Pin changes leave the file's `updatedAt` and
 A browser that opened a pin keeps access for seven days after its last visit, or until the pin ends.
 
 - HTML, JSX, TSX, Markdown, BPMN and PDF only. ZIP sites, builds and redirects return `400`.
+- Download in the toolbar of a pinned PDF saves the pinned copy. The other types have no Download there.
 - The page shows the title the file had when you made the pin, also on an earlier version. Versions do not keep their own title.
 - Use a future ISO timestamp. Creation defaults to seven days or `CAP_TOKEN_MAX_TTL_DAYS` if shorter.
   An empty, past or over-limit date returns `400`. A pin always expires, even when the server allows permanent live links.

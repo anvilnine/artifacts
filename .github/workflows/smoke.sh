@@ -244,6 +244,12 @@ try {
   assert.equal((await fetch(process.env.BASE + link.pathname + link.search, { redirect: 'manual' })).status, 302);
   const latest = await read('B');
   assert.equal(latest, b.revision);
+  // An open page asks with HEAD, and a browser that holds a copy gets a 304. Both must name the draft.
+  const source = (options) => fetch(item + '/source?download=1', { ...options, headers: { Authorization: 'Bearer ' + process.env.KEY, ...options.headers } });
+  const head = await source({ method: 'HEAD' });
+  const same = await source({ headers: { 'If-None-Match': head.headers.get('etag') } });
+  assert.deepEqual([same.status, head.headers.get('x-artifact-revision'), same.headers.get('x-artifact-revision')], [304, latest, latest]);
+  assert.match(head.headers.get('content-disposition'), /^attachment; filename="[a-z0-9-]+\.md"$/);
   const retry = await save(latest, 'B edited');
   assert.equal(retry.status, 200);
   const next = (await retry.json()).revision;
@@ -1412,6 +1418,14 @@ try {
   const pub = await (await call('PUT', item, { type: 'md', content: 'public', visibility: 'public' })).json();
   const privatePin = await (await call('POST', pins, { expectedRevision: pub.revision })).json();
   assert.equal((await view(privatePin.url.split('?')[0])).status, 404);
+  const pdf = (text) => Buffer.from(`%PDF-1.4\n${text}\n%%EOF\n`).toString('base64');
+  const paper = await (await call('PUT', item, { type: 'pdf', content: pdf('pinned') })).json();
+  const paperPin = new URL((await (await call('POST', pins, { expectedRevision: paper.revision })).json()).url);
+  await call('PUT', item, { type: 'pdf', content: pdf('live') });
+  const paperCookie = await unlock(paperPin);
+  const toolbar = await (await view(paperPin.origin + paperPin.pathname, paperCookie)).text();
+  const saved = /id="download" href="([^"]+)"/.exec(toolbar)[1];
+  assert.match(await (await view(paperPin.origin + saved, paperCookie)).text(), /pinned/, 'Download on a pin saves the pinned copy');
 } finally {
   await call('DELETE', item);
 }
