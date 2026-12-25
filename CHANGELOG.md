@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Small phone layout fixes.** A list row and the end date on a card are no longer cut, the Copy and result buttons stay on one line, and lines in a text box no longer touch.
+- **Small phone layout fixes.** A list row and the end date on a card are no longer cut, the Copy and result buttons stay on one line, lines in a text box no longer touch, a long dialog keeps its title and close button in view, the tab strip shows that it goes on, and the bpmn.io mark can be read in the dark.
 
 ### Before you upgrade
 
