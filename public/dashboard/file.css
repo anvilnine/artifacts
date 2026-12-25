@@ -75,7 +75,9 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
 .note { margin-top: var(--s2); padding-left: var(--s3); border-left: 2px solid var(--edge); white-space: pre-wrap; overflow-wrap: anywhere; }
 .vid { font: var(--t-code); color: var(--faint); }
 .rows .acts-row { gap: var(--s1); margin-top: var(--s2); }
-.rows .acts-row > .btn-ghost:first-child { margin-left: calc(var(--s3) * -1); }
+/* A row of quiet buttons lines its words up with the text above, also on the lines it wraps to. */
+.rows .acts-row:has(> .btn-ghost:first-child) { margin-left: calc(var(--s3) * -1); }
+.side .rows:has(+ .btn-ghost) { margin-bottom: 0; }
 .rows li > .btn-ghost, .panel > .btn-ghost { margin: var(--s1) 0 0 calc(var(--s3) * -1); }
 .keep .field { margin-top: var(--s2); }
 .keep select { width: auto; min-width: 100px; }

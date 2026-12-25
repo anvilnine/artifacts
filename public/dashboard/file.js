@@ -326,10 +326,8 @@ const DECISIONS = { 'looks-good': 'Looks good', 'needs-changes': 'Needs changes'
 function statusHtml(a) {
   const box = (kind, text, acts) => `<div class="file-status ${kind}" role="status"><p>${esc(text)}</p><div class="acts-row">${acts}</div></div>`;
   const download = `<button class="btn sm" type="button" data-act="download">${ic('download')}Download</button>`;
-  if (S.limits.mode === 'closed') {
-    const account = S.cfg && S.cfg.hosted && S.cfg.accountUrl ? `<a class="btn sm" href="${esc(S.cfg.accountUrl)}" target="_blank" rel="noopener">Go to your account${ic('open')}</a>` : '';
-    return box('bad', 'You can still download the file.', download + account);
-  }
+  // The banner above says what is closed and where to go; this is about this file.
+  if (S.limits.mode === 'closed') return box('bad', 'You can still download this file.', download);
   if (a.disabled) return box('warn', 'Turned off. Turn it on to open the link again. You can still download the file.', `<button class="btn sm" type="button" data-act="toggle">Turn on</button>` + download);
   if (expired(a)) return box('warn', 'Remove the end date, or set a later one, to open the link again. You can still download the file.', `<button class="btn sm" type="button" data-act="end" data-ed="0">Remove the end date</button>` + download);
   if (FILE.versions && FILE.versions.revision === null) return box('bad', 'The stored file is missing. Send a new version to repair it. The link stays the same.', `<button class="btn sm" type="button" data-act="replace">${ic('upload')}Send the file again</button>`);
@@ -377,7 +375,7 @@ function shotHtml(a) {
   const qr = !off && (open || a.visibility === 'password');
   // An install page is never framed: its Install button has to move the whole window.
   const embed = !off && open && a.type !== 'redirect' && !APP_TYPES.has(a.type);
-  const dropHint = a.type === 'redirect' ? '' : TOUCH ? 'A new version keeps the link.' : 'Drop a file anywhere on this page to send a new version. The link stays the same.';
+  const dropHint = a.type === 'redirect' || (S.limits.mode && S.limits.mode !== 'active') ? '' : TOUCH ? 'A new version keeps the link.' : 'Drop a file anywhere on this page to send a new version. The link stays the same.';
   return `<div class="shot">${pagePicture(a, 'Picture of ' + titleOf(a))}${a.disabled ? '<span class="hatch"></span>' : ''}</div>
     <div class="under">
       ${dropHint ? `<p class="hint">${dropHint}</p>` : ''}
