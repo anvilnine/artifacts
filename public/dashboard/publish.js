@@ -716,6 +716,7 @@ async function publishSpec(spec, onProgress, single) {
     if (spec.choice !== 'copy' && !PUBLISHED_NOW.has(slug)) {
       // The list on screen can be old: another tab, a tool or an agent may have made the file.
       if (!await loadData(true)) return { ok: false, status: document.body.dataset.state === 'app' ? 0 : 401, data: {} };
+      renderAll(); // the list was read anew, and its new files belong on the page
       const there = bySlug(slug);
       if (there && canFollow(spec, there)) {
         const chosen = spec.update?.slug === slug;

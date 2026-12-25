@@ -360,6 +360,8 @@ function statusHtml(a) {
   const just = FILE.justOff?.slug === a.slug && FILE.justOff;
   if (a.disabled) return box('warn', 'Turned off. Its link shows nothing until you turn it on. You can still download the file.' + (just && just.pins ? ' ' + just.pins : ''), `<button class="btn sm" type="button" data-act="toggle">${just ? 'Undo' : 'Turn on'}</button>` + download, !just);
   if (expired(a)) return box('warn', 'Remove the end date, or set a later one, to open the link again. You can still download the file.', `<button class="btn sm" type="button" data-act="end" data-ed="0">Remove the end date</button>` + download);
+  const unsure = UNSURE_VERSIONS.get(versionKeyOf(a));
+  if (unsure && !unsure.absent) return box('warn', 'We could not confirm your last version.', '<button class="btn sm" type="button" data-act="check-version">Check this version</button>');
   if (FILE.versions && FILE.versions.revision === null) return box('bad', 'The stored file is missing. Send a new version to repair it. The link stays the same.', `<button class="btn sm" type="button" data-act="replace">${ic('upload')}Send the file again</button>`);
   // The tester is only told to ask for another link; what has to change is said here, to the owner.
   if (a.type === 'ipa' && S.cfg && !S.cfg.hosted && String(S.artifactUrl).startsWith('http:')) return box('warn', 'iPhones install apps only from an https address, and this server is on http. Put it behind HTTPS. Until then testers get the file only.', '');
@@ -1111,8 +1113,9 @@ function wrongFile(a, file) {
 }
 // Answers true once the new version is live. `to` is a redirect's new target, when it was typed already.
 // `asked` is the answer whose "Publish a revision" was pressed. `compare` opens on the live version
-// beside `dropped`, after a send that could not be confirmed.
-async function newVersion(a, dropped, to, asked, compare) {
+// beside `dropped`, after a send that could not be confirmed. `check` asks at once what became of the last one.
+const versionKeyOf = (a) => a.slug + '|' + a.createdAt;
+async function newVersion(a, dropped, to, asked, compare, check) {
   if (a.type === 'redirect') return retarget(a, to);
   if (S.limits.mode && S.limits.mode !== 'active') return toast(publishBlock(), { error: true });
   const app = APP_TYPES.has(a.type), zip = a.type === 'zip', text = !app && !zip && a.type !== 'pdf';
@@ -1183,10 +1186,11 @@ async function newVersion(a, dropped, to, asked, compare) {
   let waiting = false;
   // One press is one version. A send that got no answer keeps its id until it is known what became of
   // it, also when this dialog is closed or the session ends.
-  const versionKey = a.slug + '|' + a.createdAt;
+  const versionKey = versionKeyOf(a);
   let sent = UNSURE_VERSIONS.get(versionKey) || null, checking = false, was = a.contentUpdatedAt;
   const hold = (next) => {
     sent = next;
+    if (next) next.absent = false;
     if (next) UNSURE_VERSIONS.set(versionKey, next); else UNSURE_VERSIONS.delete(versionKey);
     unconfirmed.hidden = !next;
   };
@@ -1257,6 +1261,7 @@ async function newVersion(a, dropped, to, asked, compare) {
         revision = found.data.revision ?? revision;
       } else if (only) {
         unconfirmed.hidden = true;
+        sent.absent = true;
         return 'It still has the old version.';
       }
       else if (sent.key !== key) hold(null);
@@ -1273,6 +1278,8 @@ async function newVersion(a, dropped, to, asked, compare) {
     const press = sent || { id: newUploadId(), key, slug: a.slug, revision, replacing: { was, createdAt } };
     press.after = app ? (r) => sendNotes(r, r.data.slug, releaseNotes) : undefined;
     const headers = { 'X-Upload-Id': press.id };
+    // What the page said about the version before would read as said about this one.
+    if (FILE.slug === a.slug) { FILE.fresh = ''; FILE.revised = null; }
     let r;
     if (app) {
       const ext = extOf(file.name);
@@ -1308,6 +1315,7 @@ async function newVersion(a, dropped, to, asked, compare) {
     validate: async () => (waiting ? 'Look at the other version first.' : send()) });
   // Once the dialog is up, so its opening does not clear what this says about the file.
   if (dropped) take(dropped);
+  if (check && sent) qs('button', unconfirmed).click();
   if (compare) {
     block('<b>The live file changed.</b> We couldn’t confirm your version.');
     qs('button', conflict).click();
@@ -1348,7 +1356,11 @@ async function published(slug, message, warn, answer, asked, found) {
   renderAll();
   // On the file's own page the green line says it, so a message would say it twice. A version that was
   // checked for comes with its link.
-  if (FILE.slug !== slug && found && !warn) readyToast(message, copyWords(canonicalLink(live || { slug })), () => copyLink(bySlug(slug)));
+  if (FILE.slug !== slug && found && !warn) {
+    // It carries a link, so it names the file, and it goes with the page it was said on.
+    const said = readyToast(message.replace(/^Your version is live\./, () => '“' + labelOf(live || { slug }) + '” is live.'), copyWords(canonicalLink(live || { slug })), () => copyLink(bySlug(slug)));
+    addEventListener('hashchange', () => said.remove(), { once: true });
+  }
   else if (FILE.slug !== slug) toast([message, warn].filter(Boolean).join(' '), warn ? { error: true } : undefined);
   else if (warn) toast(warn, { error: true });
   else if (!revised) announce(message);
@@ -1761,6 +1773,7 @@ $('vFile').addEventListener('click', async (e) => {
   else if (act === 'download') downloadFile(a, b);
   else if (act === 'dup') openDuplicate(a);
   else if (act === 'replace' || act === 'rebuild') newVersion(a);
+  else if (act === 'check-version') newVersion(a, undefined, undefined, undefined, undefined, true);
   else if (act === 'revise') { const asked = FILE.notes.find((n) => n.id === id); if (asked) newVersion(a, null, null, asked); }
   else if (act === 'send-review') sendRevision(a, b, 'review');
   else if (act === 'send-live') sendRevision(a, b, 'live');

@@ -621,6 +621,7 @@ function readyToast(text, label, act, failed) {
   qs('[data-x]', row).addEventListener('click', () => row.remove());
   placeToasts();
   $('toasts').insertBefore(row, $('toast'));
+  return row;
 }
 
 // ---------------------------------------------------------------------------------------------
