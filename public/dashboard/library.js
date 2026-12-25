@@ -477,7 +477,7 @@ if ('ResizeObserver' in window) new ResizeObserver(fitTabs).observe(tabs);
 const tabStorageKey = () => 'dk-tabs:' + S.user;
 function saveTabs() {
   if (!S.loaded) return;
-  const saved = [...S.tabs].slice(1).map(([key, tab]) => ({ path: tab.path, view: views.has(key.slice(1)) ? key.slice(1) : undefined, pinned: !!tab.pinned }));
+  const saved = [...S.tabs].slice(1).map(([key, tab]) => ({ path: tab.path, view: views.has(key.slice(1)) ? key.slice(1) : undefined, pinned: !!tab.pinned, temp: !!tab.temp }));
   store.set(tabStorageKey(), JSON.stringify(saved));
 }
 function canMoveTab(key, target) {
@@ -500,6 +500,7 @@ function moveTab(key, target) {
 function togglePin(key) {
   const tab = S.tabs.get(key), order = [...S.tabs.keys()];
   tab.pinned = !tab.pinned;
+  tab.temp = false;
   const rest = order.splice(1);
   order.push(...rest.sort((a,b) => Number(!!S.tabs.get(b).pinned) - Number(!!S.tabs.get(a).pinned)));
   applyTabOrder(order, key);
@@ -1511,6 +1512,7 @@ function projectMenu(anchor, p) {
   openMenu(anchor, [
     { head: pathLabel(p) },
     { label: 'Open', icon: 'folder', act: () => { location.hash = projHash(p); } },
+    { label: 'Open in a new tab', icon: 'plus', act: () => openInNewTab(projHash(p)) },
     ...(depthOf(p) < 4 ? [{ label: 'New sub-project', icon: 'folder-plus', act: () => newProject(p) }] : []),
     { label: 'Rename', icon: 'edit', act: async () => {
       const name = await ask({ title: 'Rename ' + pathLabel(p), body: 'Everything inside keeps its place. Links to the files do not change.', input: { label: 'Name', value: leafOf(p), maxlength: 64 }, okText: 'Rename',

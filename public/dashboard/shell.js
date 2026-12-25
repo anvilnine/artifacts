@@ -104,6 +104,23 @@ function parseRoute() {
   if (h === 'settings' || h.startsWith('settings/')) return { name: 'settings', section: h.split('/')[1] || '' };
   return { name: 'library' };
 }
+// A press on the sidebar, or a link, reuses one tab. "+" and "Open in a new tab" add one.
+let addingTab = false;
+function openTab(key, path) {
+  const reused = !addingTab && [...S.tabs].find(([, tab]) => tab.temp && !tab.pinned)?.[0];
+  const tab = { path, temp: !addingTab };
+  addingTab = false;
+  if (!reused) return void S.tabs.set(key, tab);
+  S.tabs = new Map([...S.tabs].map((entry) => (entry[0] === reused ? [key, tab] : entry)));
+}
+function openInNewTab(hash) {
+  const open = S.tabs.get(hash);
+  if (open) open.temp = false;
+  addingTab = !open;
+  if (locKey(S.route) === hash && !open) openTab(hash, S.route.path);
+  if (location.hash === hash) renderTabs();
+  else visit(hash);
+}
 const isDesk = (r) => r.name === 'library' || r.name === 'project' || views.has(r.name);
 const locKey = (r) => r.name === 'project' ? projHash(r.path) : '#' + r.name;
 // Back can revisit a path from before a project or one of its parents moved.
@@ -122,10 +139,11 @@ function route(initial) {
     S.tabs.set('#library', {});
     try {
       const saved = JSON.parse(store.get(tabStorageKey(), '[]'));
-      for (const { path, pinned, view } of saved) {
-        if (views.has(view)) { S.tabs.set('#' + view, { pinned: pinned === true }); continue; }
+      for (const { path, pinned, view, temp } of saved) {
+        const kept = { pinned: pinned === true, temp: temp === true };
+        if (views.has(view)) { S.tabs.set('#' + view, kept); continue; }
         if (typeof path !== 'string' || (path && pathError(path))) continue;
-        S.tabs.set(path ? projHash(path) : '#unfiled', { path, pinned: pinned === true });
+        S.tabs.set(path ? projHash(path) : '#unfiled', { path, ...kept });
       }
     } catch {}
   }
@@ -145,7 +163,7 @@ function route(initial) {
     if (isDesk(r)) {
       if (prev.name !== 'file' || S.lastDesk !== key) S.sel.clear();
       S.lastDesk = key;
-      if (!S.tabs.has(key)) S.tabs.set(key, { path: r.path });
+      if (!S.tabs.has(key)) openTab(key, r.path);
       const tab = S.tabs.get(key);
       $('search').value = S.q = tab.q || '';
       S.chips = tab.chips || [];
@@ -294,7 +312,8 @@ $('tree').addEventListener('click', (e) => {
 });
 
 // The icon rail, phone and tab strip share one project picker.
-function openProjectsSheet() {
+// adding: opened from the "+" beside the tabs.
+function openProjectsSheet(adding) {
   const box = document.createElement('div');
   const rows = [['#library', 'All files', S.items.length]];
   for (const [p, info] of S.projects) rows.push([projHash(p), pathLabel(p), info.descendants, folderIcon(p)]);
@@ -316,6 +335,11 @@ function openProjectsSheet() {
     list.scrollTop = 0;
   }
   filter();
+  if (adding) box.addEventListener('click', (e) => {
+    const link = e.target.closest('a');
+    if (link) addingTab = !S.tabs.has(link.getAttribute('href'));
+    else if (e.target.closest('[data-newproj]')) addingTab = true;
+  }, true);
   input.addEventListener('input', filter);
   input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
@@ -330,7 +354,14 @@ function openProjectsSheet() {
   });
   ask({ title: 'Projects', node: box, focus: input, noOk: true, cancelText: 'Close' });
 }
-document.addEventListener('click', (e) => { if (e.target.closest('[data-projects]')) openProjectsSheet(); });
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-projects]'); if (b) openProjectsSheet(b.id === 'tabProjects'); });
+// Right-click on a project in the sidebar opens the same menu as its card.
+$('tree').addEventListener('contextmenu', (e) => {
+  const link = e.target.closest('a[data-dragproj]');
+  if (!link) return;
+  e.preventDefault();
+  projectMenu(link, link.dataset.dragproj);
+});
 
 // ---------------------------------------------------------------------------------------------
 // The command palette. Its code and styles (palette.js, palette.css) are fetched the first time it

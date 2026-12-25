@@ -42,7 +42,7 @@ function setSrc(v) {
   $('srcFile').hidden = v !== 'file';
   $('srcPaste').hidden = v !== 'paste';
   $('srcLink').hidden = v !== 'link';
-  $('title').placeholder = v === 'file' ? 'Uses the file’s heading or name if empty' : v === 'link' ? 'e.g. Pricing shortlink' : 'Optional';
+  $('title').placeholder = v === 'file' ? 'From the file' : v === 'link' ? 'e.g. Pricing shortlink' : 'Optional';
   // A shortlink is for printing and QR codes, and a private one's key lapses in 30 days, so it
   // starts Public. Any choice the person made stands.
   if (!NEW.touched.has('vis')) {
@@ -320,7 +320,8 @@ function guessTitle(type, text) {
 function fileSpec(file, fields) {
   const ext = extOf(file.name);
   const type = TYPE_BY_EXT[ext];
-  if (!type) return { error: '“' + file.name + '” is a .' + ext + ' file. Dropkiln publishes HTML, Markdown, JSX, TSX, BPMN, PDF, ZIP, APK, AAB, IPA, DMG, PKG, MSIX and DEB.' };
+  // The dialog lists the formats right above, so they are not said twice.
+  if (!type) return { error: '“' + file.name + '” cannot be published. Choose one of the formats above.' };
   if (type === 'pdf' && file.size > PDF_MAX_BYTES) return { error: '“' + file.name + '” is ' + (file.size / 1048576).toFixed(1) + ' MB, over the 7 MB PDF limit.' };
   const f = { ...fields };
   if (type === 'zip' || APP_TYPES.has(type)) delete f.frame;
