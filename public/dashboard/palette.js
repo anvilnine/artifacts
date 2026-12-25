@@ -1206,12 +1206,14 @@ async function send(specs) {
     return failure.data.code === 'name_taken' ? 'Another file has that address.' : 'Not published. ' + errText(failure, 'The server did not answer');
   }
   // The result stays; this closes under it, and focus later goes where it came from.
-  if (still()) {
+  const stayed = still();
+  if (stayed) {
     const from = opener.get(dialog);
     if (from && $('dDone').open) opener.set($('dDone'), from);
     dialog.close();
   }
-  if (!copied) return;
+  // Someone who has moved on is told by the publish itself (start.js): no dialog follows them.
+  if (!copied || !stayed) return;
   links.then((text) => copied.then((ok) => {
     const first = done()[0];
     if (!ok) return copyByHand(text, 'Link');
