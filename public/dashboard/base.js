@@ -763,6 +763,12 @@ document.addEventListener('click', (e) => {
 // How tall the messages are, so a dialog under them can give them room.
 if ('ResizeObserver' in window) new ResizeObserver(() => document.documentElement.style.setProperty('--msg-h', $('toasts').offsetHeight + 'px')).observe($('toasts'));
 
+// Large text, from the browser's setting or a zoomed root: CSS alone cannot ask for it.
+function measureText() { document.documentElement.classList.toggle('large-text', parseFloat(getComputedStyle(document.documentElement).fontSize) >= 20); }
+measureText();
+addEventListener('resize', measureText);
+addEventListener('focus', measureText);
+
 // ask(): one dialog for confirms, prompts, choices and ready-made content.
 //   input:{label,value,type,placeholder,maxlength,hint,list} -> resolves the string
 //   node: an element to show; validate(value) may return an error string to keep it open

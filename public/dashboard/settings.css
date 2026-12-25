@@ -172,9 +172,10 @@ body[data-nopublish] .dragmask { display: none; }
 /* ---- phone: the list, then one section a screen ---- */
 @media (max-width: 760px) {
   .set-layout { grid-template-columns: minmax(0, 1fr); }
+  .set-nav { grid-template-columns: minmax(0, 1fr); }
   #vSettings:not([data-sec=""]) .set-nav, #vSettings[data-sec=""] .set-body { display: none; }
   .set-nav { position: static; gap: 0; border-radius: var(--r-panel); background: var(--paper); box-shadow: inset 0 0 0 1px var(--hair); overflow: hidden; }
-  .set-nav a { min-height: 64px; gap: var(--s3); padding: var(--s2) var(--s4); border-radius: 0; color: var(--ink); }
+  .set-nav a { min-width: 0; min-height: 64px; gap: var(--s3); padding: var(--s2) var(--s4); border-radius: 0; color: var(--ink); }
   .set-nav a + a { border-top: 1px solid var(--hair); }
   .set-nav small { display: block !important; font: var(--t-small); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .set-nav .set-go { display: block !important; width: var(--i-s); height: var(--i-s); color: var(--faint); }

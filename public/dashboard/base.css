@@ -45,17 +45,19 @@
   /* Spacing. --s-row is only for the gap between rows of a menu or the sidebar. */
   --s-row: 2px;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s7: 32px; --s8: 48px;
-  /* Type: use as `font: var(--t-body)`. */
-  --t-hero: 800 56px/54px var(--disp); --t-page: 800 32px/36px var(--disp); --t-dialog: 800 24px/28px var(--disp);
-  --t-section: 700 20px/24px var(--disp); --t-lead: 400 16px/24px var(--sans);
-  --t-body: 400 14px/20px var(--sans); --t-strong: 600 14px/20px var(--sans);
-  --t-small: 400 13px/20px var(--sans); --t-label: 600 13px/20px var(--sans);
-  --t-micro: 600 12px/16px var(--sans); --t-code: 500 12px/16px var(--mono);
-  --fs-lead: 16px;
+  /* Type: use as `font: var(--t-body)`. In rem, so it follows the reader's text size. */
+  --t-hero: 800 min(3.5rem, 11vw)/1 var(--disp); --t-page: 800 min(2rem, 10vw)/1.125 var(--disp); --t-dialog: 800 min(1.5rem, 9vw)/1.2 var(--disp);
+  --t-section: 700 1.25rem/1.5rem var(--disp); --t-lead: 400 1rem/1.5rem var(--sans);
+  --t-body: 400 .875rem/1.25rem var(--sans); --t-strong: 600 .875rem/1.25rem var(--sans);
+  --t-small: 400 .8125rem/1.25rem var(--sans); --t-label: 600 .8125rem/1.25rem var(--sans);
+  --t-micro: 600 .75rem/1rem var(--sans); --t-code: 500 .75rem/1rem var(--mono);
+  --fs-lead: 1rem;
+  /* The bottom bar's words stop growing when five no longer fit side by side. */
+  --fs-nav: min(.75rem, 3.6vw);
   /* Radii: file cards, controls and rows, panels and menus, dialogs, filter chips. */
   --r-file: 4px; --r-ctl: 8px; --r-panel: 12px; --r-sheet: 16px; --r-pill: 999px;
-  /* Control heights: default, small, inside a field, and the touch target. */
-  --ctl: 36px; --ctl-s: 32px; --ctl-in: 28px; --ctl-touch: 44px;
+  /* Control heights: default, small, inside a field, and the touch target. Each grows with larger text. */
+  --ctl: max(36px, 1.25rem + 16px); --ctl-s: max(32px, 1.25rem + 12px); --ctl-in: max(28px, 1.25rem + 8px); --ctl-touch: max(44px, 1.25rem + 24px);
   --i-s: 16px; --i-m: 20px; --i-l: 24px;
   /* Elevation: a file card, a menu or toast or save bar, a dialog. */
   --lift-file: 0 6px 12px -8px rgba(var(--srgb), .26);
@@ -70,13 +72,13 @@
   --kiln-night: #0C0B15; --kiln-rim: #FF8A19; --kiln-glow: #FFD134;
   --glow-box: 0 0 48px -8px var(--flame); --glow-near: drop-shadow(0 0 24px var(--flame)); --glow-far: drop-shadow(0 0 32px var(--flame));
   /* Layout. */
-  --rail: 248px; --rail-compact: 72px; --main-max: 1600px; --topbar: 56px; --bnav: 64px;
-  --dlg: 560px; --dlg-narrow: 440px; --cmd: 640px; --card-min: 240px; --lock: 400px; --side: 400px; --list: 400px;
+  --rail: max(248px, min(15.5rem, 24vw)); --rail-compact: 72px; --main-max: 1600px; --topbar: 56px; --bnav: max(64px, 1rem + 48px);
+  --dlg: max(560px, 35rem); --dlg-narrow: max(440px, 27.5rem); --cmd: 640px; --card-min: max(240px, 15rem); --lock: max(400px, 25rem); --side: 400px; --list: 400px;
   /* A card on the desk: its height, and its picture, normal and compact. */
   --card-h: 264px; --thumb: 112px; --thumb-dense: 72px; --card-min-dense: 192px;
 }
 @media (max-width: 719px) {
-  :root { --t-hero: 800 38px/38px var(--disp); --t-page: 800 28px/32px var(--disp); }
+  :root { --t-hero: 800 min(2.375rem, 11vw)/1 var(--disp); --t-page: 800 min(1.75rem, 10vw)/1.15 var(--disp); }
 }
 html[data-theme=dark] {
   color-scheme: dark;
@@ -94,10 +96,10 @@ html[data-theme=dark] {
 }
 /* Touch, at any width: every control is a 44px target. */
 @media (pointer: coarse) {
-  :root { --ctl: 44px; --ctl-s: 44px; --ctl-in: 36px; }
+  :root { --ctl: var(--ctl-touch); --ctl-s: var(--ctl-touch); --ctl-in: max(36px, 1.25rem + 8px); }
 }
 @media (max-width: 760px) {
-  :root { --ctl: 44px; --card-h: 232px; --thumb: 80px; }
+  :root { --ctl: var(--ctl-touch); --card-h: 232px; --thumb: 80px; }
 }
 
 /* ---- base ---- */
@@ -118,8 +120,8 @@ svg.i { width: var(--i-m); height: var(--i-m); fill: none; stroke: currentColor;
 .btn.sm svg.i, .chip svg.i, .badge svg.i, .tagchip svg.i { width: var(--i-s); height: var(--i-s); }
 .mono, code, kbd { font-family: var(--mono); font-weight: 500; }
 .sr { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.skip { position: fixed; left: var(--s3); top: calc(var(--s8) * -2); z-index: 99; padding: var(--s2) var(--s4); border-radius: var(--r-ctl); background: var(--paper); box-shadow: inset 0 0 0 1.5px var(--edge); font: var(--t-strong); }
-.skip:focus { top: var(--s3); }
+.skip { position: fixed; left: var(--s3); top: var(--s3); transform: translateY(-200%); z-index: 99; padding: var(--s2) var(--s4); border-radius: var(--r-ctl); background: var(--paper); box-shadow: inset 0 0 0 1.5px var(--edge); font: var(--t-strong); }
+.skip:focus { transform: none; }
 .kick { font: var(--t-micro); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 var(--s2); }
 h1, .h1 { font: var(--t-page); font-stretch: 88%; letter-spacing: -.02em; margin: 0; text-wrap: balance; }
 h2 { font: var(--t-section); letter-spacing: -.01em; margin: 0; }
@@ -132,16 +134,16 @@ kbd { font: var(--t-code); }
 /* ---- buttons: .btn is outlined, .btn-blue the one filled button of a screen, .btn-ghost quiet,
    .btn-danger red (.solid to fill). .sm is small, .ib is icon only, .wide fills its row. Every class
    sets its colour on hover as well, so an unscoped `button:hover { color }` never repaints one. ---- */
-.btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); height: var(--ctl); padding: 0 var(--s4); border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--edge); font: var(--t-strong); white-space: nowrap; text-decoration: none; transition: transform var(--move) var(--ease), box-shadow var(--move), background var(--fast), color var(--fast); }
+.btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); min-height: var(--ctl); max-width: 100%; padding: var(--s-row) var(--s4); border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--edge); font: var(--t-strong); text-align: center; text-decoration: none; transition: transform var(--move) var(--ease), box-shadow var(--move), background var(--fast), color var(--fast); }
 .btn:hover { color: var(--ink); background: var(--hover); }
 .btn-blue, .btn-blue:hover { background: var(--acc); color: var(--on-acc); box-shadow: 0 2px 0 var(--hole); }
 .btn-danger, .btn-danger:hover { color: var(--danger); box-shadow: inset 0 0 0 1.5px currentColor; }
 .btn-danger.solid, .btn-danger.solid:hover { background: var(--danger); color: var(--on-danger); box-shadow: 0 2px 0 var(--hole); }
 .btn-ghost { box-shadow: none; color: var(--muted); }
 .btn-ghost:hover { color: var(--ink); background: var(--hover); }
-.btn.ib { width: var(--ctl); padding: 0; }
-.btn.sm { height: var(--ctl-s); padding: 0 var(--s3); gap: var(--s2); font: var(--t-label); }
-.btn.sm.ib { width: var(--ctl-s); padding: 0; }
+.btn.ib { width: var(--ctl); height: var(--ctl); padding: 0; }
+.btn.sm { min-height: var(--ctl-s); padding: var(--s-row) var(--s3); gap: var(--s2); font: var(--t-label); }
+.btn.sm.ib { width: var(--ctl-s); height: var(--ctl-s); padding: 0; }
 .btn.wide { width: 100%; }
 .btn[disabled] { opacity: .5; pointer-events: none; }
 @media (hover: hover) {
@@ -161,7 +163,7 @@ kbd { font: var(--t-code); }
 .linkbtn, .linkbtn:hover { border: 0; background: none; padding: 0; color: var(--acc-t); font: var(--t-strong); text-decoration: underline; text-underline-offset: 2px; }
 
 /* ---- fields: .field is label, control, then .hint or .err under it ---- */
-.field { display: grid; gap: var(--s2); margin: 0 0 var(--s4); min-width: 0; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); margin: 0 0 var(--s4); min-width: 0; }
 .field > span:first-child, .field > label:first-child, legend { font: var(--t-label); }
 .field > .hint, .field > .err, .field > .fielderr { margin-top: calc(var(--s1) * -1); }
 .hint { color: var(--muted); font: var(--t-small); }
@@ -190,10 +192,10 @@ details > summary svg { transition: transform var(--move) var(--ease); }
 details[open] > summary svg { transform: rotate(90deg); }
 
 /* ---- segmented control: as tall as the buttons beside it; the choice is tinted, never filled ---- */
-.seg { display: inline-flex; padding: var(--s-row); gap: var(--s-row); border-radius: var(--r-ctl); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); max-width: 100%; }
+.seg { display: inline-flex; flex-wrap: wrap; padding: var(--s-row); gap: var(--s-row); border-radius: var(--r-ctl); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); max-width: 100%; }
 .seg label { position: relative; flex: 1 1 auto; }
 .seg input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
-.seg span { display: flex; align-items: center; justify-content: center; gap: var(--s2); height: calc(var(--ctl) - var(--s1)); padding: 0 var(--s3); border-radius: calc(var(--r-ctl) - var(--s-row)); font: var(--t-label); color: var(--muted); white-space: nowrap; }
+.seg span { display: flex; align-items: center; justify-content: center; gap: var(--s2); min-height: calc(var(--ctl) - var(--s1)); height: 100%; padding: 0 var(--s3); border-radius: calc(var(--r-ctl) - var(--s-row)); font: var(--t-label); color: var(--muted); text-align: center; }
 .seg input:checked + span { background: var(--tint); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--acc-t); }
 .seg input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
 .seg input:active + span { background: var(--wash); }
@@ -203,6 +205,19 @@ details[open] > summary svg { transform: rotate(90deg); }
 .menu { position: fixed; z-index: 95; min-width: 240px; max-width: calc(100vw - var(--s4)); max-height: calc(100dvh - var(--s4)); overflow-y: auto; padding: var(--s2); border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--raised); box-shadow: var(--lift-menu); }
 .menu .mh { padding: var(--s1) var(--s3) var(--s2); color: var(--muted); font: var(--t-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: var(--s2) var(--s1); }
+/* .large-text: a root size of 20px and up (base.js): words that are cut to one line wrap instead. */
+.large-text :is(.ttl, .tab .nm, .fc-name, .fc-meta, .fname .fn, .tbl .l1 a, .tbl .rsub .fn, .tbl .line span, .tree a .nm, .plist .nm, .can .w, .can time, .linkchip code, .brand .wm) { white-space: normal; overflow: visible; overflow-wrap: anywhere; min-width: 0; }
+.large-text :is(.can, .tbl .line, .tbl .rsub, .fname, .card .fname) { flex-wrap: wrap; }
+.large-text :is(.tbl .rsub, .can, .fname) { white-space: normal; }
+.large-text :is(.tab, .tab:hover, .tree a, .tbl tr) { height: auto; min-height: var(--ctl); }
+.large-text :is(.menu .mh, .set-nav small, .tbl .line .soft, .bulk strong) { white-space: normal; overflow: visible; overflow-wrap: anywhere; min-width: 0; }
+.large-text .tbl .line { flex-wrap: wrap; }
+.large-text .tbl .line .soft { flex: 0 1 auto; }
+.large-text .topbar .wm { display: none; }
+.large-text .tools { flex-wrap: wrap; }
+.large-text .tools .search { flex: 1 0 100%; max-width: 100%; }
+.large-text .bulk { flex-wrap: wrap; }
+.large-text .bulk strong { flex: 1 0 100%; }
 .mi, .mi:hover { display: flex; align-items: center; gap: var(--s2); width: 100%; min-height: var(--ctl); padding: 0 var(--s3); border: 0; border-radius: var(--r-ctl); background: none; color: var(--ink); font: var(--t-strong); text-align: left; text-decoration: none; }
 .menu .mi + .mi { margin-top: var(--s-row); }
 .mi:hover, .mi:focus-visible { background: var(--hover); }
@@ -223,7 +238,7 @@ body.has-bulk .toasts:not(.top) { bottom: calc(var(--bulk-h, 56px) + var(--s7));
 /* A message never covers a dialog: it sits at the top of the screen and the sheet gives it room. */
 dialog > #toasts { left: var(--s3); right: var(--s3); top: var(--s2); bottom: auto; max-width: none; align-items: center; }
 dialog > #toasts .toast { max-width: min(480px, 100%); }
-dialog:has(> #toasts .toast.on) .dlg { max-height: calc(100dvh - 2 * var(--msg-h, 64px) - var(--s6)); }
+dialog:has(> #toasts .toast.on) .dlg { max-height: calc(100dvh - 2 * var(--msg-h, var(--s8)) - var(--s6)); }
 #undoStack { display: contents; }
 .toast { position: relative; display: none; align-items: center; gap: var(--s3); max-width: 100%; min-height: var(--s8); padding: var(--s2) var(--s2) var(--s2) var(--s4); overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--raised); box-shadow: var(--lift-menu); font: var(--t-strong); pointer-events: auto; }
 .toast.on { display: flex; animation: toastin var(--move) var(--ease); }
@@ -297,7 +312,7 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
 .panel-h { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s4); }
 .panel-h h2 { flex: 1; }
 .presets { display: flex; gap: var(--s2); flex-wrap: wrap; }
-.presets button, .presets button:hover { height: var(--ctl-s); padding: 0 var(--s3); border-radius: var(--r-ctl); border: 0; box-shadow: inset 0 0 0 1px var(--edge); background: transparent; font: var(--t-label); color: var(--muted); }
+.presets button, .presets button:hover { min-height: var(--ctl-s); padding: 0 var(--s3); border-radius: var(--r-ctl); border: 0; box-shadow: inset 0 0 0 1px var(--edge); background: transparent; font: var(--t-label); color: var(--muted); }
 .presets button:hover { color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--edge); }
 .presets button:active { background: var(--wash); }
 .form-foot { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
@@ -309,10 +324,10 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
 .tagchip button, .tagchip button:hover { display: grid; place-items: center; width: var(--ctl-in); height: var(--ctl-in); padding: 0; border: 0; border-radius: var(--r-ctl); background: none; color: var(--muted); }
 .tagchip button:hover { background: var(--danger-bg); color: var(--danger); }
 .tagbox input, .tagbox input:focus { flex: 1; min-width: 100px; width: auto; height: var(--ctl-in); padding: 0 var(--s1); border: 0; background: transparent; outline: none; }
-.badge { display: inline-flex; align-items: center; gap: var(--s1); height: var(--s6); padding: 0 var(--s2); border-radius: var(--r-ctl); font: var(--t-micro); background: var(--fold); color: var(--ink); white-space: nowrap; }
+.badge { display: inline-flex; align-items: center; gap: var(--s1); min-height: var(--s6); padding: 0 var(--s2); border-radius: var(--r-ctl); font: var(--t-micro); background: var(--fold); color: var(--ink); white-space: nowrap; }
 .badge.warn { background: var(--warn-bg); color: var(--warn); } .badge.bad { background: var(--danger-bg); color: var(--danger); } .badge.ok { background: var(--ok-bg); color: var(--ok); }
 .colorrow { display: flex; gap: var(--s2); align-items: center; }
-.colorrow input[type=time] { width: 9em; flex: none; }
+.colorrow input[type=time] { width: auto; flex: 1 1 9em; min-width: 0; max-width: 9em; }
 
 /* ---- choices: radios are boxed cards, checkboxes plain rows with a line between ---- */
 .radio-card { display: flex; gap: var(--s3); align-items: flex-start; padding: var(--s3); border-radius: var(--r-ctl); box-shadow: inset 0 0 0 1px var(--line); margin-bottom: var(--s2); cursor: pointer; }
@@ -341,7 +356,6 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
 /* ---- phone: designed, not squeezed ---- */
 @media (max-width: 760px) {
   input, select, textarea { font-size: var(--fs-lead) !important; }
-  .seg span { height: calc(var(--ctl) - var(--s1)); }
   .toasts { left: var(--s3); right: var(--s3); max-width: none; align-items: stretch; bottom: calc(var(--bnav) + var(--s5) + env(safe-area-inset-bottom)); }
   .toasts.top { bottom: auto; top: calc(var(--topbar) + var(--s2)); }
   body.has-bulk .toasts:not(.top) { bottom: calc(var(--bnav) + var(--s5) + var(--bulk-h, 160px) + env(safe-area-inset-bottom)); }
@@ -350,12 +364,12 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
   .dlg, .dlg.narrow { --pad: var(--s4); --ear: 0px; width: 100%; border-radius: var(--r-sheet) var(--r-sheet) 0 0; max-height: min(92dvh, calc(var(--vvh, 100dvh) - var(--s2))); padding: var(--s5) var(--pad) var(--pad); }
   .dlg::after { display: none; }
   body:has(> #menu:not([hidden])) > #toasts { top: var(--s2); bottom: auto; }
-  body:has(#toasts .toast.on) > .menu { max-height: calc(100dvh - var(--msg-h, 64px) - var(--s6)); }
+  body:has(#toasts .toast.on) > .menu { max-height: calc(100dvh - var(--msg-h, var(--s8)) - var(--s6)); }
   dialog > #toasts { align-items: stretch; }
   dialog > #toasts .toast { max-width: 100%; }
-  dialog:has(> #toasts .toast.on) .dlg { max-height: min(92dvh, calc(var(--vvh, 100dvh) - var(--msg-h, 64px) - var(--s4))); }
+  dialog:has(> #toasts .toast.on) .dlg { max-height: min(92dvh, calc(var(--vvh, 100dvh) - var(--msg-h, var(--s8)) - var(--s4))); }
   .dlg-f { padding-bottom: calc(var(--pad) + env(safe-area-inset-bottom)); }
-  .dlg-f .btn { flex: 1; }
+  .dlg-f .btn { flex: 1 1 auto; }
   .row2 { grid-template-columns: minmax(0, 1fr); }
   .menu { left: var(--s2) !important; right: var(--s2); top: auto !important; bottom: calc(var(--s2) + env(safe-area-inset-bottom)); border-radius: var(--r-sheet); }
 }

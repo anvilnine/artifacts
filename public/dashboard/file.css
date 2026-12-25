@@ -140,7 +140,7 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
   .lift { --ear: var(--s6); }
   .lift-in { padding: var(--s4); }
   .title-row, .title-form { padding-right: var(--s6); }
-  .go-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+  .go-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); }
   .go-row .btn-blue { grid-column: 1 / -1; }
   .who-can { font: var(--t-body); }
 }
