@@ -402,7 +402,7 @@ function linkHtml(a) {
     ${!a.disabled && !expired(a) && locks(a.visibility) && isShared(a.project) ? `<p class="shared-note">${esc(sharedSays(a.project))}</p>` : ''}
     ${here ? reachNote(here) : ''}
     ${linkEnding(a) ? `<p class="local">A link you sent ends ${esc(dayWords(ts(a.linkEndsAt)))}. ${copyWords(url)} gives a new one.</p>` : ''}
-    ${ask && Array.isArray(FILE.pins) && !FILE.pins.length && !notes ? `<p class="hint ask-says">${ASK_SAYS}</p>` : ''}
+    ${ask && Array.isArray(FILE.pins) && !FILE.pins.length && !notes ? `<p class="hint ask-says">${askSays()}</p>` : ''}
     ${a.type === 'zip' && !off ? '<p class="hint ask-says">Answers work for single pages, not for zipped sites yet.</p>' : ''}
     ${notes ? `<p class="waiting"><button class="linkbtn" type="button" data-act="notes">${plural(notes, 'answer')}</button> from your pinned links.</p>` : ''}
   </div>`;
@@ -1430,6 +1430,8 @@ addEventListener('dragend', endFileDrag);
 // Pinned copies and answers
 // ---------------------------------------------------------------------------------------------
 const ASK_SAYS = '“Ask for an answer” sends this version. Your client can say yes or no.';
+// A hosted copy also says how its owner hears of an answer.
+const askSays = () => ASK_SAYS + (!(S.cfg && S.cfg.hosted) ? '' : S.cfg.events ? ' You can get an email when they answer.' : ' The answer shows up in your library.');
 const canAsk = (a) => PINNABLE.has(a.type) && !linkShut(a) && a.shows !== false && (!S.limits.mode || S.limits.mode === 'active');
 
 // ---- when a pinned link ends: the end of a day, said with the reader's own clock and zone ----

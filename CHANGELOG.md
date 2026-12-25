@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Hear about an answer.** Set `EVENTS_URL` and the server sends a `POST` there when a client answers, with no title, link, name or words in it. Off when unset. [How to set it up](docs/configuration.md#events). Opening `#answers` while one new answer waits now opens that file.
+
 - **Small phone layout fixes.** A list row and the end date on a card are no longer cut, the Copy and result buttons stay on one line, lines in a text box no longer touch, a long dialog keeps its title and close button in view, the tab strip shows that it goes on, and the bpmn.io mark can be read in the dark.
 
 ### Before you upgrade

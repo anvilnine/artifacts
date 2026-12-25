@@ -93,6 +93,7 @@ async function showApp() {
   if (S.route.name === 'file' && bySlug(S.route.slug)) remember(S.route.slug);
   renderAll();
   arrive();
+  openOnlyAnswer();
   resumeRun();
 }
 // Only an answer from the server says whether someone is signed in. Without one the person is told

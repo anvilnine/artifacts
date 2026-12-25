@@ -63,6 +63,7 @@ import { createConnectRoutes } from './lib/connect-routes.js';
 import { createFeedback, httpUrl } from './lib/feedback.js';
 import { START_MARKS, createStartStore } from './lib/getting-started.js';
 import { fileName, guessArtifactTitle } from './lib/artifact-title.js';
+import { answerEvent, createEvents } from './lib/events.js';
 import { errorBody, refuse } from './lib/error-codes.js';
 import { ApiError, clientFacingError } from './lib/errors.js';
 import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
@@ -159,6 +160,12 @@ if (process.env.FEEDBACK_URL?.trim() && !FEEDBACK_URL) {
   process.exit(1);
 }
 const sendFeedback = createFeedback(FEEDBACK_URL);
+const EVENTS_URL = httpUrl(process.env.EVENTS_URL);
+if (process.env.EVENTS_URL?.trim() && !EVENTS_URL) {
+  console.error('EVENTS_URL must be a full http or https address without a username or password.');
+  process.exit(1);
+}
+const sendEvent = createEvents(EVENTS_URL);
 // /llms.txt and /openapi.json tell a stranger how to use this server. On unless turned off.
 let AGENT_DOCS_ON;
 try {
@@ -3559,18 +3566,27 @@ app.post('/a/_pins/:slug/:id/feedback', async (req, res, next) => {
       throw new ApiError(429, 'Too many answers at once. Try again in a minute.');
     }
     feedbackLimiter.count(id);
-    const saved = await withMetaChain(slug, async () => {
-      const pin = await openPin(); // It can be revoked while this waits its turn.
-      // Counted before it is stored. A failure between the two must not hide a response.
-      if (pin) {
-        await addFeedback(storage, slug, pin, response, grant.browser, {
-          count: (list, before) => saveFeedbackCount(slug, list, { before, flush: false }),
-          write: limits.write,
-        });
-        await recount(slug);
-      }
-      return !!pin;
-    });
+    let added = false; // false for an answer that is sent again
+    let saved;
+    try {
+      saved = await withMetaChain(slug, async () => {
+        const pin = await openPin(); // It can be revoked while this waits its turn.
+        // Counted before it is stored. A failure between the two must not hide a response.
+        if (pin) {
+          await addFeedback(storage, slug, pin, response, grant.browser, {
+            count: (list, before) => saveFeedbackCount(slug, list, { before, flush: false }),
+            write: limits.write,
+            added: () => { added = true; },
+          });
+          await recount(slug);
+        }
+        return !!pin;
+      });
+    } finally {
+      // Once the visitor has their reply, so they never wait for this. Also when a later step failed: the
+      // answer is stored by then, and a second try of it would not count as new.
+      if (added) finished(res, () => sendEvent(answerEvent(response)));
+    }
     if (!saved) return notFound(res);
     res.status(201).json({ ok: true });
   } catch (err) { next(err); }
@@ -5087,6 +5103,7 @@ app.get('/api/config', requireAuth('read'), (req, res) => {
     accountUrl: ACCOUNT_URL,
     helpUrl: HELP_URL,
     feedback: FEEDBACK_URL ? 'send' : 'github',
+    events: Boolean(EVENTS_URL),
     version: VERSION,
     localOnly: LOCAL_ONLY,
     // How long a copied private link works, for the words around Copy. Not a file's expiry.
