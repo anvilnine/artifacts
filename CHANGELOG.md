@@ -47,6 +47,15 @@
 
 ### Changed
 
+- **A library you can read at a glance.** A card shows the picture, the title, the file name, who can open the file and when it changed. A mark appears only for a password, a file that is off, or one that ends.
+- A file with no preview picture shows a drawing of its type, not a made-up chart.
+- **The list has rows of one height** that fit from a tablet up, and a list of its own on a phone.
+- **One View control:** Cards, Small or List. On a phone, sort, view and filters sit behind one button.
+- **The list stays current** when you come back to the tab and while you look. A file that arrived waits behind "1 new file", and files new since your last visit are marked.
+- **Move to Trash is immediate,** with Undo. Restore no longer asks. Delete permanently names the file first. Links to private files stay off after a restore.
+- **A change to many files says what happened.** It offers Undo where the change can be undone, or names each file that did not change, how it is now and why.
+- Search puts the exact name first, in the library and in Search or run.
+- "Disabled" is now "Turned off", and "Expiring soon" is now "Ends soon".
 - **Calmer dashboard colours.** White paper in the light theme, clearer outlines and grey text in both, and a brighter primary button in the dark theme.
 - **One look across the dashboard.** Buttons, fields, checkboxes, menus, messages and dialogs share one set of sizes and spacing. A dialog's buttons stay in view while it scrolls.
 - **The sidebar shows what you have.** Recent, Starred and the other views appear once they hold something, and Help has its own entry. "Unfiled" is now "No project".
