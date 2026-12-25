@@ -11,7 +11,7 @@ Two addresses answer anyone, without a key, so an agent that has only your addre
 - `GET /llms.txt` is a short Markdown page: how to connect, what an agent should and should not do, and what this server accepts.
 - `GET /openapi.json` is an OpenAPI 3.1 description of the routes a key can call, with the scope of each, the [error codes](#errors) and this server's limits.
 
-Both hold the `BASE_URL`, the accepted formats (`ALLOWED_TYPES`) and the upload limits, and nothing else about your server. They name no file, project or account, no count, storage or version, and they do not change while uploads are paused. Admin, sign-in and dashboard routes are left out. With [`CONTENT_URL`](deploy.md#a-separate-address-for-artifacts) set they answer on the dashboard's address only. Set `AGENT_DOCS=off` to turn both off.
+Both hold the address from `BASE_URL`, the accepted formats (`ALLOWED_TYPES`) and the upload limits, and nothing else about your server. They never show a user name, password, path or query of `BASE_URL`. With a path in it they name no address at all. With `BASE_URL` unset or on localhost, a reader on another computer is told that no public address is set. They name no file, project or account, no count, storage or version, and they do not change while uploads are paused. Admin, sign-in and dashboard routes are left out. With [`CONTENT_URL`](deploy.md#a-separate-address-for-artifacts) set they answer on the dashboard's address only. Set `AGENT_DOCS=off` to turn both off.
 
 ## Routes
 

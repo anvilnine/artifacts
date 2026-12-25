@@ -139,9 +139,9 @@ try {
   process.exit(1);
 }
 const ARTIFACT_URL = origins.artifactBase;
-const LOCAL_ONLY = /^(?:(?:.+\.)?localhost\.?|127(?:\.\d+){3}|\[::1\])$/i.test(
-  URL.canParse(ARTIFACT_URL) ? new URL(ARTIFACT_URL).hostname : '',
-);
+const LOCAL_NAME = /^(?:(?:.+\.)?localhost\.?|127(?:\.\d+){3}|\[::1\])$/i;
+const hostOf = (address) => (URL.canParse(address) ? new URL(address).hostname : '');
+const LOCAL_ONLY = LOCAL_NAME.test(hostOf(ARTIFACT_URL));
 const HOSTED = process.env.HOSTED === '1';
 const ACCOUNT_URL = httpUrl(process.env.ACCOUNT_URL);
 const HELP_URL = httpUrl(process.env.HELP_URL);
@@ -1528,7 +1528,11 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // is the decoded Buffer, so the bytes a reader downloads are the bytes that were uploaded.
   let body = content;
   if (type === 'redirect') body = parseRedirectTarget(content, { publishing: true });
-  else if (type === 'pdf') body = parsePdfContent(content, name);
+  else if (type === 'pdf') {
+    body = parsePdfContent(content, name);
+    // The request may be twice the upload limit, so the decoded file is checked against the limit itself.
+    limits.acceptSize(body.length, PDF_MAX_BYTES, name);
+  }
   // bpmn is checked here and, when the file has no diagram layout, laid out: what is stored is
   // the drawn file, so /source opens in a modeller as a diagram. See lib/bpmn.js.
   else if (type === 'bpmn') body = (await prepareBpmn(content)).xml;
@@ -5263,6 +5267,8 @@ if (AGENT_DOCS_ON) {
     baseUrl: BASE_URL,
     types: limits.settings.types ?? [...TYPES, 'zip'],
     limits: {
+      // With no upload limit of its own, the text limit holds the whole JSON request.
+      wholeRequest: !limits.settings.uploadBytes,
       text: limits.uploadMax(JSON_MAX_BYTES),
       pdf: limits.uploadMax(PDF_MAX_BYTES),
       zip: limits.uploadMax(ZIP_UPLOAD_BYTES),
@@ -5272,12 +5278,21 @@ if (AGENT_DOCS_ON) {
       preview: limits.uploadMax(PREVIEW_MAX_BYTES),
     },
   };
-  const answer = (type, body) => (req, res) => {
-    res.set({ 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'Content-Type': type });
-    res.send(body);
+  // A BASE_URL on localhost, which is also what an unset one says, is right for a reader on this
+  // computer only. Anyone else is told that no address is set, and never to look on their own.
+  const localBase = LOCAL_NAME.test(hostOf(BASE_URL));
+  const elsewhere = (req) => !LOCAL_NAME.test(hostOf(`http://${req.headers.host}`)) ||
+    ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'cf-connecting-ip'].some((name) => req.headers[name] !== undefined);
+  const unnamed = { ...described, baseUrl: null };
+  const answer = (type, build) => {
+    const [own, others] = [build(described), build(unnamed)];
+    return (req, res) => {
+      res.set({ 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'Content-Type': type });
+      res.send(localBase && elsewhere(req) ? others : own);
+    };
   };
-  app.get('/llms.txt', answer('text/plain; charset=utf-8', llmsTxt(described)));
-  app.get('/openapi.json', answer('application/json; charset=utf-8', JSON.stringify(openApi(described))));
+  app.get('/llms.txt', answer('text/plain; charset=utf-8', llmsTxt));
+  app.get('/openapi.json', answer('application/json; charset=utf-8', (server) => JSON.stringify(openApi(server))));
 }
 
 app.get('/healthz', (req, res) => {
