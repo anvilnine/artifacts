@@ -806,7 +806,7 @@ async function readStoredMeta(slug, { strict = false } = {}) {
 
 // A record that names another file says nothing about the content beside it, so nothing replaces that.
 function assertOwnRecord(slug, meta) {
-  if (meta.slug !== slug) throw new ApiError(409, `The record of "${slug}" names another file. Repair or remove ${slug}/meta.json in storage.`, 'record_damaged');
+  if (meta.slug !== slug) throw new ApiError(409, `The record of "${slug}" names another file. Back up the folder, then correct "slug" in ${slug}/meta.json in storage.`, 'record_damaged');
 }
 
 // One 404 shape for every serve-path miss (missing, disabled, locked-private, wrong slug)

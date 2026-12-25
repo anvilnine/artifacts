@@ -193,6 +193,7 @@ test('a copy takes the live site and its picture, and no replaced folder', async
     await fs.mkdir(at('album', old));
     await fs.writeFile(at('album', old, 'index.html'), 'old');
   }
+  await fs.writeFile(at('album', 'preview.webp'), 'old');
   assert.equal((await s.api('POST', '/api/artifacts/album/duplicate', { slug: 'copy' })).status, 201);
   assert.deepEqual(await names('copy'), await names('plain'));
   for (const [name, body] of Object.entries(files)) assert.equal(await readFile(at('copy', live, name), 'utf8'), body);

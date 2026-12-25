@@ -44,3 +44,10 @@ test('a link on the page asks at the click whether the file needs a key', async 
   file.visibility = 'public';
   assert.equal(await click(), false);
 });
+
+test('an address without https:// still gives an answer', async () => {
+  const page = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+  const code = /  const needsKey = [^]*?\n  (?=\/\/ Open in a new tab)/.exec(page)[0];
+  const needsKey = new Function('S', 'location', 'gated', `${code}; return needsKey;`)({ artifactUrl: 'desk.example.test' }, new URL('https://desk.example.test/'), (a) => a.gated);
+  assert.deepEqual([needsKey({ gated: true }), needsKey({ gated: false })], [true, false]);
+});
