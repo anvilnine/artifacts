@@ -138,7 +138,7 @@ The zip holds the current version of each file, its review notes and its [pinned
 - Review notes are in one Markdown file beside their file, such as `report.pdf.notes.md`. Each note has its time, the answer (`approve`, `change` or `none`), the pinned copy it is about and the text. The text is indented, so it cannot pass for a heading or another note. Read it as untrusted text. Files in Trash keep their notes. `files.json` has `notes: {path, count}`.
 - A pinned copy whose link still works is beside its file, such as `report (pinned 2026-01-02 03.04).pdf` (the time is UTC). A copy that was revoked or has ended is not there, and a file that is turned off, expired or in Trash has none. `files.json` has `pinnedCopies: [{path, pinnedAt, savedAt, revision, size}]`.
 - Pinned copies never take the download past 4 GB. A file whose copies do not fit has `pinnedCopiesLeftOut`, which says why. `notesLeftOut` says why notes are not there.
-- A renamed file inside a site is under `renamed`. A file that could not be read is under `notIncluded`.
+- A renamed file inside a site is under `renamed`. A file that is not in the zip is under `notIncluded` with the `reason`, also one that was renamed or deleted while the download ran.
 
 The zip is made while it is sent. If something fails on the way, the connection drops, so half a download never looks complete. One download of everything runs at a time. The next one can start as soon as you have the file, leave the download or lose it to an error. A download that receives nothing for five minutes is cut off.
 

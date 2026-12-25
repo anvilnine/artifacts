@@ -83,3 +83,12 @@ test('copies and notes never take the name or the room of a file', async () => {
   assert.ok(files[1].pinnedCopiesLeftOut && files[1].notesLeftOut && !files[1].pinnedCopies);
   assert.equal(entries.size, 6);
 });
+
+test('a file that goes while the download runs is named', async () => {
+  const metas = [record('renamed'), record('reused'), record('kept')];
+  const now = { reused: record('reused', { createdAt: '2026-03-01T00:00:00.000Z' }), kept: metas[2] };
+  const stored = { 'reused/source.md': 'another file', 'kept/source.md': 'kept' };
+  const { entries, files } = await exported(metas, stored, { readMeta: async (slug) => now[slug] });
+  assert.deepEqual(files.map((file) => file.slug), ['kept']);
+  assert.deepEqual(JSON.parse(entries.get('files.json')).notIncluded.map((file) => file.slug).sort(), ['renamed', 'reused']);
+});
