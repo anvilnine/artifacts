@@ -71,7 +71,7 @@ It stops after 30 seconds and says what it was waiting for.
 - It changes nothing. To learn whether a key of your own may publish, it asks to change a file that does not exist. The server notes when a key was last used, as for any request.
 - It never prints a key. A saved key goes only to the server it was made for. `ARTIFACTS_API_KEY` goes only to `ARTIFACTS_URL`. No key goes over plain http, except to localhost.
 - A server may say anything. What it says never becomes part of a command or an instruction. An address it names stands on a line of its own that starts "The server says".
-- The exit code is `0` when nothing needs doing and `1` when something does. A line marked `note` is worth reading and does not change it. With such a line the last line says "Nothing wrong found", not "All is well".
+- The exit code is `0` when nothing needs doing and `1` when something does. A line marked `note` is worth reading and does not change it. With such a line the last line says "Nothing wrong found", not "Every check passed".
 - `--json` prints `{ok, address, checks: [{check, name, status, detail, fix}]}`. `status` is `ok`, `note`, `skip`, `says` or `fail`.
 
 It does not check:
