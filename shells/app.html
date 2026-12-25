@@ -7,10 +7,11 @@
 <meta name="format-detection" content="telephone=no">
 <title>{{TITLE}}</title>
 {{SOCIAL}}
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
+  @font-face { font-family: 'Bricolage'; src: url('/fonts/bricolage.woff2?v=1') format('woff2'); font-weight: 200 800; font-stretch: 75% 100%; font-display: swap; }
+  @font-face { font-family: 'Funnel Sans'; src: url('/fonts/funnel-sans-400.woff2?v=1') format('woff2'); font-weight: 400; font-display: swap; }
+  @font-face { font-family: 'Funnel Sans'; src: url('/fonts/funnel-sans-600.woff2?v=1') format('woff2'); font-weight: 600; font-display: swap; }
+  @font-face { font-family: 'JB Mono'; src: url('/fonts/jbmono-500.woff2?v=1') format('woff2'); font-weight: 500; font-display: swap; }
   /* Light by default, Anvil Nine "Molten Steel" in dark, the same pair the pdf and markdown
      shells use, so an install page reads like the rest of the viewer chrome. */
   :root {
@@ -56,7 +57,7 @@
     min-height: 100vh;
     background: var(--bg);
     color: var(--fg);
-    font: 400 14px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font: 400 14px/1.55 "Funnel Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     padding: max(24px, env(safe-area-inset-top)) 16px max(32px, env(safe-area-inset-bottom));
   }
 
@@ -89,12 +90,12 @@
   [hidden] { display: none !important; }
 
   .notes { margin-top: 20px; }
-  .notes h2 { margin: 0 0 4px; font: 600 14px/1.4 Inter, system-ui, sans-serif; }
+  .notes h2 { margin: 0 0 4px; font: 600 14px/1.4 "Funnel Sans", system-ui, sans-serif; }
   .notes p { margin: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .notes .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
   .notes button, .copy {
     border: 0; background: none; color: var(--accent); cursor: pointer;
-    font: 600 13px/1.4 Inter, system-ui, sans-serif;
+    font: 600 13px/1.4 "Funnel Sans", system-ui, sans-serif;
   }
   .notes button { min-height: 44px; padding: 0; margin-bottom: -14px; }
   .copy { float: right; min-width: 64px; min-height: 44px; margin: -12px -10px -8px 8px; padding: 0 10px; text-align: right; }
@@ -105,20 +106,20 @@
     display: grid; place-items: center;
     background: linear-gradient(145deg, var(--tile-a), var(--tile-b));
     color: #fff;
-    font: 700 34px/1 Archivo, Inter, system-ui, sans-serif;
+    font: 700 34px/1 Bricolage, "Funnel Sans", system-ui, sans-serif;
     letter-spacing: -0.02em;
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 6px 16px -6px var(--tile-b);
     user-select: none;
   }
   h1 {
     margin: 0;
-    font: 700 26px/1.15 Archivo, Inter, system-ui, sans-serif;
+    font: 700 26px/1.15 Bricolage, "Funnel Sans", system-ui, sans-serif;
     letter-spacing: -0.015em;
     overflow-wrap: anywhere;
   }
   .sub {
     margin-top: 6px;
-    font: 500 12px/1.4 "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 500 12px/1.4 "JB Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
     letter-spacing: 0.02em;
     color: var(--muted);
   }
@@ -131,7 +132,7 @@
     display: flex; align-items: center; justify-content: center; gap: 8px;
     min-height: 50px; padding: 12px 18px;
     border-radius: 12px;
-    font: 600 16px/1.2 Inter, system-ui, sans-serif;
+    font: 600 16px/1.2 "Funnel Sans", system-ui, sans-serif;
     text-decoration: none;
     transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
     -webkit-tap-highlight-color: transparent;
@@ -196,7 +197,7 @@
     border-radius: 50%;
     display: grid; place-items: center;
     border: 1px solid var(--line-strong);
-    font: 500 12px/1 "IBM Plex Mono", ui-monospace, monospace;
+    font: 500 12px/1 "JB Mono", ui-monospace, monospace;
     color: var(--muted);
   }
   .steps strong { font-weight: 600; }
@@ -206,7 +207,7 @@
     border-radius: 10px;
     background: var(--quiet-bg); border: 1px solid var(--line);
     white-space: pre-wrap; overflow-wrap: anywhere;
-    font: 400 12px/1.6 "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 400 12px/1.6 "JB Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   }
 
   /* ---- device switch: the body class picks one panel ---- */
@@ -239,7 +240,7 @@
   .row:first-child { border-top: 0; }
   dt { color: var(--muted); font-size: 12px; padding-top: 1px; }
   dd { margin: 0; font-size: 14px; }
-  dd.mono { font: 400 12px/1.5 "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+  dd.mono { font: 400 12px/1.5 "JB Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
   dd.wrap { overflow-wrap: anywhere; }
   .hash { color: var(--muted); font-size: 12px; }
 

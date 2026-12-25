@@ -5,6 +5,7 @@
 ### Changed
 
 - **The dashboard loads far less on a repeat visit.** Its styles and scripts are separate files that your browser keeps until they change. The page itself is still fetched each time.
+- The password, not-found, Markdown, PDF, BPMN, app install and toolbar pages use the fonts your server already serves. They no longer load anything from Google Fonts, so their lettering looks a little different. Pages you upload can still load Google Fonts.
 
 ## 1.9.2
 

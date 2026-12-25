@@ -459,9 +459,9 @@ function buildJsxHtml(source, title) {
 }
 
 const MD_FONT_STACKS = {
-  system: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+  system: '"Funnel Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
   serif:  'Georgia, Charter, "Times New Roman", serif',
-  mono:   '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+  mono:   '"JB Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
 };
 const MD_WIDTH_PX = { narrow: '640px', normal: '760px', wide: '900px' };
 const MD_SIZE_PX  = { small: '15px', normal: '16px', large: '18px' };
@@ -2029,7 +2029,7 @@ app.use((req, res, next) => {
 // explicit style-src here would stop styles falling back to default-src and break artifacts
 // that pull CSS from cdnjs / unpkg / jsdelivr. A stylesheet cannot execute script, so this
 // does not widen the script surface. It does mean a viewer's IP reaches Google on any
-// artifact that asks for a webfont, which is also true of the md shell.
+// artifact that asks for a webfont. Our own shells use the fonts under /fonts/.
 const ARTIFACT_CSP = [
   "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:",
   'https://esm.sh https://cdn.tailwindcss.com https://cdnjs.cloudflare.com',
@@ -3916,9 +3916,9 @@ app.all('/mcp', (req, res) => {
 // Misc
 // ---------------------------------------------------------------------------
 
-// The dashboard's brand fonts, self-hosted so the console makes no third-party request. Four
-// fixed files read once at boot: an allowlist rather than express.static, so nothing else under
-// public/ becomes reachable. The page asks for them with ?v=, which is bumped if they change.
+// The brand fonts, self-hosted so the dashboard and the viewer pages ask no third party for them.
+// Four fixed files read once at boot: an allowlist rather than express.static, so nothing else
+// under public/ becomes reachable. Pages ask for them with ?v=, which is bumped if they change.
 const DASHBOARD_FONTS = new Map(
   await Promise.all(
     ['bricolage', 'funnel-sans-400', 'funnel-sans-600', 'jbmono-500'].map(async (name) => [

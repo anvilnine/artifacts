@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>{{DOC_TITLE}}</title>{{FAVICON}}
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
 <style>
+  @font-face { font-family: 'Bricolage'; src: url('/fonts/bricolage.woff2?v=1') format('woff2'); font-weight: 200 800; font-stretch: 75% 100%; font-display: swap; }
+  @font-face { font-family: 'Funnel Sans'; src: url('/fonts/funnel-sans-400.woff2?v=1') format('woff2'); font-weight: 400; font-display: swap; }
+  @font-face { font-family: 'Funnel Sans'; src: url('/fonts/funnel-sans-600.woff2?v=1') format('woff2'); font-weight: 600; font-display: swap; }
   :root {
     color-scheme: light dark;
     --bg: #ffffff;
@@ -41,7 +41,7 @@
       radial-gradient(900px 380px at 50% -10%, {{GLOW}} 0%, transparent 72%),
       radial-gradient(var(--border) 1px, transparent 1px);
     background-size: auto, 12px 12px;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: 'Funnel Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
   main {
     width: 100%; max-width: 360px; padding: 28px 24px;
@@ -54,7 +54,7 @@
     letter-spacing: .12em; text-transform: uppercase;
   }
   h1 {
-    margin: 0 0 8px; font-family: 'Archivo', system-ui, sans-serif;
+    margin: 0 0 8px; font-family: 'Bricolage', system-ui, sans-serif;
     font-size: 22px; line-height: 1.15;
   }
   p:last-child { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.55; }{{BRAND_STYLE}}
