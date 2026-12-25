@@ -352,6 +352,7 @@ async function drainRun(fromForm) {
 function publishWhy(r) {
   if (r.data.code === 'react_compiler_limit') return 'This page is too large to build here. Build it as a site and publish it as a zip.';
   if (r.status === 429) return 'The server is busy right now. Wait a moment, then try again.';
+  if (r.status === 0 && !r.data.code) return 'Couldn’t reach Dropkiln. Check your connection, then try again.';
   return errText(r, 'Could not publish it');
 }
 // What went wrong, in words, and what to do about it.
@@ -360,6 +361,7 @@ function problemOf(r, spec) {
   const account = hosted() && S.cfg.accountUrl ? [{ label: 'See plans', href: S.cfg.accountUrl }] : [];
   const retry = { label: 'Try again', retry: true };
   if (r.cancelled) return { text: 'Not published.', actions: [] };
+  if (r.data.code === 'answer_lost') return { text, actions: [{ label: 'Open your library', hash: '#library' }, retry] };
   if (r.data.code === 'react_compiler_limit' || r.status === 429) return { text: publishWhy(r), actions: r.status === 429 ? [retry] : [] };
   if (r.status === 0) return { text: 'Couldn’t reach Dropkiln. Check your connection, then try again.', actions: [retry] };
   if (r.data.code === 'no_room_files') {
@@ -376,6 +378,7 @@ function problemOf(r, spec) {
 }
 function showFailure(job, r) {
   const problem = problemOf(r, job.spec);
+  job.lost = r.data.code === 'answer_lost';
   job.problem = problem.text;
   job.el.className = 'slip err';
   job.el.innerHTML = `<p class="fname">${esc(job.spec.name)}</p><p class="slip-why" role="alert">${esc(problem.text)}</p><div class="slip-acts"></div>`;
@@ -432,7 +435,7 @@ async function finishRun() {
     if (loads) job.el.insertAdjacentHTML('beforeend', `<p class="result-loads">${esc(loads)}</p>`);
     if (job.warn) job.el.insertAdjacentHTML('beforeend', `<p class="err" role="alert">${esc(job.warn)}</p>`);
   }
-  const title = !done.length ? 'Nothing was published'
+  const title = !done.length ? (failed.some((j) => j.lost) ? 'Not sure it was published' : 'Nothing was published')
     : broken.length && done.length === 1 && !failed.length ? 'Published, but it cannot be shown yet'
       : broken.length ? done.length + ' published, ' + broken.length + ' cannot be shown yet' + (failed.length ? ', ' + failed.length + ' didn’t' : '')
         : failed.length ? done.length + ' published, ' + failed.length + ' didn’t'

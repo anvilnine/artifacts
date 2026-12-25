@@ -69,7 +69,10 @@ function upload(method, url, file, type, onProgress) {
     xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
     xhr.onload = () => {
       let data = {};
-      try { data = JSON.parse(xhr.responseText); } catch {}
+      try { data = JSON.parse(xhr.responseText); } catch {
+        // Taken, but the answer was cut off: not a refusal, and it may well be done.
+        if (xhr.status >= 200 && xhr.status < 300) return resolve({ ok: false, status: 0, data: { code: 'answer_lost', error: 'The answer did not arrive, so it may already be published. Look in your library before you send it again.' } });
+      }
       // A proxy in front (Cloudflare caps bodies at 100 MB on its free plan) answers 413 in HTML.
       if (xhr.status === 413 && !data.error) data.error = 'Too large for the server or a proxy in front of it.';
       if (xhr.status === 401) sessionLost();
