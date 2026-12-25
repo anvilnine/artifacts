@@ -32,11 +32,11 @@ function hashBytes(buf) {
 //   get(key)         -> Promise<Buffer|null>
 //   size(key)        -> Promise<number|null>
 //   fingerprint?(key) -> Promise<{ size, fingerprint }|null>
-//   put(key, buf, contentType) -> Promise<void>   (upsert)
+//   put(key, buf, contentType, onlyIf?) -> Promise<boolean|void>   (upsert; onlyIf: see storage/index.js)
 //   inventory()      -> Promise<[{key, size, stamp}]>  record versions and lengths outside ZIP folders
 //   listMetas(keys?) -> Promise<[{slug, buffer}]>
 //   listKeys(folder) -> Promise<[key]>
-//   move(oldSlug, newSlug) -> Promise<void>
+//   move(oldSlug, newSlug, record?) -> Promise<true|void>   (true: stored `record` as the new meta.json in the same step)
 //   copySlug(srcSlug, dstSlug) -> Promise<void>
 //   delete(key)      -> Promise<void>
 //   deleteSlug(slug) -> Promise<void>
@@ -74,9 +74,11 @@ export function makeSqlStore(driver) {
       return { stream: Readable.from(body), size: buf.length, fingerprint };
     },
 
-    async put(key, data, { contentType } = {}) {
+    async put(key, data, { contentType, onlyIf } = {}) {
       assertSafeKey(key);
-      await driver.put(key, toBuffer(data), contentType);
+      const buf = toBuffer(data);
+      const stored = await driver.put(key, buf, contentType, onlyIf);
+      return onlyIf && stored ? hashBytes(buf) : stored;
     },
 
     async listMetas({ previous } = {}) {
@@ -111,10 +113,10 @@ export function makeSqlStore(driver) {
       return driver.listKeys(folder);
     },
 
-    async move(oldSlug, newSlug) {
+    async move(oldSlug, newSlug, record) {
       assertSafeKey(oldSlug);
       assertSafeKey(newSlug);
-      await driver.move(oldSlug, newSlug);
+      return driver.move(oldSlug, newSlug, record);
     },
 
     async copySlug(srcSlug, dstSlug) {

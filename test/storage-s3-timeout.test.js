@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { createLimits } from '../lib/limits.js';
 
 // aws4fetch is an optional dependency, and storage/s3.js imports it at the top.
 const s3 = await import('../storage/s3.js').catch(() => null);
@@ -154,4 +155,39 @@ test('a bucket full of old site assets needs no HEADs and a plain list can skip 
   assert.equal((await limits.records()).length, 1);
   assert.equal(heads, 0);
   assert.equal(flat, 2);
+});
+
+test('a record the store cannot give is named, and a cut list of files fails', { skip }, async t => {
+  let cut = false;
+  const store = await bucket(t, async req => {
+    if (!req.url.includes('list-type')) return new Response('{}', { status: req.url.includes('/two/') ? 403 : 200 });
+    const list = await page(['one', 'two'].map(s => `<CommonPrefixes><Prefix>${s}/</Prefix></CommonPrefixes>`).join('')).text();
+    return new Response(cut ? list.slice(0, 120) : list);
+  });
+  const unread = [];
+  const rows = await store.listMetas({ strict: true, unreadable: slug => unread.push(slug) });
+  assert.deepEqual([rows.map(row => row.slug), unread], [['one'], ['two']]);
+  cut = true;
+  await assert.rejects(store.listMetas({ strict: true, unreadable: () => {} }), /Incomplete/);
+});
+
+// A rename between two pages hides the file from both, and a server at its limit would take one too many.
+test('a count looks once more when a file is on no page of the listing', { skip }, async t => {
+  const body = slug => JSON.stringify({ slug, type: 'md', createdAt: '2026-01-01T00:00:00.000Z' });
+  let home = 'old', hidden = false, lists = 0;
+  const store = await bucket(t, async req => {
+    const url = new URL(req.url);
+    if (!url.searchParams.has('list-type')) return new Response(body(url.pathname.split('/').at(-2)));
+    const second = url.searchParams.has('continuation-token');
+    if (!second) lists++;
+    const file = slug => entry(`${slug}/meta.json`, body(slug).length, slug) + entry(`${slug}/source.md`, 5);
+    if (!second) return new Response(`<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>n</NextContinuationToken>${file('first')}</ListBucketResult>`);
+    if (hidden) { hidden = false; return page(''); }
+    return page(file(home));
+  });
+  const limits = createLimits({ env: { MAX_LIVE_FILES: '9' }, storage: store, listMetas: rows => rows.map(row => JSON.parse(row.buffer)) });
+  assert.equal((await limits.snapshot()).room.files, 2);
+  [home, hidden, lists] = ['new', true, 0];
+  assert.equal((await limits.snapshot()).room.files, 2);
+  assert.equal(lists, 2);
 });

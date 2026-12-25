@@ -1,7 +1,7 @@
 // "Download everything" runs one at a time, so its one place must come back however a download ends.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -107,4 +107,10 @@ test('a download that is left or fails gives its place back', async (t) => {
   await writeFile(`${file('second', 'source.html')}.fail`, '');
   await assert.rejects((await srv.api('GET', '/api/export')).arrayBuffer(), 'half a download must not look complete');
   await free('a read failed in the middle');
+
+  // A record that cannot be read is named, never left out without a word.
+  await chmod(file('second', 'meta.json'), 0);
+  const zip = new AdmZip(Buffer.from(await (await srv.api('GET', '/api/export')).arrayBuffer()));
+  const list = JSON.parse(zip.readAsText('files.json'));
+  assert.ok(list.notIncluded.some((f) => f.slug === 'second' && /could not be read/.test(f.reason)), JSON.stringify(list.notIncluded));
 });
