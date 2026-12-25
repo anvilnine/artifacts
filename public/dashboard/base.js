@@ -23,6 +23,9 @@ let CSRF = document.querySelector('meta[name="artifacts-csrf"]')?.content || '';
 const csrfHeader = () => ({ 'X-Artifacts-Csrf': CSRF });
 
 const READ_WAIT = 45000;
+// The one sentence for a request that got no answer. An upload has its own: it may have arrived.
+const NO_CONNECTION = 'No connection. Nothing was changed. Try again.';
+const UNCONFIRMED = 'We could not confirm the upload.';
 // One shape for every answer: {ok, status, data}. A network failure is status 0, never a throw,
 // so callers branch on one thing.
 async function api(method, url, body, opts) {
@@ -36,6 +39,7 @@ async function api(method, url, body, opts) {
     init.headers['Content-Type'] = 'application/json';
   }
   if (opts.keepalive) init.keepalive = true;
+  Object.assign(init.headers, opts.headers);
   // A read that never answers says so in the end. A change is left alone: giving up on it would
   // not stop it.
   if (method === 'GET') init.signal = AbortSignal.timeout(READ_WAIT);
@@ -50,7 +54,7 @@ async function api(method, url, body, opts) {
     if (res.status === 401 && url !== '/api/auth/password') sessionLost();
     return { ok: res.ok, status: res.status, data };
   } catch {
-    return { ok: false, status: 0, data: { error: 'Network error. Check your connection and try again.' } };
+    return { ok: false, status: 0, data: { error: NO_CONNECTION } };
   }
 }
 // A server fault has no words for a person ("internal error"), so ours are said: that it failed,
@@ -60,25 +64,27 @@ const errText = (r, fallback) => (r.status >= 500 ? 'The server had a problem. '
 
 // fetch() reports no upload progress, and a build can run to hundreds of megabytes, so builds go
 // through XHR and their ticket shows a percentage while they upload.
-function upload(method, url, file, type, onProgress) {
+function upload(method, url, file, type, onProgress, headers) {
   return new Promise((resolve) => {
+    // No answer, or one that was cut off: not a refusal, and it may well be done.
+    const lost = () => resolve({ ok: false, status: 0, data: { code: 'answer_lost', error: UNCONFIRMED } });
     const xhr = new XMLHttpRequest();
     xhr.open(method, url);
     xhr.setRequestHeader('Content-Type', type || 'application/octet-stream');
     xhr.setRequestHeader('X-Artifacts-Csrf', CSRF);
+    for (const [name, value] of Object.entries(headers || {})) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
     xhr.onload = () => {
       let data = {};
       try { data = JSON.parse(xhr.responseText); } catch {
-        // Taken, but the answer was cut off: not a refusal, and it may well be done.
-        if (xhr.status >= 200 && xhr.status < 300) return resolve({ ok: false, status: 0, data: { code: 'answer_lost', error: 'The answer did not arrive, so it may already be published. Look in your library before you send it again.' } });
+        if (xhr.status >= 200 && xhr.status < 300) return lost();
       }
       // A proxy in front (Cloudflare caps bodies at 100 MB on its free plan) answers 413 in HTML.
       if (xhr.status === 413 && !data.error) data.error = 'Too large for the server or a proxy in front of it.';
       if (xhr.status === 401) sessionLost();
       resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data });
     };
-    xhr.onerror = () => resolve({ ok: false, status: 0, data: { error: 'Network error. Check your connection and try again.' } });
+    xhr.onerror = lost;
     xhr.send(file);
   });
 }

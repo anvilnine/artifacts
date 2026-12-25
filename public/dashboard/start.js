@@ -262,6 +262,10 @@ function slipHtmlFor(name) {
   return `<p class="fname">${esc(name)}</p><p class="slip-state" role="status">Publishing…</p><div class="prog" aria-hidden="true"><i></i></div>`;
 }
 function addJob(spec) {
+  // The same file chosen again after a try with no answer is the same upload: it is looked for first.
+  spec.key = uploadKey(spec);
+  const before = UNSURE.get(spec.key);
+  if (before) Object.assign(spec, { sent: before, unsure: true });
   const el = document.createElement('div');
   el.className = 'slip';
   el.innerHTML = slipHtmlFor(spec.name);
@@ -293,6 +297,7 @@ async function runPublishes(specs, fromForm = false, refused = []) {
   const joined = RUN.busy;
   if (!joined) {
     RUN.jobs = [];
+    RUN.owner = S.user;
     RUN.first = !hasSeen('first') && S.loaded && !S.items.length;
     PUBLISHED_NOW.clear();
     $('tickets').innerHTML = '';
@@ -311,11 +316,12 @@ async function sendJob(job) {
   const { spec, el } = job;
   job.state = 'up';
   const bar = qs('.prog i', el), state = qs('.slip-state', el);
+  if (spec.unsure) state.textContent = 'Looking in your library…';
   // An uploaded page with a heading or <title> is named after it, as a paste is.
   if (spec.nameTitle && spec.kind === 'inline' && TEXT_TYPES.has(spec.type)) {
     try { spec.content = await spec.file.text(); const g = guessTitle(spec.type, spec.content); if (g) spec.fields.title = g; } catch {}
   }
-  return publishSpec(spec, (f) => {
+  return publishOnce(spec, (f) => {
     bar.style.width = Math.round(f * 100) + '%';
     state.textContent = f < 1 ? 'Uploading ' + Math.floor(f * 100) + '%' : (spec.kind === 'app' ? 'Reading the build…' : 'Publishing…');
   }, RUN.jobs.length === 1);
@@ -326,18 +332,21 @@ async function drainRun(fromForm) {
     const job = RUN.jobs[i];
     if (job.state !== 'wait') continue;
     let r;
-    try {
-      r = await sendJob(job);
-    } catch (err) {
-      noteError('Reading a file failed: ' + err.message);
-      r = { ok: false, status: -1, data: { error: 'This file could not be read. Choose it again.' } };
+    // After the session ended nothing more is sent. The files wait for the sign-in.
+    if (document.body.dataset.state !== 'app') r = { ok: false, status: 401, data: {} };
+    else {
+      try {
+        r = await sendJob(job);
+      } catch (err) {
+        noteError('Reading a file failed: ' + err.message);
+        r = { ok: false, status: -1, data: { error: 'This file could not be read. Choose it again.' } };
+      }
     }
     if (r.ok && r.data.slug) {
-      PUBLISHED_NOW.add(r.data.slug);
-      Object.assign(job, { state: 'done', slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
+      arrived(job, r);
       const bar = qs('.prog i', job.el);
       if (bar) bar.style.width = '100%';
-    } else if (fromForm && RUN.jobs.length === 1) {
+    } else if (fromForm && RUN.jobs.length === 1 && !r.unsure && r.status !== 401) {
       // The form still holds everything that was typed; it says what went wrong.
       RUN.busy = false;
       RUN.jobs = [];
@@ -350,12 +359,17 @@ async function drainRun(fromForm) {
   RUN.busy = false;
   await finishRun();
 }
+function arrived(job, r) {
+  PUBLISHED_NOW.add(r.data.slug);
+  Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
+}
 
 // The compiler's two refusals, and too many at once, in the owner's words.
 function publishWhy(r) {
   if (r.data.code === 'react_compiler_limit') return 'This page is too large to build here. Build it as a site and publish it as a zip.';
   if (r.status === 429) return 'The server is busy right now. Wait a moment, then try again.';
-  if (r.status === 0 && !r.data.code) return 'Couldn’t reach Dropkiln. Check your connection, then try again.';
+  if (r.data.code === 'answer_lost') return UNCONFIRMED + ' Look at the file before you send it again.';
+  if (r.status === 0) return NO_CONNECTION;
   return errText(r, 'Could not publish it');
 }
 // What went wrong, in words, and what to do about it.
@@ -363,10 +377,17 @@ function problemOf(r, spec) {
   const text = errText(r, 'Publish failed');
   const account = hosted() && S.cfg.accountUrl ? [{ label: 'See plans', href: S.cfg.accountUrl }] : [];
   const retry = { label: 'Try again', retry: true };
+  const look = { label: 'Check the library', check: true };
   if (r.cancelled) return { text: 'Not published.', actions: [] };
-  if (r.data.code === 'answer_lost') return { text, actions: [{ label: 'Open your library', hash: '#library' }, retry] };
+  // Until the outcome is known nothing here says that it failed, and nothing sends it again unasked.
+  if (r.data.code === 'upload_running') return { text: 'It is still uploading. Check again in a moment.', actions: [{ label: 'Check again', check: true }] };
+  if (r.unreachable) return { text: UNCONFIRMED + ' There is still no connection.', actions: [look] };
+  if (r.unsure) return { text: UNCONFIRMED, actions: [look] };
+  if (r.absent) return { text: 'It is not in your library.', actions: [retry] };
+  if (r.trash) return { text: 'It was published, and is in Trash now.', actions: [{ label: 'Open Trash', hash: '#trash' }] };
+  if (r.status === 401) return { text: `${spec.name} wasn’t uploaded. Try again.`, actions: [retry, { label: 'Cancel', cancel: true }] };
   if (r.data.code === 'react_compiler_limit' || r.status === 429) return { text: publishWhy(r), actions: r.status === 429 ? [retry] : [] };
-  if (r.status === 0) return { text: 'Couldn’t reach Dropkiln. Check your connection, then try again.', actions: [retry] };
+  if (r.status === 0) return { text: NO_CONNECTION, actions: [retry] };
   if (r.data.code === 'no_room_files') {
     const max = /holds (\d+) files/.exec(text);
     return { text: `Your library is full${max ? ': it holds ' + plural(+max[1], 'file') : ''}. Move one to Trash to make room.`, actions: [{ label: 'Make room', hash: '#room' }, ...account] };
@@ -381,29 +402,69 @@ function problemOf(r, spec) {
 }
 function showFailure(job, r) {
   const problem = problemOf(r, job.spec);
-  job.lost = r.data.code === 'answer_lost';
+  Object.assign(job, { unsure: !!r.unsure, signedOut: r.status === 401, absent: !!r.absent, trash: !!r.trash });
   job.problem = problem.text;
   job.el.className = 'slip err';
   job.el.innerHTML = `<p class="fname">${esc(job.spec.name)}</p><p class="slip-why" role="alert">${esc(problem.text)}</p><div class="slip-acts"></div>`;
   const acts = qs('.slip-acts', job.el);
   for (const action of problem.actions) {
     const el = document.createElement(action.href ? 'a' : 'button');
-    el.className = 'btn sm';
+    // Alone on the screen, the way on is the filled button.
+    el.className = 'btn sm' + (action === problem.actions[0] && (action.check || action.retry) && RUN.jobs.length === 1 ? ' btn-blue' : '');
     el.textContent = action.label;
+    if (action.check) el.dataset.check = '';
     if (action.href) { el.href = action.href; el.target = '_blank'; el.rel = 'noopener noreferrer'; }
     else el.type = 'button';
     el.addEventListener('click', () => {
       if (action.hash) { $('dDone').close(); go(action.hash); }
       if (action.report) { $('dDone').close(); reportError(); }
       if (action.retry) retryJob(job);
+      if (action.check) checkUpload(job, el);
+      if (action.cancel) dropJob(job);
     });
     acts.appendChild(el);
   }
 }
+// Looks, and then says what is there.
+async function checkUpload(job, button) {
+  const done = busy(button, 'Looking…');
+  const r = await lookForUpload(job.spec);
+  if (r && r.status === 401) return done();
+  if (r) keep(job.spec, r);
+  else { job.spec.unsure = false; UNSURE.delete(job.spec.key); }
+  // The list on screen agrees with what is about to be said.
+  if (!r || !r.unreachable) await loadData(true);
+  done();
+  if (!RUN.jobs.includes(job) || job.state !== 'err') return;
+  if (r && r.ok) arrived(job, r);
+  else showFailure(job, r || { ok: false, status: 0, absent: true, data: {} });
+  await finishRun();
+  if (!r || !r.ok) qs('.slip-acts .btn', job.el)?.focus({ preventScroll: true });
+}
+function dropJob(job) {
+  job.el.remove();
+  RUN.jobs.splice(RUN.jobs.indexOf(job), 1);
+  if (!RUN.jobs.length) return $('dDone').close();
+  finishRun();
+}
+// After a sign-in. The chosen files stayed in memory, for the same account only.
+function resumeRun() {
+  if (RUN.owner && RUN.owner !== S.user) return forgetUploads();
+  if (!RUN.jobs.some((j) => (j.state === 'err' && j.signedOut) || (j.state === 'done' && !j.filled))) return;
+  openDlg($('dDone'), $('dDoneT'));
+  finishRun();
+}
+function forgetUploads() {
+  Object.assign(RUN, { jobs: [], landing: [], owner: '' });
+  $('tickets').innerHTML = '';
+  UNSURE.clear();
+  NEW.draft = false;
+}
 function retryJob(job) {
   if (job.state !== 'err') return;
+  // A try with no answer is looked for first, which works also where nothing new may be sent.
   const blocked = publishBlock();
-  if (blocked) return toast(blocked, { error: true });
+  if (blocked && !job.spec.unsure) return toast(blocked, { error: true });
   job.state = 'wait';
   job.el.className = 'slip';
   job.el.innerHTML = slipHtmlFor(job.spec.name);
@@ -417,18 +478,25 @@ async function finishRun() {
   const done = RUN.jobs.filter((j) => j.state === 'done');
   const failed = RUN.jobs.filter((j) => j.state === 'err');
   const open = () => $('dDone').open;
-  if (done.length) {
-    await loadData();
+  // Signed out meanwhile: the list waits, and resumeRun() shows it after the sign-in.
+  const locked = () => document.body.dataset.state !== 'app';
+  if (locked()) return;
+  const unsure = failed.filter((j) => j.unsure);
+  // A file with no answer may be there, so the list is read for that too.
+  if (done.length || unsure.length) {
+    await loadData(!done.length);
     for (const job of done) S.rank.set(job.slug, -(++S.rankSeq));
     if (done.some((j) => j.replaced) && START.info) START.info.steps.versioned = true;
     renderAll();
   }
   // Another file may have joined while the list loaded.
-  if (RUN.busy || RUN.jobs.some((j) => j.state === 'wait' || j.state === 'up')) return;
+  if (locked() || RUN.busy || RUN.jobs.some((j) => j.state === 'wait' || j.state === 'up')) return;
   // A page that cannot be shown gets no "live" and no flame.
   const broken = done.filter((j) => j.problem);
   const first = RUN.first && done.length === 1 && !done[0].replaced && !broken.length;
   for (const job of done) {
+    if (job.filled) continue;
+    job.filled = true;
     const a = bySlug(job.slug) || { slug: job.slug, type: job.spec.type, title: job.spec.fields.title, visibility: job.spec.fields.visibility };
     const alone = RUN.jobs.length === 1;
     if (job.problem) fillBroken(job.el, a, job.url, job.problem, alone);
@@ -438,13 +506,18 @@ async function finishRun() {
     if (loads) job.el.insertAdjacentHTML('beforeend', `<p class="result-loads">${esc(loads)}</p>`);
     if (job.warn) job.el.insertAdjacentHTML('beforeend', `<p class="err" role="alert">${esc(job.warn)}</p>`);
   }
-  const title = !done.length ? (failed.some((j) => j.lost) ? 'Not sure it was published' : 'Nothing was published')
+  const every = (key) => failed.every((j) => j[key]);
+  const waiting = failed.filter((j) => j.signedOut && !j.unsure).length;
+  const refusedCount = failed.length - unsure.length - waiting;
+  const others = (refusedCount ? ', ' + refusedCount + ' didn’t' : '') + (waiting ? ', ' + waiting + ' not uploaded' : '') + (unsure.length ? ', ' + unsure.length + ' not confirmed' : '');
+  const title = !done.length ? (unsure.length ? 'Not confirmed yet' : every('signedOut') ? 'Not uploaded' : every('absent') ? 'Not in your library' : every('trash') ? 'In Trash' : 'Nothing was published')
     : broken.length && done.length === 1 && !failed.length ? 'Published, but it cannot be shown yet'
-      : broken.length ? done.length + ' published, ' + broken.length + ' cannot be shown yet' + (failed.length ? ', ' + failed.length + ' didn’t' : '')
-        : failed.length ? done.length + ' published, ' + failed.length + ' didn’t'
+      : broken.length ? done.length + ' published, ' + broken.length + ' cannot be shown yet' + others
+        : failed.length ? done.length + ' published' + others
           : done.length > 1 ? done.length + ' files are live'
-            : done[0].replaced ? 'Updated. Same link.'
-              : first ? 'Your first ' + nounOf(done[0].spec.type) + ' is live' : 'Your ' + nounOf(done[0].spec.type) + ' is live';
+            : done[0].found ? 'It is in your library'
+              : done[0].replaced ? 'Updated. Same link.'
+                : first ? 'Your first ' + nounOf(done[0].spec.type) + ' is live' : 'Your ' + nounOf(done[0].spec.type) + ' is live';
   runTitle(title);
   if (done.length === 1 && !done[0].replaced && !broken.length) $('dDoneT').insertAdjacentHTML('afterbegin', flameSvg);
   setFoot(done.length - broken.length > 1 ? `<button class="btn btn-blue" type="button" data-copyall>${ic('copy')}${copyAllWords()}</button>` : '');
@@ -457,13 +530,17 @@ async function finishRun() {
   if (open()) {
     if (first && !reduced()) $('dDone').classList.add('flare');
     // After the dialog has placed its own first focus, which a quick publish can still be waiting for.
-    const copy = qs('[data-tfix], [data-tcopy]', $('tickets'));
+    const copy = qs('[data-tfix], [data-tcopy], [data-check]', $('tickets'));
     if (copy) setTimeout(() => { if ($('dDone').contains(document.activeElement)) copy.focus({ preventScroll: true }); }, 60);
     return;
   }
   // The dialog was put away while this ran: the result is not lost.
   land();
-  if (failed.length) return readyToast(failed.length === 1 ? failed[0].spec.name + ' was not published.' : failed.length + ' files were not published.', 'Show', () => openDlg($('dDone'), $('dDoneT')));
+  if (failed.length) {
+    const said = unsure.length ? (failed.length === 1 ? 'We could not confirm the upload of ' + failed[0].spec.name + '.' : 'We could not confirm every upload.')
+      : failed.length === 1 ? failed[0].spec.name + ' was not published.' : failed.length + ' files were not published.';
+    return readyToast(said, 'Show', () => openDlg($('dDone'), $('dDoneT')), true);
+  }
   if (done.length > 1) return readyToast(done.length + ' files are ready.', 'Show', () => openDlg($('dDone'), $('dDoneT')));
   if (broken.length) return readyToast(broken.length === 1 ? '“' + broken[0].spec.name + '” was published, but it cannot be shown yet.' : broken.length + ' pages cannot be shown yet.', 'Show', () => openDlg($('dDone'), $('dDoneT')));
   if (done.length) {
@@ -486,13 +563,15 @@ function land() {
 }
 $('dDone').addEventListener('closed', () => {
   $('dDone').classList.remove('flare', 'over');
+  // Closed by the sign-in screen, not by the person.
+  if (document.body.dataset.state !== 'app') return;
   if (RUN.busy) return toast('Still publishing. You’ll see it here when it’s ready.');
   land();
 });
 
-function readyToast(text, label, act) {
+function readyToast(text, label, act, failed) {
   const row = document.createElement('div');
-  row.className = 'toast on ready';
+  row.className = 'toast on ready' + (failed ? ' err' : '');
   row.setAttribute('role', 'status');
   row.innerHTML = `<span class="dot"></span><span class="msg"></span><button class="btn sm" type="button" data-a></button><button class="btn btn-ghost sm ib" type="button" data-x aria-label="Dismiss">${ic('x')}</button>`;
   qs('.msg', row).textContent = text;
@@ -852,8 +931,8 @@ api = async function apiNoted(method, url, body, opts) {
   return r;
 };
 const uploadBase = upload;
-upload = async function uploadNoted(method, url, file, type, onProgress) {
-  const r = await uploadBase(method, url, file, type, onProgress);
+upload = async function uploadNoted(method, url, ...rest) {
+  const r = await uploadBase(method, url, ...rest);
   if (r.status >= 500) noteError(`${method} ${url.split('?')[0]} answered ${r.status}: ${r.data.error || ''}`);
   return r;
 };

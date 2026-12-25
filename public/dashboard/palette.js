@@ -1372,7 +1372,7 @@ function toolView(id) {
         const r = await api('POST', '/api/keys', { name: freeName(id === 'other' ? 'My tool' : tool.name), scopes: ['publish'] });
         done();
         if (!r.ok || !r.data.key) {
-          qs('.err', box).textContent = 'Could not make the key. ' + errText(r, 'The server did not answer') + '. Try again.';
+          qs('.err', box).textContent = r.status === 0 ? NO_CONNECTION : 'Could not make the key. ' + sentence(errText(r, 'The server did not answer')) + ' Try again.';
           return make.focus();
         }
         CON.made.set(id, { key: r.data.key, id: r.data.id, name: r.data.name, createdAt: r.data.createdAt });

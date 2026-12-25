@@ -203,7 +203,8 @@ const widens = (files, to) => (isShared(to) && files.some((a) => locks(a.visibil
 const folderIcon = (p) => (isShared(p) ? 'folder-shared' : 'folder');
 const projectName = (p) => pathLabel(p) + (isShared(p) ? ' (shared)' : '');
 
-async function loadData() {
+// `quiet` leaves a failed read to the caller, which has its own words for it.
+async function loadData(quiet) {
   const [list, projs, trash] = await Promise.all([
     api('GET', '/api/artifacts'),
     S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
@@ -211,9 +212,9 @@ async function loadData() {
   ]);
   if (!list.ok) {
     if (list.status === 401) return sessionLost();
-    const why = list.status === 0 ? 'No answer from the server.' : 'The server answered with an error.';
-    if (!S.loaded) S.loadError = why + ' Nothing was changed.';
-    else toast('Could not refresh your files. ' + why, { error: true });
+    const why = list.status === 0 ? NO_CONNECTION : 'The server answered with an error. Nothing was changed.';
+    if (!S.loaded) S.loadError = why;
+    else if (quiet !== true) toast('Could not refresh your files. ' + why, { error: true });
     return false;
   }
   // Only the sidebar asks: without an answer, Trash stays in view rather than hiding files.
@@ -316,7 +317,7 @@ async function loadTrash() {
   const r = await api('GET', '/api/trash');
   if (request !== trashRequest || S.route.name !== 'trash') return;
   if (!r.ok || !Array.isArray(r.data)) {
-    const why = r.status === 0 ? 'There is no connection to the server.' : errText(r);
+    const why = errText(r);
     if (qs('.trash-row', box)) return toast('Could not read Trash. ' + why, { error: true });
     box.innerHTML = `<div class="empty-desk"><h2>Could not read Trash</h2><p>${esc(why)}</p><button class="btn" type="button" data-retrash>Try again</button></div>`;
     return;

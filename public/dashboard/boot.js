@@ -62,7 +62,7 @@ guardSubmit($('lockForm'), async () => {
     d = await res.json();
   } catch {}
   // No answer, or one that was cut off: the token in it never arrived.
-  if (!res || (res.ok && !d.csrf)) { $('lockError').textContent = 'No answer from the server. Check your connection, then try again.'; return shakeLock(); }
+  if (!res || (res.ok && !d.csrf)) { $('lockError').textContent = NO_CONNECTION; return shakeLock(); }
   if (!res.ok) {
     $('lockError').textContent = res.status === 401 ? 'That username and password do not match.' : res.status === 429 ? 'Too many tries. Wait a few minutes, then try again.' : res.status >= 500 ? 'The server could not sign you in. Try again in a moment.' : (d.error || 'Sign in failed.');
     shakeLock();
@@ -93,6 +93,7 @@ async function showApp() {
   if (S.route.name === 'file' && bySlug(S.route.slug)) remember(S.route.slug);
   renderAll();
   arrive();
+  resumeRun();
 }
 // Only an answer from the server says whether someone is signed in. Without one the person is told
 // that, never shown the sign-in form.
@@ -100,7 +101,7 @@ function showUnreachable(answered) {
   showLock();
   document.title = PRODUCT;
   $('lockTitle').textContent = 'Could not reach your dashboard';
-  $('lockSub').textContent = (answered ? 'The server answered with an error.' : 'No answer from the server. Check your connection.') + ' Nothing was changed.';
+  $('lockSub').textContent = answered ? 'The server answered with an error. Nothing was changed.' : NO_CONNECTION;
   $('lockOwn').hidden = $('lockForm').hidden = $('lockLink').hidden = $('lockFoot').hidden = true;
   $('lockRetry').hidden = false;
 }
