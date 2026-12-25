@@ -84,7 +84,7 @@ test('a terminal gets one publish key after a person approves, and the key can e
   assert.equal((await post('/api/artifacts', { type: 'html', content: '<p>hi</p>', slug: 'from-terminal' }, bearer)).status, 201);
   assert.equal((await srv.api('DELETE', '/api/artifacts/from-terminal', undefined, bearer)).status, 403);
   const self = await srv.api('GET', `${API}/self`, undefined, bearer);
-  assert.deepEqual(await self.json(), { id: made.id, name: made.name, origin: srv.base, scope: 'publish', expiresAt: made.expiresAt, mode: 'active' });
+  assert.deepEqual(await self.json(), { id: made.id, name: made.name, origin: srv.base, scope: 'publish', expiresAt: made.expiresAt, mode: 'active', full: false });
 
   const other = await (await srv.api('POST', '/api/keys', { name: 'by hand' })).json();
   assert.equal((await srv.api('DELETE', `${API}/self`, undefined, bearer)).status, 204);
@@ -265,4 +265,17 @@ test('an issued key outlives a restart, and only at the address and scope it was
   assert.deepEqual([works(moved, connected), works(moved, plain)], [false, true]);
   await restarted.update((a) => { a.keys[0].scopes = ['full']; });
   assert.equal(works(await boot(), connected), false);
+});
+
+// A publish key may not ask for the numbers, and has to learn that its next upload would be refused.
+test('a connected key is told when the server is full', async (t) => {
+  const { srv, login, start, collect, lookup, decide } = await setup(t, { MAX_LIVE_FILES: '1' });
+  const asked = await start();
+  const who = await login();
+  await decide((await lookup(asked.user_code, who)).handle, 'allow', who);
+  const { key } = await (await collect(asked)).json();
+  const room = async () => (await (await srv.api('GET', `${API}/self`, undefined, { Authorization: `Bearer ${key}` })).json()).full;
+  assert.equal(await room(), false);
+  assert.equal((await srv.api('POST', '/api/artifacts', { content: '<p>hi</p>' })).status, 201);
+  assert.equal(await room(), 'files');
 });

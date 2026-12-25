@@ -150,7 +150,7 @@ All answers are JSON. Errors have a `code` from [the list](api.md#errors).
 | `POST` | `/api/auth/connect/lookup` | signed-in page | see what a code asks for |
 | `POST` | `/api/auth/connect/decide` | signed-in page | allow or deny |
 | `POST` | `/api/auth/connect/exchange` | terminal | collect the key, once. Until then the `code` is `authorization_pending`, `slow_down`, `access_denied`, `expired_token` or `invalid_grant` |
-| `GET` | `/api/auth/connect/self` | connected key | its id, name, address, scope and end date |
+| `GET` | `/api/auth/connect/self` | connected key | its id, name, address, scope and end date, whether uploads are open, and whether a limit of room is reached (`full`: `false`, `files` or `storage`) |
 | `DELETE` | `/api/auth/connect/self` | connected key | remove itself, at once |
 
 Limits: 5 requests per address and 60 per server in five minutes, 5 wrong codes per session and 10 per address in five minutes, and 60 collection tries per address in a minute. After that the answer is `429` with `Retry-After`.

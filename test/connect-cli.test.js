@@ -9,68 +9,12 @@ import { promisify } from 'node:util';
 
 import { findProgram } from '../lib/agent-setup.js';
 import { runConnect } from '../lib/connect-cli.js';
-import { openProfiles, parseAddress, profilesDir, replaceFile } from '../lib/profiles.js';
+import { openProfiles, parseAddress, profilesDir, replaceFile, typedAddress } from '../lib/profiles.js';
+import { computer } from './helpers/computer.js';
 import { startFakeConnect } from './helpers/fake-connect.js';
 import { tmpDir } from './helpers/tmp.js';
 
 const CLI = fileURLToPath(new URL('../cli.js', import.meta.url));
-
-// A throwaway home with fake agents. Nothing here can reach the settings of whoever runs the tests.
-async function computer({ agents = ['claude', 'codex'], platform = 'linux' } = {}) {
-  const home = await fs.realpath(await tmpDir('connect-'));
-  const bin = path.join(home, 'bin');
-  await fs.mkdir(bin);
-  await fs.mkdir(path.join(home, '.codex'));
-  await fs.writeFile(path.join(bin, 'package.json'), '{"type":"module"}');
-  await fs.symlink(process.execPath, path.join(bin, 'node'));
-  for (const name of agents) {
-    await fs.copyFile(new URL('./helpers/fake-agent.js', import.meta.url), path.join(bin, name));
-    await fs.chmod(path.join(bin, name), 0o755);
-  }
-  const env = { HOME: home, PATH: bin };
-  const lines = [];
-  const opened = [];
-  let clock = Date.now();
-  const io = {
-    env, home, cli: CLI, platform,
-    out: (line) => lines.push(line),
-    err: (line) => lines.push(line),
-    now: () => clock,
-    sleep: async (ms) => { clock += ms; },
-    openBrowser: (url) => opened.push(url),
-    checkBridge: async () => true,
-    onStop: () => () => {},
-  };
-  const store = profilesDir({ platform, env, home });
-  return {
-    home, env, io, opened, store,
-    waited: () => clock,
-    // Returns { status, text } of this run only.
-    async run(command, address, opts = {}, more = {}) {
-      lines.length = 0;
-      const { realCheck, ...overrides } = { ...io, ...more };
-      if (realCheck) delete overrides.checkBridge;
-      const status = await runConnect(command, [address], opts, overrides);
-      return { status, text: lines.join('\n') };
-    },
-    async profiles() {
-      const names = (await fs.readdir(store).catch(() => [])).filter((name) => name.endsWith('.json'));
-      return Promise.all(names.map(async (name) => JSON.parse(await fs.readFile(path.join(store, name), 'utf8'))));
-    },
-    async entry(agent) {
-      const text = await fs.readFile(path.join(home, agent === 'claude' ? '.claude.json' : '.codex/config.toml'), 'utf8').catch(() => '');
-      if (agent === 'claude') return text ? JSON.parse(text).mcpServers?.dropkiln : undefined;
-      const [, command, args] = /^\[mcp_servers\.dropkiln\][^[]*?^command = (.+)\nargs = (.+)$/m.exec(text) ?? [];
-      return command && { type: 'stdio', command: JSON.parse(command), args: JSON.parse(args), env: {} };
-    },
-    // Every file below home except the saved connection, as one text.
-    async everythingElse() {
-      const names = await fs.readdir(home, { recursive: true, withFileTypes: true });
-      const files = names.filter((entry) => entry.isFile() && !entry.parentPath.startsWith(store));
-      return (await Promise.all(files.map((entry) => fs.readFile(path.join(entry.parentPath, entry.name), 'utf8')))).join('\n');
-    },
-  };
-}
 
 // The real program, with nothing in its environment that names a server or a key.
 const cli = (pc, args, env = {}) => promisify(execFile)(process.execPath, [CLI, ...args], { env: { ...pc.env, ...env } })
@@ -661,4 +605,30 @@ test('a program behind a link counts with the folder it really is in', async () 
   assert.equal(await findProgram('codex', env), path.join(dir, 'bin', 'codex'));
   await fs.chmod(path.join(dir, 'open'), 0o777);
   assert.equal(await findProgram('codex', env), null);
+});
+
+test('a typed localhost gets http://, and another name is asked for https://', () => {
+  assert.equal(typedAddress('localhost:7999'), 'http://localhost:7999');
+  assert.throws(() => typedAddress('files.example.com'), /Add https:\/\/ in front/);
+});
+
+test('connect names a private certificate authority as the reason, when that is the reason', async (t) => {
+  const state = allowAtOnce(await startFakeConnect(t));
+  const pc = await computer();
+  pc.env.NODE_EXTRA_CA_CERTS = path.join(pc.home, 'authority.pem');
+  const { status, text } = await pc.run('connect', state.origin, {}, { checkBridge: async (entry) => Boolean(entry.env?.NODE_EXTRA_CA_CERTS) });
+  assert.equal(status, 1);
+  assert.match(text, /certificate authority/);
+  assert.equal(state.keys.size, 0, 'the key is ended, so nothing is left half done');
+});
+
+// An entry whose program is gone cannot be removed, and then no run could ever finish.
+test('--local-only finishes also when an agent is not installed any more', async (t) => {
+  const state = allowAtOnce(await startFakeConnect(t));
+  const pc = await computer();
+  await pc.run('connect', state.origin);
+  await fs.rm(path.join(pc.home, 'bin', 'codex'));
+  assert.equal((await pc.run('disconnect', state.origin)).status, 1);
+  assert.equal((await pc.run('disconnect', state.origin, { 'local-only': true })).status, 0);
+  assert.deepEqual(await pc.profiles(), []);
 });
