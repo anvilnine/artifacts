@@ -4,7 +4,7 @@
     <button class="act" id="answerClose" type="button" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <form id="answerForm" method="post" novalidate data-token="{{TOKEN}}" data-title="{{TITLE}}">
-    <p class="hint terms" id="answerTerms">The person who sent this can read it. You can’t change it after sending.</p>
+    <p class="hint terms" id="answerTerms">The person who sent this can read it, and so can anyone who manages it with them. You can’t change it after sending. It does not replace a signature.</p>
     <div class="choices" role="group" aria-label="Your decision" aria-describedby="answerTerms">
       <button class="choice" type="button" data-decision="looks-good" aria-pressed="false">Looks good</button>
       <button class="choice" type="button" data-decision="needs-changes" aria-pressed="false">Needs changes</button>
@@ -24,7 +24,7 @@
   <div class="sent" id="answerSent" hidden>
     {{KILN}}
     <h3 id="sentTitle" tabindex="-1">Sent</h3>
-    <p>The person who sent this can read it.</p>
+    <p>The person who sent this can read it, and so can anyone who manages it with them.</p>
     <blockquote id="sentText" dir="auto"></blockquote>
     <p class="send-state" id="receiptState" role="status"></p>
     <div class="sent-acts">

@@ -3,6 +3,14 @@
 ## Unreleased
 
 - **Hear about an answer.** Set `EVENTS_URL` and the server sends a `POST` there when a client answers, with no title, link, name or words in it. Off when unset. [How to set it up](docs/configuration.md#events). Opening `#answers` while one new answer waits now opens that file.
+- **Two links, said clearly.** A file has **Copy live link** (was Copy link) and **Copy review link** (was Ask for an answer), also in the result of a publish, in a card's menu and in the command palette. The lines under the two buttons say what each gives: the latest version with no answers, or this version with answers until a date. A password file asks first, because a review link opens without the password.
+- **A client keeps their answer.** After sending, **Copy my answer** copies the title, the date of the version, the decision and the note, with no address in it. The client is told who can read the answer and that it does not replace a signature, and the owner is told beside a yes to get one if they need it.
+- **The first link comes with its message.** After the first link a library copies, **Copy with a message** puts the title, the link and "no account needed" on the clipboard, once.
+- What a client or a tester reads shows dates as March 17, 2027.
+- In a hosted copy, the words about keys no longer mention a password, and the link to help is called **Common questions**.
+- A hosted copy opens light or dark as the service it came from did, until the owner chooses in the dashboard. See [sign-in from another service](docs/auth.md#sign-in-from-another-service).
+
+## 1.10.0
 
 - **Small phone layout fixes.** A list row and the end date on a card are no longer cut, the Copy and result buttons stay on one line, lines in a text box no longer touch, a long dialog keeps its title and close button in view, the tab strip shows that it goes on, and the bpmn.io mark can be read in the dark.
 
@@ -27,16 +35,11 @@
 - **Every server explains itself.** `/llms.txt` tells an agent how to connect and what the server accepts, and `/openapi.json` describes the routes a key can call. Both answer without a key and show only the address, the formats and the upload limits. `AGENT_DOCS=off` turns both off. `node scripts/agent-docs.mjs <folder>` writes the same answers as files, for something that answers in the server's place. `robots.txt` lets a reader fetch those two. See [what a server says about itself](docs/api.md#what-a-server-says-about-itself).
 - **`artifacts doctor [address]`** says why publishing does not work from this computer, one line for each check with what to do: address and certificate, the server, `BASE_URL`, the key or saved connection, agent access, uploads and room, where links open, the agent entries (each one started as the agent would), another `artifacts` in `PATH` and Node. It changes nothing, stops after 30 seconds, `--json` prints the same as an object, and it exits `1` when something needs doing. What a server says never becomes part of a command or an instruction. See [When something does not work](docs/cli.md#when-something-does-not-work).
 - **`artifacts connect <address>`** sets up Claude Code, Codex and OpenCode on macOS and Linux. You allow it once in the browser and never copy a key. `artifacts disconnect <address>` removes the entries and the key. See [Connect your agents](docs/cli.md#connect-your-agents).
-- **A file's page is about its link.** Title you can edit in place, the link with Copy live link, one sentence on who can open it and until when, and the page itself. Rare actions sit closed at the bottom.
+- **A file's page is about its link.** Title you can edit in place, the link with Copy link, one sentence on who can open it and until when, and the page itself. Rare actions sit closed at the bottom.
 - **The real page, not a drawing.** HTML and Markdown files show themselves on their page, on cards and after a publish, in a sandboxed frame that runs no scripts and loads nothing.
 - **New version** from a button or by dropping a file on the file's page, zipped sites too. If the file changed elsewhere, what you chose is kept and you can look at the other version first.
 - Compare any earlier version line by line, see it, or bring it back.
-- **Copy review link** in one press, beside Copy live link, in the result of a publish, in a card's menu and in the command palette: a pinned copy of this version, its link already copied. The lines under the two buttons say what each gives: the latest version with no answers, or this version with replies until a date. A password file asks first, because a review link opens without the password. Read or delete the answers on the file's page.
-- **A client keeps their answer.** After sending, **Copy my answer** copies the title, the date of the version, the decision and the note, with no address in it. The client is told that the person who sent the link can read it, and the owner is told beside a yes to get a signature if they need one.
-- **The first link comes with its message.** After the first link a library copies, **Copy with a message** puts the title, the link and "no account needed" on the clipboard, once.
-- What a client or a tester reads shows dates as March 17, 2027.
-- In a hosted copy, the words about keys no longer mention a password, and the link to help is called **Common questions**.
-- A hosted copy opens light or dark as the service it came from did, until the owner chooses in the dashboard. See [sign-in from another service](docs/auth.md#sign-in-from-another-service).
+- **Ask for an answer** in one press, beside Copy link and in the result of a publish: a pinned copy of this version, its link already copied, saying which version, who can open it and until when. Read or delete the answers on the file's page.
 - **Undo brings everything back.** Within ten minutes of a move to Trash, Undo restores the file, the links you sent and the pinned copies. Turning a file on again within ten minutes restores its pinned copies. A later restore keeps private links dead, says so first and offers a new one.
 - Pinned copies can have a name, such as who it is for. Only you see it, and every question about a copy uses it.
 - A private file with an end date gets links that last until that date. **File ends** and **Links you copy today end** are two things with two names.
@@ -58,7 +61,7 @@
 - The list of keys marks a key **Made by artifacts connect**, and **Connect** has a link to enter a code from your terminal.
 - **Approve a terminal in the browser.** `artifacts connect` asks your server for a key, you enter its code at `/connect` and approve, and the terminal collects a `publish` key once. No key to copy. See [Connect a terminal](docs/auth.md#connect-a-terminal).
 - **A first run that says what to do.** An empty library is one sheet: choose a file, paste text, or publish a sample page about private links. It lists only the formats your server takes.
-- **The result shows your page.** After a publish you see it small, with Copy live link, Copy review link, Open, who can open it, until when, and a way to change that.
+- **The result shows your page.** After a publish you see it small, with Copy link, Ask for an answer, Open, who can open it, until when, and a way to change that.
 - **Getting started.** Next steps sit above your first files, name the file they are about, and let you put your name on what clients see. Hide them with one press, or bring them back from Help.
 - **Welcome back.** On a later day the library says what is new since your last visit and which links end this week.
 - **Help and feedback** in the sidebar, the account menu and search: the guides, keyboard shortcuts and a short form. Unexpected errors offer "Report this".
