@@ -413,6 +413,11 @@ too big or does not fit. A full server answers with the `code` `no_room_files` o
 value the server cannot read stops it at start. **Settings → Room left** shows what is used and what is left. With `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` set, uploads are written one
 at a time. These limits cover one process, so replicas sharing a store can go over them together.
 
+The server checks storage for changes before each limited upload. It keeps counts in memory and
+rebuilds them after a restart or a failed count. If storage cannot supply a complete count, the upload
+answers `409` with `usage_unavailable`. Other files still open. Check that the server can list the
+store and read the records and their content, then retry the upload.
+
 An upload may ask for a few KB more than it ends up using, and a replacement needs room for the new file
 before the old one goes. Changes to details, such as a longer title or a move to Trash, count but are never
 refused.

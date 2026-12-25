@@ -133,7 +133,9 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `wrong_password` | 401 | The password or user name is wrong. A shared file that does not exist gets the same answer. |
 | `link_ended` | 401 | A one-time download or sign-in link has expired or was used. |
 | `scope_missing` | 403 | The key works, but not for this. `error` names the scope. |
-| `not_allowed` | 403 | This server does not allow it, for example because uploads are paused or it does not take this type. |
+| `not_allowed` | 403 | This server does not allow it. The text says why. |
+| `uploads_paused` | 403 | This server takes no uploads now. |
+| `type_not_accepted` | 403 | This server does not take this type. The text names the types it takes. |
 | `wrong_origin` | 403 | A page on another address sent the request. |
 | `artifact_not_found` | 404 | No file has this address. After `PUT`, `PATCH`, `DELETE`, a copy, or a call on pins, feedback or versions, the address is also free. Other routes give the same code for a file in Trash. |
 | `not_found` | 404 | A version, pin, key, project or preview does not exist, or the file is not in Trash. |
@@ -155,6 +157,7 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `project_not_empty` | 409 | The project still has files. |
 | `setup_closed` | 409 | The server already has an admin account or keys. |
 | `setup_needed` | 409 | The server has no admin account yet. |
+| `usage_unavailable` | 409 | The server could not count every stored file, so it took nothing. Try again when its storage answers. |
 | `no_room_files` | 409 | The server holds as many files as it may. Move one to Trash. |
 | `no_room_feedback` | 409 | A pin or the file cannot hold more feedback. |
 | `too_large` | 413 | The body or the file is over a limit. |
