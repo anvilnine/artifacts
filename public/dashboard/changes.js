@@ -83,8 +83,8 @@ async function sendChanges(items, op) {
         const { password, ...local } = body;
         if ('project' in local) local.project = local.project || undefined;
         if ('disabled' in local) local.disabled = local.disabled || undefined;
-        // Never a stamp of our own: without one from the server, the list is read again.
-        if (r.data.updatedAt) local.updatedAt = r.data.updatedAt;
+        // The server's stamp, never one of our own.
+        local.updatedAt = r.data.updatedAt;
         item.saved = { ...a, ...local };
         const live = bySlug(a.slug);
         if (live) Object.assign(live, local);
@@ -236,7 +236,6 @@ function changeMany(list, op) {
       if (partial) await checkChanges(items, op);
       // An emptied project leaves the sidebar, and a restored file has to come back from the server.
       else if (op.trash || op.restore) await loadData();
-      else if (op.patch) await readStamps(items.filter((item) => item.done && item.saved.updatedAt === item.a.updatedAt));
       if (op.trash || op.remove) {
         const gone = new Set(items.filter((item) => item.done).map((item) => item.a.slug));
         S.items = S.items.filter((a) => !gone.has(a.slug));
@@ -264,33 +263,17 @@ function changeMany(list, op) {
     }
   });
 }
-// For a server that answers a write without the new stamp: read the list and take it from there.
-async function readStamps(items) {
-  if (!items.length) return;
-  const list = await api('GET', '/api/artifacts');
-  if (!list.ok || !Array.isArray(list.data)) return;
-  takeFiles(list.data);
-  const files = new Map(list.data.map((a) => [a.slug, a]));
-  for (const item of items) {
-    const fresh = files.get(item.a.slug);
-    if (fresh) item.saved = { ...item.saved, updatedAt: fresh.updatedAt };
-  }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Pinned copies end for good when a file is turned off or goes to Trash, and Undo cannot bring them
 // back. So that is asked about first, and only when there is one.
 // ---------------------------------------------------------------------------------------------
 const PINNABLE = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf']);
-let pinsSupported = true;
 async function withPins(list) {
   const asked = list.filter((a) => PINNABLE.has(a.type) && !a.disabled && !expired(a));
   let next = 0, files = 0, pins = 0;
   const worker = async () => {
-    while (pinsSupported && next < asked.length) {
+    while (next < asked.length) {
       const r = await api('GET', '/api/artifacts/' + encodeURIComponent(asked[next++].slug) + '/pins');
-      // A server without pinned copies has no such address.
-      if (r.status === 404 && !r.data.code && !r.data.error) pinsSupported = false;
       if (r.ok && r.data.pins?.length) { files++; pins += r.data.pins.length; }
     }
   };

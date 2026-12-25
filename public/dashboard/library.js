@@ -706,8 +706,7 @@ function renameTitle(a) {
       return toast('This file was changed somewhere else. Press Enter to save your title over it.', { error: true });
     }
     a.title = title;
-    if (r.data.updatedAt) a.updatedAt = r.data.updatedAt;
-    else await readStamps([{ a, saved: a }]);
+    a.updatedAt = r.data.updatedAt;
     if (isDesk(S.route)) {
       renderLibrary();
       fileElements.get(a.slug)?.querySelector('.ttl, .t a')?.focus();
@@ -1421,8 +1420,8 @@ async function renameProject(from, to, opts) {
     let merge = false;
     if (S.projects.has(to)) { if (!(await offer())) return false; merge = true; }
     let r = await api('POST', '/api/projects/rename', merge ? { from, to, merge } : { from, to });
-    // By code, never by the words. A server without codes answers 409 for this only.
-    if (r.status === 409 && !merge && (r.data.code === 'name_taken' || !r.data.code)) {
+    // By code, never by the words.
+    if (!merge && r.data.code === 'name_taken') {
       if (!(await offer())) return false;
       r = await api('POST', '/api/projects/rename', { from, to, merge: true });
     }
