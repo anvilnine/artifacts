@@ -584,7 +584,8 @@ async function mintLink(a, open) {
   if (!r.ok || !r.data.url) throw new Error(errText(r, 'Could not mint a link'));
   // The server noted when this one ends; the library says it without waiting for the next list.
   if (!open) linkHandedOut(a, keyExpiry(r.data.url));
-  return r.data.url;
+  // Opening a password file on another address needs the key, which the server names apart.
+  return (open && r.data.url_without_password) || r.data.url;
 }
 const closedWhat = () => (S.cfg && S.cfg.hosted ? 'your account' : 'this server');
 // The share link for a card. Password files share the bare address: a ?k= link would walk

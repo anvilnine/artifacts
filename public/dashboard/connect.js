@@ -347,14 +347,10 @@ function renderUse() {
   }
 }
 
-function renderRun() {
-  const tool = curTool();
-  const address = new URL(S.baseUrl).origin;
-  const sig = [CON.tool, address].join('|');
-  if (sig === CON.runSig) return;
-  CON.runSig = sig;
+// The command, what happens next and what it needs. Search shows the same (palette.js).
+function commandNodes(tool) {
   const block = drawPart({ kind: 'code', label: 'Terminal, on macOS or Linux', copy: 'Copy command', main: true,
-    text: `npm i -g github:anvilnine/artifacts && artifacts connect ${address}` }, tool);
+    text: `npm i -g github:anvilnine/artifacts && artifacts connect ${new URL(S.baseUrl).origin}` }, tool);
   const next = el('ol', 'con-next');
   next.setAttribute('role', 'list'); // Safari drops the list without its bullets otherwise.
   next.append(el('li', '', 'A short code appears, and your browser opens.'), el('li', '', 'Check the code matches, then press “Allow publishing”.'));
@@ -363,7 +359,15 @@ function renderRun() {
   words.append(el('b', '', trySentence()));
   last.append(words, copyButton('Copy', trySentence(), { aria: 'Copy the sentence' }));
   next.append(last);
-  $('conRun').replaceChildren(block, next, el('p', 'con-note', 'Needs Node 22 or newer and Git. You never see or copy a key.'));
+  return [block, next, el('p', 'con-note', 'Needs Node 22 or newer and Git. You never see or copy a key.')];
+}
+function renderRun() {
+  const tool = curTool();
+  const address = new URL(S.baseUrl).origin;
+  const sig = [CON.tool, address].join('|');
+  if (sig === CON.runSig) return;
+  CON.runSig = sig;
+  $('conRun').replaceChildren(...commandNodes(tool));
   $('runHelpList').innerHTML = [
     ['npm says “permission denied”', 'It may not write its global folder. Install Node with a version manager, or connect by hand.'],
     ['The terminal says the code ran out', 'A code works for five minutes. Run the command again.'],

@@ -769,9 +769,8 @@ async function changeLink(a) {
   if (!(await confirmDlg('Change the link of ' + nameOf(a) + '?', body, 'Change link', true))) return;
   const r = await change(current() || a, 'access', { rotateToken: true });
   if (!r.ok) return;
-  // The server answers with a key link. For a password file that link walks past the password,
-  // so the owner gets the bare address, which still asks for it.
-  const url = a.visibility === 'password' ? canonicalLink(a) : r.data.url;
+  // For a password file this is the plain address, which still asks for the password.
+  const url = r.data.url;
   ask({ title: 'The link is new', body: a.visibility === 'password' ? 'Old links and browsers need the password again. The address still asks for it.' : 'The old links are dead. Send this one. It is not copied yet.', node: linkBox(a, url, copyMessage(a, url)), noOk: true, cancelText: 'Done' });
 }
 async function renameSlug(a) {
