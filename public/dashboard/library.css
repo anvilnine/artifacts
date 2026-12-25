@@ -119,6 +119,7 @@
   .thumb .draw svg.i { width: var(--s6); height: var(--s6); }
   .card.off .quick { display: none; }
   body:not(.has-bulk) .card:not(.here) .pick { opacity: 0; pointer-events: none; }
+  body:not(.has-bulk) .card:not(.here) .flag { max-width: calc(100% - var(--s2)); }
 }
 
 .name { display: flex; align-items: center; gap: var(--s1); min-height: var(--ctl-in); min-width: 0; }
