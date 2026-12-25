@@ -10,6 +10,8 @@ npm i -g github:anvilnine/artifacts && artifacts connect https://artifacts.examp
 
 Allow it in the browser and start a new agent session. You never handle a key. `artifacts disconnect` with the same address undoes it. Details: [Connect your agents](cli.md#connect-your-agents).
 
+An agent that has only your address can read `<address>/llms.txt`, which says all this for your server. See [what a server says about itself](api.md#what-a-server-says-about-itself).
+
 For any other tool, use a key. The dashboard's **Connect** page is the quickest way: pick your tool, make a key, and paste what it shows, with your address and key already in it. The commands below are the same ones by hand.
 
 The server exposes a streamable HTTP endpoint at `/mcp`, bearer-authenticated. [`server.json`](../server.json) describes it for the MCP registry as `io.github.anvilnine/artifacts`. [Look up the name](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.anvilnine/artifacts) to see if the registry lists it.

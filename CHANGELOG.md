@@ -13,6 +13,7 @@
 
 - **Answers you cannot miss.** New answers from clients show in the sidebar, the tab title and the greeting, a "Looks good" arrives once with the flame, and a sent link that is about to end is named with a button that copies a new one.
 - **The command palette.** Cmd+K or Ctrl+K now searches with filters and plain sentences, previews the file you point at, and offers its actions: share, rename, move, tag, access, end date, versions and Trash, for one file or several. It manages projects and keys, restores from Trash, makes short links, publishes what you paste or drop, and walks through connecting a tool. On a phone it is a sheet from the bottom. [What it can do](docs/command-palette.md).
+- **Every server explains itself.** `/llms.txt` tells an agent how to connect and what the server accepts, and `/openapi.json` describes the routes a key can call. Both answer without a key and show only the address, the formats and the upload limits. `AGENT_DOCS=off` turns both off. `node scripts/agent-docs.mjs <folder>` writes the same answers as files, for something that answers in the server's place. `robots.txt` lets a reader fetch those two. See [what a server says about itself](docs/api.md#what-a-server-says-about-itself).
 - **`artifacts connect <address>`** sets up Claude Code, Codex and OpenCode on macOS and Linux. You allow it once in the browser and never copy a key. `artifacts disconnect <address>` removes the entries and the key. See [Connect your agents](docs/cli.md#connect-your-agents).
 - **A file's page is about its link.** Title you can edit in place, the link with Copy link, one sentence on who can open it and until when, and the page itself. Rare actions sit closed at the bottom.
 - **The real page, not a drawing.** HTML and Markdown files show themselves on their page, on cards and after a publish, in a sandboxed frame that runs no scripts and loads nothing.
@@ -128,6 +129,7 @@
 
 ### Fixed
 
+- A PDF can no longer pass `UPLOAD_MAX_MB`. Such a server took a PDF up to about half again as large as the limit.
 - The CLI no longer prints control characters from a server's answer, and replaces your key with `[key]` when a server or proxy repeats it. This includes `--json`. Files you write or pipe stay as they are.
 - A `read` or `publish` key can no longer fetch the preview image of a turned off or expired file. It gets the answer `/source` gives it. The signed-in owner and a `full` key still see it.
 - **Videos and sound can jump back and forth behind Cloudflare or another cache.** The cache dropped the part of the request that lets a player jump. In Chrome a video could not go back, and Safari did not play it. Files you already published work too, with no new upload.

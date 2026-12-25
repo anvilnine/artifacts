@@ -1844,6 +1844,18 @@ else
   echo "SKIP: session cases need ARTIFACTS_ADMIN_USERNAME and ARTIFACTS_ADMIN_PASSWORD exported in this shell"
 fi
 
+# --- What a server says about itself, to anyone and without a key ---
+for page in llms.txt openapi.json; do
+  self_headers=$(mktemp)
+  body=$(curl -sf -D "$self_headers" "$BASE/$page") || fail "/$page did not answer without a key"
+  grepq -i '^X-Robots-Tag: noindex' "$self_headers" || fail "/$page may be indexed"
+  grepq -i '^X-Content-Type-Options: nosniff' "$self_headers" || fail "/$page can be sniffed"
+  if printf '%s' "$body" | grepq -F "$KEY"; then fail "/$page holds the API key"; fi
+  rm -f "$self_headers"
+done
+curl -sf "$BASE/robots.txt" | grepq '^Allow: /llms.txt' || fail "an agent that obeys robots.txt cannot read /llms.txt"
+echo "ok: /llms.txt and /openapi.json answer a stranger"
+
 # --- DoS liveness: a burst of unauthenticated login POSTs must not stall /healthz ---
 # Fire 40 concurrent logins (each triggers scrypt) in the background, then time a healthz.
 for i in $(seq 1 40); do
