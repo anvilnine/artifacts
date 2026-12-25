@@ -24,6 +24,16 @@ test('filters narrow by key and a project never takes in its namesake', () => {
   assert.deepEqual(find('is:ended'), find('is:expired'));
 });
 
+// Clients have such names, and a sign must not cut the filter in two.
+test('a project named like a client is found by its name', () => {
+  const names = ["O'Brien", 'Smith & Sons', 'Smith, Jones (UK)', 'A+B'];
+  const own = names.map((project, i) => ({ slug: `f${i}`, title: 'x', type: 'md', project }));
+  for (const [i, name] of names.entries()) {
+    const found = findFiles(own, parseQuery(`project:"${name}"`, { ...o, projects: names }));
+    assert.deepEqual([...found.named, ...found.understood].map((a) => a.slug), [`f${i}`], name);
+  }
+});
+
 test('a filter that cannot be read finds nothing instead of everything', () => {
   for (const text of ['type:exe', 'expires:2026-02-31', 'project:nowhere', 'is:constructor']) {
     assert.equal(parseQuery(text, o).problems.length, 1, text);

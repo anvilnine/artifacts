@@ -519,7 +519,13 @@ async function artifactUnlocked(req, meta) {
 const TYPES = Object.keys(SOURCE_EXT);
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
 // The dashboard says the same for this fault.
-const SLUG_MESSAGE = 'Use 3 to 64 lowercase letters, digits and dashes, starting with a letter or digit.';
+// Says first what is wrong with this one.
+function slugError(slug) {
+  const wrong = slug.length < 3 ? 'is too short' : slug.length > 64 ? 'is too long'
+    : /[^a-z0-9-]/.test(slug) ? 'has a character that an address cannot have' : 'starts with a dash';
+  const shown = slug.length > 64 || /[\p{Cc}\p{Cf}]/u.test(slug) ? 'The address' : `The address "${slug}"`;
+  return new ApiError(400, `${shown} ${wrong}. Use 3 to 64 lowercase letters, digits and dashes, starting with a letter or digit.`);
+}
 const TAG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const MAX_TAGS = 10;
 // A project is one grouping label per artifact, optionally a path of up to four segments
@@ -1170,7 +1176,7 @@ const ZIP_TOO_BIG = `zip uncompressed size exceeds ${ZIP_MAX_UNCOMPRESSED / (102
 async function saveZipArtifact(buffer, input, replace, { handsOut = false } = {}) {
   const wanted = wantedSlug(input.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) {
-    throw new ApiError(400, SLUG_MESSAGE);
+    throw slugError(wanted);
   }
   const finalSlug = wanted || nanoid();
   if (replace) await settleMark(finalSlug);
@@ -1297,7 +1303,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace, { handsOut = 
 async function saveAppArtifact(buffer, input, { replace = false, mustInstall = false, handsOut = false } = {}) {
   const wanted = wantedSlug(input.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) {
-    throw new ApiError(400, SLUG_MESSAGE);
+    throw slugError(wanted);
   }
   const expect = typeof input.type === 'string' && input.type ? input.type : undefined;
   const { type, app } = inspectAppBuild(buffer, { expect });
@@ -1616,7 +1622,7 @@ function wantedSlug(value) {
 async function saveArtifact(input, opts = {}) {
   const wanted = wantedSlug(input.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) {
-    throw new ApiError(400, SLUG_MESSAGE);
+    throw slugError(wanted);
   }
   const finalSlug = wanted || nanoid();
   if (opts?.replace) await settleMark(finalSlug);
@@ -1625,7 +1631,7 @@ async function saveArtifact(input, opts = {}) {
 
 // For writeContent: adds the new content to what it reports, and checks that all of it fits.
 const roomFor = (content, address) => ({ files, record }, work) =>
-  limits.write({ bytes: content.bytes, files: content.files + files, record, isNew: !!address }, address ? () => address.take(work) : work);
+  limits.write({ bytes: content.bytes, files: content.files + files, record, isNew: !!address, page: content.page }, address ? () => address.take(work) : work);
 
 // Both addresses, because a link on the dashboard's address is sent on to the artifact address.
 const loops = (target, slug) => [ARTIFACT_URL, BASE_URL].some((base) => pointsAtOwnSlug(target, slug, base));
@@ -1810,7 +1816,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   const stalePreview = settleAutoPreview(meta);
   if (existing) keepPinsOnReplace(existing, meta);
   if (handsOut) handOut(meta, ttlMs);
-  const stored = { bytes: Buffer.byteLength(body) + (html === undefined ? 0 : Buffer.byteLength(html)), files: html === undefined ? 1 : 2 };
+  const stored = { bytes: Buffer.byteLength(body) + (html === undefined ? 0 : Buffer.byteLength(html)), files: html === undefined ? 1 : 2, page: html !== undefined };
   const address = existing ? null : newAddress(finalSlug, type);
   await writeContent(storage, existing, meta, async () => {
     if (html !== undefined) {
@@ -1857,7 +1863,7 @@ async function duplicateArtifact(sourceSlug, body = {}, { keyId = null, handsOut
   // means "pick one", where the same value on a publish is a 400.
   const targetSlug = wantedSlug(body.slug) || nanoid();
   if (!SLUG_RE.test(targetSlug)) {
-    throw new ApiError(400, SLUG_MESSAGE);
+    throw slugError(targetSlug);
   }
   // Both names: the target because the 409 below is a read-then-write, and the source because
   // copySlug walks its directory while a PATCH there may be renaming a scratch file into place.
@@ -2157,7 +2163,7 @@ async function patchArtifact(slug, patch, expected, createdAt, { card = false, h
   const newSlug = wantedSlug(patch?.slug);
   const renaming = newSlug !== undefined && newSlug !== slug;
   if (renaming && !SLUG_RE.test(newSlug)) {
-    throw new ApiError(400, SLUG_MESSAGE);
+    throw slugError(newSlug);
   }
   await settleMark(slug, { original: renaming });
   const apply = () => applyPatch(slug, patch, newSlug, expected, createdAt, card, handsOut);
@@ -5464,7 +5470,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
         project: z
           .string()
           .optional()
-          .describe('A name, or a nested path of up to 4 segments joined by / (e.g. "Acme/Website/Q4"). Each segment is 1 to 64 letters, digits, spaces, and - _ . (starting with a letter or digit)'),
+          .describe('A name, or a nested path of up to 4 segments joined by / (e.g. "Acme/Website/Q4"). Each segment is 1 to 64 letters, digits, spaces, and - _ . , & + ( ) and apostrophes (starting with a letter or digit)'),
         visibility: z
           .enum(['public', 'private', 'password'])
           .optional()
