@@ -2849,10 +2849,10 @@ const listTrash = async () => (await listArtifactMetas({ trash: true })).filter(
 const goneForGood = (meta) => heldAddress(meta?.trashedAt) || trashDeadline(meta?.trashedAt) <= Date.now();
 
 function trashItem(meta) {
-  const { slug, type, title, trashedAt, visibility } = meta;
+  const { slug, type, title, trashedAt, visibility, project } = meta;
   const hold = heldBack(meta, 'trash');
   return {
-    slug, type, title, trashedAt, purgeAt: new Date(trashDeadline(trashedAt)).toJSON(),
+    slug, type, title, project, trashedAt, purgeAt: new Date(trashDeadline(trashedAt)).toJSON(),
     visibility: visibility || 'public',
     // While this is here, `restore?undo=1` brings back the links that were sent and the pinned copies.
     ...(hold && { undoUntil: undoUntil(hold), ...(heldCount(hold) && { pinsHeld: heldCount(hold) }) }),

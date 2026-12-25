@@ -784,7 +784,7 @@ function welcomeBack() {
   const soon = (words) => `<a href="#expiring" data-soon>${words}</a>`;
   const parts = [
     answers ? `<a class="answered" href="#answers">${plural(answers, 'answer')} from ${answers === 1 ? 'a client' : 'clients'}</a>` : '',
-    links.length === 1 ? `<span>${soon('1 link you sent ends ' + esc(dayWords(ts(links[0].linkEndsAt))))} <button class="btn sm" type="button" data-renew="${esc(links[0].slug)}" aria-label="Copy a new link of ${esc(nameOf(links[0]))}">Copy a new one</button></span>`
+    links.length === 1 ? `<span>${soon('1 link you sent ends ' + esc(dayWords(ts(links[0].linkEndsAt))))}: <span dir="auto">${esc(labelOf(links[0]))}</span> <button class="btn sm" type="button" data-renew="${esc(links[0].slug)}" aria-label="Copy a new link of ${esc(nameOf(links[0]))}">Copy a new one</button></span>`
       : links.length ? soon(links.length + ' links you sent end this week') : '',
     files ? soon(plural(files, 'file') + (files === 1 ? ' ends' : ' end') + ' this week') : '',
     fresh ? `<span>${fresh} new since ${esc(when)}</span>` : '',

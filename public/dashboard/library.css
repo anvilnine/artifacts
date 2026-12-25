@@ -128,6 +128,9 @@
 /* The words for screen readers start at the card's edge, so a long title cannot push them past the page. */
 .card .ttl .sr { left: 0; }
 .star { color: var(--flame-t); flex: none; }
+/* Which of the files with this title it is. It wraps and is never cut off: it keeps clients apart. */
+.which { font: var(--t-label); color: var(--ink); overflow-wrap: anywhere; }
+.tbl tr[data-which]:not([data-which='']) td.t { padding-block: var(--s2); }
 .file-more { position: relative; z-index: 2; flex: none; }
 .name .file-more { margin-right: calc(var(--s2) * -1); }
 .inline-title { position: relative; z-index: 3; display: flex; flex: 1; flex-wrap: wrap; gap: var(--s1); align-items: center; }

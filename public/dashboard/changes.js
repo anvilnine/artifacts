@@ -14,7 +14,10 @@ function nameOf(a) {
   const title = (a.title || '').trim();
   // Each name is set apart, so one written right to left does not reorder the sentence around it.
   const apart = (text) => '\u2068' + text + '\u2069';
-  return title && title !== a.slug ? '“' + apart(title) + '” (' + apart(fileName(a)) + ')' : '“' + apart(fileName(a)) + '”';
+  // Among files with one title, the project says whose file a question is about.
+  const which = whichOf(a);
+  const file = which && !which.includes(fileName(a)) ? apart(which) + ', ' + apart(fileName(a)) : apart(fileName(a));
+  return title && title !== a.slug ? '“' + apart(title) + '” (' + file + ')' : '“' + apart(fileName(a)) + '”';
 }
 
 // ---------------------------------------------------------------------------------------------

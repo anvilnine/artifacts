@@ -201,7 +201,7 @@ function offerVersion() {
     : src === 'paste' && $('content').value.trim() ? new File([$('content').value], slug + '.' + $('type').value) : null;
   const fits = a && (src === 'link' ? a.type === 'redirect' : file && !wrongFile(a, file));
   $('slugVersion').hidden = !fits;
-  if (fits) $('slugVersion').textContent = 'Send it as a new version of ' + titleOf(a);
+  if (fits) $('slugVersion').textContent = 'Send it as a new version of ' + labelOf(a);
   NEW.next = fits ? { a, file, to: src === 'link' ? $('target').value.trim() : '' } : null;
 }
 $('slugVersion').addEventListener('click', async () => {

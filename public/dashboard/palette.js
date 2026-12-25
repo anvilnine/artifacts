@@ -175,7 +175,7 @@ function draw(keep) {
   if (sections.waiting) waitTimer = setTimeout(() => { if (top() === v && dialog.open) draw(selected?.key); }, 100);
 }
 function drawRow(r, i) {
-  const row = node(`<div role="option" id="command-${i}" aria-selected="false"><span class="pal-ic">${ic(r.icon)}</span><span class="pal-tx"><span class="pal-name" dir="auto">${esc(r.label)}</span>${r.sub ? `<span class="pal-sub">${esc(r.sub)}</span>` : ''}</span></div>`);
+  const row = node(`<div role="option" id="command-${i}" aria-selected="false"><span class="pal-ic">${ic(r.icon)}</span><span class="pal-tx"><span class="pal-name" dir="auto">${esc(r.label)}</span>${r.sub ? `<span class="pal-sub${r.which ? ' which' : ''}">${esc(r.sub)}</span>` : ''}</span></div>`);
   if (r.meta) row.append(node(`<span class="pal-meta">${[r.meta].flat().map((m) => `<span>${esc(m)}</span>`).join('')}</span>`));
   row.classList.toggle('risky', !!r.danger);
   row.classList.toggle('current', !!r.current);
@@ -285,7 +285,7 @@ function drawSide() {
   side.replaceChildren();
   if (!on) return;
   const facts = [['Project', pathLabel(about.project)], ['Access', whoText(about)], ['Type', typeWord(about)], ['Changed', ago(about.updatedAt)], ['File ends', about.expiresAt ? fmtDate(about.expiresAt, true) : ''], ['Tags', (about.tags || []).join(', ')]].filter(([, x]) => x);
-  side.innerHTML = `<div class="pal-sheet"><div class="pal-shot pv"></div></div><h3>${esc(titleOf(about))}</h3><p class="pal-file mono">${esc(fileName(about))}</p>
+  side.innerHTML = `<div class="pal-sheet"><div class="pal-shot pv"></div></div><h3>${esc(titleOf(about))}</h3><p class="pal-file mono">${esc([whichOf(about), whichOf(about).endsWith(fileName(about)) ? '' : fileName(about)].filter(Boolean).join(' · '))}</p>
     <dl>${facts.map(([k, x]) => `<div><dt>${k}</dt><dd>${esc(x)}</dd></div>`).join('')}</dl>
     <div class="pal-side-acts"><button class="btn sm" type="button" data-side="open">Open</button><button class="btn sm" type="button" data-side="act">Actions</button><button class="btn btn-ghost sm" type="button" data-side="close">Close preview</button></div>`;
   const stop = sideStop = new AbortController();
@@ -506,10 +506,12 @@ const typeWord = (a) => (DRAWINGS[a.type] || [])[1] || TYPES[a.type] || a.type;
 const typeIcon = (a) => (DRAWINGS[a.type] || ['page'])[0];
 const homes = () => [S.baseUrl, S.artifactUrl, location.origin].filter(Boolean);
 function fileRow(a) {
-  const place = a.project ? pathLabel(a.project) : '';
+  // Which of the files with this title it is comes first, and is never cut off.
+  const which = whichOf(a);
+  const place = a.project && !which ? pathLabel(a.project) : '';
   const soon = !a.disabled && expiring(a) ? 'File ends in ' + timeLeft(a.expiresAt) : '';
   return {
-    key: 'file:' + a.slug, kind: 'file', file: a, label: titleOf(a), sub: [titleOf(a) === a.slug ? '' : fileName(a), place, soon].filter(Boolean).join(' · '),
+    key: 'file:' + a.slug, kind: 'file', file: a, label: titleOf(a), which: !!which, sub: [which, titleOf(a) === a.slug || which.endsWith(fileName(a)) ? '' : fileName(a), place, soon].filter(Boolean).join(' · '),
     icon: typeIcon(a), meta: [typeWord(a), whoText(a), ago(shownAt(a))], run: () => visit('#a/' + encodeURIComponent(a.slug)), actions: () => fileView(a),
   };
 }
@@ -517,7 +519,7 @@ function projectRow(path) {
   const n = S.projects.get(path)?.descendants;
   return { key: 'project:' + path, kind: 'project', label: pathLabel(path), icon: folderIcon(path), meta: (isShared(path) ? 'Shared, ' : '') + (n ? count(n, 'file') : 'Empty'), run: () => visit(projHash(path)), actions: () => projectView(path) };
 }
-const trashRow = (a) => ({ key: 'trash:' + a.slug, kind: 'trash', label: titleOf(a), sub: fileName(a), icon: 'trash', meta: 'Deleted for good ' + fmtDate(a.purgeAt), stay: true, deeper: true, run: () => push(trashedView(a)), actions: () => trashedView(a) });
+const trashRow = (a, i, rows) => { const which = whichOf(a, [...(rows || []), ...S.items]); return { key: 'trash:' + a.slug, kind: 'trash', label: titleOf(a), which: !!which, sub: [which, which.endsWith(fileName(a)) ? '' : fileName(a)].filter(Boolean).join(' · '), icon: 'trash', meta: 'Deleted for good ' + fmtDate(a.purgeAt), stay: true, deeper: true, run: () => push(trashedView(a)), actions: () => trashedView(a) }; };
 const keyState = (k) => (k.broken ? 'Broken' : k.disabled ? 'Turned off' : k.expiresAt && Date.parse(k.expiresAt) <= Date.now() ? 'Ended' : '');
 function keyRow(k) {
   return { key: 'key:' + k.id, kind: 'key', label: k.name, sub: [k.prefix && k.prefix + '…', keyWords(k)].filter(Boolean).join(' · '), icon: 'key', meta: [keyState(k), usedWords(k.lastUsedAt)].filter(Boolean), stay: true, deeper: true, run: () => push(keyView(k)), actions: () => keyView(k) };
@@ -708,7 +710,7 @@ function keepCopy(a) {
 function fileView(a, message) {
   const slug = a.slug;
   return {
-    name: 'actions', title: titleOf(a), about: slug, label: 'Actions for ' + titleOf(a), placeholder: 'Search actions', note: message,
+    name: 'actions', title: labelOf(a), about: slug, label: 'Actions for ' + labelOf(a), placeholder: 'Search actions', note: message,
     rows(text, words) {
       const f = bySlug(slug);
       if (!f) return [];
@@ -766,7 +768,7 @@ function manyView(files) {
         now.some((a) => !a.disabled) && { key: 'off', label: 'Turn off…', icon: 'off', stay: true, words: 'disable', run: () => turnFilesOff(now) },
         now.some((a) => a.disabled) && { key: 'on', label: 'Turn on…', icon: 'check', stay: true, words: 'enable', run: () => turnFilesOn(now) },
         { key: 'trash', label: 'Move to Trash…', icon: 'trash', danger: true, stay: true, words: 'delete remove', run: () => trashThem(now) },
-      ].filter(Boolean)) }, { title: 'Selected', items: words.length ? [] : now.map((a) => ({ key: 'un:' + a.slug, label: titleOf(a), sub: fileName(a), icon: 'x', stay: true, verb: 'Remove', run: () => {
+      ].filter(Boolean)) }, { title: 'Selected', items: words.length ? [] : now.map((a) => ({ key: 'un:' + a.slug, label: titleOf(a), which: !!whichOf(a), sub: whichOf(a) || fileName(a), icon: 'x', stay: true, verb: 'Remove', run: () => {
         picked.delete(a.slug);
         files = files.filter((x) => x.slug !== a.slug);
         if (!files.length) return pop();
