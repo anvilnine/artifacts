@@ -1,6 +1,7 @@
 // One-time sign-in: the only door to a dashboard whose owner is known to another service.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { generateKeyPairSync, sign } from 'node:crypto';
 
 import { readTicketKey, verifyLoginTicket } from '../lib/login-ticket.js';
@@ -96,6 +97,25 @@ test('with the key set, a ticket signs in and a password does not', async (t) =>
   assert.equal((await server.api('POST', '/api/auth/login', { username: 'operator', password: 'correct-horse' })).status, 403);
   assert.equal((await session(server, byPassword)).authenticated, false, 'a password session from before does not carry over');
   assert.equal((await session(plain, cookie)).authenticated, false, 'a ticket session needs the key to stay set');
+});
+
+test('a ticket session may do what only the admin may, and a full key may not', async (t) => {
+  const { privateKey, publicKey } = pair();
+  const server = await startServer({ LOGIN_TICKET_PUBLIC_KEY: pem(publicKey) });
+  t.after(() => server.stop());
+  const cookie = cookieOf((await firstGood(server, privateKey)).res);
+  // fetch() names itself in Sec-Fetch-Mode, and only a page a browser opens carries the token.
+  const page = await new Promise((resolve) => http.get(server.base, { headers: { cookie } }, async (res) => resolve(Buffer.concat(await res.toArray()).toString())));
+  const csrf = page.match(/<meta name="artifacts-csrf" content="([^"]+)"/)[1];
+  const owner = { Authorization: '', cookie, 'X-Artifacts-CSRF': csrf };
+  const made = await server.api('POST', '/api/keys', { name: 'robot', scopes: ['full'] }, owner);
+  assert.equal(made.status, 201);
+  assert.equal((await server.api('PUT', '/api/usage', { enabled: false }, owner)).status, 200);
+  const robot = { Authorization: `Bearer ${(await made.json()).key}` };
+  assert.equal((await server.api('GET', '/api/usage', undefined, robot)).status, 200);
+  for (const [method, route, body] of [['PUT', '/api/usage', { enabled: false }], ['POST', '/api/keys', { name: 'x' }], ['GET', '/api/keys']]) {
+    assert.equal((await server.api(method, route, body, robot)).status, 401, `${method} ${route}`);
+  }
 });
 
 test('a form on another site cannot sign the owner out', async (t) => {
