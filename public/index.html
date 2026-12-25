@@ -146,6 +146,8 @@ html[data-theme=dark] #broken button { background: #6450F7; }
       <form id="lockForm" novalidate>
         <label class="field"><span>Username</span><input id="lockUser" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="lockUserHint"><span class="hint" id="lockUserHint" hidden>3 to 32 letters, digits, dots, dashes or underscores.</span></label>
         <label class="field"><span>Password</span><input id="lockPass" type="password" autocomplete="current-password" aria-describedby="lockPassHint"><span class="hint" id="lockPassHint" hidden>At least 8 characters.</span></label>
+        <label class="check" id="lockShowRow" hidden><input type="checkbox" id="lockShow"> Show password</label>
+        <label class="check" id="lockShowRow" hidden><input type="checkbox" id="lockShow"> Show password</label>
         <button class="btn btn-blue wide" id="lockSubmit" type="submit">Sign in</button>
         <p class="err" id="lockError" role="alert" style="margin-top:12px"></p>
       </form>

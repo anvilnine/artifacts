@@ -19,6 +19,14 @@ function showLock(msg) {
   $('lockOwn').hidden = !SETUP;
   $('lockUserHint').hidden = !SETUP;
   $('lockPassHint').hidden = !SETUP;
+  // Typed once, on the day it is made, so it can be looked at.
+  $('lockShowRow').hidden = !SETUP;
+  $('lockShow').checked = false;
+  $('lockPass').type = 'password';
+  // Typed once, on the day it is made, so it can be looked at.
+  $('lockShowRow').hidden = !SETUP;
+  $('lockShow').checked = false;
+  $('lockPass').type = 'password';
   $('lockSubmit').textContent = SETUP ? 'Create account' : 'Sign in';
   $('lockSubmit').dataset.busy = SETUP ? 'Creating…' : 'Signing in…';
   $('lockPass').setAttribute('autocomplete', SETUP ? 'new-password' : 'current-password');
@@ -39,6 +47,8 @@ function sessionLost() {
   SETUP = false;
   showLock('Your session ended. Sign in again to carry on.');
 }
+$('lockShow').addEventListener('change', () => { $('lockPass').type = $('lockShow').checked ? 'text' : 'password'; });
+$('lockShow').addEventListener('change', () => { $('lockPass').type = $('lockShow').checked ? 'text' : 'password'; });
 function shakeLock() { const c = $('lockCard'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); }
 guardSubmit($('lockForm'), async () => {
   const username = $('lockUser').value.trim(), password = $('lockPass').value;

@@ -448,8 +448,9 @@ function notesHtml() {
     ${FILE.notes.length > 1 ? `<button class="btn btn-ghost sm" type="button" data-act="note-del-all">Delete all ${FILE.notes.length}</button>` : ''}
   </section>`;
 }
-const canPinNow = (a) => PINNABLE.has(a.type) && Array.isArray(FILE.pins) && typeof currentRevision() === 'string' && !linkShut(a) && (!S.limits.mode || S.limits.mode === 'active');
+const canPinNow = (a) => PINNABLE.has(a.type) && !!FILE.pins && typeof currentRevision() === 'string' && !linkShut(a) && (!S.limits.mode || S.limits.mode === 'active');
 function pinsHtml() {
+  if (FILE.pins?.failed) return `<section class="panel" aria-labelledby="pinsHead"><h2 id="pinsHead" tabindex="-1">Pinned copies</h2><p class="hint" role="alert">Could not load your pinned copies. The links you sent are not affected.</p><button class="btn sm" type="button" data-act="reload">Try again</button></section>`;
   if (!Array.isArray(FILE.pins) || !FILE.pins.length) return '';
   const rows = [...FILE.pins].reverse().map((p) => {
     const what = p.name ? 'Version of ' + pinTimeFmt.format(new Date(p.savedAt)) + ' · link made ' + pinTimeFmt.format(new Date(p.createdAt)) + '. ' : '';
@@ -603,9 +604,9 @@ async function loadFile(a) {
   }));
   if (PINNABLE.has(a.type)) jobs.push(api('GET', fileApi(a, '/pins')).then((r) => {
     if (!still()) return;
-    FILE.pins = r.ok ? r.data.pins : null;
+    // Not loaded is not none: the panel says so, and the button to pin stays.
+    FILE.pins = r.ok ? r.data.pins : { failed: true };
     FILE.pinList = r.ok ? r.data : null;
-    if (!r.ok) say('versions', 'Could not read the pinned copies: ' + errText(r), true);
     repaint();
   }));
   else FILE.pins = null;
@@ -833,6 +834,8 @@ function linkBox(a, url, note) {
 // Said before a change that ends the pinned copies, and only when there are some. The same words as
 // pinsMayEnd() in changes.js.
 function pinsEndText() {
+  // Not loaded is not none: what could end is still said.
+  if (FILE.pins?.failed) return ' This also ends any pinned copies for good.';
   const pins = Array.isArray(FILE.pins) ? FILE.pins : [];
   return pins.length ? ' This also ends ' + pinsCalled(pins) + ' for good.' : '';
 }
