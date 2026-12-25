@@ -65,6 +65,7 @@ It runs as one container with a single admin account and, by default, no databas
 - **Quick preview.** Click a thumbnail, choose Preview in List, or press Space on a file title. Use the arrow keys to browse filtered files and Escape to close. The inspector shows a preview image, source excerpt or file summary without running the file. Use Compact cards to fit more files on the desk.
 - **Open a file.** In Desk or List, select the Open icon next to Copy link to open the published file in a new tab. Select the title for details.
 - **Lifecycle controls.** Custom slugs, rename, tags, disable without deleting, auto-expire, delete.
+- **Take your files with you.** `GET /api/export` sends one zip with the original of every file, turned off, expired and trashed ones included. See [docs/api.md](docs/api.md#getting-your-files-back).
 - **Abuse-resistant.** Login and unlock endpoints are rate-limited per client IP (failures only), and password hashing runs off the event loop, so a burst of guesses slows those two routes instead of stalling the server. Set `TRUST_PROXY` for the real client IP behind Cloudflare or a reverse proxy. See [deploying](docs/deploy.md#rate-limiting-and-the-edge).
 
 ## Ways to publish

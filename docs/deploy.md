@@ -278,11 +278,11 @@ Every setting here is optional. Leave them all unset to keep the built-in limits
 | `UPLOAD_MAX_MB` | Largest file. It can only lower the built-in limits: 10 MB for JSON, 50 MB for a zip, `APP_MAX_MB` for an app build. |
 | `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB` | Lower the zip limits of 2,000 files and 100 MB unpacked. |
 | `ALLOWED_TYPES` | Formats this server accepts, separated by commas: `html`, `jsx`, `tsx`, `md`, `pdf`, `bpmn`, `redirect`, `zip`, `apk`, `aab`, `ipa`, `dmg`, `pkg`, `msix`, `deb`. |
-| `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). Signing in, downloading, editing details, renaming, deleting and restoring from Trash work in all three. |
+| `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). Signing in, downloading, editing details, renaming, deleting and restoring from Trash work in all three. The owner can [download every file](api.md#getting-your-files-back) in all three. |
 
 A refused upload answers 403 for a format or a paused server, 409 at the file limit and 413 when it is
-too big or does not fit. A value the server cannot read stops it at start. **Settings → Usage** shows
-what is used and what is left. With `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` set, uploads are written one
+too big or does not fit. A full server answers with the `code` `no_room_files` or `no_room_storage`. A
+value the server cannot read stops it at start. **Settings → Usage** shows what is used and what is left. With `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` set, uploads are written one
 at a time. These limits cover one process, so replicas sharing a store can go over them together.
 
 An upload may ask for a few KB more than it ends up using, and a replacement needs room for the new file
