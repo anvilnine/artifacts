@@ -348,8 +348,8 @@ export async function create() {
             throw new Error(`transient S3 error ${put.status}`);
           }
           await drain(put);
-          const del = await send(url, { method: 'DELETE' });
-          await drain(del); // best-effort; a leftover probe object is harmless
+          // A leftover probe object is harmless, so the start does not wait for this.
+          send(url, { method: 'DELETE' }).then(drain, () => {});
           return;
         } catch (err) {
           if (/boot probe rejected/.test(err.message)) throw err; // config error: don't retry

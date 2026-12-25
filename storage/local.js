@@ -53,12 +53,14 @@ async function sweepScratch(root) {
     throw err;
   }
   await clear(root, top);
-  for (const entry of top) {
-    if (!entry.isDirectory()) continue;
-    const dir = path.join(root, entry.name);
-    const inner = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
-    await clear(dir, inner);
-  }
+  // Several folders at a time: the start waits for this.
+  const folders = top.filter((entry) => entry.isDirectory()).map((entry) => path.join(root, entry.name)).values();
+  await Promise.all(Array.from({ length: 16 }, async () => {
+    for (const dir of folders) {
+      const inner = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+      await clear(dir, inner);
+    }
+  }));
   if (swept) {
     console.log(`storage: cleared ${swept} half-written file(s) left behind by a previous run.`);
   }
