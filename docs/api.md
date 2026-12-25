@@ -353,7 +353,7 @@ It identifies no person. The address after the redirect only works in an unlocke
 
 ```
 POST   /api/artifacts/:slug/pins      {expectedRevision, versionId?, expiresAt?, feedback?, name?} → 201   [publish, full for versionId]
-GET    /api/artifacts/:slug/pins      → {pins, defaultExpiry, latestExpiry, suggestedName}  [full]
+GET    /api/artifacts/:slug/pins      → {pins, ended, defaultExpiry, latestExpiry, suggestedName}  [full]
 PATCH  /api/artifacts/:slug/pins/:id  {expiresAt?, feedback?, name?} → same link, changed settings [full]
 DELETE /api/artifacts/:slug/pins/:id  → {revoked}                                         [full]
 ```
@@ -362,7 +362,9 @@ Send the live `expectedRevision` from the source read, even when selecting an ea
 from the version list. A save in between returns `409` with `currentRevision`. A missing version
 returns `404`. The create and edit responses include `id`, `type`, `revision`, `size` in bytes,
 `savedAt` for the draft it holds, `createdAt`, `expiresAt`, `feedback`, `url` and `name` when it has one. Listing returns
-active pins with their signed URLs. Pin changes leave the file's `updatedAt` and content revision alone.
+active pins with their signed URLs. `ended` holds the links whose date passed in the last 30 days, each
+with `id`, `end`, `createdAt`, `name` when it had one and `feedback` when it took answers, and no URL.
+Pin changes leave the file's `updatedAt` and content revision alone.
 
 `name` is up to 40 characters for the owner to tell links apart, such as who it is for. The reader
 never sees it. An empty string removes it. `latestExpiry` is the latest end this server allows, or

@@ -143,6 +143,7 @@
 
 - **A password says what it does not cover before you set it.** With pinned links on a file, the form says they keep opening without the password, and shows them.
 - Times in the sentences about a reviewer's link are written like every other time on the page.
+- A pinned link that ended keeps its line for 30 days, says when nobody answered, and makes a new one under the same name.
 - The next review link for somebody keeps their link's name: "Acme, June, round 2".
 - A card says "Needs changes" when the newest unread answer asks for them, instead of "1 new answer".
 - On a file's page each change is said once: a typed end date and a change of who can open it no longer add "Saved" to their message, and the Undo of Turn off sits in the warning itself.

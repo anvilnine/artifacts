@@ -108,3 +108,22 @@ test('a pinned link past its date says it ended, before and after its copy is re
   assert.equal(card.body, gone.body);
   for (const [what, url] of Object.entries(misses)) assert.deepEqual(await view(url), card, what);
 });
+
+test('the owner is told about a link that ended, and not about one that was taken away', async (t) => {
+  const { srv, stored, make } = await setup(t);
+  await make('report');
+  const revision = (await srv.api('GET', '/api/artifacts/report/source')).headers.get('x-artifact-revision');
+  const pin = async (name) => (await srv.api('POST', '/api/artifacts/report/pins', { expectedRevision: revision, name })).json();
+  const [late, taken] = [await pin('Acme, June'), await pin('Sent by mistake')];
+  assert.equal((await srv.api('DELETE', `/api/artifacts/report/pins/${taken.id}`)).status, 200);
+  const meta = await stored('report/meta.json');
+  meta.pins.find((p) => p.id === late.id).expiresAt = new Date(Date.now() - 1000).toISOString();
+  await writeFile(path.join(srv.dataDir, 'artifacts', 'report', 'meta.json'), JSON.stringify(meta));
+
+  const list = async () => (await srv.api('GET', '/api/artifacts/report/pins')).json();
+  assert.deepEqual((await list()).ended.map((e) => [e.name, e.url]), [['Acme, June', undefined]]);
+  await pin('Another');
+  assert.deepEqual((await list()).ended.map((e) => e.name), ['Acme, June'], 'also once its copy is removed');
+  assert.equal((await srv.api('PATCH', '/api/artifacts/report', { rotateToken: true })).status, 200);
+  assert.deepEqual((await list()).ended, []);
+});

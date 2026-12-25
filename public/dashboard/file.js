@@ -490,7 +490,17 @@ function notesHtml() {
 const canPinNow = (a) => PINNABLE.has(a.type) && !!FILE.pins && typeof currentRevision() === 'string' && !linkShut(a) && (!S.limits.mode || S.limits.mode === 'active');
 function pinsHtml() {
   if (FILE.pins?.failed) return `<section class="panel" aria-labelledby="pinsHead"><h2 id="pinsHead" tabindex="-1">Pinned copies</h2><p class="hint" role="alert">Could not load your pinned copies. The links you sent are not affected.</p><button class="btn sm" type="button" data-act="reload">Try again</button></section>`;
-  if (!Array.isArray(FILE.pins) || !FILE.pins.length) return '';
+  if (!Array.isArray(FILE.pins)) return '';
+  const ended = endedShown();
+  if (!FILE.pins.length && !ended.length) return '';
+  const a = current();
+  const gone = ended.map((e) => {
+    const label = e.name || 'The link made ' + pinTimeFmt.format(new Date(e.createdAt));
+    // Said only when the answers are here and none came through this link.
+    const silent = e.feedback && Array.isArray(FILE.notes) && !FILE.notes.some((n) => n.pinId === e.id);
+    return `<li><p class="hint"><span dir="auto">${esc(label)}</span> ended on ${esc(fmtDate(e.end))}.${silent ? ' No answer.' : ''}</p>${a && canPinNow(a)
+      ? `<div class="acts-row"><button class="btn sm" type="button" data-act="pin-again" data-id="${esc(e.id)}" aria-label="Make a new link in place of ${esc(label)}">Make a new link</button></div>` : ''}</li>`;
+  }).join('');
   const rows = [...FILE.pins].reverse().map((p) => {
     const what = p.name ? 'Version of ' + pinTimeFmt.format(new Date(p.savedAt)) + ' · link made ' + pinTimeFmt.format(new Date(p.createdAt)) + '. ' : '';
     const label = pinLabel(p, FILE.pins);
@@ -504,8 +514,19 @@ function pinsHtml() {
     </div></li>`;
   }).join('');
   return `<section class="panel" aria-labelledby="pinsHead"><h2 id="pinsHead" tabindex="-1">Pinned copies</h2>
-    <p class="hint">Each link keeps showing one version, whatever you change later, to anyone who has it. Turning the file off or moving it to Trash ends them, and undoing that within 10 minutes brings them back. A new link or address ends them for good.</p>
-    <ul class="rows">${rows}</ul></section>`;
+    ${rows ? '<p class="hint">Each link keeps showing one version, whatever you change later, to anyone who has it. Turning the file off or moving it to Trash ends them, and undoing that within 10 minutes brings them back. A new link or address ends them for good.</p>' : ''}
+    <ul class="rows">${rows}${gone}</ul></section>`;
+}
+// A link that ended keeps its line until a new one has taken over its name.
+const endedShown = () => (FILE.pinList?.ended || []).filter((e) => !(e.name && FILE.pins.some((p) => p.name === e.name && p.createdAt > e.end)));
+// A new link for whoever had the ended one: the same name, and answers if it took them.
+async function linkAgain(a, button, id) {
+  const ended = endedShown().find((e) => e.id === id);
+  if (!ended) return;
+  const made = await copyReviewLink(a, button, { another: true, name: ended.name, feedback: !!ended.feedback });
+  if (!made) return;
+  await refreshPins(a);
+  await linkDialog(a, made.pin, { copied: made.copied });
 }
 function versionsHtml(a) {
   if (a.type === 'zip') return '';
@@ -1374,14 +1395,14 @@ function nextRound(name, pins) {
 }
 // The link that asks about the version there now. One already made for it is handed out again,
 // unless another is wanted. `expected` is a version the file must still be.
-async function reviewLink(a, { another, expected, after } = {}) {
+async function reviewLink(a, { another, expected, after, name, feedback = true } = {}) {
   const [list, versions] = await Promise.all([api('GET', fileApi(a, '/pins')), api('GET', fileApi(a, '/versions'))]);
   if (!list.ok || !versions.ok) throw new Error(pinWhy(list.ok ? versions : list));
   const revision = expected || versions.data.revision;
   if (revision !== versions.data.revision) throw new Error('This file was changed somewhere else. Nothing was made. Look at it, then press again.');
   const open = !another && list.data.pins.filter((p) => p.feedback && p.revision === revision).pop();
   if (open) return { pin: open, had: true };
-  const r = await api('POST', fileApi(a, '/pins'), { expectedRevision: revision, feedback: true, name: nextRound(after, list.data.pins) || list.data.suggestedName, expiresAt: aWeek(list.data.latestExpiry) });
+  const r = await api('POST', fileApi(a, '/pins'), { expectedRevision: revision, feedback, name: name || nextRound(after, list.data.pins) || list.data.suggestedName, expiresAt: aWeek(list.data.latestExpiry) });
   if (!r.ok) throw new Error(pinWhy(r));
   return { pin: r.data, had: false };
 }
@@ -1671,6 +1692,7 @@ $('vFile').addEventListener('click', async (e) => {
     const made = await newProject(a.project || '', { stay: true });
     if (made) change(current(), 'details', { project: made });
   } else if (act === 'pin-new') pinNew(a, id);
+  else if (act === 'pin-again') linkAgain(a, b, id);
   else if (act.startsWith('pin-')) pinChange(a, id, act.slice(4));
   else if (act === 'note-del') deleteNotes(a, [id]);
   else if (act === 'note-del-all') deleteNotes(a, FILE.notes.map((n) => n.id));

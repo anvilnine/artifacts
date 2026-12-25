@@ -74,7 +74,7 @@ import { compareVersion, readVersion, setVersionLimit, versionList, writeContent
 import { addFeedback, deleteFeedback, FEEDBACK_NOTICE, parseFeedback, moveFeedback, readFeedback } from './lib/review-notes.js';
 import { markAnswers, noteLinkEnd, ownerSignals, tallyAnswers } from './lib/owner-signals.js';
 import { carryHeld, heldBack, heldCount, openPins, putBackPins, setHeld, undoUntil } from './lib/undo.js';
-import { activePins, cleanPins, commitPins, createPin, pinEnded, pinExpiry, pinKey, pinName, retirePins, suggestedPinName } from './lib/pins.js';
+import { activePins, cleanPins, commitPins, createPin, endedLinks, pinEnded, pinExpiry, pinKey, pinName, retirePins, suggestedPinName } from './lib/pins.js';
 import { heldAddress, purgeTrash, trashDeadline } from './lib/trash.js';
 import { createUsage, parseReportUrl } from './lib/usage-report.js';
 import { createLimits, recordSize } from './lib/limits.js';
@@ -4104,7 +4104,7 @@ async function managePins(action, slug, id, body = {}) {
     };
     if (action === 'list') {
       return {
-        pins: activePins(meta).map(link), defaultExpiry: pinExpiry(undefined, maxMs),
+        pins: activePins(meta).map(link), ended: endedLinks(meta), defaultExpiry: pinExpiry(undefined, maxMs),
         latestExpiry: Number.isFinite(maxMs) ? new Date(Date.now() + maxMs).toISOString() : null,
         suggestedName: suggestedPinName(meta),
       };
