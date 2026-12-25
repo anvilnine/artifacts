@@ -1386,11 +1386,15 @@ const JSON_MAX_BYTES = 10 * 1024 * 1024;
 
 async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false } = {}) {
   const ttlMs = capLifetime(input.ttl);
-  const { content, type = 'html', title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf } = input;
+  const { content, title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf } = input;
   const name = fileName(input.filename) || fileName(input.slug) || 'This file';
   if (typeof content !== 'string' || !content.trim()) {
     throw new ApiError(400, `${name} is empty. Choose a file with content and try again.`);
   }
+  const current = replace ? await readMeta(finalSlug) : null;
+  // An update that names no type keeps the stored one. A pdf, a build and a zip are refused below.
+  const keepsType = TYPES.includes(current?.type) && current.type !== 'pdf' && !isAppType(current.type);
+  const type = input.type !== undefined ? input.type : keepsType ? current.type : 'html';
   if (frame !== undefined && typeof frame !== 'boolean') {
     throw new ApiError(400, 'frame must be a boolean');
   }
@@ -1423,7 +1427,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
       `an ${type} is uploaded as raw bytes: POST /api/artifacts/app for a new build, or PUT /api/artifacts/:slug/app to replace one`,
     );
   }
-  const existing = replace ? await readMeta(finalSlug) : await claimSlug(finalSlug);
+  const existing = replace ? current : await claimSlug(finalSlug);
   if (replace && existing) assertOwnRecord(finalSlug, existing);
   if (existing && !replace) {
     throw nameTaken(finalSlug);
@@ -1433,11 +1437,8 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   if (existing?.type === 'zip') {
     throw new ApiError(400, 'cannot replace a zip site with inline content; use PUT /api/artifacts/:slug/zip');
   }
-  // A replace that names no type falls back to html, which deletes the files the old type
-  // owned. For md, jsx and redirect the caller was holding the source anyway; for a pdf the
-  // bytes are gone and nothing can put them back, so this one direction has to be asked for
-  // out loud. T2.1.19 is the general item about that fallback; this only shuts the door where
-  // the loss cannot be undone.
+  // A pdf travels as base64. Text sent without a type is more likely a mistake than new bytes,
+  // and the old bytes cannot be rebuilt from a reply, so this has to be asked for out loud.
   if (existing?.type === 'pdf' && input.type === undefined) {
     throw new ApiError(
       400,
@@ -4660,19 +4661,17 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
       _meta: CARD_META,
       title: 'Update artifact',
       description:
-        'Rewrite an artifact by slug. Pass the type you read from get_artifact_source and send its revision as expectedRevision. On a conflict, reread the source and reapply your changes before retrying. Omitting type converts the file to html and deletes the old source. A pdf requires an explicit type. Other omitted fields keep their values. Returns the share URL and structuredContent.revision for your next edit, and any JSX/TSX source warnings.',
+        'Rewrite an artifact by slug. Send the revision you read from get_artifact_source as expectedRevision. On a conflict, reread the source and reapply your changes before retrying. Fields you leave out keep their values, type included. Pass type only to change it, which deletes the files the old type owned. A pdf needs type on every update. Returns the share URL and structuredContent.revision for your next edit, and any JSX/TSX source warnings.',
       inputSchema: {
         slug: z.string(),
         content: z.string(),
         expectedRevision: z.string().optional().describe('The revision of the source you edited. Omit for an unconditional write.'),
-        // Optional rather than .default('html') the way publish_artifact has it: a default is
-        // filled in by the schema, so the server could not tell "type omitted" from "type
-        // html", and a pdf rewrote itself as HTML with its bytes deleted before anything got
-        // to refuse. Omitted still means html for every other type.
+        // Optional rather than .default('html') the way publish_artifact has it: the server has
+        // to tell "type omitted", which keeps the stored type, from "type html".
         type: z
           .enum(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'redirect'])
           .optional()
-          .describe('Omit and the artifact is rewritten as html, deleting the files the old type owned. A pdf refuses the call instead, because its bytes cannot be rebuilt from a reply'),
+          .describe('Omit to keep the current type. Pass another type to convert the artifact, which deletes the files the old type owned. A pdf needs it on every update'),
         title: z.string().optional(),
         description: z
           .string()

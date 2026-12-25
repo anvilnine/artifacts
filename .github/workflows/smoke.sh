@@ -800,20 +800,24 @@ expect_code 404 "$code" "the pdf sub-path after converting away"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-conv" -H "$AUTH" > /dev/null
 echo "ok: every type conversion serves the type it was given"
 
-# T2.1.19: a PUT is a replace, and `type` falls back to html when the body leaves it out, so an
-# update that omits it converts the artifact and drops the source the old type owned. Z kept the
-# behaviour and had the docs say so on every surface that describes a PUT. This is the case that
-# keeps that claim honest. The two exceptions refuse instead, and both are covered where their own
-# blocks are: a pdf answers 400, a zip site answers 400 on any inline PUT.
+# T2.1.19: an update that leaves `type` out keeps the stored one, over REST and MCP. It used to
+# rewrite the artifact as html and drop its source. A pdf and a zip site refuse instead, and are
+# covered where their own blocks are.
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"# no type given\n\nhi","type":"md","slug":"ci-notype","visibility":"public"}' > /dev/null
+  -d '{"content":"# first\n\nhi","type":"md","slug":"ci-notype","visibility":"public"}' > /dev/null
 curl -sf -X PUT "$BASE/api/artifacts/ci-notype" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"<h1>became html</h1>"}' > /dev/null
-[ "$(list_field ci-notype type)" = 'html' ] || fail "a PUT with no type left the md artifact as md"
-[ "$(curl -s "$BASE/a/ci-notype/source")" = '<h1>became html</h1>' ] \
-  || fail "the converted artifact does not serve the html it was given"
+  -d '{"content":"# over rest"}' > /dev/null
+[ "$(list_field ci-notype type)" = 'md' ] || fail "a PUT with no type changed the md artifact's type"
+[ "$(curl -s "$BASE/a/ci-notype/source")" = '# over rest' ] || fail "a PUT with no type lost the md source"
+curl -sf -X POST "$BASE/mcp" -H "$AUTH" -H "$JSON" -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"update_artifact","arguments":{"slug":"ci-notype","content":"# over mcp"}}}' > /dev/null
+[ "$(list_field ci-notype type)" = 'md' ] || fail "update_artifact with no type changed the md artifact's type"
+[ "$(curl -s "$BASE/a/ci-notype/source")" = '# over mcp' ] || fail "update_artifact with no type lost the md source"
+curl -sf -X PUT "$BASE/api/artifacts/ci-notype" -H "$AUTH" -H "$JSON" \
+  -d '{"content":"<h1>asked for</h1>","type":"html"}' > /dev/null
+[ "$(list_field ci-notype type)" = 'html' ] || fail "a PUT that names html did not convert the artifact"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-notype" -H "$AUTH" > /dev/null
-echo "ok: a PUT with no type converts the artifact to html"
+echo "ok: an update with no type keeps the type"
 
 # a copy keeps the target
 dupslug=$(curl -s -X POST "$BASE/api/artifacts/ci-redir/duplicate" -H "$AUTH" -H "$JSON" \
@@ -1171,7 +1175,7 @@ expect_code 201 "$code" "zip duplicate"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-zip-dup/css/s.css")
 expect_code 200 "$code" "zip duplicate asset served"
 
-# T2.1.19: the other exception to "an omitted type converts the artifact". A zip site is many
+# T2.1.19: the other exception to "an omitted type keeps the stored one". A zip site is many
 # files and a PUT carries one body, so an inline PUT is refused whether or not it names a type,
 # and the site keeps serving.
 for zipput in '{"content":"<h1>flattened</h1>"}' '{"content":"<h1>flattened</h1>","type":"html"}'; do

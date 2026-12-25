@@ -89,15 +89,9 @@ author's own HTML. Details in [Link previews](formats.md#link-previews).
 `FRAME_ENABLED=false` nothing is framed and `frame: true` changes nothing, so a client that gets no
 frame should check the server config before the artifact.
 
-`update_artifact` rewrites the artifact rather than patching it, and `type` falls back to `html`
-instead of keeping what is there. Pass it on every update of a `jsx`, `tsx`, `md`, `bpmn`, `pdf`
-or `redirect` artifact, or the artifact comes back as HTML and the files the old type owned are
-deleted. A **pdf** is the one type that refuses the call rather than doing that: its bytes cannot
-be rebuilt from anything in a client's context, so `update_artifact` with no `type` on a pdf is an
-error telling you to name one. `title`,
-`frame`, `tags`, `project`, `visibility`, `description` and `ogImage` all keep their current value
-when omitted, and take the values documented on the matching `set_artifact_*` row. To change one
-field and touch nothing else, use that row's tool instead of `update_artifact`.
+`update_artifact` replaces the content and keeps everything you leave out, `type` included. Pass
+another type only to convert the artifact, which deletes the files the old type owned. A **pdf**
+needs `type` on every update, because its bytes cannot be rebuilt from a client's context.
 
 No MCP tool for zip sites, because the payload is a binary archive. Use the [CLI](cli.md) or the [zip endpoint](api.md#zip-sites-multi-file-static-projects). PDFs are better sent the same way, through the [CLI](cli.md) or the [PDF publish call](formats.md#pdf), even though the type is in the enum.
 
@@ -147,8 +141,8 @@ show a card with **Open**, **Copy link** and **Details**. Details opens the dash
 where you can sign in to manage access and versions. Anyone holding a private link can
 open the artifact. Other clients still receive the URL, as text and as `url` in the result.
 
-Ask for a revision in the same thread. Use `update_artifact` with the same slug and
-explicit original type. Pass the revision you edited as `expectedRevision`. Existing access and expiry stay unchanged when omitted.
+Ask for a revision in the same thread. Use `update_artifact` with the same slug.
+Pass the revision you edited as `expectedRevision`. Type, access and expiry stay unchanged when omitted.
 The [companion skill](../.agents/skills/dropkiln-publish/SKILL.md) describes how to
 identify the draft from the conversation. Copy its directory into your project's
 `.agents/skills/` to reuse it.
