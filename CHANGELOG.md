@@ -30,6 +30,9 @@
 - `GET /api/usage` says how the used room divides: current files, earlier versions, previews, pinned copies with their feedback, and Trash. It still answers when the files cannot be counted.
 - The owner dashboard can read server and help settings, remember visits and getting-started steps, and send feedback to a configured address.
 - GitHub issue templates for bug reports and ideas.
+- **Connect starts with one command** for Claude Code, Codex and OpenCode on macOS and Linux, with your server's address in it. The key steps stay behind **Do it by hand**, on Windows and for every other tool. OpenCode is new in the list.
+- **The page that approves a terminal** shows the computer, the code and the warning right above **Deny** and **Allow publishing**, without scrolling on a phone or a desktop. A code goes on by itself, and a pasted terminal line works.
+- The list of keys marks a key **Made by artifacts connect**, and **Connect** has a link to enter a code from your terminal.
 - **Approve a terminal in the browser.** `artifacts connect` asks your server for a key, you enter its code at `/connect` and approve, and the terminal collects a `publish` key once. No key to copy. See [Connect a terminal](docs/auth.md#connect-a-terminal).
 - **A first run that says what to do.** An empty library is one sheet: choose a file, paste text, or publish a sample page about private links. It lists only the formats your server takes.
 - **The result shows your page.** After a publish you see it small, with Copy link, Open it, who can open it, until when, and a way to change that.
@@ -116,9 +119,11 @@
 
 ### Fixed
 
+- A PDF can no longer pass `UPLOAD_MAX_MB`. Such a server took a PDF up to about half again as large as the limit.
 - The CLI no longer prints control characters from a server's answer, and replaces your key with `[key]` when a server or proxy repeats it. This includes `--json`. Files you write or pipe stay as they are.
 - A `read` or `publish` key can no longer fetch the preview image of a turned off or expired file. It gets the answer `/source` gives it. The signed-in owner and a `full` key still see it.
 - **Videos and sound can jump back and forth behind Cloudflare or another cache.** The cache dropped the part of the request that lets a player jump. In Chrome a video could not go back, and Safari did not play it. Files you already published work too, with no new upload.
+- The server reuses unchanged records for [storage limits and usage reports](docs/deploy.md#limits). If a listing or record read fails, a limited upload answers `409` with `usage_unavailable`. A missing source counts as damaged and can still be replaced.
 - Claude Code gets the link back after it publishes or updates a file. It reads only the structured part of a result, and that part had no link in it since 1.8.0.
 - React files can use standard imports, named exports and TypeScript hook types. Failed pages show the missing import or source error, with a line number when available.
 - On a full library the dashboard sent an upload twice and marked a free address as invalid.

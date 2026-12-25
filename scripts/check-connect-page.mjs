@@ -86,7 +86,18 @@ try {
     return page;
   }
   const state = (page, name) => page.waitForSelector(`#main[data-state="${name}"]`, { timeout: 5000 });
-  const enter = async (page, code) => { await page.fill('#code', code); await page.press('#code', 'Enter'); };
+  // A whole code goes on by itself. Pressing Enter as well would answer the page that follows.
+  const enter = (page, code) => page.fill('#code', code);
+  // The review takes no answer in its first moment.
+  const ready = async (page) => { await state(page, 'review'); await page.waitForTimeout(700); };
+  // Both answers, the code, the name and the warning, on the screen with nothing to scroll.
+  const inView = async (page, what) => {
+    const out = await page.evaluate(() => ['allow', 'deny', 'r-label', 'r-code', 'own', 'r-end'].filter((id) => {
+      const box = document.getElementById(id).getBoundingClientRect();
+      return !box.height || box.top < 0 || box.bottom > innerHeight;
+    }).concat(document.documentElement.scrollHeight > innerHeight ? ['the page scrolls'] : []));
+    if (out.length) problems.push(`${what}: not in view: ${out.join(', ')}`);
+  };
 
   // --- a published page on the same address ---
   {
@@ -130,13 +141,20 @@ try {
     const srv = await serve();
     const page = await open(srv);
     const asked = await srv.ask({ expires_in_days: 30 });
-    await enter(page, asked.user_code.toLowerCase().replace('-', ' '));
+    // Typed by hand, in small letters and without the dash: it goes on at the eighth letter.
+    await page.keyboard.type(asked.user_code.toLowerCase().replace('-', ''));
     await state(page, 'review');
     assert.equal(await page.evaluate(() => document.activeElement.id), 'deny');
+    // A second click that was meant for Continue must not approve.
+    await page.click('#allow');
+    assert.equal((await (await asked.collect()).json()).code, 'authorization_pending');
+    await page.waitForTimeout(700);
     assert.equal(await page.textContent('#r-label'), 'amber otter');
     const until = await page.textContent('#r-end');
     await page.click('#allow');
     await state(page, 'approved');
+    // The early poll above counts, so this one waits its turn.
+    await page.waitForTimeout(4500);
     const made = await (await asked.collect()).json();
     assert.equal(made.name, await page.textContent('#a-name'));
     assert.equal(until, await page.evaluate((iso) => new Intl.DateTimeFormat(undefined, {
@@ -146,8 +164,17 @@ try {
 
     const second = await srv.ask();
     await page.goto(`${srv.base}/connect`);
-    await enter(page, second.user_code);
+    // A whole line pasted from the terminal.
+    await page.evaluate((text) => {
+      const data = new DataTransfer();
+      data.setData('text', text);
+      document.getElementById('code').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }, `  Code  ${second.user_code}\n`);
     await state(page, 'review');
+    // The Enter that follows a typed code arrives at once and does nothing.
+    await page.keyboard.press('Enter');
+    assert.equal(await page.getAttribute('#main', 'data-state'), 'review');
+    await page.waitForTimeout(700);
     await page.keyboard.press('Enter');
     await state(page, 'denied');
     assert.equal((await (await second.collect()).json()).code, 'access_denied');
@@ -162,6 +189,44 @@ try {
     await state(waiting, 'enter');
     await waiting.context().close();
     console.log('ok: the page goes on after a sign-in in another tab');
+  }
+
+  // --- the review on a phone and on a desktop, with the longest names an owner can set ---
+  {
+    const srv = await serve({ BRAND_PRODUCT_NAME: 'Northwind Design and Research Partners', BRAND_FOOTER_TEXT: 'Questions about a file? Write to the person who sent it to you, or to the studio that made it for you. '.repeat(2).slice(0, 160) });
+    const plain = await serve();
+    for (const size of SIZES) {
+      for (const [server, who] of [[plain, 'no owner name'], [srv, 'long owner name']]) {
+        const page = await open(server, { size });
+        await enter(page, (await server.ask({ expires_in_days: 30 })).user_code);
+        await ready(page);
+        // The footer is the owner's, and may be what has to be scrolled to.
+        await page.evaluate(() => document.querySelector('.brandfooter')?.remove());
+        await inView(page, `${size.width}px, ${who}`);
+        await page.context().close();
+      }
+    }
+    console.log('ok: at both sizes the review shows both answers, the name, the code and the warning without scrolling');
+
+    const context = await browser.newContext({ viewport: SIZES[1] });
+    const res = await context.request.post(`${plain.base}/api/auth/login`, { data: { username: 'preview', password: 'preview-password' } });
+    assert.equal(res.status(), 200);
+    const page = await context.newPage();
+    await page.goto(`${plain.base}/a/nothing-here`);
+    const before = await page.evaluate(() => history.length);
+    await page.goto(`${plain.base}/#connect/code`);
+    await page.waitForURL(`${plain.base}/connect`);
+    await state(page, 'enter');
+    assert.equal(await page.evaluate(() => history.length), before + 1);
+    // And from a dashboard that is already open.
+    await page.goto(`${plain.base}/`);
+    await page.waitForSelector('body[data-state="app"]');
+    await page.evaluate(() => { location.hash = '#connect/code'; });
+    await page.waitForURL(`${plain.base}/connect`);
+    await page.goBack();
+    assert.ok(!page.url().includes('connect/code'), page.url());
+    await context.close();
+    console.log('ok: /#connect/code goes to /connect and stays out of the history');
   }
 
   // --- a picture of every state ---
@@ -193,9 +258,10 @@ try {
       await shoot(page, 'enter-code');
       await enter(page, 'BBBB-BBBB');
       await page.waitForSelector('#code-error:not(:empty)');
+      assert.equal(await page.inputValue('#code'), 'BBBB-BBBB');
       await shoot(page, 'enter-code-wrong');
       await enter(page, (await srv.ask()).user_code);
-      await state(page, 'review');
+      await ready(page);
       await shoot(page, 'review');
       await page.click('#allow');
       await state(page, 'approved');
@@ -203,7 +269,7 @@ try {
       for (const [name, days] of [['denied', 30], ['expired']]) {
         await page.goto(`${srv.base}/connect`);
         await enter(page, (await srv.ask(days && { expires_in_days: days })).user_code);
-        await state(page, 'review');
+        await ready(page);
         if (days) {
           await shoot(page, 'review-with-end-date');
           await page.click('#deny');
@@ -214,8 +280,11 @@ try {
       await page.goto(`${srv.base}/connect`);
       for (let i = 0; i < 5; i++) {
         const answered = page.waitForResponse('**/lookup');
-        await enter(page, 'BBBB-BBBB');
+        // The same wrong code goes on by itself only once, so the rest is pressed.
+        if (i) await page.press('#code', 'Enter');
+        else await enter(page, 'BBBB-BBBB');
         await answered;
+        await page.waitForSelector('#go:not([aria-busy="true"])', { state: 'attached' });
       }
       await state(page, 'throttled');
       await shoot(page, 'throttled');

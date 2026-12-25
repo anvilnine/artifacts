@@ -139,9 +139,9 @@ try {
   process.exit(1);
 }
 const ARTIFACT_URL = origins.artifactBase;
-const LOCAL_ONLY = /^(?:(?:.+\.)?localhost\.?|127(?:\.\d+){3}|\[::1\])$/i.test(
-  URL.canParse(ARTIFACT_URL) ? new URL(ARTIFACT_URL).hostname : '',
-);
+const LOCAL_NAME = /^(?:(?:.+\.)?localhost\.?|127(?:\.\d+){3}|\[::1\])$/i;
+const hostOf = (address) => (URL.canParse(address) ? new URL(address).hostname : '');
+const LOCAL_ONLY = LOCAL_NAME.test(hostOf(ARTIFACT_URL));
 const HOSTED = process.env.HOSTED === '1';
 const ACCOUNT_URL = httpUrl(process.env.ACCOUNT_URL);
 const HELP_URL = httpUrl(process.env.HELP_URL);
@@ -192,7 +192,8 @@ try {
 }
 const usage = createUsage({
   storage,
-  listMetas: () => listArtifactMetas(),
+  listMetas: stored => listArtifactMetas({}, stored),
+  snapshot: limits.limited ? limits.snapshot : undefined,
   version: VERSION,
   backend: process.env.STORAGE_BACKEND || 'local',
   reportUrl,
@@ -361,7 +362,10 @@ async function projectGrant(meta) {
   if (!meta.project) return null;
   const id = (await registry.sharedProjects()).get(meta.project);
   if (!id) return null;
-  const members = (await listArtifactMetas())
+  // Access depends on the latest token epochs, even after an uncertain write.
+  // A record that cannot be read is left out. Its file loses the grant and no other file does.
+  const stored = await storage.listMetas({ width: limits.limited ? 128 : undefined });
+  const members = (await listArtifactMetas({}, stored))
     .filter((m) => m.project === meta.project && !m.disabled && !isExpired(m) &&
       (m.visibility === 'private' || m.visibility === 'password'))
     .map((m) => [m.slug, grantEpoch(m), m.visibility])
@@ -1524,7 +1528,11 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // is the decoded Buffer, so the bytes a reader downloads are the bytes that were uploaded.
   let body = content;
   if (type === 'redirect') body = parseRedirectTarget(content, { publishing: true });
-  else if (type === 'pdf') body = parsePdfContent(content, name);
+  else if (type === 'pdf') {
+    body = parsePdfContent(content, name);
+    // The request may be twice the upload limit, so the decoded file is checked against the limit itself.
+    limits.acceptSize(body.length, PDF_MAX_BYTES, name);
+  }
   // bpmn is checked here and, when the file has no diagram layout, laid out: what is stored is
   // the drawn file, so /source opens in a modeller as a diagram. See lib/bpmn.js.
   else if (type === 'bpmn') body = (await prepareBpmn(content)).xml;
@@ -1858,7 +1866,7 @@ function publicMeta(meta, { feedback = false } = {}) {
 // hand out (GET /api/keys counting redirects per key) goes through here.
 // `own` leaves out a record that names another folder, as in a copy made by hand.
 async function listArtifactMetas({ trash = false, own = trash !== false } = {}, metas) {
-  metas ??= await storage.listMetas();
+  metas ??= await limits.records();
   return metas
     .map(({ slug, buffer }) => {
       try {
@@ -1877,8 +1885,7 @@ async function listArtifactMetas({ trash = false, own = trash !== false } = {}, 
 // What takes up room, for lib/limits.js. A folder whose record is damaged or names another file is
 // measured by what is in it. It counts as a file unless it is in Trash or a rename left it beside
 // the original.
-async function listForLimits() {
-  const stored = await storage.listMetas();
+async function listForLimits(stored) {
   const own = await listArtifactMetas({ trash: null }, stored);
   const named = new Set(own.map((meta) => meta.slug));
   const others = stored.filter(({ slug }) => SLUG_RE.test(slug) && !named.has(slug)).map(({ slug, buffer }) => {
@@ -1926,7 +1933,8 @@ async function patchArtifact(slug, patch, expected, createdAt, { card = false } 
     throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
   }
   await (renaming ? settleMark(slug) : settleHere(slug));
-  return withMetaChains(renaming ? [slug, newSlug] : [slug], () => applyPatch(slug, patch, newSlug, expected, createdAt, card));
+  const apply = () => applyPatch(slug, patch, newSlug, expected, createdAt, card);
+  return withMetaChains(renaming ? [slug, newSlug] : [slug], apply);
 }
 
 // Reads a patch and returns the values to write, or throws on the first one the server refuses.
@@ -4339,9 +4347,7 @@ app.put('/api/start', requireSession, jsonCredential, startStatus);
 // `limits` is null on a server without them, which then does not measure old versions and Trash.
 // A store that cannot list its files leaves `report` and `limits` null. The setting still answers.
 async function usageStatus() {
-  const status = await usage.status({ partly: true });
-  const room = limits.limited ? await limits.usage({ detail: true }).catch((err) => { console.error('Could not count the files', err); return null; }) : null;
-  return { ...status, limits: room };
+  return usage.status({ partly: true });
 }
 
 app.get('/api/usage', requireAuth('full'), async (req, res, next) => {
@@ -5261,6 +5267,8 @@ if (AGENT_DOCS_ON) {
     baseUrl: BASE_URL,
     types: limits.settings.types ?? [...TYPES, 'zip'],
     limits: {
+      // With no upload limit of its own, the text limit holds the whole JSON request.
+      wholeRequest: !limits.settings.uploadBytes,
       text: limits.uploadMax(JSON_MAX_BYTES),
       pdf: limits.uploadMax(PDF_MAX_BYTES),
       zip: limits.uploadMax(ZIP_UPLOAD_BYTES),
@@ -5270,12 +5278,21 @@ if (AGENT_DOCS_ON) {
       preview: limits.uploadMax(PREVIEW_MAX_BYTES),
     },
   };
-  const answer = (type, body) => (req, res) => {
-    res.set({ 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'Content-Type': type });
-    res.send(body);
+  // A BASE_URL on localhost, which is also what an unset one says, is right for a reader on this
+  // computer only. Anyone else is told that no address is set, and never to look on their own.
+  const localBase = LOCAL_NAME.test(hostOf(BASE_URL));
+  const elsewhere = (req) => !LOCAL_NAME.test(hostOf(`http://${req.headers.host}`)) ||
+    ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'cf-connecting-ip'].some((name) => req.headers[name] !== undefined);
+  const unnamed = { ...described, baseUrl: null };
+  const answer = (type, build) => {
+    const [own, others] = [build(described), build(unnamed)];
+    return (req, res) => {
+      res.set({ 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'Content-Type': type });
+      res.send(localBase && elsewhere(req) ? others : own);
+    };
   };
-  app.get('/llms.txt', answer('text/plain; charset=utf-8', llmsTxt(described)));
-  app.get('/openapi.json', answer('application/json; charset=utf-8', JSON.stringify(openApi(described))));
+  app.get('/llms.txt', answer('text/plain; charset=utf-8', llmsTxt));
+  app.get('/openapi.json', answer('application/json; charset=utf-8', (server) => JSON.stringify(openApi(server))));
 }
 
 app.get('/healthz', (req, res) => {
@@ -5363,7 +5380,7 @@ app.use((err, req, res, next) => {
 
 async function cleanTrashAndPins() {
   try {
-    let metas = await storage.listMetas();
+    let metas = await limits.forCleanup();
     const stopped = metas.flatMap(({ slug, buffer }) => {
       try {
         const m = JSON.parse(buffer.toString('utf8'));

@@ -59,12 +59,41 @@ test('llms.txt offers connect only where connect works', () => {
     [true, true, false, false]);
 });
 
+// Both are public: what BASE_URL carries besides the address must not reach a stranger.
+test('neither page shows a user name, password, path or query of BASE_URL', () => {
+  for (const baseUrl of ['https://bob:hunter2@files.example.com', 'https://files.example.com/hidden-path?token=hidden-query']) {
+    const pages = llmsTxt({ ...sample, baseUrl }) + JSON.stringify(openApi({ ...sample, baseUrl }));
+    assert.doesNotMatch(pages, /bob|hunter2|hidden-/);
+  }
+});
+
+// "Send it every time" made an agent turn a public or password file private with its next update.
+test('an agent is told to leave visibility out of an update', () => {
+  assert.match(llmsTxt(sample), /When you update a file, leave visibility out/);
+  assert.match(doc.components.schemas.Update.properties.visibility.description, /Leave it out/);
+});
+
 // fetch() does not let a test choose the Host header, which is what tells the two addresses apart.
-const asHost = (base, path, host) => new Promise((resolve, reject) => {
-  request(`${base}${path}`, { headers: { host } }, (res) => {
-    res.resume();
-    resolve(res.statusCode);
+const asHost = (base, path, host, headers = {}) => new Promise((resolve, reject) => {
+  request(`${base}${path}`, { headers: { host, ...headers } }, (res) => {
+    let body = '';
+    res.on('data', (chunk) => { body += chunk; }).on('end', () => resolve({ status: res.statusCode, body }));
   }).on('error', reject).end();
+});
+
+// With BASE_URL unset the server calls itself localhost, which on another computer is that computer.
+test('a reader on another computer is never sent to localhost', async (t) => {
+  const server = await startServer({ BASE_URL: '' });
+  t.after(() => server.stop());
+  const own = new URL(server.base).host;
+  for (const path of ['/llms.txt', '/openapi.json']) {
+    assert.match((await asHost(server.base, path, own)).body, /localhost/);
+    for (const [host, headers] of [['files.example.com', {}], [own, { 'x-forwarded-for': '203.0.113.9' }]]) {
+      const { body } = await asHost(server.base, path, host, headers);
+      assert.doesNotMatch(body, /localhost|127\.0\.0\.1/, `${path} for ${host}`);
+      assert.match(body, /BASE_URL/);
+    }
+  }
 });
 
 test('AGENT_DOCS=off removes both, and the artifact address never has them', async (t) => {
@@ -75,9 +104,9 @@ test('AGENT_DOCS=off removes both, and the artifact address never has them', asy
   const content = `files.localhost:${new URL(split.base).port}`;
   const own = new URL(split.base).host;
   for (const path of ['/llms.txt', '/openapi.json']) {
-    assert.equal(await asHost(off.base, path, new URL(off.base).host), 404, path);
-    assert.equal(await asHost(split.base, path, content), 404, path);
-    assert.equal(await asHost(split.base, path, own), 200, path);
+    assert.equal((await asHost(off.base, path, new URL(off.base).host)).status, 404, path);
+    assert.equal((await asHost(split.base, path, content)).status, 404, path);
+    assert.equal((await asHost(split.base, path, own)).status, 200, path);
   }
   assert.ok(!(await (await fetch(`${off.base}/robots.txt`)).text()).includes('Allow:'));
 });
