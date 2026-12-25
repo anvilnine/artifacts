@@ -1885,9 +1885,13 @@ if echo "$list" | grepq -iE 'passwordhash|passwordsalt'; then fail "password has
 echo "ok: no secret fields in list output"
 
 cache_list="$BASE/api/artifacts?tag=ci-cache"
-curl -sf -H "$AUTH" -D "$cache_headers" -o /dev/null "$cache_list"
-list_etag=$(read_etag "$cache_headers")
-code=$(curl -s -H "$AUTH" -H "If-None-Match: $list_etag" -o /dev/null -w '%{http_code} %{size_download}' "$cache_list")
+# A preview picture that finishes between the two requests changes the list, so ask again.
+for _ in 1 2 3 4 5; do
+  curl -sf -H "$AUTH" -D "$cache_headers" -o /dev/null "$cache_list"
+  list_etag=$(read_etag "$cache_headers")
+  code=$(curl -s -H "$AUTH" -H "If-None-Match: $list_etag" -o /dev/null -w '%{http_code} %{size_download}' "$cache_list")
+  if [ "$code" = '304 0' ]; then break; fi
+done
 expect_code '304 0' "$code" "repeat artifact list returns no body"
 code=$(curl -s -H "If-None-Match: $list_etag" -o /dev/null -w '%{http_code}' "$cache_list")
 expect_code 401 "$code" "a matching list tag does not grant access"
