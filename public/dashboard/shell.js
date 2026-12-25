@@ -1,4 +1,4 @@
-// Theme, routes and views, the sidebar tree, the command palette and the account menu.
+// Theme, routes and views, the sidebar tree, opening the command palette and the account menu.
 'use strict';
 
 // ---------------------------------------------------------------------------------------------
@@ -33,10 +33,11 @@ const PRODUCT = ((qs('[data-product]') || {}).textContent || '').trim() || 'Drop
 // Routes: #library  #project/<path>  #unfiled  #a/<slug>  #connect  #settings[/<section>]
 // ---------------------------------------------------------------------------------------------
 const views = new Map([
+  ['answers', { label: 'Answers', icon: 'note', hint: 'Files with answers. New ones first.', has: a => a.feedbackCount > 0 }],
   ['recent', { label: 'Recent', icon: 'history', hint: 'Last 50 files opened or previewed in this browser.', has: a => recent.includes(a.slug) }],
   ['starred', { label: 'Starred', icon: 'star', hint: 'Files starred from the file menu in this browser.', has: a => stars.has(a.slug) }],
   ['unfiled', { label: 'No project', icon: 'inbox', hint: 'Files without a project.', has: a => !a.project }],
-  ['expiring', { label: 'Ends soon', icon: 'hourglass', hint: 'Files that end within 30 days.', has: expiring }],
+  ['expiring', { label: 'Ends soon', icon: 'hourglass', hint: 'Files and sent links that end soon.', has: endsSoon }],
   ['disabled', { label: 'Turned off', icon: 'off', hint: 'Turn a file on to make its link work again.', has: a => a.disabled }],
 ]);
 let recent = [], stars = new Set();
@@ -65,7 +66,8 @@ function toggleStar(a) {
   (fileElements.get(a.slug)?.querySelector('[data-file-menu]') || $('search')).focus();
 }
 
-$('railViews').innerHTML = [...views, ['trash', { label: 'Trash', icon: 'trash' }]].map(([key, view]) =>
+// "Answers" stands by Library, not among these: it is there only while something is unread.
+$('railViews').innerHTML = [...views, ['trash', { label: 'Trash', icon: 'trash' }]].filter(([key]) => key !== 'answers').map(([key, view]) =>
   `<a href="#${key}" data-r="${key}" title="${view.label}"${key === 'unfiled' ? ' data-drop=""' : ''} hidden>${ic(view.icon)}<span>${view.label}</span></a>`).join('');
 
 // The sidebar shows only what holds something: a new owner sees Library, Connect, Help and
@@ -154,6 +156,8 @@ function route(initial) {
   if (r.name === 'project') {
     for (let p = r.path; p; p = parentOf(p)) S.expanded.add(p);
   }
+  if (r.name !== 'expiring') SOON.week = false;
+  if (r.name === 'file') endCheer();
   S.route = r;
   S.hash = location.hash;
   if (r.name === 'trash' && document.body.dataset.state === 'app') loadTrash();
@@ -226,6 +230,7 @@ function renderAll() {
   else if (r.name === 'connect') { renderConnect(); title = 'Connect'; }
   else if (r.name === 'settings') { showSettings(r.section); title = 'Settings'; }
   document.title = title + ' · ' + PRODUCT;
+  syncAnswers();
   syncBulk();
   afterRender();
   renderStart();
@@ -297,8 +302,9 @@ $('tree').addEventListener('click', (e) => {
 function openProjectsSheet() {
   const box = document.createElement('div');
   const rows = [['#library', 'All files', S.items.length]];
+  if (unreadTotal()) rows.unshift(['#answers', 'Answers', unreadTotal()]);
   for (const [p, info] of S.projects) rows.push([projHash(p), pathLabel(p), info.descendants]);
-  for (const [key, view] of views) rows.push(['#' + key, view.label, S.items.filter(view.has).length]);
+  for (const [key, view] of views) if (key !== 'answers') rows.push(['#' + key, view.label, S.items.filter(view.has).length]);
   rows.push(['#trash', 'Trash', '']);
   box.innerHTML = `<label class="field"><input type="search" aria-label="Search project paths" placeholder="Search project paths" autocomplete="off"></label>
       <ul class="plist"></ul>
@@ -328,111 +334,66 @@ function openProjectsSheet() {
 }
 document.addEventListener('click', (e) => { if (e.target.closest('[data-projects]')) openProjectsSheet(); });
 
-function commands() {
-  const dialog = $('dCommands'), input = $('commandQuery'), list = $('commandList');
-  const actions = [
-    ['New file', 'plus', () => openNew()],
-    ['New project', 'folder-plus', () => newProject(currentProject())],
-    ['New API key', 'key', openCommandKey, 'create tokens keys'],
-    ['Help and feedback', 'help', () => openHelp(), 'support bug idea question guides shortcuts getting started'],
-  ];
-  const active = isDesk(S.route) && S.tabs.get(locKey(S.route));
-  if (active && S.route.name !== 'library') actions.push(['Tab menu', 'pin', () => tabActions($('tabMenu'), locKey(S.route))]);
-  const pages = [
-    ['All files', 'files', () => { location.hash = '#library'; }],
-    ['Connect', 'plug', () => { location.hash = '#connect'; }],
-    ['Settings', 'sliders', () => { location.hash = '#settings'; }],
-  ];
-  for (const [key, view] of views) pages.push([view.label, view.icon, () => { location.hash = '#' + key; }]);
-  pages.push(['Trash', 'trash', () => { location.hash = '#trash'; }]);
-  const projects = allPaths().map(path => [pathLabel(path), 'folder', () => { location.hash = projHash(path); }]);
-  // Two files with one title are told apart by their project.
-  const titles = new Map();
-  for (const a of S.items) titles.set(foldText(titleOf(a)), (titles.get(foldText(titleOf(a))) || 0) + 1);
-  const rowsFor = (a, open, copy) => {
-    let name = titleOf(a) === a.slug ? a.slug : titleOf(a) + ' · ' + a.slug;
-    if (titles.get(foldText(titleOf(a))) > 1) name += ' · ' + (a.project ? pathLabel(a.project) : 'No project');
-    return [
-      ...(open ? [[name, 'files', () => { location.hash = '#a/' + encodeURIComponent(a.slug); }]] : []),
-      ...(copy ? [['Copy link · ' + name, 'copy', () => copyLink(a)]] : []),
-    ];
-  };
-  // The files for what was typed, exact names first. "copy link x" asks for the link of x.
-  function fileRows(query) {
-    const rest = /^copy link (.+)/.exec(query)?.[1];
-    if (rest) return searchArtifacts(S.items, rest).slice(0, 40).flatMap((a) => rowsFor(a, false, true));
-    return (query ? searchArtifacts(S.items, query) : S.items).slice(0, 61).flatMap((a) => rowsFor(a, true, true));
-  }
-  let selected;
-  function select(row) {
-    selected?.setAttribute('aria-selected', 'false');
-    selected = row;
-    if (!row) return input.removeAttribute('aria-activedescendant');
-    row.setAttribute('aria-selected', 'true');
-    input.setAttribute('aria-activedescendant', row.id);
-  }
-  function filter() {
-    const query = foldText(input.value);
-    const words = query.split(' ');
-    list.replaceChildren();
-    let count = 0, more = false;
-    const files = fileRows(query);
-    const fits = ([label, , , aliases = '']) => { const text = foldText(label + ' ' + aliases); return words.every((w) => text.includes(w)); };
-    // A file asked for by its name is what Enter is for, so then files come first. 60 rows at most,
-    // and actions and projects never push out more than 20 files.
-    const exact = !!query && S.items.some((a) => foldText(a.slug) === query || foldText(a.title) === query);
-    const groups = [['Actions', actions.filter(fits)], ['Go to', pages.filter(fits)], ['Projects', projects.filter(fits)]];
-    const others = groups.reduce((n, [, items]) => n + items.length, 0);
-    const forFiles = Math.min(files.length, 60 - Math.min(others, 20));
-    const left = { Files: forFiles, other: 60 - forFiles };
-    exact ? groups.unshift(['Files', files]) : groups.push(['Files', files]);
-    for (const [title, items] of groups) {
-      const group = document.createElement('div');
-      group.setAttribute('role', 'group');
-      group.setAttribute('aria-label', title);
-      group.innerHTML = `<p class="kick" aria-hidden="true">${title}</p>`;
-      const share = title === 'Files' ? 'Files' : 'other';
-      for (const [label, icon, run] of items) {
-        if (!left[share]) { more = true; break; }
-        left[share]--;
-        const row = document.createElement('div');
-        row.id = 'command-' + count++;
-        row.setAttribute('role', 'option');
-        row.setAttribute('aria-selected', 'false');
-        row.innerHTML = `${ic(icon)}<span>${esc(label)}</span>`;
-        row.onpointermove = e => { if (e.pointerType === 'mouse' && row !== selected) select(row); };
-        row.onmousedown = e => e.preventDefault();
-        row.onclick = () => {
-          if (run !== openCommandKey) dialog.close();
-          run();
-        };
-        group.append(row);
-      }
-      if (group.childElementCount > 1) list.append(group);
-    }
-    $('commandEmpty').hidden = !!count;
-    $('commandMore').hidden = !more;
-    select(qs('[role=option]', list));
-    list.scrollTop = 0;
-  }
-  $('commandReveal').replaceChildren();
-  $('commandBack').hidden = quickKeyForm.hidden = false;
-  backToCommands();
-  input.value = '';
-  filter();
-  input.oninput = filter;
-  input.onkeydown = e => {
-    if (e.isComposing || !selected) return;
-    if (e.key === 'Enter') { e.preventDefault(); selected.click(); return; }
-    if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
-    e.preventDefault();
-    const rows = qsa('[role=option]', list);
-    select(rows[(rows.indexOf(selected) + (e.key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length]);
-    selected.scrollIntoView({ block: 'nearest' });
-  };
-  openDlg(dialog);
+// ---------------------------------------------------------------------------------------------
+// The command palette. Its code and styles (palette.js, palette.css) are fetched the first time it
+// is asked for. The search field is in the page already, so it takes what is typed meanwhile.
+// ---------------------------------------------------------------------------------------------
+const PALETTE = { open: null, loading: null, keys: [] };
+function loadPalette() {
+  if (PALETTE.loading) return PALETTE.loading;
+  const file = $('dCommands').dataset;
+  const add = (tag, props) => new Promise((resolve, reject) => {
+    const el = Object.assign(document.createElement(tag), props);
+    el.onload = resolve;
+    el.onerror = () => { el.remove(); reject(new Error('not loaded')); };
+    document.head.append(el);
+  });
+  // The script draws rows the stylesheet shapes, so it runs only when both are here.
+  PALETTE.loading = add('link', { rel: 'stylesheet', href: file.style })
+    .then(() => add('script', { src: file.script }))
+    .catch((err) => { PALETTE.loading = null; throw err; });
+  return PALETTE.loading;
 }
-qsa('[data-commands]').forEach(b => b.onclick = commands);
+async function commands() {
+  if (PALETTE.open) return PALETTE.open();
+  const dialog = $('dCommands'), wait = qs('.pal-wait', dialog), input = $('commandQuery');
+  backToCommands();
+  openDlg(dialog);
+  input.focus();
+  wait.hidden = true;
+  const slow = setTimeout(() => { wait.textContent = 'Loading…'; wait.hidden = false; }, 150);
+  try {
+    await loadPalette();
+  } catch {
+    wait.innerHTML = '<span>Search could not load. Check your connection.</span> <button class="btn sm" type="button">Try again</button>';
+    wait.hidden = false;
+    qs('button', wait).onclick = () => { input.focus(); commands(); };
+    return;
+  } finally {
+    clearTimeout(slow);
+  }
+  if (!dialog.open || !PALETTE.open) return;
+  PALETTE.open();
+  // Enter and the arrows pressed before it arrived count now.
+  for (const key of PALETTE.keys.splice(0)) input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+}
+$('commandQuery').addEventListener('keydown', (e) => {
+  if (PALETTE.open || !['Enter', 'ArrowDown', 'ArrowUp', 'Tab'].includes(e.key) || e.shiftKey) return;
+  e.preventDefault();
+  PALETTE.keys.push(e.key);
+});
+$('dCommands').addEventListener('closed', () => { PALETTE.keys.length = 0; });
+qsa('[data-commands]').forEach((b) => {
+  b.onclick = commands;
+  // A pointer or focus on the button is reason enough to fetch it.
+  for (const ev of ['pointerenter', 'focus']) b.addEventListener(ev, () => loadPalette().catch(() => {}), { once: true });
+});
+// Projects opened here, for the palette's Recent projects.
+const visitedProjects = () => { try { return JSON.parse(store.get('dk-places:' + S.user, '[]')).filter((p) => typeof p === 'string'); } catch { return []; } };
+addEventListener('hashchange', () => {
+  const r = parseRoute();
+  if (r.name === 'project' && S.projects.has(r.path)) store.set('dk-places:' + S.user, JSON.stringify([r.path, ...visitedProjects().filter((p) => p !== r.path)].slice(0, 12)));
+});
 addEventListener('keydown', e => {
   if (document.body.dataset.state !== 'app' || e.isComposing || e.repeat || e.altKey || qs('dialog[open]')) return;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {

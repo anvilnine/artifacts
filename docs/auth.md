@@ -79,14 +79,14 @@ With the key set:
 | Scope | Grants |
 |---|---|
 | `read` | list artifacts, read config, mint a share link, fetch an artifact's QR code, MCP `list_artifacts` |
-| `publish` | create / replace / patch artifacts, pin the current file, read [reviewer feedback](api.md#reviewer-feedback), MCP publishing tools (implies `read`) |
-| `full` | delete, write config, pin an earlier version, list or manage [pins](api.md#private-pins), delete feedback, MCP `delete_artifact` (implies `publish`) |
+| `publish` | create / replace / patch artifacts, pin the current file, read [answers](api.md#answers), MCP publishing tools (implies `read`) |
+| `full` | delete, write config, pin an earlier version, list or manage [pins](api.md#private-pins), delete answers, MCP `delete_artifact` (implies `publish`) |
 
 A key carries one or more scopes; its effective level is the highest. Minting, listing, and revoking keys is **not** a scope, and neither is turning [usage reports](deploy.md#usage-reports) on or off. Both require the admin session or the bootstrap key. A managed key, even a `full` one, cannot manage keys.
 
 ## Managing keys
 
-**Dashboard:** Press **Cmd+K** (**Ctrl+K** on Windows or Linux), type `token`, and select **New API key** to create a key without leaving the current view. You can also open **Connect** in the sidebar.
+**Dashboard:** Press **Cmd+K** (**Ctrl+K** on Windows or Linux), type `key`, and select **New key** to create a key without leaving the current view. You can also open **Connect** in the sidebar.
 
 In **Connect**, pick your tool, name the key and select **Make a key**. A key can add and change files unless you choose another scope, and it has no end date unless you set one. The dashboard shows it only once, inside the command to paste. You can turn off or remove keys in **Connect**.
 
@@ -120,9 +120,11 @@ artifacts keys revoke "${KEY_ID:?Set KEY_ID to the ID to revoke}"
 `artifacts connect https://artifacts.example.com` gets a key without anyone copying one:
 
 1. The terminal shows a code and a computer name made of two random words.
-2. Open `/connect` on your dashboard, signed in, and enter the code.
-3. Check that the page shows the same name and code, then select **Allow publishing**.
-4. The terminal collects the key. It is an ordinary managed key, listed under **Connect** by that computer name, and you can turn it off or remove it there.
+2. Open `/connect` on your dashboard, signed in, and type the code. Small letters work, with or without the dash, and you can paste the whole line from the terminal. A full code goes on by itself.
+3. Check that the page shows the same name and code, then select **Allow publishing**. **Deny** has the focus, and neither answer counts in the first moment after the page changes, so a double click cannot approve.
+4. The terminal collects the key. It is an ordinary managed key, listed under **Connect** by that computer name and marked **Made by artifacts connect**, and you can turn it off or remove it there.
+
+For Claude Code, Codex and OpenCode, **Connect** shows the whole command with your server's address in it. **Do it by hand** has the steps with a key. When another service signs you in, it can send you back to `/#connect/code`, which opens `/connect`.
 
 Only approve a code from a command you ran yourself just now. If someone sends you a code or a link, stop.
 
@@ -283,8 +285,8 @@ without script. Bearer callers send no token.
 
 Separate from admin/keys, each artifact can be `public`, `private` (the **default**), or `password`. See [Visibility](api.md#visibility). A valid dashboard session opens private and password views on the same host, including raw, framed, source, ZIP and install routes. The cookie remains host-only, `HttpOnly`, `Path=/`, `SameSite=Strict` and `Secure` on HTTPS. A separate artifact hostname still needs its own unlock. A bearer key alone grants no access to gated `/a/` views.
 
-- **`private`** is viewed through a **capability link**: the artifact's write returns a `?k=<token>` URL. Opening it sets a signed, HttpOnly unlock cookie scoped to `Path=/a/<slug>` and `302`s to a clean URL. No password is involved, so there is no admin-credential prompt on the artifact origin to phish. The token is an HMAC grant (`typ:'cap'`, bound to the slug and a per-artifact epoch) — no per-artifact secret is stored.
-- **`password`** validates the artifact's own shared password at `POST /a/:slug/unlock`, which sets the same kind of unlock cookie. Rate-limited to 10 failures per hour per client IP + slug.
+- **`private`** is viewed through a **capability link**: the artifact's write returns a `?k=<token>` URL. Opening it sets a signed, HttpOnly unlock cookie scoped to `Path=/a/<slug>` and `302`s to a clean URL. No password is involved, so there is no admin-credential prompt on the artifact origin to phish. The token is an HMAC grant (`typ:'cap'`, bound to the slug and a per-artifact epoch), so no per-artifact secret is stored.
+- **`password`** validates the artifact's own shared password at `POST /a/:slug/unlock`, which sets the same kind of unlock cookie. Rate-limited to 10 failures per hour per client IP + slug. Writes return the plain address, which asks for the password. A link that skips the password is given only on request, as `url_without_password` from [`GET /api/artifacts/:slug/link`](api.md#visibility).
 
 Both the capability token and the unlock cookie bind the artifact's epoch, so `PATCH {"rotateToken": true}` (bump the epoch) revokes every issued link **and** every live cookie for that slug on the next request. Links default to 30 days. Unlock cookies last at most seven days and never outlive the link. See [link lifetimes and shared projects](api.md#visibility).
 

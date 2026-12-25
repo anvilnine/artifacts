@@ -1,4 +1,4 @@
-/* Sign-in, sidebar, top and bottom bars, page heads, breadcrumbs, search and the command palette. */
+/* Sign-in, sidebar, top and bottom bars, page heads, breadcrumbs, search and the command palette's frame. */
 /* ---- lock screen ---- */
 #lock { display: none; grid-template-columns: minmax(0, 1fr); min-height: 100dvh; place-items: center; padding: var(--s6) var(--s4); }
 body[data-state=lock] #lock { display: grid; }
@@ -98,47 +98,21 @@ main { flex: 1; min-width: 0; width: 100%; max-width: var(--main-max); margin: 0
 .search input { padding-inline: calc(var(--s7) + var(--s1)); }
 .search kbd { position: absolute; right: var(--s2); top: 50%; transform: translateY(-50%); padding: var(--s-row) var(--s1); border-radius: var(--r-file); background: var(--fold); color: var(--muted); pointer-events: none; }
 
-/* ---- the command palette ---- */
+/* ---- the command palette: its frame and search field. The rest is palette.css, fetched with it ---- */
 #dCommands::backdrop { backdrop-filter: blur(4px); }
 #dCommands .dlg { padding: 0; }
 @media (min-width: 761px) {
   #dCommands { margin: clamp(var(--s4), 50dvh - var(--card-h), 18dvh) auto auto; }
   #dCommands .dlg { width: var(--cmd); max-height: calc(82dvh - var(--s4)); }
 }
-.command-bar { display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s6) 0 var(--s5); border-bottom: 1px solid var(--line); }
+.command-bar { display: flex; align-items: center; gap: var(--s3); flex: none; padding: 0 var(--s6) 0 var(--s5); border-bottom: 1px solid var(--line); }
 .command-bar > svg.i { width: var(--i-l); height: var(--i-l); color: var(--acc-t); }
-#commandQuery { flex: 1; height: calc(var(--s8) + var(--s4)); padding: 0; border: 0; background: transparent; font: var(--t-lead); outline: none; caret-color: var(--acc-t); }
+#commandQuery { flex: 1; height: calc(var(--s8) + var(--s4)); padding: 0; border: 0; background: transparent; font: var(--t-lead); outline: none; caret-color: var(--acc-t); text-overflow: ellipsis; }
 .command-bar:focus-within { border-color: var(--acc-t); }
 #dCommands kbd { display: inline-grid; place-items: center; min-width: var(--s6); height: var(--s6); padding: 0 var(--s1); border-radius: var(--r-file); color: var(--muted); background: var(--paper); box-shadow: inset 0 0 0 1px var(--line), 0 1px var(--line); }
 .command-bar .btn svg.i { display: none; }
-@media (pointer: coarse) {
-  .command-bar .btn svg.i { display: block; }
-  .command-foot { display: none !important; }
-  .command-list [aria-selected=true]::after { content: none !important; }
-}
-.command-list { max-height: min(var(--list), 82dvh - 144px); padding: var(--s2); overflow: auto; overscroll-behavior: contain; }
-.command-list .kick { margin: var(--s3) var(--s3) var(--s2); color: var(--faint); }
-.command-list [role=option] { display: flex; gap: var(--s3); align-items: center; min-height: var(--ctl-touch); margin-top: var(--s-row); padding: var(--s2) var(--s3); border-radius: var(--r-ctl); cursor: pointer; }
-.command-list [role=option] span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.command-list svg.i { color: var(--muted); }
-.command-list [aria-selected=true] { color: var(--acc-t); background: var(--tint); }
-.command-list [aria-selected=true] svg { color: inherit; }
-.command-list [aria-selected=true]::after { content: '↵' / ''; margin-left: auto; font: var(--t-code); }
-.command-foot { display: flex; gap: var(--s2); align-items: center; padding: var(--s3) var(--s5); border-top: 1px solid var(--line); color: var(--muted); background: var(--wash); font: var(--t-small); }
-.command-foot kbd:last-child { margin-left: var(--s3); }
-#commandEmpty { text-align: center; padding: var(--s7); color: var(--muted); }
-#commandKey { padding: var(--s5) var(--s6) var(--s6); }
-#commandKey .dlg-h { align-items: center; }
-#commandKey h2 { padding: 0; }
-#commandKey .reveal code { white-space: normal; overflow-wrap: anywhere; }
-@media (min-width: 761px) {
-  #commandKey fieldset { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s2); }
-  #commandKey .radio-card { margin: var(--s2) 0 0; }
-  #commandKey .field:has(.presets) { grid-template-columns: 1fr auto; column-gap: var(--s3); }
-  #commandKey .field > label { grid-column: 1 / -1; }
-  #commandKey .presets { grid-area: 2 / 2; align-self: center; }
-  #commandKey .field > .hint { grid-column: 1 / -1; }
-}
+@media (pointer: coarse) { .command-bar .btn svg.i { display: block; } }
+.pal-wait { padding: var(--s6); color: var(--muted); text-align: center; }
 
 .crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-row) var(--s2); margin-bottom: var(--s4); color: var(--muted); font: var(--t-label); min-height: var(--ctl-s); }
 .crumbs a { color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--ctl-s); min-width: 0; overflow-wrap: anywhere; }
@@ -181,9 +155,6 @@ main { flex: 1; min-width: 0; width: 100%; max-width: var(--main-max); margin: 0
   .bnav .up:active { background: var(--acc); transform: translateY(2px); box-shadow: var(--lift-menu); }
   .command-bar { gap: var(--s2); padding: 0 var(--s2) 0 var(--s4); }
   #commandQuery { height: var(--topbar); }
-  .command-list { max-height: min(92dvh - 64px, var(--vvh, 100dvh) - 72px); padding-bottom: calc(var(--s2) + env(safe-area-inset-bottom)); }
-  .command-foot { display: none; }
-  #commandKey { padding: var(--s4) var(--s4) calc(var(--s4) + env(safe-area-inset-bottom)); }
 }
 /* Touch, at any width: an iPad gets the same targets as a phone. */
 @media (pointer: coarse) {

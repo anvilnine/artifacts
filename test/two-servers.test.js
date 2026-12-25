@@ -61,6 +61,22 @@ test('an export while the original is removed keeps the file', { skip }, async (
   assert.equal(await text(b, 'two'), 'ONLY COPY');
 });
 
+// Copying a link and opening the answers note something on the record. That must not end a rename.
+test('a link and the answers can be read during a rename', { skip }, async (t) => {
+  const { store, a, b } = await twoServers(t);
+  await a.api('PATCH', '/api/artifacts/one', { visibility: 'private' });
+  // Both requests have something to note: a wrong count, and an end of the link that is not stored yet.
+  store.objects.set('one/meta.json', Buffer.from(JSON.stringify({ ...store.record('one'), feedbackCount: 1, linkEnd: undefined })));
+  const held = store.hold(({ copy, key }) => copy && key === 'two/source.md');
+  const renamed = a.api('PATCH', '/api/artifacts/one', { slug: 'two' });
+  await held.reached;
+  const link = await b.api('GET', '/api/artifacts/one/link').then(done);
+  const answers = await b.api('GET', '/api/artifacts/one/feedback').then(done);
+  held.go();
+  assert.deepEqual([link, answers, (await renamed).status], [200, 200, 200]);
+  assert.equal(await text(b, 'two'), 'ONLY COPY');
+});
+
 // A delete that is still running would remove files with the same names from the new file.
 test('no file moves to an address that another server is still clearing', { skip }, async (t) => {
   const { store, a, b } = await twoServers(t);
@@ -226,7 +242,11 @@ test('the old address is closed as soon as the new one has its record, and is al
   const changes = {
     zip: () => server.api('PUT', '/api/artifacts/two/zip', site('new.txt'), ZIP),
     html: () => server.api('PUT', '/api/artifacts/two', { type: 'md', content: 'other type' }),
-    md: () => server.api('PATCH', '/api/artifacts/two/versions', { limit: 1 }),
+    md: async () => {
+      await server.api('PATCH', '/api/artifacts/two/versions', { limit: 1 });
+      const { trashedAt } = await (await server.api('POST', '/api/artifacts/two/trash')).json();
+      return server.api('POST', `/api/trash/two/restore?undo=1&trashedAt=${encodeURIComponent(trashedAt)}`);
+    },
   };
   for (const [type, change] of Object.entries(changes)) {
     if (type === 'zip') await server.api('POST', '/api/artifacts/zip?slug=one&visibility=public', site('old.txt'), ZIP);
