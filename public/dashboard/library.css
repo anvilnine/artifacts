@@ -123,6 +123,8 @@
 .ttl { flex: 1; min-width: 0; font: var(--t-strong); color: var(--ink); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ttl::after { content: ''; position: absolute; inset: 0; z-index: 1; }
 .ttl:focus-visible { outline: none; }
+/* The words for screen readers start at the card's edge, so a long title cannot push them past the page. */
+.card .ttl .sr { left: 0; }
 .star { color: var(--flame-t); flex: none; }
 .file-more { position: relative; z-index: 2; flex: none; }
 .name .file-more { margin-right: calc(var(--s2) * -1); }
