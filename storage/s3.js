@@ -136,27 +136,81 @@ export async function create() {
     }
   }
 
-  // A write that the store refuses when somebody else was first. AWS, R2 and current MinIO check this
-  // in one step. Backblaze answers 501, and Google ignores the header, so there the caller only has its
-  // own look before and after. Until a store has shown that it can, a failure is tried without it.
-  let conditional;
-  async function sendIf(onlyIf, url, init, changedKey) {
-    const asked = { ...init, headers: { ...init.headers, ...(onlyIf === 'new' ? { 'If-None-Match': '*' } : { 'If-Match': onlyIf }) } };
-    if (conditional === undefined) {
-      // Not through client.fetch: it repeats a 501 until the time is up.
-      const res = await client.sign(url, { ...asked, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) }).then((req) => fetch(req)).catch((err) => {
-        if (err.name !== 'TimeoutError') return null;
-        noteWrite(changedKey, init.method);
-        err.unanswered = true;
-        throw err;
-      });
-      noteWrite(changedKey, init.method, res);
-      if (res?.ok || res?.status === 412) conditional = true;
-      if (res?.status === 501) conditional = false;
-      if (conditional) return res;
-      if (res) await drain(res);
+  // A guarded write: the store refuses it when somebody else was first. AWS, R2 and current MinIO check
+  // that in one step. Backblaze answers 501 and Google ignores the header, so there only a look before
+  // and after is left. `guards` says which it is, undefined until the store has shown it. The proof comes
+  // from an object that nobody else uses. A 409, a 503 or a lost connection on a real file proves nothing.
+  let guards;
+  let learning;
+  const guard = (onlyIf) => (onlyIf === 'new' ? { 'If-None-Match': '*' } : { 'If-Match': onlyIf });
+  const newProbe = () => `${endpoint}/${bucket}/${encodeKey(`${prefix}_boot_probe/${randomUUID()}`)}`;
+
+  // `url` is a probe object that is there already.
+  function learnGuards(url) {
+    learning ??= (async () => {
+      const probe = url ?? newProbe();
+      try {
+        if (!url) {
+          const res = await send(probe, { method: 'PUT', body: Buffer.from('ok') });
+          await drain(res);
+          if (!res.ok) return;
+        }
+        // Both must be refused. Not through send: it repeats a 501 until the time is up.
+        const answers = await Promise.all(['new', '"none"'].map(async (onlyIf) => {
+          const init = { method: 'PUT', body: Buffer.from('ok'), headers: guard(onlyIf), signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) };
+          const res = await fetch(await client.sign(probe, init));
+          await drain(res);
+          return res.status;
+        }));
+        if (answers.every((status) => status === 412)) guards = true;
+        else if (answers.some((status) => status === 501 || status < 300)) guards = false;
+      } catch {
+        // Not known yet. The next guarded write asks again.
+      } finally {
+        // A leftover probe object is harmless, so nobody waits for this.
+        send(probe, { method: 'DELETE' }).then(drain, () => {});
+        learning = undefined;
+      }
+    })();
+    return learning;
+  }
+
+  // Resolves to null when the look before the write shows that somebody else was first. A guarded write
+  // is repeated only with its guard.
+  async function sendGuarded(onlyIf, url, init, key) {
+    const since = performance.now();
+    // The caller has checked its time. Finding out what the store can do must not carry it far past that.
+    const inTime = () => {
+      if (performance.now() - since > STORAGE_TIMEOUT_MS) throw new DOMException('The storage did not answer in time', 'TimeoutError');
+    };
+    if (guards === undefined) await learnGuards();
+    inTime();
+    if (guards !== false) {
+      const asked = { ...init, headers: { ...init.headers, ...guard(onlyIf) }, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) };
+      for (let i = 0; ; i++) {
+        let res;
+        try {
+          res = await fetch(await client.sign(url, asked));
+        } catch (err) {
+          err.unanswered = true;
+          throw err;
+        } finally {
+          noteWrite(key, init.method, res);
+        }
+        if (res.status === 501 && guards === undefined) {
+          guards = false;
+          await drain(res);
+          break;
+        }
+        if ((res.status < 500 && res.status !== 429) || res.status === 501 || i === 10) return res;
+        await drain(res);
+        await sleep(Math.random() * 50 * 2 ** i);
+      }
     }
-    return send(url, conditional ? asked : init, changedKey);
+    const there = await backend.head(key);
+    inTime();
+    if (onlyIf === 'new' ? there : there?.fingerprint !== onlyIf) return null;
+    return send(url, init, key);
   }
 
   function sendForStream(url, init = {}) {
@@ -340,16 +394,20 @@ export async function create() {
       const headers = {};
       if (contentType) headers['Content-Type'] = contentType;
       const init = { method: 'PUT', headers, body };
-      const res = await (onlyIf ? sendIf(onlyIf, objectUrl(key), init, key) : send(objectUrl(key), init, key));
+      const res = await (onlyIf ? sendGuarded(onlyIf, objectUrl(key), init, key) : send(objectUrl(key), init, key));
+      if (!res) return false;
       if (onlyIf && [409, 412, ...(onlyIf === 'new' ? [] : [404])].includes(res.status)) {
         await drain(res);
         return false;
       }
       if (!res.ok) {
         const detail = await res.text().catch(() => '');
-        throw new Error(`s3 put ${key}: ${res.status} ${detail}`.trim());
+        const err = new Error(`s3 put ${key}: ${res.status} ${detail}`.trim());
+        if (onlyIf && res.status >= 500) err.unanswered = true;
+        throw err;
       }
       await drain(res);
+      if (onlyIf && guards) return res.headers.get('etag') || true;
     },
 
     async listMetas({ strict = false, previous, width } = {}) {
@@ -441,8 +499,7 @@ export async function create() {
       // a misconfigured store crashes at startup (like the ARTIFACTS_API_KEY check) rather
       // than on first publish. The probe key is random and lives outside any slug namespace
       // (SLUG_LIKE also filters it from listings), so concurrent/rolling boots never race.
-      const probeKey = `_boot_probe/${randomUUID()}`;
-      const url = `${endpoint}/${bucket}/${encodeKey(prefix + probeKey)}`;
+      const url = newProbe();
       let lastErr;
       for (let attempt = 0; attempt < 4; attempt++) {
         try {
@@ -460,8 +517,8 @@ export async function create() {
             throw new Error(`transient S3 error ${put.status}`);
           }
           await drain(put);
-          // A leftover probe object is harmless, so the start does not wait for this.
-          send(url, { method: 'DELETE' }).then(drain, () => {});
+          // The start does not wait for this. It also removes the object.
+          learnGuards(url);
           return;
         } catch (err) {
           if (/boot probe rejected/.test(err.message)) throw err; // config error: don't retry

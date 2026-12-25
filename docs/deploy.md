@@ -364,30 +364,34 @@ slug one at a time, so two one-field `PATCH`es to one artifact both land.
 
 **What several servers on one store can still do to each other:** if two of them change the same file at
 the same moment, one change can be lost, or the text of one can end up under the title and settings of
-the other. A call that S3 carries out more than half a minute after the server gave up on it can still
-write over or remove something newer. On an S3 store that ignores `If-None-Match` and `If-Match`, two
+the other. A call that S3 carries out long after the server gave up on it can still write over or remove
+something newer. The server leaves room for half a minute. On an S3 store that ignores `If-None-Match` and `If-Match`, two
 servers that take or clear one address within the same request can also cost you one of the two files.
 
 A `put` replaces the whole object in one step on every backend, so no write leaves a `meta.json` that
 does not parse. A new file takes its address before it writes anything there. The server that comes
 second gets `409` and has changed nothing. AWS S3 and Cloudflare R2 document the check that makes this
 certain, and so does MinIO AIStor. Postgres does it too. Google Cloud Storage ignores these headers and
-Backblaze B2 refuses them. There the server only looks before and after it writes.
+Backblaze B2 refuses them. There the server only looks before and after it writes. Each start finds out
+what the store can do with a small object under `_boot_probe/`, which it removes again.
 
 ### Renames and deletes on several servers
 
 No server removes a file that another one is renaming. On S3 a rename copies the files first, then
-stores the record at the new address, then removes the original. A stop at any point leaves the file at
-one address or at both, never at none.
+stores the record at the new address, then removes the original. The file opens at the old address until
+that record is stored, and only at the new one from then on. A stop at any point leaves it at one of the
+two. What is left of the original is always cleared later, also when you change the file meanwhile.
 
 While a rename runs, the other servers answer `409` with the code `rename_unfinished` to a change or a
 delete of that file, and `409` to anything that wants the new address. If the server that renames has
 stopped, they wait until its mark has not changed for four minutes. That is longer than any write may
-take. Then they finish the rename or undo it by themselves. The file stays readable at its address
-meanwhile. If the crash came right at the end, it is readable at both. Each server measures the four
-minutes by itself, so their clocks do not have to agree. An address where a publish or a permanent
-delete stopped halfway is free again after the same time. So is one where S3 did not answer a rename or
-a delete, because that call could still land there.
+take. Then they finish the rename or undo it by themselves. The file stays readable meanwhile. An address
+where a publish or a permanent delete stopped halfway is free again after the same time. So is one where
+S3 did not answer a rename or a delete, because that call could still land there.
+
+Each server measures the four minutes by itself, so their clocks do not have to agree. They begin when a
+server first sees the mark. After a restart that is two seconds after the start. If one of several servers
+crashes and the others keep running, it is the next request for that address, or their hourly scan.
 
 The same wait applies to one server that restarts on S3 or Postgres, because a new container can overlap
 the old one. With `local`, `sqlite` and `git` there is no wait: the next start settles it.

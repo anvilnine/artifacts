@@ -68,7 +68,7 @@ import { searchArtifacts } from './lib/search.js';
 import { artifactExpired } from './lib/expiry.js';
 import { contentRevision, readSource, readStored, rejectUnsupportedRevision } from './lib/revision.js';
 import { compareVersion, readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
-import { addFeedback, deleteFeedback, FEEDBACK_NOTICE, parseFeedback, readFeedback } from './lib/review-notes.js';
+import { addFeedback, deleteFeedback, FEEDBACK_NOTICE, parseFeedback, moveFeedback, readFeedback } from './lib/review-notes.js';
 import { activePins, cleanPins, commitPins, createPin, pinExpiry, pinKey, retirePins } from './lib/pins.js';
 import { purgeTrash, trashDeadline } from './lib/trash.js';
 import { createUsage, parseReportUrl } from './lib/usage-report.js';
@@ -880,7 +880,15 @@ function buildStatusHtml(copy) {
 async function readMeta(slug) {
   const meta = zipSites.visible(slug, await readStoredMeta(slug));
   // An unfinished copy takes no requests, or an edit would make it look like a file of its own.
-  return meta?.trashedAt === undefined && !stoppedRename(meta, slug) ? meta : null;
+  if (!meta || meta.trashedAt !== undefined || stoppedRename(meta, slug)) return null;
+  // From the moment the new address has its record, the old one is closed, also before it is cleared.
+  return await movedTo(meta) ? null : meta;
+}
+
+// Where a file has gone, while its original is still in storage.
+async function movedTo(meta) {
+  if (typeof meta?.renamingTo !== 'string' || !SLUG_RE.test(meta.renamingTo)) return null;
+  return cameFrom(meta, await readStoredMeta(meta.renamingTo)) ? meta.renamingTo : null;
 }
 
 // For a caller that will write the record back. While a rename is under way that could undo it.
@@ -890,21 +898,22 @@ async function readToChange(slug) {
   return meta;
 }
 
+// What a stored record says, or null when it is damaged. Valid JSON of another shape is as damaged as
+// a cut file.
+function parseRecord(buf) {
+  try {
+    const meta = JSON.parse(buf.toString('utf8'));
+    if (meta && typeof meta === 'object' && !Array.isArray(meta) && typeof meta.slug === 'string') return meta;
+  } catch {}
+  return null;
+}
+
 async function readStoredMeta(slug, { strict = false } = {}) {
   const buf = await storage.getBuffer(`${slug}/meta.json`);
   if (!buf) return null;
-  try {
-    const meta = JSON.parse(buf.toString('utf8'));
-    // Valid JSON of another shape is as damaged as a cut file.
-    if (meta && typeof meta === 'object' && !Array.isArray(meta) && (strict ? meta.slug === slug : typeof meta.slug === 'string')) return meta;
-  } catch {}
-  if (strict) {
-    let named;
-    try { named = JSON.parse(buf.toString('utf8')); } catch {}
-    if (stoppedRename(named, slug)) throw unfinished(slug);
-    await refuseDamaged(slug);
-  }
-  return null;
+  const meta = parseRecord(buf);
+  if (strict && meta?.slug !== slug) throw stoppedRename(meta, slug) ? unfinished(slug) : damaged(slug);
+  return meta;
 }
 
 // A record that names another file says nothing about the content beside it, so nothing replaces that.
@@ -1085,11 +1094,12 @@ function missingArtifact(slug) {
   return new ApiError(404, `slug "${slug}" not found`, 'artifact_not_found');
 }
 
-// A record that does not parse is no proof that the file is gone.
+// A record that does not parse is no proof that the file is gone. Another server can also have stored a
+// good one since the caller looked. Nobody may be told to remove that.
+const damaged = (slug) => new ApiError(409, `The record of "${slug}" is damaged. Repair or remove ${slug}/meta.json in storage.`, 'record_damaged');
 async function refuseDamaged(slug) {
-  if (await storage.getBuffer(`${slug}/meta.json`)) {
-    throw new ApiError(409, `The record of "${slug}" is damaged. Repair or remove ${slug}/meta.json in storage.`, 'record_damaged');
-  }
+  const buf = await storage.getBuffer(`${slug}/meta.json`);
+  if (buf) throw parseRecord(buf) ? changedElsewhere() : damaged(slug);
 }
 
 // For a route that answers 404 whatever the reason. The code says "not found" only if the address is
@@ -1106,6 +1116,8 @@ async function noArtifact(slug) {
   if (!meta && stoppedRenames.has(slug)) return unfinished(stoppedRenames.get(slug));
   if (!meta || trashDeadline(meta.trashedAt) <= Date.now()) return missingArtifact(slug);
   if (stoppedRename(meta, slug)) return unfinished(slug);
+  const moved = await movedTo(meta);
+  if (moved) return unfinished(moved);
   return new ApiError(404, `slug "${slug}" not found`, meta.trashedAt === undefined ? 'record_damaged' : 'artifact_in_trash');
 }
 
@@ -1171,10 +1183,12 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
   if (!existing) seedTokenEpoch(meta);
   if (meta.visibility === 'private' || meta.visibility === 'password') await ensureSessionSecret();
   const stalePreview = settleAutoPreview(meta);
-  const address = newAddress(finalSlug, 'zip');
+  const address = existing ? null : newAddress(finalSlug, 'zip');
+  const save = !sharedStore ? undefined : address ? address.save : (record) => swapMeta(finalSlug, existing, record);
+  const store = () => zipSites.publish(existing, meta, files, save);
   const id = crypto.randomUUID(); // publish() gives the site one of the same length
   const record = recordSize({ ...meta, siteId: id, bytesOf: id }) - recordSize(existing);
-  await limits.write({ bytes: meta.bytes, files: files.length + (existing ? 0 : 1), record, isNew: !existing }, () => (existing ? zipSites.publish(existing, meta, files) : address.take(() => zipSites.publish(existing, meta, files, address.check))));
+  await limits.write({ bytes: meta.bytes, files: files.length + (existing ? 0 : 1), record, isNew: !existing }, () => (address ? address.take(store) : store()));
   if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   queueAutoPreview(finalSlug, meta);
   return { slug: finalSlug, url: tokenedUrl(meta, ttlMs), files: files.length, visibility: meta.visibility || 'public', ...hiddenState(meta) };
@@ -1317,8 +1331,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   await writeContent(storage, existing, meta, async () => {
     if (universal) await storage.put(files.universalApk, universal.bytes, { contentType: APP_MIME.apk });
     await storage.put(files.source, buffer, { contentType: APP_MIME[type] });
-    await address?.check();
-  }, input.expectedRevision, roomFor(stored, address));
+  }, input.expectedRevision, roomFor(stored, address), address?.save);
   if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   await dropStaleObjects(storage, finalSlug, existing?.type, type, { oldApp: existing?.app, newApp: app });
   await storage.flush?.();
@@ -1392,12 +1405,18 @@ const notFreeYet = (slug) => new ApiError(409, `The address "${slug}" is not fre
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const putMeta = (slug, meta, onlyIf) => storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json', onlyIf });
 
-// On a shared store: writes a record only if the stored one is still `was`. The fingerprint is read
-// first, so a change after that is noticed by the store, or by the look here if the store cannot.
-async function swapMeta(slug, was, meta) {
-  const tag = (await storage.head(`${slug}/meta.json`, { fingerprint: true }))?.fingerprint;
-  if (!same(await readStoredMeta(slug), was)) throw changedElsewhere();
-  if (await putMeta(slug, meta, tag) === false && !same(await readStoredMeta(slug), meta)) throw changedElsewhere();
+// On a shared store: writes a record only if the stored one is still `was`. `tag` is what the store
+// answered when this server wrote `was`. Without it the fingerprint is read first, so a change after that
+// is noticed. If the store has not checked it, the record is read again. Answers the new tag.
+async function swapMeta(slug, was, meta, { tag, inTime } = {}) {
+  if (typeof tag !== 'string') {
+    tag = (await storage.head(`${slug}/meta.json`, { fingerprint: true }))?.fingerprint;
+    if (!same(await readStoredMeta(slug), was)) throw changedElsewhere();
+  }
+  inTime?.();
+  const stored = await putMeta(slug, meta, tag);
+  if (!stored && !same(await readStoredMeta(slug), meta)) throw changedElsewhere();
+  return stored;
 }
 
 // A record that no route shows and that every version clears away with its folder: Trash that is past
@@ -1406,33 +1425,40 @@ const endedRecord = ({ slug, type, title, createdAt, updatedAt }) =>
   ({ slug, type, title, createdAt, updatedAt, trashedAt: new Date(0).toISOString(), endedId: crypto.randomUUID() });
 
 // A new file on a shared store takes its address before it writes anything there, so a request that is
-// refused has not touched the file of another server. `check` goes right before the real record.
-// On a store for one server the lock does all this.
+// refused has not touched the file of another server. `save` stores the real record, and only while the
+// address is still held. On a store for one server the lock does all this.
 function newAddress(slug, type) {
-  if (!sharedStore) return { take: (work) => work(), check: async () => {} };
+  if (!sharedStore) return { take: (work) => work(), save: (meta) => putMeta(slug, meta) };
   const now = new Date().toISOString();
   const held = endedRecord({ slug, type, title: slug, createdAt: now, updatedAt: now });
-  const isHeld = async () => same(await readStoredMeta(slug), held);
+  let tag;
+  let cleared;
   return {
     async take(work) {
-      // Not every S3 store refuses the write below, and the first look can be a while ago.
-      if (await storage.getBuffer(`${slug}/meta.json`)) throw nameTaken(slug);
       leftBehind.mine(held);
-      await putMeta(slug, held, 'new');
-      if (!(await isHeld())) throw nameTaken(slug);
+      tag = await putMeta(slug, held, 'new');
+      if (!tag && !same(await readStoredMeta(slug), held)) throw nameTaken(slug);
+      cleared = storage.deleteSlug(`${slug}/versions/pins`); // see claimSlug
+      cleared.catch(() => {}); // `save` reports it
       try {
-        await storage.deleteSlug(`${slug}/versions/pins`); // see claimSlug
         return await work();
       } catch (err) {
-        // A write without an answer can still land. The scan clears the address when that is over.
-        if (!err.unanswered && await isHeld().catch(() => false)) {
-          await removeInSteps(slug, held).catch((e) => console.error('Could not clear an upload that failed', slug, e));
+        if (!err.unanswered) {
+          await cleared.catch(() => {});
+          // Not if the record was stored after all.
+          await removeInSteps(slug, held).catch((e) => { if (e.code !== 'changed_elsewhere') console.error('Could not clear an upload that failed', slug, e); });
+        } else if (typeof tag !== 'string') {
+          // The record can still land, and this store would not refuse it. Nobody takes the address before
+          // that is over. A store that checks refuses it as soon as the next upload has the address.
+          leftBehind.notMine(held);
+          leftBehind.stopped(slug, held);
         }
         throw err;
       }
     },
-    async check() {
-      if (!(await isHeld())) throw nameTaken(slug);
+    async save(meta) {
+      await cleared;
+      await swapMeta(slug, held, meta, { tag }).catch((err) => { throw err.code === 'changed_elsewhere' ? nameTaken(slug) : err; });
     },
   };
 }
@@ -1678,8 +1704,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     await storage.put(`${finalSlug}/source.${SOURCE_EXT[type]}`, body, {
       contentType: type === 'pdf' ? 'application/pdf' : 'text/plain; charset=utf-8',
     });
-    await address?.check();
-  }, input.expectedRevision, roomFor(stored, address));
+  }, input.expectedRevision, roomFor(stored, address), address?.save);
   // The old type's objects are unreachable now that meta names the new one, so drop them. After
   // the meta write and before flush; the ordering and the swallowed failure are explained in
   // lib/artifact-files.js.
@@ -1874,8 +1899,7 @@ async function copyArtifact(source, sourceSlug, targetSlug, body, keyId) {
     // them. Before the meta write, so the commit marker lands on a namespace that is already
     // clean, and before flush, so git makes one commit.
     await dropOrphanObjects(storage, targetSlug, source.type);
-    await address.check();
-    await putMeta(targetSlug, meta);
+    await address.save(meta);
   }));
   await storage.flush?.();
   dropMdRender(targetSlug);
@@ -1930,7 +1954,7 @@ function publicMeta(meta, { feedback = false } = {}) {
 // `own` leaves out a record that names another folder, as in a copy made by hand.
 async function listArtifactMetas({ trash = false, own = trash !== false } = {}, metas) {
   metas ??= await limits.records();
-  return metas
+  const listed = metas
     .map(({ slug, buffer }) => {
       try {
         const meta = JSON.parse(buffer.toString('utf8'));
@@ -1943,6 +1967,13 @@ async function listArtifactMetas({ trash = false, own = trash !== false } = {}, 
       }
     })
     .filter(Boolean);
+  if (trash === null) return listed;
+  // The original of a finished rename is closed. See readMeta.
+  const moved = new Set(listed.filter((meta) => meta.renamingTo).filter((meta) => {
+    const there = metas.find(({ slug }) => slug === meta.renamingTo);
+    return there && cameFrom(meta, parseRecord(there.buffer));
+  }));
+  return moved.size ? listed.filter((meta) => !moved.has(meta)) : listed;
 }
 
 // What takes up room, for lib/limits.js. A folder whose record is damaged or names another file is
@@ -2106,6 +2137,8 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt, card) {
     const stored = await readStoredMeta(slug);
     if (!stored) await refuseDamaged(slug);
     if (stoppedRename(stored, slug)) throw unfinished(slug);
+    const moved = await movedTo(stored);
+    if (moved) throw unfinished(moved);
     throw await notLive(slug);
   }
 
@@ -2255,45 +2288,63 @@ async function renameByCopy(before, meta) {
   const [from, to] = [before.slug, meta.slug];
   const inTime = deadline();
   const mark = { ...before, renamingTo: to, renamingId: crypto.randomUUID() };
-  const done = { ...meta, renamedFrom: { slug: from, updatedAt: before.updatedAt } };
+  const done = { ...meta, renamedFrom: { slug: from, id: mark.renamingId, updatedAt: before.updatedAt } };
   // Another server may have saved a change to either side meanwhile. Its change wins.
-  const untouched = async (there) => {
-    inTime();
-    const [old, now] = await Promise.all([readStoredMeta(from), readStoredMeta(to)]);
-    return same(old, mark) && same(now, there);
+  const untouched = async () => {
+    const [old, there] = await Promise.all([readStoredMeta(from), readStoredMeta(to)]);
+    return same(old, mark) && same(there, mark);
   };
   leftBehind.mine(mark);
+  let old;
   try {
-    await swapMeta(from, before, mark);
-    if (await storage.getBuffer(`${to}/meta.json`)) throw nameTaken(to);
-    await putMeta(to, mark, 'new'); // holds the address while the files are copied
-    if (!same(await readStoredMeta(to), mark)) throw nameTaken(to);
+    old = await swapMeta(from, before, mark, { inTime });
+    const held = await putMeta(to, mark, 'new'); // holds the address while the files are copied
+    if (!held && !same(await readStoredMeta(to), mark)) throw nameTaken(to);
     await storage.deleteSlug(`${to}/versions/pins`); // see claimSlug
-    if (!(await untouched(mark))) throw changedElsewhere();
     await storage.copySlug(from, to, { before: inTime });
     await storage.copySlug(`${from}/versions`, `${to}/versions`, { before: inTime });
-    if (!(await untouched(mark))) throw changedElsewhere();
-    await swapMeta(to, mark, done);
+    const [clean, whole] = await Promise.all([untouched(), hasAllFiles(to, from)]);
+    if (!clean || !whole) throw changedElsewhere();
+    await swapMeta(to, mark, done, { tag: held, inTime });
   } catch (err) {
     // Removes the copy, or goes on if the last write was stored and only its answer was lost.
-    await settleRename(from, to, { hold: err.unanswered }).catch((e) => {
+    await settleRename(from, to, { hold: err.unanswered, refused: true }).catch((e) => {
       console.error('Could not undo a rename', from, to, e);
       settleSoon(from, to);
     });
-    if (!same(await readStoredMeta(to).catch(() => null), done)) throw err;
-    const old = await readStoredMeta(from);
-    if (!old || goneForGood(old)) return;
+    const finished = same(await readStoredMeta(to).catch(() => null), done);
+    const left = await readStoredMeta(from).catch(() => mark);
+    const gone = !left || goneForGood(left);
+    if (!finished) throw gone ? changedElsewhere() : err; // deleted on another server meanwhile
+    if (gone) return;
+    old = undefined;
   }
-  let whole;
+  // The file is at the new address now, and the old one is closed. See readMeta.
   try {
-    whole = await untouched(done) && await hasAllFiles(to, from);
-    if (whole) return await removeInSteps(from, mark, { inTime });
+    await removeInSteps(from, mark, { inTime, tag: old });
   } catch (err) {
+    const left = err.code === 'changed_elsewhere' && await readStoredMeta(from).catch(() => null);
+    // Another server had read the original before it was marked, and saved its change just now.
+    if (left && !left.renamingTo && left.trashedAt === undefined && left.createdAt === before.createdAt) {
+      await setAside(from, left, to);
+      throw new ApiError(409, `Somebody changed this file while it was renamed. The renamed file is at "${to}". The changed one is still at "${from}", turned off.`, 'changed_elsewhere');
+    }
     console.error('Could not finish a rename', from, to, err);
+    settleSoon(from, to);
+    throw unfinished(to);
   }
-  settleSoon(from, to);
-  if (whole !== false) throw unfinished(to);
-  throw new ApiError(409, `This file changed somewhere else while it was renamed, so it is still at "${from}" too. Check both addresses.`, 'changed_elsewhere');
+}
+
+// A version that nobody may lose, at an address that a rename has closed. It stays there turned off, so
+// it does not go on with the access that the file had before.
+async function setAside(slug, meta, to) {
+  const off = { ...meta, disabled: true, updatedAt: nextUpdatedAt(meta) };
+  delete off.renamingTo;
+  delete off.renamingId;
+  retirePins(off);
+  await swapMeta(slug, meta, off);
+  await storage.flush?.();
+  console.error(`"${slug}" was renamed to "${to}", but it was changed at the old address too. That version is in the library, turned off.`);
 }
 
 // Before an original goes: is every file of it at the other address too? Pins end with a rename, so
@@ -2350,13 +2401,16 @@ async function removeArtifact(slug, expected, createdAt) {
 // server write that, and the others keep away from it, so nobody deletes what comes after. On S3 the
 // record is also the last to go. With `hold` nothing more is removed now: a call that got no answer may
 // still land here, and the scan clears the address when that is over.
-async function removeInSteps(slug, meta, { inTime = deadline(), hold = false } = {}) {
+async function removeInSteps(slug, meta, { inTime = deadline(), hold = false, tag } = {}) {
   const ended = endedRecord({ ...meta, slug });
   if (!hold) leftBehind.mine(ended);
-  await swapMeta(slug, meta, ended);
+  await swapMeta(slug, meta, ended, { tag, inTime });
   if (hold) return void leftBehind.stopped(slug, ended); // starts the wait
   await storage.deleteSlug(slug, { before: inTime }).catch((err) => {
-    if (err.unanswered) leftBehind.notMine(ended);
+    if (err.unanswered) {
+      leftBehind.notMine(ended);
+      leftBehind.stopped(slug, ended); // the wait starts now, not with the next look
+    }
     console.error('Could not finish a delete. The scan retries it', slug, err);
   });
 }
@@ -2380,19 +2434,22 @@ async function endForGood(slug, meta) {
 // Before a new file takes an address. A permanent delete that did not finish is finished here, and
 // pins and feedback that a stopped delete left behind must not become the new file's.
 async function claimSlug(slug) {
-  let meta = await readStoredMeta(slug);
+  const look = async () => {
+    const buf = await storage.getBuffer(`${slug}/meta.json`);
+    const found = buf && parseRecord(buf);
+    if (buf && !found) throw damaged(slug);
+    return found;
+  };
+  let meta = await look();
   if (goneForGood(meta)) {
     // Another server may still be removing its files, and would then remove the new ones.
     if (!leftBehind.stopped(slug, meta)) throw notFreeYet(slug);
     await removeArtifact(slug).catch((err) => { throw err.code === 'changed_elsewhere' ? notFreeYet(slug) : err; });
-    meta = await readStoredMeta(slug);
+    meta = await look();
     if (goneForGood(meta)) throw notFreeYet(slug);
   }
-  if (!meta) {
-    await refuseDamaged(slug);
-    // On a shared store only after the address is taken, or this could remove the pins of a newer file.
-    if (!sharedStore) await storage.deleteSlug(`${slug}/versions/pins`);
-  }
+  // On a shared store only after the address is taken, or this could remove the pins of a newer file.
+  if (!meta && !sharedStore) await storage.deleteSlug(`${slug}/versions/pins`);
   return meta;
 }
 
@@ -2400,10 +2457,9 @@ async function claimSlug(slug) {
 // the old slug and carries that mark is a rename that is under way or stopped. Any other folder with a
 // foreign slug was put there by hand and is left alone.
 const stoppedRename = (meta, slug) => !!meta && meta.slug !== slug && meta.renamingTo === slug;
-// After renameByCopy stored the new record. `updatedAt` tells if the original was edited since, as an
-// older version of the app would allow.
-const renamedAway = (from, meta) => !!from?.renamingTo && from.renamingTo === meta?.slug && from.trashedAt === undefined
-  && meta.renamedFrom?.slug === from.slug && meta.renamedFrom.updatedAt === from.updatedAt && meta.createdAt === from.createdAt;
+// After renameByCopy stored the new record: is `meta` the file that `from` became? It stays true when the
+// file is changed at the new address.
+const cameFrom = (from, meta) => !!from?.renamingId && from.renamingTo === meta?.slug && meta.renamedFrom?.id === from.renamingId;
 // A response the other side lacks counts as new even if the owner deleted it there: two servers'
 // clocks cannot tell.
 async function hasAllFeedback(kept, spare) {
@@ -2413,7 +2469,7 @@ async function hasAllFeedback(kept, spare) {
 
 // Finishes a rename that stopped, or undoes it. The caller holds both slugs. Does nothing while another
 // server may still be at it. See lib/left-behind.js.
-async function settleRename(was, slug, { hold = false } = {}) {
+async function settleRename(was, slug, { hold = false, refused = false } = {}) {
   const [meta, from] = await Promise.all([readStoredMeta(slug), readStoredMeta(was)]);
   const waiting = stoppedRename(meta, slug) && meta.slug === was;
   const marked = from?.slug === was && from.renamingTo === slug;
@@ -2421,11 +2477,25 @@ async function settleRename(was, slug, { hold = false } = {}) {
   // A file that has arrived at the new address may be edited there. That is no sign of the rename.
   if (!leftBehind.stopped(`${was} ${slug}`, from, waiting ? meta : null)) return;
   if (!waiting) {
-    if (renamedAway(from, meta) && await hasAllFeedback(slug, was) && await hasAllFiles(slug, was)) {
+    // The new address had every file before it got its record, so the original goes, whatever happened
+    // there since. Only a change at the old address is kept, as an older version of the app would allow.
+    if (!cameFrom(from, meta)) await dropMark(from);
+    else if (meta.renamedFrom.updatedAt !== from.updatedAt || from.trashedAt !== undefined) await setAside(was, from, slug);
+    else {
+      if (await moveFeedback(storage, was, slug)) await recount(slug);
       if (sharedStore) await removeInSteps(was, from);
       else await storage.deleteSlug(was);
       await storage.flush?.();
-    } else await dropMark(from);
+    }
+    return;
+  }
+  // On S3 the original only goes after the new address has a record of its own. So here somebody deleted
+  // it: another server just now, or 1.9.2 after this version had stopped. Then a refused rename leaves
+  // nothing, and neither does one that had not copied the content yet.
+  const deleted = !storage.move && !(from?.slug === was && from.createdAt === meta.createdAt && !goneForGood(from));
+  if (deleted && (refused || !(await hasContent(slug, meta)))) {
+    await removeInSteps(slug, meta, { hold });
+    if (marked) await dropMark(from);
     return;
   }
   if (from?.slug === was && from.createdAt === meta.createdAt) {
@@ -2452,9 +2522,11 @@ async function settleRename(was, slug, { hold = false } = {}) {
     else seedTokenEpoch(meta);
   }
   meta.slug = slug;
+  if (deleted) meta.disabled = true;
   retirePins(meta);
   meta.updatedAt = nextUpdatedAt(meta);
   await dropMark(meta);
+  if (deleted) console.error(`A rename of "${was}" to "${slug}" stopped halfway, and "${was}" was deleted after that. The copy is at "${slug}", turned off. Delete it if you do not need it.`);
   if (marked) await dropMark(from);
   stoppedRenames.delete(was);
 }
@@ -2466,14 +2538,20 @@ async function findAgain(was, slug) {
   const [meta, from] = await Promise.all([readStoredMeta(slug), readStoredMeta(was)]);
   if (meta?.slug !== was || meta.trashedAt !== undefined || stoppedRename(meta, slug) || from?.createdAt === meta.createdAt) return;
   if (!leftBehind.stopped(`${was} ${slug}`, meta)) return;
-  const content = meta.type === 'zip' ? `${siteRoot({ ...meta, slug })}/` : sourceKey({ ...meta, slug });
-  if (!content || !(await storage.listKeys(slug)).some((key) => (meta.type === 'zip' ? key.startsWith(content) : key === content))) return;
+  if (!(await hasContent(slug, meta))) return;
   meta.slug = slug;
   meta.disabled = true;
   retirePins(meta);
   meta.updatedAt = nextUpdatedAt(meta);
   await dropMark(meta);
   console.error(`Found "${slug}" again. Its rename from "${was}" stopped halfway on an older version. It is in the library, turned off. Turn it on if it should be online.`);
+}
+
+// Is what the record describes there at all? The folder can have another name than the record says.
+async function hasContent(slug, meta) {
+  const site = meta.type === 'zip';
+  const content = site ? `${siteRoot({ ...meta, slug })}/` : sourceKey({ ...meta, slug });
+  return !!content && (await storage.listKeys(slug)).some((key) => (site ? key.startsWith(content) : key === content));
 }
 
 async function dropMark(meta) {
@@ -2511,7 +2589,7 @@ async function checkSettled(slug, meta, { original = false } = {}) {
   if (meta.slug !== slug) return;
   // On a shared store any mark can be one that another server has just set.
   if ((meta.renamingTo && (sharedStore || stoppedRename(await readStoredMeta(meta.renamingTo), meta.renamingTo)))
-    || (original && meta.renamedFrom && renamedAway(await readStoredMeta(meta.renamedFrom.slug), meta))) {
+    || (original && meta.renamedFrom && cameFrom(await readStoredMeta(meta.renamedFrom.slug), meta))) {
     throw new ApiError(409, 'A rename of this file has not finished. Try again in a few minutes.', 'rename_unfinished');
   }
 }
@@ -3774,7 +3852,10 @@ function versionAction(action) {
           }
           return info;
         }
-        if (action === 'limit') return setVersionLimit(storage, meta, req.body?.limit);
+        if (action === 'limit') {
+          if (meta.renamingTo) await checkSettled(slug, meta);
+          return setVersionLimit(storage, meta, req.body?.limit);
+        }
         if (action === 'preview' || action === 'compare') {
           if (meta.disabled) throw new ApiError(404, 'artifact not found', 'artifact_disabled');
           if (isExpired(meta)) throw new ApiError(410, 'artifact expired');
@@ -3861,7 +3942,8 @@ async function exportRecords() {
   const whole = new Set(records.filter(({ slug, meta }) => meta?.slug === slug).map(({ slug }) => slug));
   for (const { slug, meta } of records) {
     if (meta?.slug === slug && SLUG_RE.test(slug)) {
-      if (!goneForGood(meta)) metas.push(meta);
+      const moved = meta.renamingTo && records.some((there) => there.slug === meta.renamingTo && cameFrom(meta, there.meta));
+      if (!moved && !goneForGood(meta)) metas.push(meta);
     } else if (stoppedRename(meta, slug)) {
       if (!whole.has(meta.slug)) skipped.push({ slug, reason: 'a rename has not finished' });
     }

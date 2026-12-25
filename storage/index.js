@@ -36,8 +36,10 @@
 // caller's time is up. A call that got no answer rejects with `unanswered` set: it may still land.
 //
 // onlyIf is for a store that several servers share: 'new' writes only if nothing is there, a fingerprint
-// only if the object still has it. put answers false when it did not write. A store that cannot check
-// writes anyway, so the caller looks before and after. Stores for one server ignore onlyIf.
+// only if the object still has it. put answers false when it did not write, and the new fingerprint (or
+// true) when the store itself has checked. With no answer the store cannot check, so the caller reads the
+// object again. A guarded put that fails with `unanswered` may have been stored. Stores for one server
+// ignore onlyIf.
 //
 // flush() is optional. The app calls `await storage.flush?.()` at the end of each logical
 // write (publish / replace / patch / delete), so a backend that batches — the git backend

@@ -32,7 +32,7 @@ function hashBytes(buf) {
 //   get(key)         -> Promise<Buffer|null>
 //   size(key)        -> Promise<number|null>
 //   fingerprint?(key) -> Promise<{ size, fingerprint }|null>
-//   put(key, buf, contentType, onlyIf?) -> Promise<false|void>   (upsert; onlyIf: see storage/index.js)
+//   put(key, buf, contentType, onlyIf?) -> Promise<boolean|void>   (upsert; onlyIf: see storage/index.js)
 //   inventory()      -> Promise<[{key, size, stamp}]>  record versions and lengths outside ZIP folders
 //   listMetas(keys?) -> Promise<[{slug, buffer}]>
 //   listKeys(folder) -> Promise<[key]>
@@ -76,7 +76,9 @@ export function makeSqlStore(driver) {
 
     async put(key, data, { contentType, onlyIf } = {}) {
       assertSafeKey(key);
-      return driver.put(key, toBuffer(data), contentType, onlyIf);
+      const buf = toBuffer(data);
+      const stored = await driver.put(key, buf, contentType, onlyIf);
+      return onlyIf && stored ? hashBytes(buf) : stored;
     },
 
     async listMetas({ previous } = {}) {

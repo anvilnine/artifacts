@@ -1,6 +1,7 @@
 // Two servers on one S3 store. S3 cannot rename a folder, so another server can look in the middle.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import AdmZip from 'adm-zip';
 
 import { startS3 } from './helpers/s3.js';
 import { startServer } from './helpers/server.js';
@@ -195,4 +196,157 @@ test('a rename that runs out of time copies nothing more, and a copy without an 
   server.signal('SIGUSR2');
   await server.api('GET', '/healthz');
   assert.equal((await publish()).status, 201);
+});
+
+const ZIP = { 'Content-Type': 'application/zip' };
+const clock = { NODE_OPTIONS: `--import ${new URL('./helpers/clock.js', import.meta.url).href}` };
+const later = async (server) => {
+  server.signal('SIGUSR2');
+  await server.api('GET', '/healthz');
+};
+const site = (...names) => {
+  const zip = new AdmZip();
+  for (const name of ['index.html', ...names]) zip.addFile(name, Buffer.from(`${name} ${names}`));
+  return zip.toBuffer();
+};
+const page = async (server, slug) => {
+  const res = await fetch(`${server.base}/a/${slug}/?raw=1`);
+  return res.status === 200 ? await res.text() : res.status;
+};
+async function oneServer(t, options) {
+  const store = await startS3(options);
+  t.after(() => store.stop());
+  const server = await startServer({ ...store.env, ...clock });
+  t.after(() => server.stop());
+  return { store, server };
+}
+
+test('the old address is closed as soon as the new one has its record, and is always cleared', { skip }, async (t) => {
+  const { store, server } = await oneServer(t);
+  const changes = {
+    zip: () => server.api('PUT', '/api/artifacts/two/zip', site('new.txt'), ZIP),
+    html: () => server.api('PUT', '/api/artifacts/two', { type: 'md', content: 'other type' }),
+    md: () => server.api('PATCH', '/api/artifacts/two/versions', { limit: 1 }),
+  };
+  for (const [type, change] of Object.entries(changes)) {
+    if (type === 'zip') await server.api('POST', '/api/artifacts/zip?slug=one&visibility=public', site('old.txt'), ZIP);
+    else await server.api('POST', '/api/artifacts', { slug: 'one', type, content: 'first', visibility: 'public' });
+    if (type === 'md') await server.api('PUT', '/api/artifacts/one', { type, content: 'second' });
+    assert.notEqual(await page(server, 'one'), 404, type);
+    const held = store.hold(({ method, key }) => method === 'PUT' && key === 'one/meta.json' && store.record('two')?.slug === 'two');
+    const renamed = server.api('PATCH', '/api/artifacts/one', { slug: 'two', visibility: 'private' });
+    await held.reached;
+    assert.equal(await page(server, 'one'), 404, type);
+    held.go(403);
+    assert.equal((await (await renamed).json()).code, 'rename_unfinished', type);
+    assert.equal(await page(server, 'one'), 404, type);
+    assert.deepEqual((await (await server.api('GET', '/api/artifacts')).json()).map((file) => file.slug), ['two'], type);
+    assert.equal((await change()).status, 200, type);
+    await server.api('PATCH', '/api/artifacts/one', { title: 'any request here settles it' });
+    assert.deepEqual([...store.objects.keys()].filter((key) => key.startsWith('one/')), [], type);
+    assert.equal(await page(server, 'two'), 404, type);
+    assert.equal((await server.api('GET', '/api/artifacts/two/source')).status, 200, type);
+    assert.equal((await server.api('DELETE', '/api/artifacts/two')).status, 200, type);
+  }
+});
+
+test('the first guarded write of a server is not repeated without its guard', { skip }, async (t) => {
+  for (const verdict of [409, 503, 'dropped']) {
+    const store = await startS3();
+    t.after(() => store.stop());
+    // Even if the server could not find out at its start what the store can do.
+    store.noProof = true;
+    const [a, b] = await Promise.all([startServer(store.env), startServer(store.env)]);
+    t.after(() => Promise.all([a.stop(), b.stop()]));
+    const held = store.hold(({ method, key }) => method === 'PUT' && key === 'two/meta.json');
+    const first = a.api('POST', '/api/artifacts', { slug: 'two', type: 'md', content: 'A' });
+    await held.reached;
+    assert.equal((await b.api('POST', '/api/artifacts', { slug: 'two', type: 'md', content: 'B' })).status, 201);
+    held.go(verdict);
+    assert.notEqual((await first).status, 201, String(verdict));
+    assert.equal(await text(b, 'two'), 'B', String(verdict));
+  }
+});
+
+test('a zip record that lands late does not break the site that came after it', { skip }, async (t) => {
+  const { store, server } = await oneServer(t);
+  const zip = (method, path, ...names) => server.api(method, path, site(...names), ZIP);
+  const record = ({ method, key }) => method === 'PUT' && key === 'one/meta.json' && [...store.objects.keys()].some((name) => name.endsWith('/first.txt'));
+  for (const [method, path] of [['POST', '/api/artifacts/zip?slug=one&visibility=public'], ['PUT', '/api/artifacts/one/zip']]) {
+    const held = store.hold(record);
+    const first = zip(method, path, 'first.txt');
+    const late = await held.reached;
+    store.drop();
+    assert.equal((await first).status, 500, method);
+    assert.equal((await zip(method, path, 'second.txt')).status, method === 'POST' ? 201 : 200, method);
+    late.write();
+    assert.equal(await page(server, 'one'), 'index.html second.txt', method);
+  }
+  // Without a second try the late one counts, with all its files.
+  const held = store.hold(({ method, key }) => method === 'PUT' && key === 'one/meta.json');
+  const last = zip('PUT', '/api/artifacts/one/zip', 'last.txt');
+  const late = await held.reached;
+  store.drop();
+  await last;
+  assert.equal(await page(server, 'one'), 'index.html second.txt');
+  late.write();
+  assert.equal(await page(server, 'one'), 'index.html last.txt');
+});
+
+test('a rename that is refused because the file was deleted leaves nothing', { skip }, async (t) => {
+  for (const conditional of ['kept', 'ignored']) {
+    const { store, a, b } = await twoServers(t, { conditional });
+    // The delete has read the record before the rename marks it, and stores its own after that.
+    const held = store.hold(({ method, key }) => method === 'PUT' && key === 'one/meta.json');
+    const copy = store.hold((call) => call.copy);
+    const deleted = b.api('DELETE', '/api/artifacts/one');
+    await held.reached;
+    const renamed = a.api('PATCH', '/api/artifacts/one', { slug: 'two' });
+    await copy.reached;
+    held.go();
+    const status = (await deleted).status;
+    copy.go();
+    const renameStatus = (await renamed).status;
+    assert.equal(store.record('two')?.slug, conditional === 'kept' ? 'two' : undefined);
+    assert.deepEqual([status, renameStatus], conditional === 'kept' ? [409, 200] : [200, 409]);
+  }
+});
+
+test('a copy whose original was deleted on an older version comes back turned off', { skip }, async (t) => {
+  const { store, server } = await oneServer(t);
+  await server.api('POST', '/api/artifacts', { slug: 'one', type: 'md', content: 'deleted', visibility: 'public' });
+  const mark = { ...store.record('one'), renamingTo: 'two', renamingId: 'a' };
+  for (const slug of ['two', 'six']) store.objects.set(`${slug}/meta.json`, Buffer.from(JSON.stringify({ ...mark, renamingTo: slug })));
+  store.objects.set('two/source.md', store.objects.get('one/source.md')); // `six` had no content yet
+  for (const key of store.objects.keys()) if (key.startsWith('one/')) store.objects.delete(key);
+  for (const slug of ['two', 'six']) await server.api('PATCH', `/api/artifacts/${slug}`, { title: 'x' });
+  await later(server);
+  for (const slug of ['two', 'six']) await server.api('PATCH', `/api/artifacts/${slug}`, { title: 'x' });
+  assert.equal(store.record('two').disabled, true);
+  assert.equal(await page(server, 'two'), 404);
+  assert.equal(store.record('six'), null);
+});
+
+test('the wait after a delete without an answer starts with the delete', { skip }, async (t) => {
+  const { store, server } = await oneServer(t);
+  await server.api('POST', '/api/artifacts', { slug: 'one', type: 'md', content: 'old' });
+  const held = store.hold(({ method, key }) => method === 'DELETE' && key === 'one/source.md');
+  const deleted = server.api('DELETE', '/api/artifacts/one');
+  await held.reached;
+  store.drop();
+  assert.equal((await deleted).status, 200);
+  await later(server);
+  assert.equal((await server.api('POST', '/api/artifacts', { slug: 'one', type: 'md', content: 'new' })).status, 201);
+});
+
+test('a good record that arrives between two looks is not called damaged', { skip }, async (t) => {
+  const { store, a, b } = await twoServers(t);
+  let look = 0;
+  const held = store.hold(({ method, key }) => method === 'GET' && key === 'two/meta.json' && ++look === 3);
+  const second = a.api('DELETE', '/api/artifacts/two');
+  await held.reached;
+  assert.equal((await b.api('POST', '/api/artifacts', { slug: 'two', type: 'md', content: 'good' })).status, 201);
+  held.go();
+  assert.notEqual((await (await second).json()).code, 'record_damaged');
+  assert.equal(await text(a, 'two'), 'good');
 });
