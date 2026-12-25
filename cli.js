@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import AdmZip from 'adm-zip';
 
 import { parseReleaseNotes } from './lib/app-build.js';
-import { APP_TYPES, DESKTOP_PLATFORMS, isAppType } from './lib/app-types.js';
+import { APP_TYPES, isAppType } from './lib/app-types.js';
 import { sweepOrphans, SWEEP_MIN_AGE_MS } from './lib/artifact-files.js';
 import { brandingPatchFromFlags } from './lib/branding.js';
 import { previewReach } from './lib/social.js';
@@ -14,9 +14,11 @@ import { PREVIEW_MAX_BYTES, sniffImageType } from './lib/preview.js';
 import { artifactExpired } from './lib/expiry.js';
 import { createStorage } from './storage/index.js';
 
-const USAGE = `artifacts — publish to a self-hosted artifacts instance
+const USAGE = `Publish to a self-hosted Dropkiln instance.
 
 Usage:
+  artifacts --help
+  artifacts --version
   artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text]
   artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
   artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
@@ -66,14 +68,14 @@ const EXT_TYPES = {
 
 // App builds go to their own endpoint as the raw file, with the other settings in the query
 // string, the way a zip deploy does.
-async function sendAppBuild(method, apiPath, file, type, settings) {
+async function sendAppBuild(method, apiPath, file, bytes, type, settings) {
   // Checked before the upload, because the notes go up after it.
   let releaseNotes;
   try { releaseNotes = parseReleaseNotes(opts.notes ?? ''); } catch (err) { fail(err.message.replace('releaseNotes', '--notes')); }
-  const params = new URLSearchParams({ type });
+  const params = new URLSearchParams({ type, filename: path.basename(file) });
   for (const [k, v] of Object.entries(settings)) if (v !== undefined && v !== '') params.set(k, v);
   const out = JSON.parse(await api(method, `${apiPath}?${params}`, {
-    body: await fs.readFile(file),
+    body: bytes,
     contentType: 'application/octet-stream',
   }));
   const app = out.app || {};
@@ -85,7 +87,7 @@ async function sendAppBuild(method, apiPath, file, type, settings) {
   return out;
 }
 
-const { values: opts, positionals } = parseArgs({
+const { values: opts, positionals } = parseOptions({
   options: {
     url: { type: 'string' },
     key: { type: 'string' },
@@ -121,15 +123,25 @@ const { values: opts, positionals } = parseArgs({
     notes: { type: 'string' },
     clear: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
+    version: { type: 'boolean' },
   },
   allowPositionals: true,
 });
 
 const [command, ...args] = positionals;
 
-if (opts.help || !command) {
+if (opts.help) {
   console.log(USAGE);
-  process.exit(command ? 0 : 1);
+  process.exit(0);
+}
+if (opts.version) {
+  const { version } = JSON.parse(await fs.readFile(new URL('./package.json', import.meta.url), 'utf8'));
+  console.log(version);
+  process.exit(0);
+}
+if (!command) {
+  console.log(USAGE);
+  process.exit(1);
 }
 
 if (opts.replace && command !== 'deploy') fail('--replace requires deploy');
@@ -141,18 +153,30 @@ if (opts.ttl !== undefined) {
 const url = (opts.url || process.env.ARTIFACTS_URL || '').replace(/\/$/, '');
 const key = opts.key || process.env.ARTIFACTS_API_KEY;
 
-// Every verb but `sweep` talks to a running instance. `sweep` opens the configured store
-// directly, so it needs the server's env (DATA_DIR / STORAGE_BACKEND) and no URL at all.
-if (!url && command !== 'sweep') fail('server URL required: pass --url or set ARTIFACTS_URL');
+async function request(apiPath, options) {
+  if (!url) fail('Pass --url or set ARTIFACTS_URL to the server address.');
+  try {
+    return await fetch(url + apiPath, options);
+  } catch {
+    fail(`Check ARTIFACTS_URL because the server at ${url} could not be reached.`);
+  }
+}
+
+function failResponse(res, body) {
+  if (res.status === 401) fail('Check ARTIFACTS_API_KEY because the server refused your key.');
+  if (res.status === 403 && body.includes('requires \\"')) fail('This command needs an API key with permission to run it.');
+  fail(`${res.status} ${res.statusText}: ${body.trim()}`);
+}
 
 async function api(method, apiPath, { body, contentType, auth = true } = {}) {
   if (auth && !key) fail('API key required: pass --key or set ARTIFACTS_API_KEY');
   const headers = {};
   if (auth) headers.authorization = `Bearer ${key}`;
   if (contentType) headers['content-type'] = contentType;
-  const res = await fetch(url + apiPath, { method, headers, body });
+  const res = await request(apiPath, { method, headers, body });
+  if (res.status === 401) failResponse(res, '');
   const text = await res.text();
-  if (!res.ok) fail(`${res.status} ${res.statusText}: ${text.trim()}`);
+  if (!res.ok) failResponse(res, text);
   return text;
 }
 
@@ -174,8 +198,25 @@ function isZip(bytes) {
 }
 
 function fail(message) {
-  console.error(`artifacts: ${message}`);
+  console.error(`artifacts: ${message.replace(/[\r\n]+/g, ' ')}`);
   process.exit(1);
+}
+
+function parseOptions(options) {
+  try {
+    return parseArgs(options);
+  } catch (err) {
+    fail(err.message);
+  }
+}
+
+function readInputError(err, file) {
+  if (err.code === 'ENOENT' || err.code === 'ENOTDIR') fail(`No file called ${file} here.`);
+  fail(`Can't read ${file}. Check the path and permissions.`);
+}
+
+function readInput(file) {
+  return fs.readFile(file).catch((err) => readInputError(err, file));
 }
 
 function inferType(file) {
@@ -185,10 +226,9 @@ function inferType(file) {
   return type;
 }
 
-// The bytes to send as `content`. A pdf is binary, and the API takes it base64-encoded in the
-// same field every other type uses, so the read encoding is the only thing that differs.
-function readContent(file, type) {
-  return fs.readFile(file, type === 'pdf' ? 'base64' : 'utf8');
+// The API takes PDF bytes as base64 in the same field as text uploads.
+function publishContent(bytes, type) {
+  return bytes.toString(type === 'pdf' ? 'base64' : 'utf8');
 }
 
 function need(count, hint) {
@@ -217,7 +257,7 @@ async function warnUnreachablePreview(slug) {
 // Upload a PNG, JPEG or WebP as the artifact's preview image. The bytes are checked here too, so
 // a wrong file fails before it is sent rather than as a 400 after the upload.
 async function uploadPreviewImage(slug, file) {
-  const bytes = await fs.readFile(file);
+  const bytes = await readInput(file);
   const type = sniffImageType(bytes);
   if (!type) fail(`${file} is not a PNG, JPEG or WebP image`);
   if (bytes.length > PREVIEW_MAX_BYTES) fail(`${file} is over the 2 MB preview limit`);
@@ -240,11 +280,12 @@ switch (command) {
     if (opts.visibility !== undefined && !['public', 'private', 'password'].includes(opts.visibility)) {
       fail('--visibility must be public, private, or password');
     }
+    const bytes = await readInput(args[0]);
     const publishType = inferType(args[0]);
     if (isAppType(publishType)) {
-      await sendAppBuild('POST', '/api/artifacts/app', args[0], publishType, {
+      await sendAppBuild('POST', '/api/artifacts/app', args[0], bytes, publishType, {
         slug: opts.slug,
-        title: opts.title ?? (Object.hasOwn(DESKTOP_PLATFORMS, publishType) ? path.parse(args[0]).name : undefined),
+        title: opts.title,
         tags: opts.tags,
         project: opts.project,
         description: opts.description,
@@ -257,9 +298,9 @@ switch (command) {
       break;
     }
     if (opts.notes) fail('--notes only applies to app builds');
-    const content = await readContent(args[0], publishType);
-    const out = await apiJson('POST', '/api/artifacts', {
-      content,
+    const query = new URLSearchParams({ filename: path.basename(args[0]) });
+    const out = await apiJson('POST', `/api/artifacts?${query}`, {
+      content: publishContent(bytes, publishType),
       type: publishType,
       ttl: opts.ttl,
       ...(opts.slug && { slug: opts.slug }),
@@ -288,14 +329,14 @@ switch (command) {
     }
     const target = args[0];
     let zipBuffer;
-    if ((await fs.stat(target)).isDirectory()) {
+    if ((await fs.stat(target).catch((err) => readInputError(err, target))).isDirectory()) {
       const zip = new AdmZip();
       zip.addLocalFolder(target);
       zipBuffer = zip.toBuffer();
     } else {
-      zipBuffer = await fs.readFile(target);
+      zipBuffer = await readInput(target);
     }
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ filename: path.basename(target) });
     if (opts.slug && !opts.replace) params.set('slug', opts.slug);
     if (opts.ttl) params.set('ttl', opts.ttl);
     if (opts.title) params.set('title', opts.title);
@@ -320,9 +361,10 @@ switch (command) {
 
   case 'update': {
     need(2, '<slug> <file> [--title t] [--type t]');
+    const bytes = await readInput(args[1]);
     const updateType = inferType(args[1]);
     if (isAppType(updateType)) {
-      await sendAppBuild('PUT', `/api/artifacts/${args[0]}/app`, args[1], updateType, {
+      await sendAppBuild('PUT', `/api/artifacts/${args[0]}/app`, args[1], bytes, updateType, {
         title: opts.title,
         tags: opts.tags,
         project: opts.project,
@@ -334,9 +376,9 @@ switch (command) {
       break;
     }
     if (opts.notes) fail('--notes only applies to app builds');
-    const content = await readContent(args[1], updateType);
-    const out = await apiJson('PUT', `/api/artifacts/${args[0]}`, {
-      content,
+    const query = new URLSearchParams({ filename: path.basename(args[1]) });
+    const out = await apiJson('PUT', `/api/artifacts/${args[0]}?${query}`, {
+      content: publishContent(bytes, updateType),
       type: updateType,
       ...(opts.title && { title: opts.title }),
       ...(opts.tags !== undefined && { tags: opts.tags }),
@@ -615,12 +657,12 @@ switch (command) {
     // decoding it as text would write a corrupt copy to -o.
     const slug = encodeURIComponent(args[0]);
     // With a key the API comes first: a zip site can hold a page of its own at /source.
-    const signedIn = key && await fetch(`${url}/api/artifacts/${slug}/source`, {
+    const signedIn = key && await request(`/api/artifacts/${slug}/source`, {
       headers: { Authorization: `Bearer ${key}` }, redirect: 'manual',
     });
     let res = signedIn;
     if (!signedIn?.ok) {
-      const open = await fetch(`${url}/a/${slug}/source`);
+      const open = await request(`/a/${slug}/source`);
       // A source comes as plain text or as a file to save. Anything else is a page of the site.
       if (open.ok && !/^text\/plain/.test(open.headers.get('content-type') || '') && !/^attachment/.test(open.headers.get('content-disposition') || '')) {
         fail(`${args[0]} is a site. ${key ? 'This server or key does not give out its files. A ZIP needs server 1.9.0 and a read key.' : 'Pass a read key to download its files as a ZIP.'}`);
@@ -629,7 +671,7 @@ switch (command) {
       if (open.ok || !signedIn || signedIn.status < 400) res = open;
     }
     const body = Buffer.from(await res.arrayBuffer());
-    if (!res.ok) fail(`${res.status} ${res.statusText}: ${body.toString('utf8').trim()}`);
+    if (!res.ok) failResponse(res, body.toString('utf8'));
     if (/\.zip$/i.test(opts.output || '') && !isZip(body)) fail(`${args[0]} did not come back as a ZIP, so ${opts.output} was not written.`);
     if (opts.output) {
       await fs.writeFile(opts.output, body);
@@ -653,11 +695,11 @@ switch (command) {
     if (opts.margin !== undefined) query.set('margin', opts.margin);
     const suffix = [...query].length ? `?${query}` : '';
     // The PNG is binary, so this path reads the body as bytes rather than going through api().
-    const res = await fetch(`${url}/api/artifacts/${args[0]}/qr${suffix}`, {
+    const res = await request(`/api/artifacts/${args[0]}/qr${suffix}`, {
       headers: { authorization: `Bearer ${key}` },
     });
     const body = Buffer.from(await res.arrayBuffer());
-    if (!res.ok) fail(`${res.status} ${res.statusText}: ${body.toString('utf8').trim()}`);
+    if (!res.ok) failResponse(res, body.toString('utf8'));
     if (opts.output) {
       await fs.writeFile(opts.output, body);
       console.log(opts.output);
@@ -668,5 +710,5 @@ switch (command) {
   }
 
   default:
-    fail(`unknown command "${command}"\n\n${USAGE}`);
+    fail(`Unknown command "${command}".`);
 }

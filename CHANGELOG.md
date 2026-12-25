@@ -7,6 +7,8 @@
 - **Download everything.** `GET /api/export` sends one zip with the original of every file: projects and zipped sites as folders, Trash in its own folder, and `files.json` that lists what each path is. It works with every storage backend and on a `closed` server. See [Getting your files back](docs/api.md#getting-your-files-back).
 - `GET /api/trash/:slug/source` downloads a file that is in Trash.
 - `GET /api/usage` says how the used room divides: current files, earlier versions, previews and Trash.
+- The owner dashboard can read server and help settings, remember visits and getting-started steps, and send feedback to a configured address.
+- GitHub issue templates for bug reports and ideas.
 
 ### Changed
 
@@ -17,6 +19,8 @@
 ### Fixed
 
 - On a full library the dashboard sent an upload twice and marked a free address as invalid.
+- New uploads without a title use the page title, heading or file name. Empty and oversized uploads explain what to change.
+- The CLI reports common errors in plain text and supports `--help` and `--version`. The quick start shows where to create an account and publish the first file.
 
 ## 1.9.2
 

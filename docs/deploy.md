@@ -123,6 +123,10 @@ What to know before turning it on:
 | `ARTIFACTS_ADMIN_USERNAME` | no | — | Seed the admin account on first boot (else use the dashboard setup screen) |
 | `ARTIFACTS_ADMIN_PASSWORD` | no | — | Password for the seeded admin account |
 | `LOGIN_TICKET_PUBLIC_KEY`, `LOGIN_TICKET_URL` | no | unset | Let another service sign the owner in with a one-time ticket, in place of the password. See [Sign-in from another service](auth.md#sign-in-from-another-service) |
+| `HOSTED` | no | unset | Set to `1` if a service runs this server for the owner. |
+| `ACCOUNT_URL` | no | unset | The owner's plan and billing link. Use a full HTTP or HTTPS address. |
+| `HELP_URL` | no | unset | A link to help for the owner. Use a full HTTP or HTTPS address. |
+| `FEEDBACK_URL` | no | unset | Where to send feedback submitted by the owner. Use a full HTTP or HTTPS address without a username or password. With no address, the dashboard can direct feedback to GitHub. |
 | `BASE_URL` | recommended | `http://localhost:3000` | Public origin in returned URLs, with `http://` or `https://` in front; an `https://` value marks the session cookie `Secure` |
 | `CONTENT_URL` | no | unset | Serve artifacts from an address of their own, such as `https://files.example.net`. See [A separate address for artifacts](#a-separate-address-for-artifacts) |
 | `STORAGE_BACKEND` | no | `local` | Storage backend: `local`, `s3`, `git`, `postgres`, or `sqlite` |

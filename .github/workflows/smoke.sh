@@ -77,7 +77,7 @@ curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d 'null' | grepq -F
   || fail "the 400 does not name the problem"
 # ...while a body the parser accepts and the route refuses still answers on the route's own
 # terms, so the new parser branch did not swallow the messages every other 400 carries
-curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d '{"type":"html"}' | grepq -F 'content (non-empty string) is required' \
+curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d '{"type":"html","filename":"empty.html","content":""}' | grepq -F 'empty.html is empty' \
   || fail "a valid body with a bad field lost its own message"
 # nothing about the server leaks either way
 if curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d 'null' | grepq -i 'syntaxerror\|at position\|/data/'; then
@@ -291,7 +291,7 @@ curl -s -X DELETE "$BASE/api/artifacts/ci-preview" -H "$AUTH" > /dev/null
 curl -s -X DELETE "$BASE/api/artifacts/ci-preview-md" -H "$AUTH" > /dev/null
 
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"<h1>preview</h1>","type":"html","slug":"ci-preview","visibility":"public","description":"what this page is","ogImage":"https://example.com/preview.png"}')
+  -d '{"content":"<title>&quot;&lt;b&gt;Q3 &amp; news&lt;/b&gt;</title><h1>preview</h1>","type":"html","slug":"ci-preview","visibility":"public","description":"what this page is","ogImage":"https://example.com/preview.png"}')
 expect_code 201 "$code" "publish with a description and an image"
 
 framed=$(curl -s "$BASE/a/ci-preview")
@@ -301,8 +301,9 @@ printf '%s' "$framed" | grepq -F '<meta property="og:description" content="what 
   || fail "framed view is missing og:description"
 printf '%s' "$framed" | grepq -F '<meta property="og:image" content="https://example.com/preview.png">' \
   || fail "framed view is missing og:image"
-printf '%s' "$framed" | grepq -F '<meta property="og:title" content="ci-preview">' \
-  || fail "framed view is missing og:title"
+[ "$(list_field ci-preview title)" = '"<b>Q3 & news</b>' ] || fail "publish missed the source title"
+printf '%s' "$framed" | grepq -F '<meta property="og:title" content="&quot;&lt;b&gt;Q3 &amp; news&lt;/b&gt;">' \
+  || fail "frame did not escape the source title"
 # The canonical link, never the capability link: an unfurl outlives the paste it came from.
 printf '%s' "$framed" | grepq -F "<meta property=\"og:url\" content=\"$BASE/a/ci-preview\">" \
   || fail "framed view og:url is not the canonical link"
@@ -1382,6 +1383,33 @@ if [ -n "$ADMIN_USER" ] && [ -n "$ADMIN_PASS" ]; then
   code=$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/sessjar -X POST "$BASE/api/keys" -H "$JSON" \
     -d '{"name":"ci-csrf-probe","scopes":["full"]}')
   expect_code 401 "$code" "minting a key with the session cookie alone"
+
+  # The bootstrap key and a cookie without its CSRF token cannot use owner forms.
+  for endpoint in 'GET start' 'PUT start' 'POST feedback'; do
+    verb=${endpoint% *}
+    route=${endpoint#* }
+    code=$(curl -s -o /dev/null -w '%{http_code}' -X "$verb" "$BASE/api/$route" -H "$AUTH")
+    expect_code 401 "$code" "$verb $route refuses a bearer key"
+    code=$(curl -s -o /dev/null -w '%{http_code}' -X "$verb" "$BASE/api/$route" -b /tmp/sessjar -H "$JSON" \
+      -d '{"hidden":true,"kind":"idea","text":"Add a demo."}')
+    expect_code 401 "$code" "$verb $route refuses a forged request"
+  done
+  code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/feedback" -H "$JSON" \
+    -d '{"kind":"idea","text":"Add a demo."}')
+  expect_code 401 "$code" "feedback requires a sign-in"
+  owner_config=$(curl -sf "$BASE/api/config" -b /tmp/sessjar -H "$CSRF")
+  if curl -sf "$BASE/api/config" -H "$AUTH" | grepq -E '"(accountUrl|helpUrl|feedback)":'; then
+    fail "a bearer key can read owner settings"
+  fi
+  if printf '%s' "$owner_config" | grepq -F '"feedback":"github"'; then
+    code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/feedback" -b /tmp/sessjar -H "$CSRF" -H "$JSON" \
+      -d '{"kind":"idea","text":"Add a demo."}')
+    expect_code 404 "$code" "feedback with no receiver is off"
+  fi
+  curl -sf "$BASE/api/start" -b /tmp/sessjar -H "$CSRF" > /dev/null
+  curl -sf -X PUT "$BASE/api/start" -b /tmp/sessjar -H "$CSRF" -H "$JSON" -d '{"hidden":true}' > /dev/null
+  curl -sf "$BASE/api/start" -b /tmp/sessjar -H "$CSRF" | grepq -F '"hidden":true' || fail "onboarding did not stay hidden"
+  curl -sf -X PUT "$BASE/api/start" -b /tmp/sessjar -H "$CSRF" -H "$JSON" -d '{"hidden":false}' > /dev/null
   # The dashboard page carries the token for a browser opening it, and not for script fetching it.
   # Both pages go to a file first: the console is over 100 kB, and `curl | grep -q` on it races
   # SIGPIPE under pipefail (see the console checks further down).

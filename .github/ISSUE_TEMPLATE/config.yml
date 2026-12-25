@@ -1,0 +1,4 @@
+contact_links:
+  - name: Report a security issue privately
+    url: https://github.com/anvilnine/artifacts/blob/main/SECURITY.md
+    about: Follow the instructions in the security policy for vulnerability reports.

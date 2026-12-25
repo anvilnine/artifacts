@@ -19,6 +19,9 @@ export ARTIFACTS_API_KEY=...
 
 ## Commands
 
+Run `artifacts --help` for usage or `artifacts --version` for the installed version.
+The CLI sends errors to stderr and exits with status `1`.
+
 ```
 artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text]
 artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]

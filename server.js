@@ -53,6 +53,9 @@ import { readZipEntry } from './lib/zip-entry.js';
 import { libraryEntries } from './lib/export.js';
 import { zipOut } from './lib/zip-out.js';
 import { createConfigStore } from './lib/config.js';
+import { createFeedback, httpUrl } from './lib/feedback.js';
+import { createStartStore } from './lib/getting-started.js';
+import { fileName, guessArtifactTitle } from './lib/artifact-title.js';
 import { ApiError, clientFacingError } from './lib/errors.js';
 import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
 import { artifactExpired } from './lib/expiry.js';
@@ -118,6 +121,18 @@ try {
   process.exit(1);
 }
 const ARTIFACT_URL = origins.artifactBase;
+const LOCAL_ONLY = /^(?:(?:.+\.)?localhost\.?|127(?:\.\d+){3}|\[::1\])$/i.test(
+  URL.canParse(ARTIFACT_URL) ? new URL(ARTIFACT_URL).hostname : '',
+);
+const HOSTED = process.env.HOSTED === '1';
+const ACCOUNT_URL = httpUrl(process.env.ACCOUNT_URL);
+const HELP_URL = httpUrl(process.env.HELP_URL);
+const FEEDBACK_URL = httpUrl(process.env.FEEDBACK_URL);
+if (process.env.FEEDBACK_URL?.trim() && !FEEDBACK_URL) {
+  console.error('FEEDBACK_URL must be a full http or https address without a username or password.');
+  process.exit(1);
+}
+const sendFeedback = createFeedback(FEEDBACK_URL);
 const OWNER_OPEN_TTL_MS = 5 * 60 * 1000;
 const TRUST_PROXY = (process.env.TRUST_PROXY || 'none').toLowerCase(); // none | cloudflare | xff
 
@@ -130,6 +145,7 @@ if (!API_KEY) {
 // artifact read/write flows through it. Fail-fast here, like the API-key check above.
 const storage = await createStorage();
 const zipSites = createZipSites(storage);
+const readStart = createStartStore(storage);
 
 const nanoid = customAlphabet('abcdefghijklmnopqrstuvwxyz0123456789', 10);
 
@@ -944,7 +960,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
   const meta = existing ? structuredClone(existing) : {
     slug: finalSlug,
     type: 'zip',
-    title: title || finalSlug,
+    title: title || guessArtifactTitle('html', files.find((file) => file.relPath === 'index.html').data.toString('utf8'), input.filename) || finalSlug,
     createdAt: now,
   };
   meta.files = files.length;
@@ -1030,9 +1046,9 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
     ...existing,
     slug: finalSlug,
     type,
-    // A new artifact is named after the app. A replace keeps the title it had unless one is sent:
-    // someone may have renamed it from the dashboard, and the next CI upload should not undo that.
-    title: title !== undefined ? (title || app.name || finalSlug) : (existing?.title || app.name || finalSlug),
+    // A replacement keeps the stored title unless the uploader sends a new one.
+    title: title !== undefined ? (title || app.name || finalSlug)
+      : (existing?.title || guessArtifactTitle(type, '', input.filename) || app.name || finalSlug),
     app,
     createdAt: existing?.createdAt || now,
     updatedAt: now,
@@ -1171,8 +1187,9 @@ const JSON_MAX_BYTES = 10 * 1024 * 1024;
 async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false } = {}) {
   const ttlMs = capLifetime(input.ttl);
   const { content, type = 'html', title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf } = input;
+  const name = fileName(input.filename) || fileName(input.slug) || 'This file';
   if (typeof content !== 'string' || !content.trim()) {
-    throw new ApiError(400, 'content (non-empty string) is required');
+    throw new ApiError(400, `${name} is empty. Choose a file with content and try again.`);
   }
   if (frame !== undefined && typeof frame !== 'boolean') {
     throw new ApiError(400, 'frame must be a boolean');
@@ -1197,7 +1214,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     throw new ApiError(400, `type must be one of: ${TYPES.join(', ')}`);
   }
   limits.accept(type);
-  if (type !== 'pdf') limits.acceptSize(Buffer.byteLength(content), JSON_MAX_BYTES); // a pdf has a limit of its own
+  if (type !== 'pdf') limits.acceptSize(Buffer.byteLength(content), JSON_MAX_BYTES, name); // a pdf has a limit of its own
   // App builds run 20 to 200 MB, past what a JSON body carries, so they have an endpoint of
   // their own that takes the raw file.
   if (isAppType(type)) {
@@ -1240,7 +1257,9 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // Falling back to the slug instead threw the title away on every content-only update: the CLI
   // `update` with no --title, MCP `update_artifact`, and repointing a redirect from the
   // dashboard all did it, and the row simply stopped showing the label.
-  const finalTitle = title !== undefined ? (title || finalSlug) : (existing?.title || finalSlug);
+  const finalTitle = title === undefined
+    ? (existing?.title || guessArtifactTitle(type, content, input.filename) || finalSlug)
+    : (title || finalSlug);
   let html;
   if (type === 'html') html = content;
   else if (type === 'jsx' || type === 'tsx') html = buildJsxHtml(content, finalTitle);
@@ -1250,7 +1269,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // is the decoded Buffer, so the bytes a reader downloads are the bytes that were uploaded.
   let body = content;
   if (type === 'redirect') body = parseRedirectTarget(content, { publishing: true });
-  else if (type === 'pdf') body = parsePdfContent(content);
+  else if (type === 'pdf') body = parsePdfContent(content, name);
   // bpmn is checked here and, when the file has no diagram layout, laid out: what is stored is
   // the drawn file, so /source opens in a modeller as a diagram. See lib/bpmn.js.
   else if (type === 'bpmn') body = (await prepareBpmn(content)).xml;
@@ -2002,12 +2021,14 @@ app.use((req, res, next) => {
 // routing, and a 404 that buffered 10 MB first is still the flood.
 const jsonPublish = express.json({ limit: limits.jsonMax(JSON_MAX_BYTES) });
 const jsonCredential = express.json({ limit: '16kb' });
+const jsonFeedback = express.json({ limit: '80kb' });
 const jsonSmall = express.json({ limit: BIG_BODY_BYTES });
 app.use((req, res, next) => {
   const path = req.path.toLowerCase();
   const credential = path.startsWith('/api/auth/') ||
     (path.startsWith('/a/') && path.endsWith('/unlock'));
   if (credential) return jsonCredential(req, res, next);
+  if (/^\/api\/(feedback|start)\/?$/.test(path)) return next();
   return (req.smallBody ? jsonSmall : jsonPublish)(req, res, next);
 });
 
@@ -2580,7 +2601,8 @@ app.post('/a/:slug/unlock', async (req, res, next) => {
 
 app.post('/api/artifacts', requireAuth('publish'), async (req, res, next) => {
   try {
-    res.status(201).json(await saveArtifact(req.body, { keyId: req.principal.keyId }));
+    const filename = req.body?.filename ?? req.query.filename;
+    res.status(201).json(await saveArtifact({ ...req.body, filename }, { keyId: req.principal.keyId }));
   } catch (err) {
     next(err);
   }
@@ -2604,10 +2626,11 @@ app.put('/api/artifacts/:slug/zip', requireAuth('publish'), accepts('zip'), zipB
 async function uploadZip(req, res, next) {
   try {
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
-      throw new ApiError(400, 'raw zip body required (Content-Type: application/zip)');
+      const name = fileName(req.query.filename) || fileName(req.params.slug) || 'This ZIP upload';
+      throw new ApiError(400, `${name} is empty or unreadable. Send the ZIP file as the request body with Content-Type: application/zip.`);
     }
     const replace = req.method === 'PUT';
-    const input = replace ? { slug: req.params.slug, ttl: req.query.ttl } : req.query;
+    const input = replace ? { slug: req.params.slug, ttl: req.query.ttl, filename: req.query.filename } : req.query;
     res.status(replace ? 200 : 201).json(await saveZipArtifact(req.body, input, replace));
   } catch (err) {
     next(err);
@@ -2620,14 +2643,15 @@ async function uploadZip(req, res, next) {
 const appBody = express.raw({ type: () => true, limit: limits.uploadMax(appMaxBytes()) });
 
 function appQuery(query) {
-  const { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes } = query;
-  return { slug, type, title, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes };
+  const { slug, type, title, filename, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes } = query;
+  return { slug, type, title, filename, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes };
 }
 
 app.post('/api/artifacts/app', requireAuth('publish'), accepts('app'), appBody, async (req, res, next) => {
   try {
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
-      throw new ApiError(400, 'raw build body required: send the app build file as the request body');
+      const name = fileName(req.query.filename) || 'This app build';
+      throw new ApiError(400, `${name} is empty. Send the app build file as the request body.`);
     }
     res.status(201).json(await saveAppArtifact(req.body, appQuery(req.query)));
   } catch (err) {
@@ -2638,7 +2662,8 @@ app.post('/api/artifacts/app', requireAuth('publish'), accepts('app'), appBody, 
 app.put('/api/artifacts/:slug/app', requireAuth('publish'), accepts('app'), appBody, async (req, res, next) => {
   try {
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
-      throw new ApiError(400, 'raw build body required: send the app build file as the request body');
+      const name = fileName(req.query.filename) || req.params.slug;
+      throw new ApiError(400, `${name} is empty. Send the app build file as the request body.`);
     }
     res.json(await saveAppArtifact(req.body, { ...appQuery(req.query), slug: req.params.slug }, { replace: true }));
   } catch (err) {
@@ -2648,7 +2673,8 @@ app.put('/api/artifacts/:slug/app', requireAuth('publish'), accepts('app'), appB
 
 app.put('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next) => {
   try {
-    res.json(await saveArtifact({ ...req.body, slug: req.params.slug }, { replace: true, keyId: req.principal.keyId }));
+    const filename = req.body?.filename ?? req.query.filename;
+    res.json(await saveArtifact({ ...req.body, filename, slug: req.params.slug }, { replace: true, keyId: req.principal.keyId }));
   } catch (err) {
     next(err);
   }
@@ -3324,7 +3350,19 @@ app.delete('/api/projects', requireAuth('publish'), async (req, res, next) => {
 // hostname). Reading it here keeps the QR dialog from calling /link, which would mint a
 // capability token just to print a URL. It is not config: PUT ignores it.
 app.get('/api/config', requireAuth('read'), (req, res) => {
-  res.json({ ...config.current, baseUrl: BASE_URL, artifactUrl: ARTIFACT_URL, previews: { auto: Boolean(PREVIEW_CHROMIUM) && limits.mode !== 'closed' }, limits: limits.settings });
+  const owner = req.principal.session ? {
+    hosted: HOSTED,
+    accountUrl: ACCOUNT_URL,
+    helpUrl: HELP_URL,
+    feedback: FEEDBACK_URL ? 'send' : 'github',
+    version: VERSION,
+    localOnly: LOCAL_ONLY,
+  } : {};
+  res.set('Cache-Control', 'no-store').json({
+    ...config.current, baseUrl: BASE_URL, artifactUrl: ARTIFACT_URL,
+    previews: { auto: Boolean(PREVIEW_CHROMIUM) && limits.mode !== 'closed' },
+    limits: limits.settings, ...owner,
+  });
 });
 
 app.put('/api/config', requireAuth('full'), async (req, res, next) => {
@@ -3338,6 +3376,41 @@ app.put('/api/config', requireAuth('full'), async (req, res, next) => {
     next(err);
   }
 });
+
+app.post('/api/feedback', requireSession, jsonFeedback, async (req, res, next) => {
+  try {
+    const { status, error, retryAfter } = await sendFeedback(req.body);
+    res.set('Cache-Control', 'no-store');
+    if (retryAfter) res.set('Retry-After', String(retryAfter));
+    res.status(status).json(error ? { error } : { ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+async function startStatus(req, res, next) {
+  try {
+    const hidden = req.method === 'PUT' ? req.body?.hidden : undefined;
+    if (req.method === 'PUT' && typeof hidden !== 'boolean') {
+      throw new ApiError(400, 'Send hidden as true or false.');
+    }
+    const metas = await listArtifactMetas({ own: true });
+    const state = await readStart({ visit: req.method === 'GET', hidden });
+    res.set('Cache-Control', 'no-store').json({
+      ...state,
+      steps: {
+        published: metas.length > 0,
+        versioned: metas.some((meta) => versionList(meta).versions.length > 0),
+        keyUsed: auth.keys.some((key) => Boolean(key.lastUsedAt)),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+app.get('/api/start', requireSession, startStatus);
+app.put('/api/start', requireSession, jsonCredential, startStatus);
 
 // `limits` is null on a server without them, which then does not measure old versions and Trash.
 const usageStatus = async () => ({ ...(await usage.status()), limits: limits.limited ? await limits.usage() : null });
@@ -3702,6 +3775,7 @@ function createMcpServer(scopes = SCOPES, keyId = null) {
           .optional()
           .describe('Custom URL slug: 3-64 chars of [a-z0-9-], starting with a letter or digit'),
         title: z.string().optional(),
+        filename: z.string().optional().describe('Original file name, used to name the artifact if it has no title or heading'),
         description: z
           .string()
           .optional()
@@ -4165,12 +4239,22 @@ const PUBLISH_PATH = /^\/api\/artifacts(?:\/[a-z0-9-]+)?(?:\/(?:zip|app))?$/;
 // body-parser throws. A caller error is answered and not logged: a malformed body is a typo on
 // the other end, and a stack trace per typo buries the logs that matter.
 app.use((err, req, res, next) => {
-  if (['POST', 'PUT'].includes(req.method) && PUBLISH_PATH.test(req.path)) usage.failed(err);
+  const publishing = ['POST', 'PUT'].includes(req.method) && PUBLISH_PATH.test(req.path);
+  if (publishing) usage.failed(err);
   const answer = clientFacingError(err);
   if (answer) {
     // A storage call that ran out of time names how long to wait; nothing else here does.
     if (answer.retryAfter) res.set('Retry-After', String(answer.retryAfter));
-    return res.status(answer.status).json({ error: answer.message, ...(answer.code && { code: answer.code }) });
+    let message = answer.message;
+    if (publishing && !req.smallBody && err.type === 'entity.too.large') {
+      const name = fileName(req.query.filename) || fileName(req.query.slug) || 'This upload';
+      const tip = /\/(zip|app)$/.test(req.path)
+        ? 'Choose a smaller file and try again.'
+        : 'Try zipping the file or shrinking its images.';
+      const limit = /^body too large: the (.+)$/.exec(message)?.[1];
+      message = `${name} is too large. ${limit ? `The ${limit}. ` : ''}${tip}`;
+    }
+    return res.status(answer.status).json({ error: message, ...(answer.code && { code: answer.code }) });
   }
   console.error(err);
   res.status(500).json({ error: 'internal server error' });
@@ -4197,6 +4281,7 @@ app.listen(PORT, () => {
   void cleanTrash();
   usage.start();
   console.log(`artifacts-host listening on :${PORT} (base url ${BASE_URL})`);
+  if (!auth.admin && !ticketKey) console.log(`Open ${BASE_URL} to create your account.`);
   if (TRUST_PROXY === 'none') {
     console.warn(
       'TRUST_PROXY=none: rate limits key on the socket address. Behind a proxy or ' +

@@ -112,42 +112,39 @@ It runs as one container with a single admin account and, by default, no databas
 
 ### 1. Run it
 
-Clone, configure, start:
+With Docker and Docker Compose installed, clone the repo and start Dropkiln.
 
 ```bash
 git clone https://github.com/anvilnine/artifacts && cd artifacts
-cp .env.example .env   # set ARTIFACTS_API_KEY (openssl rand -hex 32) and BASE_URL
+printf 'ARTIFACTS_API_KEY=%s\n' "$(openssl rand -hex 32)" > .env
 docker compose up -d
+docker compose logs -f artifacts
 ```
 
-Or skip the clone and run the image directly:
+Or run the image directly.
 
 ```bash
-docker run -d -p 3000:3000 -v artifacts-data:/data \
-  -e ARTIFACTS_API_KEY=$(openssl rand -hex 32) \
-  -e BASE_URL=https://artifacts.example.com \
+docker run -d --name dropkiln -p 127.0.0.1:3000:3000 -v artifacts-data:/data \
+  -e "ARTIFACTS_API_KEY=$(openssl rand -hex 32)" \
   ghcr.io/anvilnine/artifacts:latest
+docker logs -f dropkiln
 ```
 
-### 2. Publish something
+### 2. Create your account
 
+Open [http://localhost:3000](http://localhost:3000) and create your account. Look for the address on the `Open` or `listening` line in the startup log. Press Ctrl+C to stop following the log.
+
+### 3. Publish something
+
+Save a sample file.
 
 ```bash
-curl -s -X POST https://artifacts.example.com/api/artifacts \
-  -H "Authorization: Bearer $ARTIFACTS_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"content": "<h1>hello</h1>", "type": "html", "slug": "hello", "tags": ["demo"]}'
-# {"slug":"hello","url":"https://artifacts.example.com/a/hello"}
+printf '<h1>Hello</h1>\n' > hello.html
 ```
 
-### 3. Let an agent publish
+Click **Choose a file** in the dashboard, select `hello.html`, and click **Publish**. Open the link shown after the upload. The default address works on this computer. To share links with other people, set `BASE_URL` to an address they can reach. See [Deploying](docs/deploy.md).
 
-Add the MCP server to Claude Code. Codex and other clients are in [docs/mcp.md](docs/mcp.md).
-
-```bash
-claude mcp add --transport http artifacts https://artifacts.example.com/mcp \
-  --header "Authorization: Bearer ${ARTIFACTS_API_KEY}" --scope user
-```
+To publish from your terminal or an agent, create a key in the dashboard. See [CLI](docs/cli.md) and [MCP](docs/mcp.md) for the commands.
 
 ## Documentation
 
