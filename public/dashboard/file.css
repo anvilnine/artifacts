@@ -38,7 +38,8 @@
 .fresh > :is(.acts-row, .sent-link) { grid-column: 1 / -1; }
 .fresh-x { grid-area: 1 / 2; align-self: start; }
 .fresh p { display: flex; align-items: center; gap: var(--s2); }
-.fresh svg.i { flex: none; color: var(--ok); }
+.fresh svg.i { flex: none; }
+.fresh > p svg.i { color: var(--ok); }
 .file-status { background: var(--warn-bg); }
 .file-status.bad { background: var(--danger-bg); }
 .file-status p { flex: 1 1 240px; padding-right: var(--s6); }
