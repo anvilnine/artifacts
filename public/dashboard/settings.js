@@ -838,7 +838,7 @@ function renderPreview() {
   const lines = '<div class="pvw-doc"><i></i><i></i><i></i><i></i></div>';
   const toolbar = !S.frame.enabled ? '' : `<div class="pvw-bar">${logo ? mark('pvw-logo') : name ? '' : quiet}
       <div class="pvw-title">${name ? `<small>${esc(name)}</small>` : ''}<b>Project proposal</b></div>
-      <span class="pvw-btn">${ic('download')}<em>Download</em></span><span class="pvw-plain">${ic(kind === 'phone' ? 'dots' : 'copy')}<em>Copy link</em></span></div>`;
+      <span class="pvw-icon pvw-up">${ic('chev')}</span><span class="pvw-icon">${ic('dots')}</span></div>`;
   const pages = {
     desktop: `<div class="pvw-screen wide">${toolbar}${lines}</div>`,
     phone: `<div class="pvw-screen tall">${toolbar}${lines}</div>`,

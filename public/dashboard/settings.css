@@ -142,13 +142,12 @@ body[data-nopublish] .dragmask { display: none; }
 .pvw-title b { font: var(--t-strong); }
 .pvw-logo { flex: none; height: 28px; width: auto; max-width: calc(var(--s8) * 2); object-fit: contain; border-radius: var(--r-ctl); }
 .pvw-quiet { flex: none; width: var(--i-l); height: var(--i-l); }
-.pvw-btn, .pvw-plain { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: var(--s1); height: var(--ctl-s); padding: 0 var(--s3); border-radius: var(--r-ctl); font: var(--t-label); }
-.pvw-btn { background: var(--pvw-fill); color: var(--pvw-on); }
-.pvw-btn.wide { width: 100%; height: var(--ctl); }
-.pvw-btn svg, .pvw-plain svg { width: var(--i-s); height: var(--i-s); }
-.pvw-btn em, .pvw-plain em { font-style: normal; }
-.tall .pvw-btn, .tall .pvw-plain { width: var(--ctl-s); padding: 0; }
-.tall .pvw-btn em, .tall .pvw-plain em { display: none; }
+.pvw-btn { display: flex; align-items: center; justify-content: center; height: var(--ctl); border-radius: var(--r-ctl); background: var(--pvw-fill); color: var(--pvw-on); font: var(--t-label); }
+/* Hide toolbar and the menu, as the real bar draws them. */
+.pvw-icon { display: grid; place-items: center; flex: none; width: var(--ctl-s); height: var(--ctl-s); color: var(--page-muted); }
+.pvw-up svg { transform: rotate(-90deg); }
+.wide .pvw-title { display: flex; align-items: center; gap: var(--s3); }
+.wide .pvw-title small { flex: none; max-width: 40%; padding-right: var(--s3); border-right: 1px solid var(--page-line); font: var(--t-strong); color: var(--page-ink); }
 .tall .pvw-logo { max-width: 56px; }
 .pvw-doc { display: grid; align-content: start; gap: var(--s3); padding: var(--s6); }
 .pvw-doc i { height: var(--s2); border-radius: var(--r-pill); background: var(--page-rule); }
@@ -185,7 +184,6 @@ body[data-nopublish] .dragmask { display: none; }
   .set-seg { justify-self: stretch; }
   .set-seg span { padding: 0 var(--s2); }
   .pvw { padding: var(--s3); }
-  .pvw-screen.wide .pvw-btn em, .pvw-screen.wide .pvw-plain em { display: none; }
   .parts li { grid-template-columns: var(--s3) minmax(0, 1fr) auto; }
   .parts .act { grid-column: 2 / -1; justify-content: flex-start; }
   .parts .act:empty { display: none; }

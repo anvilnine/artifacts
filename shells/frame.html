@@ -69,7 +69,8 @@
     padding: var(--s2); border: 1.5px solid var(--hair); border-radius: 16px;
     background: var(--paper); color: var(--ink); box-shadow: 0 16px 40px rgb(10 6 50 / .28);
   }
-  #menu .act { justify-content: flex-start; width: 100%; min-height: 48px; text-align: left; }
+  /* The same padding as the note under them, so every icon stands in one column. */
+  #menu .act { justify-content: flex-start; width: 100%; min-height: 48px; padding: 0 var(--s3); text-align: left; }
   .menu-head { margin: 0 0 var(--s1); padding: var(--s2) var(--s3) var(--s3); border-bottom: 1px solid var(--hair); font-weight: 600; overflow-wrap: anywhere; }
   .menu-head > bdi { display: block; }
   .menu-head small { display: block; margin-top: var(--s1); font: 400 .8125rem/1.4 var(--sans); color: var(--muted); }
@@ -103,20 +104,24 @@
   #slow { visibility: hidden; max-width: 30ch; }
   #slow.on { visibility: visible; }
 
-  /* Hidden, the toolbar leaves one slim row behind. It takes its own space, so it never sits on
-     top of the file, and the file can never reach the place where the toolbar was. */
+  /* Hidden, the toolbar leaves a small round button in the corner, and the file gets the rest. */
   #reveal {
-    display: none; flex: 0 0 auto; align-items: center; justify-content: center; gap: var(--s2);
-    width: 100%; min-height: 28px; margin: 0; padding: env(safe-area-inset-top) 0 0;
-    border: 0; border-bottom: 1px solid var(--hair); background: var(--paper); color: var(--muted);
-    font: 600 .8125rem/1 var(--sans); cursor: pointer;
+    display: none; place-items: center; position: fixed; z-index: 3;
+    top: calc(var(--s2) + env(safe-area-inset-top)); right: calc(var(--s2) + env(safe-area-inset-right));
+    width: 28px; height: 28px; margin: 0; padding: 0;
+    border: 1px solid var(--hair); border-radius: 50%; background: var(--paper); color: var(--muted);
+    box-shadow: 0 2px 8px rgb(10 6 50 / .2); cursor: pointer;
   }
+  /* A finger gets more room than the button shows. */
+  #reveal::after { content: ''; position: absolute; inset: -8px; }
   #reveal:hover { color: var(--ink); background: var(--hover); }
-  #reveal:focus-visible { outline-offset: -3px; }
+  #reveal span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #reveal svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  @media (pointer: coarse) { #reveal { min-height: 36px; } }
   body.frame-hidden #bar { display: none; }
-  body.frame-hidden #reveal { display: flex; }
+  body.frame-hidden #reveal { display: grid; }
+  /* A pinned copy keeps a row of its own: the file never reaches where the real toolbar was. */
+  body.frame-hidden:has(#pinrow) #reveal { display: flex; justify-content: center; position: static; flex: 0 0 auto; width: 100%; height: auto; min-height: 28px; padding: env(safe-area-inset-top) 0 0; border-width: 0 0 1px; border-radius: 0; box-shadow: none; }
+  body.frame-hidden:has(#pinrow) #reveal::after { content: none; }
   @media (prefers-reduced-motion: reduce) { #loading { transition: none; } }
 </style>
 <!-- Without JavaScript only what works stays: Download, and the menu, which the browser opens itself. -->
@@ -140,7 +145,7 @@
     </div>
   </header>{{FIXED}}
 
-  <button id="reveal" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>Show toolbar</button>
+  <button id="reveal" type="button" title="Show toolbar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg><span>Show toolbar</span></button>
 
   <div id="workspace">
     <main id="stage">
