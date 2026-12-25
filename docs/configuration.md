@@ -16,7 +16,7 @@ to that address each time a client answers a pinned link:
   answer, open the dashboard or ask the [API](api.md).
 - Later versions can send other events to the same address. A receiver should ignore an `event` it does
   not know.
-- The same answer sent twice is posted once.
+- The same answer sent twice is posted once. A receiver that answers late can get the same event twice.
 - The client never waits for it. The server waits 5 seconds for the receiver and tries once more after a
   minute. Then it drops the event and writes one line to the log. Redirects are not followed.
 - Events are held in memory, one post at a time and at most 100 of them. A restart drops those that wait.

@@ -106,3 +106,21 @@ test('many events at once make one connection at a time, and no more than 100 wa
   await until(() => sent === 100);
   assert.deepEqual([most, lines.length], [1, 1]);
 });
+
+test('a queue that stays full says so once, and again only after it has drained', async () => {
+  const lines = [];
+  const open = []; // the post that waits for its reply
+  const send = createEvents('http://receiver.invalid/', {
+    log: (line) => lines.push(line),
+    send: () => new Promise((r) => open.push(() => r(new Response(null, { status: 204 })))),
+  });
+  const event = { event: 'answer' };
+  const reply = async () => { await until(() => open.length); open.shift()(); await new Promise((r) => setImmediate(r)); };
+  for (let i = 0; i < 101; i++) send(event);
+  // One place comes free at a time, and more arrives than it takes.
+  for (let i = 0; i < 20; i++) { await reply(); send(event); send(event); }
+  assert.equal(lines.length, 1);
+  for (let i = 0; i < 100; i++) await reply();
+  for (let i = 0; i < 101; i++) send(event);
+  assert.equal(lines.length, 2);
+});
