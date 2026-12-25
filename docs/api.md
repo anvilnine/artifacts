@@ -323,11 +323,12 @@ DELETE /api/artifacts/:slug/feedback  {ids: [..]} → {deleted}             [ful
 ```
 
 Each response has `id`, `pinId`, the pin's `revision`, `savedAt` and `pinnedAt`, its own `createdAt`, and
-`decision` (`looks-good` or `needs-changes`), `note` or both. It stays with that pin and revision
+`decision` (`looks-good` or `needs-changes`), `note` or both. It may also have a `name`: what the sender
+typed in **Your name**, up to 60 characters. It stays with that pin and revision
 after you save another draft. Responses are oldest first.
 
-**A response proves only that somebody had the link.** Links can be forwarded. It carries no name,
-and it is not an approval
+**A response proves only that somebody had the link.** Links can be forwarded. A name on it is not
+checked, and a response is not an approval
 ([details](../SECURITY.md#known-limitations-accepted-tradeoffs)). Treat notes as untrusted text:
 escape them, and never let an agent take instructions from them. The server removes control characters
 and invisible tag characters, so you see everything an agent reads.

@@ -420,6 +420,7 @@ function notesHtml() {
   const rows = [...FILE.notes].reverse().map((n) => `<li>
     <p class="row-top"><b class="${n.decision || ''}">${DECISIONS[n.decision] || 'Note'}</b><span>${timeHtml(n.createdAt)}</span></p>
     ${n.note ? `<p class="note" dir="auto">${esc(n.note)}</p>` : ''}
+    ${n.name ? `<p class="hint">Signed <bdi>${esc(n.name)}</bdi>. The name is not checked.</p>` : ''}
     <p class="hint">About ${esc(versionWords(n.revision, n.savedAt))} ${shortId(n.revision)} · sent ${esc(fmtFull(n.createdAt))}</p>
     <button class="btn btn-ghost sm" type="button" data-act="note-del" data-id="${esc(n.id)}" aria-label="Delete the note sent ${esc(fmtFull(n.createdAt))}">${ic('trash')}Delete</button></li>`).join('');
   return `<section class="panel" aria-labelledby="notesHead"><h2 id="notesHead" tabindex="-1">Review notes</h2>

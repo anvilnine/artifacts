@@ -12,7 +12,9 @@
     <textarea id="answerNote" name="note" rows="3" dir="auto" aria-describedby="answerError answerCount answerHint"></textarea>
     <p class="field-error" id="answerError" role="alert"></p>
     <p class="count" id="answerCount" hidden></p>
-    <p class="hint" id="answerHint">Your name is not added. Anyone who can edit this file can read your answer. You cannot change it after sending, so leave out passwords and other secrets.</p>
+    <label for="answerName">Your name (optional)</label>
+    <input id="answerName" type="text" maxlength="60" autocomplete="name" dir="auto">
+    <p class="hint" id="answerHint">A name is added only if you type one. Anyone who can edit this file can read your answer. You cannot change it after sending, so leave out passwords and other secrets.</p>
     <button class="main-btn" id="answerSend" type="submit">Send answer</button>
     <p class="send-state" id="answerState" role="status"></p>
     <button class="line-btn" id="answerCopy" type="button" hidden>Copy your note</button>
@@ -61,7 +63,11 @@
     border: 1.5px solid var(--edge); border-radius: 10px; background: var(--raised); color: var(--ink);
     font: 400 1rem/1.45 var(--sans);
   }
-  .answer textarea:focus-visible { outline-offset: 0; border-color: var(--acc-t); }
+  .answer input {
+    display: block; width: 100%; min-height: 48px; padding: var(--s2) var(--s3);
+    border: 1.5px solid var(--edge); border-radius: 10px; background: var(--raised); color: var(--ink); font: 400 1rem/1.45 var(--sans);
+  }
+  .answer textarea:focus-visible, .answer input:focus-visible { outline-offset: 0; border-color: var(--acc-t); }
   .answer textarea[aria-invalid="true"] { border-color: var(--danger); }
   .field-error { margin: var(--s2) 0 0; padding: var(--s2) var(--s3); border-radius: 8px; background: var(--danger-bg); color: var(--danger); font-weight: 600; }
   .field-error:empty { margin: 0; padding: 0; }
@@ -88,7 +94,9 @@
   const $ = id => document.getElementById(id);
   const panel = $('answer'), form = $('answerForm'), note = $('answerNote'), send = $('answerSend');
   const error = $('answerError'), state = $('answerState'), count = $('answerCount'), copy = $('answerCopy');
-  const open = $('answerOpen'), sent = $('answerSent');
+  const open = $('answerOpen'), sent = $('answerSent'), name = $('answerName');
+  // The name is remembered on this phone, for the next answer.
+  const nameKey = 'dk-answer-name';
   const choices = [...form.querySelectorAll('.choice')];
   const LIMIT = 2000;
   // Kept in this tab, so a reload or a phone that drops the page does not lose what was typed.
@@ -154,6 +162,7 @@
     if (draft) { note.value = draft.note || ''; choose(draft.decision); measure(); }
   } catch {}
   if (stored('localStorage', sentKey)) marked();
+  name.value = stored('localStorage', nameKey) || '';
 
   open.addEventListener('click', () => {
     if (!panel.hidden) return show(false);
@@ -185,7 +194,7 @@
     e.preventDefault();
     if (sending) return;
     calm();
-    const mine = { note: note.value, decision: decision() };
+    const mine = { note: note.value, decision: decision(), name: name.value.trim() };
     const length = mine.note.trim().length;
     if (!length && !mine.decision) return fail('Write a note, or choose Looks good or Needs changes.');
     if (length > LIMIT) return fail('The note is ' + (length - LIMIT) + ' characters too long.');
@@ -204,6 +213,7 @@
       });
       if (r.ok) {
         store('localStorage', sentKey, '1');
+        store('localStorage', nameKey, mine.name || null);
         marked();
         // Something typed while it was on its way stays in the form.
         if (note.value !== mine.note || decision() !== mine.decision) return refuse('Sent. What you changed since then is still here.');
