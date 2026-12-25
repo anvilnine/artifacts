@@ -101,9 +101,12 @@ test('a file that an old version lost halfway through a rename comes back, turne
     await writeFile(folder(name, 'source.md'), name);
     await writeFile(folder(name, 'meta.json'), record(slug, day));
   }
+  // One damaged record must not stop the search for the others.
+  await mkdir(folder('empty'));
+  await writeFile(folder('empty', 'meta.json'), '');
   const server = await startServer({ DATA_DIR });
   t.after(() => server.stop());
-  while (!server.output().includes('Found "two" again')) await new Promise((resolve) => setTimeout(resolve, 50));
+  for (let i = 0; i < 200 && !server.output().includes('Found "two" again'); i++) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(await (await server.api('GET', '/api/artifacts/two/source')).text(), 'two');
   const two = JSON.parse(await readFile(folder('two', 'meta.json'), 'utf8'));
   assert.deepEqual([two.slug, two.disabled], ['two', true]);

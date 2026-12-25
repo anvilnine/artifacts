@@ -352,8 +352,8 @@ A browser that opened a pin keeps access for seven days after its last visit, or
   Rename, link rotation, file expiry and deletion end all pins permanently, and extending an expiry
   that passed cannot bring them back. Turning the file off or moving it to Trash ends them too, unless
   it is [taken back within ten minutes](#trash-and-turning-off).
-- A version from before pins ignores them. If you roll back to one and rotate, disable or trash a file there,
-  its pins open again after you upgrade. Revoke them again then.
+- A version from before pins ignores them. If you go back to one and rotate a file, or turn it off and on,
+  or trash and restore it there, its pins open again after you upgrade. Revoke them again then.
 - The viewer checks access every 10 seconds and on return. A refusal removes the copy from the tab.
   Background tabs can delay checks. The server cannot recall downloads, screenshots or offline copies.
 - The server stores each copy under `versions/pins/`. It clears expired and unfinished writes on startup,

@@ -619,21 +619,6 @@ SQLite file is only as durable as the disk it sits on: it does **not** by itself
 that wipes local storage on restart (use s3 / git / postgres for that, or replicate the file
 with e.g. [Litestream](https://litestream.io)).
 
-### Go back to an older version
-
-Stop the server, keep a copy of the whole storage with `auth.json`, and start the older version on it.
-Files, links, keys, Trash and earlier versions still work there. Use it only to read until you upgrade again:
-
-- A ZIP site that an older version replaces counts as a file with no known size until you replace it again.
-- A React page that you published or changed on this version stays blank there. It opens again after the update. Older pages open.
-- An older version ignores pins, feedback and revision checks. A change that ends pins does not end them there.
-  [Revoke them again](api.md#private-pins) after the upgrade.
-- 1.9.0 to 1.9.2 do not count pins and feedback toward `STORAGE_LIMIT_MB`. Versions before them ignore the limits, the
-  paused modes, `CONTENT_URL` and one-time sign-in.
-- A replacement, a restore or a new history limit rewrites the list of earlier versions without their draft
-  names and build file names. Restoring such a build then uses the title of the file.
-- Do not run two versions on one storage at the same time.
-
 ### Migrating local → S3
 
 Because S3 object keys mirror the on-disk layout, no special tooling is needed — copy the
@@ -645,13 +630,64 @@ aws s3 sync ./data/artifacts s3://my-artifacts
 
 For R2 or B2, use `rclone sync`. Then set `STORAGE_BACKEND=s3` and the `S3_*` variables and restart.
 
+## Update
+
+Read "Before you upgrade" in the [changelog](../CHANGELOG.md) first. Your files, links and keys stay.
+
+With Docker Compose, in the folder with `docker-compose.yml`:
+
+```bash
+docker compose stop
+# A copy of everything, as artifacts-backup.tgz in this folder
+docker compose run --rm --no-deps -v "$PWD:/backup" artifacts tar czf /backup/artifacts-backup.tgz -C /data .
+git pull
+docker compose up -d --build
+```
+
+To put the copy back into an empty volume, stop the server and run this before you start it again:
+
+```bash
+docker compose run --rm --no-deps -v "$PWD:/backup" artifacts tar xzf /backup/artifacts-backup.tgz -C /data
+```
+
+With Node: stop the server and copy the whole storage folder. Then get the new version and start it with the same settings:
+
+```bash
+git pull
+npm ci
+node server.js
+```
+
+Without `npm ci` a version with new packages does not start. With SQLite, copy `artifacts.db`, `artifacts.db-wal`
+and `artifacts.db-shm` together. The newest files can be in the second one only. For S3, Git and Postgres, copy the bucket,
+the repository or the database with their own tools.
+
+### Go back to an older version
+
+Stop the server and keep a copy of the whole storage with `auth.json`. Then start the older version on it: follow the steps above
+with, for example, `git checkout v1.9.2` in place of `git pull`.
+Files, links, keys, Trash and earlier versions still work there. Use it only to read until you upgrade again:
+
+- A ZIP site that an older version replaces counts as a file with no known size until you replace it again.
+- A React page that you published or changed on this version stays on "Opening" there. It opens again after the update. Older pages open.
+- Links to pinned copies answer 404 there, and you do not see the answers. Both are back after you update again.
+- An older version ignores pins and revision checks. A change that ends pins does not end them there.
+  [Revoke them again](api.md#private-pins) after the upgrade.
+- 1.9.0 to 1.9.2 do not count pins and feedback toward `STORAGE_LIMIT_MB`. Versions before them ignore the limits, the
+  paused modes, `CONTENT_URL` and one-time sign-in.
+- A replacement, a restore or a new history limit rewrites the list of earlier versions without their draft
+  names and build file names. Restoring such a build then uses the title of the file.
+- A logo or icon over 8,192 characters is not shown there. If you save any setting there, it is gone and you must upload it again.
+- A key from `artifacts connect` works there like any other, also after you change `BASE_URL`. Remove it on the Connect page.
+- Do not run two versions on one storage at the same time.
+
 ## Any Dockerfile PaaS
 
 Works on Coolify, CapRover, Dokploy, Railway, and similar: expose port `3000`, mount a volume at `/data`, set the two env vars. A health endpoint exists at `GET /healthz`.
 
 Note for Coolify specifically: the `node:22-slim` image has no `curl`/`wget`, so leave Coolify's container healthcheck **disabled** — enabling it marks the container unhealthy and blocks routing. Use `/healthz` from an external monitor instead.
 
-Upgrade all readers before uploading ZIP sites with this release. The server reads existing `site/` directories and uses a new directory for each upload. Older servers cannot read the new layout. Keep the data directory and `auth.json` to preserve existing links.
+Servers before 1.7.0 cannot read ZIP sites uploaded with 1.7.0 or later. Keep the data directory and `auth.json` to preserve existing links.
 
 ## Deployment rule (security)
 

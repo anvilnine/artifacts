@@ -5,9 +5,13 @@
 ### Before you upgrade
 
 - Update the server before the CLI and your scripts. The new CLI stops when an older server cannot do what an option asks.
-- Some requests that used to succeed now return `409`: a change with an old `updatedAt`, `createdAt` or revision, a ZIP replacement of a site in Trash, and a delete of a file with a damaged record. The answer has a `code` such as `changed_elsewhere`, `content_changed`, `artifact_in_trash` or `record_damaged`. [All codes](docs/api.md#errors).
+- A change with an old `updatedAt`, `createdAt` or revision used to succeed and now returns `409`. A ZIP replacement of a site in Trash and a request for a file with a damaged record returned `404` and now return `409`. The answer has a `code` such as `changed_elsewhere`, `content_changed`, `artifact_in_trash` or `record_damaged`. [All codes](docs/api.md#errors).
 - `artifacts publish` and `artifacts update` print the revision of a single file on stderr. The link stays alone on stdout.
-- Take a complete copy of your storage first. If you go back to 1.9.2, [only read there](docs/deploy.md#go-back-to-an-older-version).
+- **Password files:** the API, MCP and CLI now give the link without the key. A script that sends that link to people who do not have the password must ask for `url_without_password`.
+- Browsers may now keep a copy of private files and ask the server before each use. Set `PRIVATE_NO_STORE=1` before the update to keep the old behaviour.
+- A file with a damaged record now takes a place under `MAX_LIVE_FILES`. A full server can refuse uploads until you repair or remove it.
+- `/llms.txt` and `/openapi.json` answer without a key. They show your address, formats and limits. Set `AGENT_DOCS=off` to turn them off.
+- Stop the server and take a complete copy of your storage first. With SQLite copy `artifacts.db`, `artifacts.db-wal` and `artifacts.db-shm` together: the first one alone can be empty. [How to update](docs/deploy.md#update). If you go back to 1.9.2, [only read there](docs/deploy.md#go-back-to-an-older-version).
 
 ### Added
 
@@ -74,7 +78,7 @@
 
 - **The link of a password file now asks for the password.** Publish, update, rotate, rename, duplicate and every other answer of the API, MCP and the CLI give the plain address as `url`. Before, they gave a `?k=` link that opened the file without the password. Scripts that used that link must ask for it by name: call `GET /api/artifacts/:slug/link` and read `url_without_password`, pass `--without-password` to the CLI, or call `get_artifact_card` with `withoutPassword: true`. Private and public files do not change. See [visibility](docs/api.md#visibility).
 - A bad address for a file, and a zip with no `index.html` at the top, say what to do in plain words. The status and the code do not change.
-- React and BPMN pages load their viewers from Dropkiln. Dropkiln compiles JSX and TSX on publish and reports outside imports the reader still needs.
+- React and BPMN pages load their viewers from Dropkiln. Dropkiln compiles JSX and TSX on publish and reports outside imports the reader still needs. React pages from before this version are compiled when somebody first opens them after a start, so that first view takes longer.
 - **The work comes first on a shared page.** The toolbar is one slim row with your name and the title. Download for a page or a document moved into its menu.
 - **A pinned copy says what it is** in plain words, with the day its version is from. It looks calm, and Download there never gives the live file.
 - **Answering takes seconds.** The answer sheet sits beside the work on a computer and under it on a phone, keeps a note through errors and reloads, and hands it back if the link ends.
@@ -130,6 +134,7 @@
 
 ### Fixed
 
+- With SQLite, a copy of `artifacts.db` alone could be empty, also after a clean stop. A clean stop of this version puts everything into that file.
 - When storage did not answer while somebody opened a link, the whole server stopped. That request answers `500` now, and the server stays up.
 - **Slow, broken or full, the dashboard now says so.** It draws at once on a slow line and never takes a lost answer for being signed out or for an empty library. A React page that cannot be shown is not called live, and answers carry `shows: false` with the reason. "Make room" frees a place at the file limit. A failed change says what did not happen, a replaced zipped site warns that the old one is not kept, a closed server hands out no links, and a client whose viewer does not load can try again or take the file.
 - **The dashboard feels finished.** A shared project says who it lets in before a file moves into it, Back closes a dialog and messages stay off it, larger text works, search puts title matches first, and the library takes one Tab stop with arrows between files.
@@ -160,7 +165,7 @@
 - A file that a rename on 1.9.2 or older left unreachable, because the server stopped halfway, comes back after the upgrade. It is in the library, turned off, and the log names it.
 - A download of everything only reads. It no longer finishes a rename that stopped.
 - A rename to an address where a stopped upload or delete left files without a record works. On local disk, Git, SQLite and Postgres it answered `500`.
-- A file whose stored record is damaged can no longer be deleted by a request to its address. Storage and file limits now count it, and `GET /api/usage` says how many there are.
+- A request to delete a file with a damaged record now says that the record is damaged. It used to say that there is no such file. Storage and file limits now count it, and `GET /api/usage` says how many there are.
 - The pull request comments in the [preview](docs/ci-preview.md) and Playwright workflows link to the artifact address when you use `CONTENT_URL`. Copy the workflow again to get this.
 
 ## 1.9.2

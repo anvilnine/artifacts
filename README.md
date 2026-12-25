@@ -161,6 +161,8 @@ Click **Choose a file** in the dashboard, select `hello.html`, and click **Publi
 
 A `localhost` link opens only on this computer. To share with other people, set `BASE_URL` to an address they can reach. See [Deploying](docs/deploy.md).
 
+To get a newer version later, follow [Update](docs/deploy.md#update).
+
 To publish from your terminal, open **Connect**, make a key and copy it. Run this command, then paste the key and press Enter. Nothing appears while you paste.
 
 ```bash
