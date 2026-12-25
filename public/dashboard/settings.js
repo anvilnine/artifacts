@@ -114,7 +114,7 @@ function failPanel(message, retry) {
     again.type = 'button';
     again.className = 'btn';
     again.textContent = 'Try again';
-    again.onclick = () => { again.classList.add('busy'); retry(); };
+    again.onclick = () => { busy(again, 'Loading…'); retry(); };
     box.append(again);
   }
   return box;
@@ -505,12 +505,10 @@ function renderExportLead() {
 $('exportBtn').addEventListener('click', async () => {
   const button = $('exportBtn');
   if (button.classList.contains('busy')) return;
-  button.classList.add('busy');
-  button.setAttribute('aria-disabled', 'true');
+  const done = busy(button, 'Preparing…');
   sign($('exportState'), '', 'Preparing your download…');
   const problem = await ownerDownload('everything', 'library-' + isoDay(0) + '.zip');
-  button.classList.remove('busy');
-  button.removeAttribute('aria-disabled');
+  done();
   if (problem) return sign($('exportState'), 'bad', 'Not started. ' + problem, () => button.click());
   sign($('exportState'), 'ok', 'Download started. Your browser shows how far it is.');
   clearTimeout(signTimers.get($('exportState')));
@@ -744,8 +742,8 @@ function renderContrast() {
   // The server keeps a stored accent that predates the rule: the viewer pages may still paint it
   // (when it passed the old 3:1 rule), but this dashboard uses its built-in accent instead.
   const legacy = !okL && legacyAccent(raw);
-  box.innerHTML = `<span class="${okL ? '' : 'fail'}"><i style="background:#FAF9FA;color:${hex(c)}">Aa</i>Light pages ${L.toFixed(1)}:1 ${okL ? 'readable' : 'needs 4.5'}</span>`
-    + `<span><i style="background:#201F37;color:${hex(dv)}">Aa</i>Dark pages ${ratio(dv, DARK_PAPER).toFixed(1)}:1</span>`
+  box.innerHTML = `<span class="${okL ? '' : 'fail'}"><i style="background:var(--page-paper);color:${hex(c)}">Aa</i>Light pages ${L.toFixed(1)}:1 ${okL ? 'readable' : 'needs 4.5'}</span>`
+    + `<span><i style="background:var(--page-paper-dark);color:${hex(dv)}">Aa</i>Dark pages ${ratio(dv, DARK_PAPER).toFixed(1)}:1</span>`
     + (legacy ? '<span class="fail">Saved before the 4.5:1 rule. A new colour has to pass it.</span>' : '');
 }
 

@@ -84,6 +84,118 @@ function readDataUrl(file) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Shared parts: shortcut names, working buttons, "Copied" in place, tooltips
+// ---------------------------------------------------------------------------------------------
+// A Mac shows ⌘, others Ctrl, touch shows neither (CSS hides every <kbd> there). Markup asks for
+// one with <kbd data-key="K">.
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+const keyName = (k) => (MAC ? '⌘ ' : 'Ctrl+') + k;
+const withKeys = (label, k) => (TOUCH ? label : label + ' (' + keyName(k) + ')');
+qsa('[data-key]').forEach((el) => { el.textContent = keyName(el.dataset.key); });
+
+// The button's own words say what it will do, so they name the wait too.
+const BUSY_WORDS = [[/^sign in/i, 'Signing in…'], [/^(create|duplicate) copy/i, 'Copying…'], [/^create/i, 'Creating…'], [/^(save|rename|repoint)/i, 'Saving…'], [/^change/i, 'Changing…'], [/^publish/i, 'Publishing…'], [/^replace/i, 'Replacing…'], [/^upload/i, 'Uploading…'], [/^add/i, 'Adding…'], [/^send/i, 'Sending…'], [/^delete/i, 'Deleting…'], [/^restore/i, 'Restoring…']];
+// Puts something else in a button and keeps its width. Returns what puts it back. The button's own
+// content stays inside, hidden, so a script can still find and rewrite a part of it.
+function swapContent(btn, nodes, cls) {
+  const width = btn.getBoundingClientRect().width;
+  const was = document.createElement('dk-was');
+  was.hidden = true;
+  was.append(...btn.childNodes);
+  if (width) btn.style.width = width + 'px';
+  btn.classList.add(cls);
+  btn.append(was, ...nodes);
+  // No room for both: the words matter more than the mark.
+  if (nodes.length > 1 && width && nodes.reduce((sum, n) => sum + n.getBoundingClientRect().width, 0) + 16 > width) nodes[0].remove();
+  return () => {
+    btn.classList.remove(cls);
+    btn.style.width = '';
+    // Whoever redrew the button meanwhile wins.
+    if (was.parentNode === btn) btn.replaceChildren(...was.childNodes);
+  };
+}
+const fromHtml = (html) => { const t = document.createElement('template'); t.innerHTML = html; return [...t.content.children]; };
+// A working button: busy(button) while it waits, then call what it returns. The words come from
+// data-busy, else from the button's own verb. An icon button shows the spinner alone.
+function busy(btn, words) {
+  if (!btn || btn.classList.contains('busy')) return () => {};
+  const own = btn.textContent.trim();
+  const text = own && (words || btn.dataset.busy || (BUSY_WORDS.find(([re]) => re.test(own)) || [])[1] || 'Working…');
+  const nodes = fromHtml('<span class="spin" aria-hidden="true"></span>' + (text ? `<span>${esc(text)}</span>` : ''));
+  btn.setAttribute('aria-disabled', 'true');
+  btn.setAttribute('aria-busy', 'true');
+  const back = swapContent(btn, nodes, 'busy');
+  return () => { btn.removeAttribute('aria-disabled'); btn.removeAttribute('aria-busy'); back(); };
+}
+
+// The button pressed last, for "Copied" and for keeping a toast off it.
+let pressed = null;
+addEventListener('click', (e) => { pressed = e.target.closest?.('button, a.btn') || null; }, true);
+addEventListener('keydown', (e) => { if (e.key !== 'Enter' && e.key !== ' ') pressed = null; }, true);
+function markCopied(btn) {
+  if (!btn || !btn.isConnected || !btn.classList.contains('btn') || btn.classList.contains('busy')) return;
+  clearTimeout(btn._copied?.timer);
+  btn._copied?.back();
+  const iconOnly = !btn.textContent.trim();
+  const back = swapContent(btn, fromHtml(ic('check') + (iconOnly ? '' : '<span>Copied</span>')), 'copied');
+  if (iconOnly) btn.classList.add('copied-tip');
+  btn._copied = { back: () => { btn.classList.remove('copied-tip'); back(); btn._copied = null; } };
+  btn._copied.timer = setTimeout(() => btn._copied?.back(), 1600);
+}
+
+// Tooltips: a title drawn in our own type, on hover and on keyboard focus. Touch has none. The
+// title is set aside only while ours is up, so the markup stays as it was written.
+const tip = document.createElement('div');
+tip.className = 'tip';
+tip.popover = 'manual';
+tip.setAttribute('role', 'tooltip');
+document.body.appendChild(tip);
+let tipOn = null, tipTimer = 0;
+function hideTip() {
+  clearTimeout(tipTimer);
+  if (!tipOn) return;
+  if (!tipOn.hasAttribute('title')) tipOn.setAttribute('title', tipOn.dataset.tip);
+  delete tipOn.dataset.tip;
+  tipOn = null;
+  if (tip.matches(':popover-open')) tip.hidePopover();
+}
+function showTip(el, wait) {
+  if (el === tipOn || !tip.showPopover) return;
+  hideTip();
+  const text = el.getAttribute('title');
+  if (!text) return;
+  if (!el.getAttribute('aria-label') && !el.textContent.trim()) el.setAttribute('aria-label', text);
+  tipOn = el;
+  el.dataset.tip = text;
+  el.removeAttribute('title');
+  tipTimer = setTimeout(() => {
+    // Nothing to add when the words are already on screen in full.
+    if (!el.isConnected || (el.innerText.trim() === text && el.scrollWidth <= el.clientWidth)) return;
+    tip.textContent = text;
+    tip.showPopover();
+    const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
+    const beside = el.closest('.compact .rail');
+    let left = beside ? r.right + 8 : r.left + (r.width - t.width) / 2;
+    let top = beside ? r.top + (r.height - t.height) / 2 : r.top - t.height - 8;
+    if (top < 8) top = r.bottom + 8;
+    tip.style.left = Math.max(8, Math.min(left, innerWidth - t.width - 8)) + 'px';
+    tip.style.top = top + 'px';
+  }, wait);
+}
+addEventListener('pointerover', (e) => {
+  if (e.pointerType === 'touch') return;
+  if (tipOn && !tipOn.contains(e.target)) hideTip();
+  const el = e.target.closest?.('[title]');
+  if (el) showTip(el, 400);
+});
+addEventListener('focusin', (e) => { if (e.target.matches?.('[title]:focus-visible')) showTip(e.target, 0); });
+addEventListener('focusout', hideTip);
+addEventListener('pointerdown', hideTip, true);
+addEventListener('scroll', hideTip, true);
+addEventListener('keydown', (e) => { if (e.key === 'Escape') hideTip(); }, true);
+
+// ---------------------------------------------------------------------------------------------
 // Vocabulary
 // ---------------------------------------------------------------------------------------------
 const DESKTOP_TYPES = { dmg: 'macOS disk image', pkg: 'macOS installer', msix: 'Windows package', deb: 'Linux package' };
@@ -173,7 +285,7 @@ function accessText(a) {
   if (expired(a)) return 'Expired';
   return VIS[a.visibility] || 'Public';
 }
-const accessIcon = (a) => a.disabled ? 'off' : expired(a) ? 'clock' : a.visibility === 'private' ? 'lock' : a.visibility === 'password' ? 'key' : 'globe';
+const accessIcon = (a) => a.disabled ? 'off' : expired(a) ? 'hourglass' : a.visibility === 'private' ? 'lock' : a.visibility === 'password' ? 'key' : 'globe';
 const accessClass = (a) => a.disabled ? 'disabled' : expired(a) ? 'expired' : (a.visibility || 'public');
 
 // ---------------------------------------------------------------------------------------------
@@ -195,7 +307,7 @@ const S = {
   sel: new Set(), rank: new Map(), rankSeq: 0, landed: new Set(),
   route: { name: 'library' },
   expanded: (() => { try { const v = JSON.parse(store.get('dk-tree', '[]')); return new Set(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []); } catch { return new Set(); } })(),
-  pendingDeletes: new Map(),
+  pendingDeletes: new Map(), trashCount: 0,
   shown: [], tabs: new Map(), lastDesk: '', hash: '', forceNav: false, detailDirty: false,
 };
 if (!['updated', 'created', 'title', 'type'].includes(S.sort)) S.sort = 'updated';
@@ -231,17 +343,43 @@ function linkChipText(url) {
 // ---------------------------------------------------------------------------------------------
 // Two kinds: a message (one slot; the next message replaces it) and Undo rows, which stack above
 // it so a later message never takes an Undo away. Every timer stops while the pointer or focus
-// is on a toast. A toast raised while a modal is open moves into that modal's top layer, so it
+// is on a toast, and an Undo row shows how long it has left. A toast raised while a modal is open moves into that modal's top layer, so it
 // is never stuck under the inert backdrop.
 const UNDO_MAX = 3;
 function toastHost() { const open = qsa('dialog[open]'); return open.length ? open[open.length - 1] : document.body; }
 function placeToasts() { const c = $('toasts'), h = toastHost(); if (c.parentElement !== h) h.appendChild(c); }
+// Bottom left, unless that is where the thing being talked about is: then top left.
+function clearOfToasts(about) {
+  const c = $('toasts');
+  c.classList.remove('top');
+  const el = about || (pressed && pressed.isConnected ? pressed : document.activeElement?.closest('[data-s], button, a, input'));
+  if (!el || c.contains(el)) return;
+  const a = el.getBoundingClientRect(), t = c.getBoundingClientRect();
+  if (a.width && a.right > t.left && a.left < t.right && a.bottom > t.top - 8 && a.top < t.bottom) c.classList.add('top');
+}
+function stopLife(el) {
+  clearInterval(el._tick);
+  el._life?.cancel();
+  el._life = null;
+}
+function showLife(el) {
+  const bar = qs('.life', el);
+  if (!bar) return;
+  stopLife(el);
+  const left = el._left, started = Date.now();
+  bar.style.transform = '';
+  el._life = bar.animate([{ transform: `scaleX(${left / el._ms})` }, { transform: 'scaleX(0)' }], { duration: left, fill: 'forwards' });
+  const count = () => { qs('.secs', el).textContent = Math.max(1, Math.ceil((left - (Date.now() - started)) / 1000)) + ' s'; };
+  count();
+  el._tick = setInterval(count, 500);
+}
 const toastsHeld = () => { const c = $('toasts'); return c.matches(':hover') || c.contains(document.activeElement); };
 function armToast(el) {
   clearTimeout(el._timer);
   el._timer = null;
   if (toastsHeld()) return;
   el._start = Date.now();
+  showLife(el);
   el._timer = setTimeout(() => (el._expire ? el._expire() : null), el._left);
 }
 function holdToasts() {
@@ -250,6 +388,9 @@ function holdToasts() {
     clearTimeout(el._timer);
     el._timer = null;
     el._left = Math.max(1500, el._left - (Date.now() - el._start));
+    stopLife(el);
+    const bar = qs('.life', el);
+    if (bar) bar.style.transform = `scaleX(${el._left / el._ms})`;
   }
 }
 function releaseToasts() { if (!toastsHeld()) for (const el of qsa('.toast.on', $('toasts'))) armToast(el); }
@@ -284,6 +425,7 @@ function toast(msg, opts) {
   t.classList.remove('on');
   void t.offsetWidth;
   t.classList.add('on');
+  clearOfToasts(opts.about);
   // Errors stay long enough to read, and the X or Escape closes one sooner.
   t._left = opts.error ? 12000 : 3600;
   t._expire = hideToast;
@@ -308,12 +450,13 @@ function undoToast(msg, action, opts) {
   row.className = 'toast on';
   row.setAttribute('role', 'group');
   row.setAttribute('aria-label', 'Undo');
-  row.innerHTML = `<span class="dot"></span><span class="msg"></span><button class="btn sm" type="button" data-u title="Undo (Ctrl+Z)">Undo</button><button class="btn btn-ghost sm ib" type="button" data-x aria-label="Dismiss">${ic('x')}</button>`;
+  row.innerHTML = `<span class="dot"></span><span class="msg"></span><span class="secs" aria-hidden="true"></span><button class="btn sm" type="button" data-u title="${withKeys('Undo', 'Z')}">Undo</button><button class="btn btn-ghost sm ib" type="button" data-x aria-label="Dismiss">${ic('x')}</button><i class="life" aria-hidden="true"></i>`;
   qs('.msg', row).textContent = msg;
   row._done = (how) => {
     if (row._finished) return;
     row._finished = true;
     clearTimeout(row._timer);
+    stopLife(row);
     const had = row.contains(document.activeElement);
     row.remove();
     if (how === 'undo') action();
@@ -326,9 +469,10 @@ function undoToast(msg, action, opts) {
   $('undoStack').appendChild(row);
   const rows = qsa('.toast', $('undoStack'));
   if (rows.length > UNDO_MAX) rows[0]._done('expire');
-  row._left = opts.ms || 8000;
+  row._left = row._ms = opts.ms || 8000;
   armToast(row);
-  if (!opts.quiet) announce(msg + ' Press Control Z to undo.');
+  clearOfToasts(opts.about);
+  if (!opts.quiet) announce(msg + (TOUCH ? ' Undo is available.' : ' Press ' + (MAC ? 'Command' : 'Control') + ' Z to undo.'));
   return row;
 }
 // Ctrl+Z (Cmd+Z) takes the newest Undo, anywhere outside a text field or a dialog.
@@ -357,7 +501,12 @@ function fallbackCopy(text) {
 // Called synchronously from the click. A string is written at once. A promise (a private link
 // still being minted) goes into a ClipboardItem, so the write starts inside the gesture and
 // Safari keeps the permission; browsers without one get the await-then-write path.
-async function copyText(textOrPromise) {
+// Success is marked on the button that was pressed.
+function copyText(textOrPromise) {
+  const from = pressed;
+  return writeClipboard(textOrPromise).then((ok) => { if (ok) markCopied(from); return ok; });
+}
+async function writeClipboard(textOrPromise) {
   if (typeof textOrPromise === 'string') {
     try { await navigator.clipboard.writeText(textOrPromise); return true; } catch { return fallbackCopy(textOrPromise); }
   }
@@ -376,7 +525,7 @@ function copyByHand(url, what) {
   box.innerHTML = `<label class="field"><span>${esc(what || 'Link')}</span>${many ? '<textarea rows="6" readonly></textarea>' : '<input type="text" readonly>'}</label>`;
   const input = qs('input, textarea', box);
   input.value = url;
-  ask({ title: 'Copy it by hand', body: 'This browser would not let the page write to the clipboard. The text is selected: press Ctrl+C or Cmd+C.', node: box, okText: 'Done', noCancel: true, focus: input });
+  ask({ title: 'Copy it by hand', body: 'This browser would not let the page write to the clipboard. The text is selected: ' + (TOUCH ? 'copy it from here.' : 'press ' + keyName('C') + '.'), node: box, okText: 'Done', noCancel: true, focus: input });
   setTimeout(() => input.select(), 60);
 }
 
@@ -564,7 +713,9 @@ function ask(o) {
     $('dAskOk').textContent = o.okText || 'Save';
     $('dAskOk').className = 'btn ' + (o.danger ? 'btn-danger solid' : 'btn-blue');
     $('dAskOk').hidden = !!o.noOk;
+    $('dAskOk').style.width = '';
     $('dAskOk').removeAttribute('aria-disabled');
+    $('dAskOk').removeAttribute('aria-busy');
     $('dAskCancel').hidden = !!o.noCancel;
     $('dAskCancel').textContent = o.cancelText || 'Cancel';
     let done = false;
@@ -590,13 +741,11 @@ $('askForm').addEventListener('submit', async (e) => {
   const v = st.read();
   if (st.validate) {
     st.busy = true;
-    $('dAskOk').classList.add('busy');
-    $('dAskOk').setAttribute('aria-disabled', 'true');
+    const done = busy($('dAskOk'));
     let problem = '';
     try { problem = await st.validate(v); } finally {
       st.busy = false;
-      $('dAskOk').classList.remove('busy');
-      $('dAskOk').removeAttribute('aria-disabled');
+      if (askState === st) done();
     }
     if (askState !== st) return;
     if (problem) { $('dAskErr').textContent = problem; return; }
@@ -611,11 +760,10 @@ function guardSubmit(form, handler) {
     e.preventDefault();
     if (form.dataset.busy) return;
     form.dataset.busy = '1';
-    const btns = qsa('button[type=submit]', form);
-    btns.forEach((b) => { b.classList.add('busy'); b.setAttribute('aria-disabled', 'true'); });
+    const done = qsa('button[type=submit]', form).map((b) => busy(b));
     try { await handler(e); } finally {
       delete form.dataset.busy;
-      btns.forEach((b) => { b.classList.remove('busy'); b.removeAttribute('aria-disabled'); });
+      done.forEach((stop) => stop());
     }
   });
 }

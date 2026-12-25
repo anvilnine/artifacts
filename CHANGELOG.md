@@ -25,6 +25,10 @@
 
 ### Changed
 
+- **Calmer dashboard colours.** White paper in the light theme, clearer outlines and grey text in both, and a brighter primary button in the dark theme.
+- **One look across the dashboard.** Buttons, fields, checkboxes, menus, messages and dialogs share one set of sizes and spacing. A dialog's buttons stay in view while it scrolls.
+- **The sidebar shows what you have.** Recent, Starred and the other views appear once they hold something, and Help has its own entry. "Unfiled" is now "No project".
+- **Buttons answer.** A working button says what it is doing, "Copied" shows in the button you pressed, messages move out of the way, and Undo shows how long it stays.
 - **Connect is three steps.** Pick your tool, make a key named after it, and paste one finished command or file with your address and key in it.
 - Connect watches for the first page from the new key and says when it arrives.
 - When uploads are paused or the account is closed, Connect says that a key works again once uploads do.

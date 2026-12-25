@@ -1,8 +1,6 @@
 // The first run: arriving, the empty library, publishing and its result, what to do next, and help.
 'use strict';
 
-const TOUCH = matchMedia('(pointer: coarse)').matches;
-const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const REPO = 'https://github.com/anvilnine/artifacts';
 const hosted = () => !!(S.cfg && S.cfg.hosted);
@@ -501,15 +499,8 @@ function whoLine(a, url) {
 function copyInto(button, url, label, message) {
   return copyText(url).then((ok) => {
     if (!ok) { copyByHand(url); return false; }
-    button.style.minWidth = button.offsetWidth + 'px';
-    button.innerHTML = ic('check') + 'Copied';
-    button.classList.add('copied');
-    clearTimeout(button._copied);
-    button._copied = setTimeout(() => {
-      button.innerHTML = (button.classList.contains('btn-blue') ? ic('copy') : '') + esc(label);
-      button.classList.remove('copied');
-      button.style.minWidth = '';
-    }, 1600);
+    // Also when no click led here; copyText() has already marked a pressed one.
+    markCopied(button);
     if (message) announce(message);
     return true;
   });
@@ -834,9 +825,7 @@ guardSubmit($('helpForm'), async () => {
     if (tab) tab.opener = null;
     return helpFailed(tab ? 'Finish it in the GitHub tab.' : 'Your browser blocked the new tab.', copy, { href: issueUrl(kind, text, details), label: 'Open GitHub' });
   }
-  $('helpSend').textContent = 'Sending…';
   const r = await api('POST', '/api/feedback', { kind, text, details: details || undefined });
-  $('helpSend').textContent = 'Send';
   if (!r.ok) return helpFailed(errText(r, 'Your message was not sent.') + ' Your words are still here.', copy, S.cfg.helpUrl ? { href: S.cfg.helpUrl, label: 'Get help another way' } : null);
   try { sessionStorage.removeItem(DRAFT_KEY); } catch {}
   $('helpText').value = '';
