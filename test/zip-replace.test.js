@@ -70,6 +70,7 @@ test('storage errors during a zip upload leave the old site live', async () => {
       }
     };
     const sites = createZipSites({
+      async getBuffer(key) { return data.get(key); },
       async put(key, value) {
         if (key.endsWith('/meta.json')) fail('meta.json');
         if (key.endsWith('/asset.txt')) fail('second file');
@@ -97,6 +98,7 @@ test('an in-flight request can finish reading a legacy ZIP across a replacement'
   const previous = { slug: 'legacy', type: 'zip' };
   const deleted = Promise.withResolvers();
   const sites = createZipSites({
+    async getBuffer(key) { return data.get(key); },
     async put(key, value) { data.set(key, value); },
     async deleteSlug(root) {
       for (const key of data.keys()) if (key.startsWith(root + '/')) data.delete(key);
@@ -118,7 +120,7 @@ test('a reader that never finishes cannot keep a replaced site on disk', async (
   const gone = [];
   let left;
   const deleted = new Promise((resolve) => { left = resolve; });
-  const storage = { put: async () => {}, deleteSlug: async (root) => { gone.push(root); left(); } };
+  const storage = { getBuffer: async () => null, put: async () => {}, deleteSlug: async (root) => { gone.push(root); left(); } };
   const sites = createZipSites(storage, { readerGraceMs: 1 });
   sites.track({ params: { slug: 'album' } }, new EventEmitter(), () => {});
   const old = { slug: 'album', type: 'zip', siteId: '0'.repeat(36), bytes: 5, files: 2 };

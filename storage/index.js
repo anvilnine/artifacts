@@ -12,23 +12,37 @@
 //     getBuffer(key)            -> Buffer | null                 // small reads (meta.json)
 //     get(key, { range, ifMatch }) -> { stream, size, fingerprint } | { changed: true } | null
 //     head(key, { fingerprint })  -> { size, mtime?, fingerprint? } | null
-//     put(key, data, { contentType })                            // MUST await a durable, whole-object write
-//     listMetas({strict, previous}) -> [{ slug, buffer }]            // every artifact's meta.json
-//     move(oldSlug, newSlug)                                     // rename a whole namespace
+//     put(key, data, { contentType, onlyIf })                    // MUST await a durable, whole-object write
+//     listMetas({strict, previous, unreadable}) -> [{ slug, buffer }] // every artifact's meta.json
+//     move?(oldSlug, newSlug, record?) -> true | undefined       // rename a whole namespace in one step. true: record is stored as its meta.json too
 //     copySlug(srcSlug, dstSlug)                                 // copy a namespace's content objects (skip meta.json and versions/)
 //     listKeys(folder)          -> [key]                         // every object under a slug or a folder in it
 //     delete(key)                                                // remove ONE object (never a prefix); a key that is gone is not an error
-//     deleteSlug(slug)                                           // remove a whole namespace
+//     deleteSlug(slug, { before })                               // remove a whole namespace
 //     flush?()                  // optional: durably commit a completed write (git)
 //   }
 //
-// A strict listing must throw if it cannot read every record. With limits enabled,
+// A strict listing must throw if it cannot read every record. With `unreadable`, it calls that with
+// the slug of a record it cannot read, and throws only when the list of slugs itself is incomplete.
+// A store that reads all records in one query throws either way. `paged` on the result says that the
+// listing took several calls, so a rename meanwhile can hide a file. With limits enabled,
 // previous maps slugs to the last complete listing. Reusing a row also reuses its
 // measured bytes. Only do that after checking the record and object sizes.
 //
 // A fingerprint identifies the whole object's bytes, even on a ranged read. If ifMatch is
 // supplied, get returns { changed: true } instead of sending bytes from a different object.
 // When the store provides mtime, the sweep reads it as milliseconds since the epoch.
+//
+// A store that cannot rename a folder in one step (s3) has no move. The app then copies, and copySlug
+// is also called for `<slug>/versions`. Such a store deletes in steps too, so its deleteSlug removes
+// meta.json last. It calls `before` ahead of each step of a copy or a delete, which throws when the
+// caller's time is up. A call that got no answer rejects with `unanswered` set: it may still land.
+//
+// onlyIf is for a store that several servers share: 'new' writes only if nothing is there, a fingerprint
+// only if the object still has it. put answers false when it did not write, and the new fingerprint (or
+// true) when the store itself has checked. With no answer the store cannot check, so the caller reads the
+// object again. A guarded put that fails with `unanswered` may have been stored. Stores for one server
+// ignore onlyIf.
 //
 // flush() is optional. The app calls `await storage.flush?.()` at the end of each logical
 // write (publish / replace / patch / delete), so a backend that batches — the git backend
@@ -48,7 +62,8 @@
 // Write-ordering contract (crash-consistency without transactions): callers write all
 // content objects first and `<slug>/meta.json` LAST as a commit marker, because readMeta
 // and listMetas key off meta.json — a namespace with no meta is invisible (404), never
-// half-served. deleteSlug removes meta first. See server.js for where this is applied.
+// half-served. deleteSlug removes meta first, or, in a store without move, last and after the app has
+// stored a record that no route shows. See server.js for where this is applied.
 //
 // The same ordering decides where delete(key) goes: a replace that changes the type drops the
 // old type's objects AFTER meta.json names the new one, so a crash mid-conversion leaves the
@@ -116,7 +131,6 @@ const REQUIRED = [
   'put',
   'listMetas',
   'listKeys',
-  'move',
   'copySlug',
   'delete',
   'deleteSlug',
