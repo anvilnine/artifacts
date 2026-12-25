@@ -59,6 +59,7 @@
 
 ### Changed
 
+- React and BPMN pages load their viewers from Dropkiln. Dropkiln compiles JSX and TSX on publish and reports outside imports the reader still needs.
 - **The work comes first on a shared page.** The toolbar is one slim row with your name and the title. Download for a page or a document moved into its menu.
 - **A pinned copy says what it is** in plain words, with the day its version is from. It looks calm, and Download there never gives the live file.
 - **Answering takes seconds.** The answer sheet sits beside the work on a computer and under it on a phone, keeps a note through errors and reloads, and hands it back if the link ends.

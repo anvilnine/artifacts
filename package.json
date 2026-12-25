@@ -51,13 +51,21 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@babel/core": "7.29.21",
     "@babel/parser": "7.29.21",
+    "@babel/preset-react": "7.29.17",
+    "@babel/preset-typescript": "7.29.17",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "adm-zip": "^0.6.1",
+    "bpmn-js": "18.31.0",
     "bpmn-moddle": "^10.3.1",
     "express": "^4.22.3",
     "marked": "^15.0.0",
     "nanoid": "^5.0.9",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "scheduler": "0.23.2",
+    "unpack-tailwindcss-3.4.17": "3.4.17",
     "zod": "^4.6.7"
   },
   "optionalDependencies": {
@@ -69,7 +77,6 @@
     "qs": "^6.17.1"
   },
   "devDependencies": {
-    "@babel/standalone": "7.29.21",
     "playwright-core": "^1.66.1"
   }
 }

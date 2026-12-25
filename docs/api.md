@@ -161,6 +161,7 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `too_large` | 413 | The body or the file is over a limit. |
 | `no_room_storage` | 413 | The upload does not fit in the storage limit. |
 | `build_not_installable` | 422 | The upload asked for a build that can install, and this one cannot. |
+| `react_compiler_limit` | 422 | The React page exceeded the server's compiler limits. Publish the built site as a zip. |
 | `conversion_failed` | 422 | An Android App Bundle could not be turned into an APK. |
 | `too_many_requests` | 429 | Too many calls or failed passwords, or the server is busy. |
 | `export_running` | 429 | A download of everything is already running. |
