@@ -421,7 +421,7 @@ function notesHtml() {
     <p class="hint">About ${esc(versionWords(n.revision, n.savedAt))} ${shortId(n.revision)} · sent ${esc(fmtFull(n.createdAt))}</p>
     <button class="btn btn-ghost sm" type="button" data-act="note-del" data-id="${esc(n.id)}" aria-label="Delete the note sent ${esc(fmtFull(n.createdAt))}">${ic('trash')}Delete</button></li>`).join('');
   return `<section class="panel" aria-labelledby="notesHead"><h2 id="notesHead" tabindex="-1">Review notes</h2>
-    <p class="hint">Nobody checked who sent these. Anyone with a pinned link could have written them, and none of them is an approval.</p>
+    <p class="hint">Nobody checked who sent these. Anyone with a pinned link could have written them, and none of them is an approval. A note cannot be changed after it is sent.</p>
     <ul class="rows">${rows}</ul>
     ${FILE.notes.length > 1 ? `<button class="btn btn-ghost sm" type="button" data-act="note-del-all">Delete all ${FILE.notes.length}</button>` : ''}
   </section>`;
