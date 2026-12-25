@@ -64,6 +64,7 @@ Semantics:
   | `export_running` | 429 | A download of everything is already running. `Retry-After` says when to try again. |
 
 - `limits` in `GET /api/usage` is `null` unless `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` is set. Otherwise it is `{bytes, parts: {current, versions, previews, trash}, files, limitBytes, limitFiles}`. The four parts add up to `bytes`. A file in Trash counts under `trash` with its versions and preview.
+- A new file without a title uses its HTML title or first heading when available, then the original file name in words. Pass `filename` in the publish body or query string. Use the query string for ZIPs and app builds, and to name an upload that exceeds the body limit before the server can read it. A replacement keeps its title when you omit `title`.
 - Body limits by caller: a key with `publish` scope or better, and an admin session, get 10 MB of JSON (50 MB on the zip route, `APP_MAX_MB` on the app routes, 200 MB by default). Everyone else gets 256 kB, because no route here takes a bigger body below `publish` scope. The credential routes (`/api/auth/*`, `/a/:slug/unlock`) get 16 kB whoever is calling.
 - Over whichever body limit applied is a `413` with `{"error":"body too large: the limit on this request is 256 kb"}`, naming the limit the request actually hit rather than every limit there is. A body the JSON parser refuses is a `400` with `{"error":"invalid JSON body: expected a JSON object"}`, which includes a bare `null`, `"x"`, `5` or `true`: the parser is in strict mode, so only an object or an array counts as a body. A body the parser refuses before it gets that far answers its own `4xx` carrying the parser's own message, and the full set is `invalid JSON body: expected a JSON object` (400), `unsupported charset "X"` (415), `unsupported content encoding "X"` (415), `content encoding unsupported` (415), `request aborted` (400) and `request size did not match content length` (400). Each one repeats only what the request itself carried. Everything else is a `500` with `{"error":"internal server error"}` and nothing else, apart from the one `503` in the write-queue bullet below, so a 5xx still never means your request was malformed.
 - Large bodies from a caller below `publish` scope are capped: 20 a minute per client IP, counting any request that carries a body and declares 256 kB or more in `Content-Length`, whatever its method or route. A chunked body declares no length and never counts; the 256 kB parser below is what bounds it. Over the budget is a `429` with `Retry-After` and `{"error":"too many large publishes, try again later"}`. The check runs above the body parser, so a refused request is never buffered. A key that may publish and an admin session never count against it, and an ordinary write is a few kB and never touches it. See [rate limiting and the edge](deploy.md#rate-limiting-and-the-edge).
@@ -308,6 +309,57 @@ instead.
 `GET /api/config` also returns `baseUrl`, the `BASE_URL` the server builds artifact links from. It is not config and `PUT` ignores it: the dashboard needs it because the origin an operator opens the dashboard on is not always the origin artifact links use.
 
 When the frame is globally disabled or off for an item, `/a/:slug` serves the artifact exactly as `?raw=1` does.
+
+## Dashboard onboarding and feedback
+
+The routes below use the signed-in owner's session cookie and `X-Artifacts-Csrf` header.
+Calls without both receive `401` and `{"error":"unauthorized"}`.
+
+`GET /api/config` keeps its regular fields. `limits.types` is the allowed type list, or
+`null` when all formats are allowed. For the owner session it also returns these fields.
+
+```json
+{
+  "hosted": false,
+  "accountUrl": null,
+  "helpUrl": null,
+  "feedback": "github",
+  "version": "1.9.2",
+  "localOnly": true
+}
+```
+
+`feedback` is `"send"` when `FEEDBACK_URL` is set. `localOnly` indicates a loopback
+address in the artifact share URL.
+
+`GET /api/start` records the first visit within an hour and returns the current and previous
+visit times. Both times are UTC. `previousVisitAt` stays the same for the rest of the hour
+and is `null` until a second visit counts. `PUT /api/start` takes `{"hidden":true}` or
+`{"hidden":false}` and returns the same shape. It saves a change to the visibility of the
+steps as soon as the owner makes it.
+
+```json
+{
+  "hidden": false,
+  "lastVisitAt": "2026-12-25T00:00:00.000Z",
+  "previousVisitAt": null,
+  "steps": { "published": true, "versioned": false, "keyUsed": false }
+}
+```
+
+The steps use the files in the library, saved version history, and the last use of managed API keys.
+
+`POST /api/feedback` takes `{"kind":"bug","text":"The page was blank.","details":{"page":"Library"}}`
+and returns `202` with `{"ok":true}` when the receiver accepts it. The kinds are `bug`,
+`idea` and `question`. Enter 1 to 4,000 characters of text. The optional details are
+`version`, `page`, `browser`, `screen` and `lastError`, each up to 300 characters.
+The server forwards only these fields and the feedback text and kind.
+
+Errors carry `{"error":"…"}`. The route returns `404` when feedback is off, `400` for
+invalid feedback, `429` with `Retry-After` after 10 sends in a rolling hour per server
+process, `502` when delivery fails, or `504` after a 10-second timeout. When the receiver
+refuses the message with a short JSON `error`, the dashboard gets that text. Failed sends
+count toward the limit.
 
 ## Visibility
 

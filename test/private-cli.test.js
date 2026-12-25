@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -35,14 +35,14 @@ test('CLI replaces a zip with one PUT and sends link lifetimes to the right endp
   assert.equal(replaced.stdout.trim(), 'https://example.test/a/demo/?k=token');
   assert.equal(requests.length, 1);
   assert.equal(requests[0].method, 'PUT');
-  assert.equal(requests[0].url, '/api/artifacts/demo/zip?ttl=never');
+  assert.equal(requests[0].url, `/api/artifacts/demo/zip?${new URLSearchParams({ filename: basename(dir), ttl: 'never' })}`);
   assert.equal(new AdmZip(requests[0].body).readAsText('index.html'), 'new site');
 
   const zip = join(dir, 'demo.zip');
   await writeFile(zip, requests[0].body);
   await cli('deploy', zip, '--ttl', '60');
   assert.equal(requests[1].method, 'POST');
-  assert.equal(requests[1].url, '/api/artifacts/zip?ttl=60');
+  assert.equal(requests[1].url, '/api/artifacts/zip?filename=demo.zip&ttl=60');
   assert.deepEqual(requests[1].body, requests[0].body);
 
   await cli('publish', page, '--ttl', '90');

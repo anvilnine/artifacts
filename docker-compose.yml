@@ -10,6 +10,10 @@ services:
       ARTIFACTS_API_KEY: ${ARTIFACTS_API_KEY:?set ARTIFACTS_API_KEY}
       # Public base URL used in returned artifact links
       BASE_URL: ${BASE_URL:-http://localhost:3000}
+      HOSTED: ${HOSTED:-}
+      ACCOUNT_URL: ${ACCOUNT_URL:-}
+      HELP_URL: ${HELP_URL:-}
+      FEEDBACK_URL: ${FEEDBACK_URL:-}
     volumes:
       - artifacts-data:/data
     restart: unless-stopped
