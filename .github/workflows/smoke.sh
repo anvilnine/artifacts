@@ -1955,6 +1955,75 @@ expect_code 401 "$code" "wrong password is refused even with a matching tag"
 code=$(curl -s -H "If-None-Match: $password_etag" -o /dev/null -w '%{http_code}' "$BASE/a/cap-pw?raw=1")
 expect_code 401 "$code" "password prompt stays locked even with a matching tag"
 
+# --- password files: no answer goes past the password unless the caller asks for that link ---
+BASE="$BASE" KEY="$KEY" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const { BASE, KEY } = process.env;
+const call = async (method, path, body, key = KEY) => {
+  const res = await fetch(BASE + path, {
+    method, headers: { authorization: `Bearer ${key}`, accept: 'application/json, text/event-stream', ...(body && { 'content-type': 'application/json' }) },
+    body: body && JSON.stringify(body),
+  });
+  assert.ok(res.ok, `${method} ${path} answered ${res.status}`);
+  return res.text();
+};
+const json = async (...args) => JSON.parse(await call(...args));
+const mcp = async (name, args, key = KEY) => {
+  const text = await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, key);
+  const { result } = JSON.parse(text.split('\n').find((line) => line.startsWith('data: ')).slice(6));
+  assert.ok(!result.isError, `${name} was refused`);
+  return result;
+};
+const noKey = (answer, label) => assert.ok(!JSON.stringify(answer).includes('?k='), `${label} gave a link past the password`);
+const status = async (url) => (await fetch(url, { redirect: 'manual' })).status;
+const asks = async (url, label) => assert.equal(await status(url + '?raw=1'), 401, `${label}: the plain link does not ask for the password`);
+const plain = async (answer, slug, label) => {
+  noKey(answer, label);
+  const url = answer.url ?? answer.structuredContent.url;
+  assert.equal(url, `${BASE}/a/${slug}`, label);
+  await asks(url, label);
+};
+const file = { type: 'html', content: '<p>for the client</p>', visibility: 'password', password: 'letmein' };
+
+await plain(await json('POST', '/api/artifacts', { ...file, slug: 'ci-pw-link' }), 'ci-pw-link', 'REST publish');
+await plain(await json('PUT', '/api/artifacts/ci-pw-link', { type: 'html', content: '<p>second</p>' }), 'ci-pw-link', 'REST update');
+await plain(await json('PATCH', '/api/artifacts/ci-pw-link', { expiresAt: null }), 'ci-pw-link', 'REST patch');
+const rotated = await json('PATCH', '/api/artifacts/ci-pw-link', { rotateToken: true });
+await plain(rotated, 'ci-pw-link', 'REST rotate');
+assert.match(rotated.note, /no longer open/, 'REST rotate does not say what ended');
+await plain(await json('POST', '/api/artifacts/ci-pw-link/duplicate', { slug: 'ci-pw-copy', password: 'letmein' }), 'ci-pw-copy', 'REST duplicate');
+noKey(await json('GET', '/api/artifacts'), 'REST list');
+
+await plain(await mcp('publish_artifact', { ...file, slug: 'ci-pw-mcp' }), 'ci-pw-mcp', 'MCP publish');
+await plain(await mcp('update_artifact', { slug: 'ci-pw-mcp', content: '<p>second</p>' }), 'ci-pw-mcp', 'MCP update');
+await plain(await mcp('set_artifact_visibility', { slug: 'ci-pw-mcp', visibility: 'password', password: 'letmein' }), 'ci-pw-mcp', 'MCP visibility');
+const turned = await mcp('rotate_artifact_link', { slug: 'ci-pw-mcp' });
+await plain(turned, 'ci-pw-mcp', 'MCP rotate');
+assert.match(turned.structuredContent.note, /no longer open/, 'MCP rotate does not say what ended');
+noKey(await mcp('list_artifacts', {}), 'MCP list');
+await plain(await mcp('get_artifact_card', { slug: 'ci-pw-mcp' }), 'ci-pw-mcp', 'MCP card');
+
+// Asked for, over both, and the link opens the file at once.
+const asked = await json('GET', '/api/artifacts/ci-pw-link/link');
+assert.equal(asked.url, `${BASE}/a/ci-pw-link`);
+assert.equal(await status(asked.url_without_password), 302, 'the asked link does not open');
+assert.ok(asked.url_without_password_note, 'the asked link does not say what it does');
+const owner = await json('GET', '/api/artifacts/ci-pw-link/link?open=1');
+assert.equal(owner.url, asked.url);
+assert.equal(await status(owner.url_without_password), 302, "the owner's own open lost its key");
+const card = await mcp('get_artifact_card', { slug: 'ci-pw-mcp', withoutPassword: true });
+assert.equal(card.structuredContent.url, `${BASE}/a/ci-pw-mcp`);
+assert.equal(await status(card.structuredContent.url_without_password), 302, 'the card link does not open');
+
+// A read key gets it the same way it always could, and no other way.
+const reader = await json('POST', '/api/keys', { name: 'ci-pw-reader', scopes: ['read'] });
+noKey(await json('GET', '/api/artifacts', undefined, reader.key), 'read key list');
+noKey(await mcp('get_artifact_card', { slug: 'ci-pw-mcp' }, reader.key), 'read key card');
+await call('DELETE', `/api/keys/${reader.id}`);
+for (const slug of ['ci-pw-link', 'ci-pw-copy', 'ci-pw-mcp']) await call('DELETE', `/api/artifacts/${slug}`);
+JS
+echo "ok: a password file's links ask for the password unless the other link is asked for"
+
 # --- branding: one config change rebrands every shell, no shell file touched ---
 # This block writes the config, so it saves what the target already had and puts it back at the
 # end, the way the md.width check above does. Two reasons: a self-host that runs the suite
@@ -2848,6 +2917,12 @@ node "$CLI_DIR/cli.js" tag ci-cli none > /dev/null
 if node "$CLI_DIR/cli.js" list --tag cli | grepq 'ci-cli'; then fail "cli tag clear failed"; fi
 echo "ok: cli publish + tags"
 node "$CLI_DIR/cli.js" rename ci-cli ci-cli-2 > /dev/null
+pw=$(node "$CLI_DIR/cli.js" publish "$ZIPDIR/cli.html" --slug ci-cli-pw --visibility password --password letmein)
+[ "$pw" = "$BASE/a/ci-cli-pw" ] || fail "cli publish of a password file did not print the plain link"
+skip=$(node "$CLI_DIR/cli.js" rotate ci-cli-pw --without-password 2>/dev/null)
+case "$skip" in "$BASE/a/ci-cli-pw?k="*) ;; *) fail "cli --without-password printed no key link" ;; esac
+node "$CLI_DIR/cli.js" delete ci-cli-pw > /dev/null
+echo "ok: cli prints the link past a password only with --without-password"
 node "$CLI_DIR/cli.js" config | grepq '"enabled"' || fail "cli config get"
 
 # branding from the cli. One flag at a time: the other four have to survive, because the server

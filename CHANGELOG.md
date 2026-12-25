@@ -11,6 +11,7 @@
 
 ### Added
 
+- **The command palette.** Cmd+K or Ctrl+K now searches with filters and plain sentences, previews the file you point at, and offers its actions: share, rename, move, tag, access, end date, versions and Trash, for one file or several. It manages projects and keys, restores from Trash, makes short links, publishes what you paste or drop, and walks through connecting a tool. On a phone it is a sheet from the bottom. [What it can do](docs/command-palette.md).
 - **Every server explains itself.** `/llms.txt` tells an agent how to connect and what the server accepts, and `/openapi.json` describes the routes a key can call. Both answer without a key and show only the address, the formats and the upload limits. `AGENT_DOCS=off` turns both off. `node scripts/agent-docs.mjs <folder>` writes the same answers as files, for something that answers in the server's place. `robots.txt` lets a reader fetch those two. See [what a server says about itself](docs/api.md#what-a-server-says-about-itself).
 - **`artifacts doctor [address]`** says why publishing does not work from this computer, one line for each check with what to do: address and certificate, the server, `BASE_URL`, the key or saved connection, agent access, uploads and room, where links open, the agent entries (each one started as the agent would), another `artifacts` in `PATH` and Node. It changes nothing, stops after 30 seconds, `--json` prints the same as an object, and it exits `1` when something needs doing. What a server says never becomes part of a command or an instruction. See [When something does not work](docs/cli.md#when-something-does-not-work).
 - **`artifacts connect <address>`** sets up Claude Code, Codex and OpenCode on macOS and Linux. You allow it once in the browser and never copy a key. `artifacts disconnect <address>` removes the entries and the key. See [Connect your agents](docs/cli.md#connect-your-agents).
@@ -64,6 +65,8 @@
 
 ### Changed
 
+- **The link of a password file now asks for the password.** Publish, update, rotate, rename, duplicate and every other answer of the API, MCP and the CLI give the plain address as `url`. Before, they gave a `?k=` link that opened the file without the password. Scripts that used that link must ask for it by name: call `GET /api/artifacts/:slug/link` and read `url_without_password`, pass `--without-password` to the CLI, or call `get_artifact_card` with `withoutPassword: true`. Private and public files do not change. See [visibility](docs/api.md#visibility).
+- A bad address for a file, and a zip with no `index.html` at the top, say what to do in plain words. The status and the code do not change.
 - **The work comes first on a shared page.** The toolbar is one slim row with your name and the title. Download for a page or a document moved into its menu.
 - **A pinned copy says what it is** in plain words, with the day its version is from. It looks calm, and Download there never gives the live file.
 - **Answering takes seconds.** The answer sheet sits beside the work on a computer and under it on a phone, keeps a note through errors and reloads, and hands it back if the link ends.

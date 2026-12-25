@@ -13,7 +13,12 @@ its type and `visibility: "private"` unless the user requested different access.
 user's project if known. Keep local paths, conversation text and thread IDs out of metadata.
 
 Return the complete share URL unchanged, including any `?k=` token. It is `url` in the result.
-Anyone holding that link can open the artifact. Keep it out of logs and source files.
+Anyone holding a public or private link can open the artifact. Keep private links out of logs and
+source files.
+
+The link of a password file is plain and asks for the password. Give the person that link and tell
+them to send the password separately. Only when they ask for a link that skips the password, call
+`get_artifact_card` with `withoutPassword: true` and give them `url_without_password`.
 
 ## Update
 
