@@ -589,7 +589,8 @@ test('a repair changes the command and keeps the options a person set, also turn
     codex: path.join(pc.home, '.codex', 'config.toml'),
     opencode: path.join(pc.home, '.config', 'opencode', 'opencode.jsonc'),
   };
-  const node = path.join(pc.home, 'bin', 'node');
+  // Which path it takes depends on who may write to the folder of Node, so read it.
+  const node = (await pc.entry('claude')).command;
   const change = async (file, edit) => { const text = edit(await fs.readFile(file, 'utf8')); await fs.writeFile(file, text); return text; };
   await change(files.claude, (text) => text.replace('"env":{}', '"env":{"MINE":"1"},"timeout":9').replace(node, '/old/node'));
   const codex = await change(files.codex, (text) => `# top\n${text.replace(node, '/old/node')}enabled = false\nstartup_timeout_sec = 33\n\n[other]\nx = 1\n`);
