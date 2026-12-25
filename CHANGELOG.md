@@ -19,6 +19,9 @@
 - `GET /api/usage` says how the used room divides: current files, earlier versions, previews, pinned copies with their feedback, and Trash. It still answers when the files cannot be counted.
 - The owner dashboard can read server and help settings, remember visits and getting-started steps, and send feedback to a configured address.
 - GitHub issue templates for bug reports and ideas.
+- **Connect starts with one command** for Claude Code, Codex and OpenCode on macOS and Linux, with your server's address in it. The key steps stay behind **Do it by hand**, on Windows and for every other tool. OpenCode is new in the list.
+- **The page that approves a terminal** shows the computer, the code and the warning right above **Deny** and **Allow publishing**, without scrolling on a phone or a desktop. A code goes on by itself, and a pasted terminal line works.
+- The list of keys marks a key **Made by artifacts connect**, and **Connect** has a link to enter a code from your terminal.
 - **Approve a terminal in the browser.** `artifacts connect` asks your server for a key, you enter its code at `/connect` and approve, and the terminal collects a `publish` key once. No key to copy. See [Connect a terminal](docs/auth.md#connect-a-terminal).
 - **A first run that says what to do.** An empty library is one sheet: choose a file, paste text, or publish a sample page about private links. It lists only the formats your server takes.
 - **The result shows your page.** After a publish you see it small, with Copy link, Open it, who can open it, until when, and a way to change that.
