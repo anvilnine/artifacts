@@ -130,6 +130,7 @@
 .fname { display: block; font: var(--t-code); color: var(--ink); padding-right: var(--s5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .fname { display: flex; align-items: center; gap: var(--s2); min-height: var(--s4); padding: 0; color: var(--muted); }
 .fname .fn, .rsub .fn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cproj { flex: 0 0 auto; max-width: 65%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--t-micro); color: var(--ink); }
 .ctags { position: relative; z-index: 2; display: inline-flex; flex: none; align-items: center; gap: var(--s1); max-width: 60%; }
 .ctag, .ctag:hover { min-height: var(--s4); min-width: 0; padding: 0 var(--s1); border: 0; border-radius: var(--r-file); background: var(--fold); color: var(--ink); font: var(--t-code); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ctag:hover { box-shadow: inset 0 0 0 1.5px var(--edge); }
@@ -195,9 +196,9 @@
 .tbl .c-pick { width: var(--s8); text-align: center; }
 .tbl .c-pick .pick { margin: 0 auto; }
 .tbl .c-pick > svg.i { vertical-align: middle; color: var(--faint); }
-.tbl .c-who { width: calc(var(--s8) * 3 + var(--s4)); }
-.tbl .c-proj { width: calc(var(--s8) * 3); color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
-.tbl .c-upd { width: calc(var(--s8) * 2); font: var(--t-code); color: var(--muted); white-space: nowrap; }
+.tbl .c-who { width: max(160px, 10rem); }
+.tbl .c-proj { width: max(240px, 15rem); color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+.tbl .c-upd { width: max(96px, 6rem); font: var(--t-code); color: var(--muted); white-space: nowrap; }
 .tbl th.c-upd { font: var(--t-micro); }
 .tbl .act { width: calc(var(--ctl-s) * 3 + var(--s5)); }
 .tbl .act > div { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-row); }
@@ -219,6 +220,10 @@
 .soft { display: block; font: var(--t-micro); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .soft.warn { color: var(--warn); }
 .soft.bad { color: var(--danger); }
+@media (max-width: 1280px) {
+  /* A narrower window gives the name its room first. */
+  .tbl .c-proj { width: 9rem; }
+}
 @media (max-width: 1100px) {
   /* Room for the name. Tags are still in the filters. */
   .tbl .c-proj, .tbl .ctags { display: none; }
@@ -311,6 +316,9 @@ body.has-bulk main { padding-bottom: calc(var(--bulk-h, 56px) + var(--s8) + var(
   .thumb { margin-bottom: var(--s1); }
   .name { min-height: var(--ctl-touch); }
   .card .ctags { display: none; }
+  /* A narrow card has room for one of the two: whose file it is. */
+  .card .cproj { max-width: 100%; flex: 0 1 auto; }
+  .card .cproj ~ span { display: none; }
   .can .rest, .tbl .line .rest { display: none; }
   .tbl, .tbl tbody { display: block; }
   .tbl thead, .tbl td.c-who, .tbl td.c-proj, .tbl td.c-upd, .tbl .rsub, .tbl .act :is([data-copy], [data-open]) { display: none; }

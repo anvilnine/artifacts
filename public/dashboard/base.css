@@ -206,7 +206,7 @@ details[open] > summary svg { transform: rotate(90deg); }
 .menu .mh { padding: var(--s1) var(--s3) var(--s2); color: var(--muted); font: var(--t-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: var(--s2) var(--s1); }
 /* .large-text: a root size of 20px and up (base.js): words that are cut to one line wrap instead. */
-.large-text :is(.ttl, .tab .nm, .fc-name, .fc-meta, .fname .fn, .tbl .l1 a, .tbl .rsub .fn, .tbl .line span, .tree a .nm, .plist .nm, .can .w, .can time, .linkchip code, .brand .wm) { white-space: normal; overflow: visible; overflow-wrap: anywhere; min-width: 0; }
+.large-text :is(.ttl, .cproj, .tab .nm, .fc-name, .fc-meta, .fname .fn, .tbl .l1 a, .tbl .rsub .fn, .tbl .line span, .tree a .nm, .plist .nm, .can .w, .can time, .linkchip code, .brand .wm) { white-space: normal; overflow: visible; overflow-wrap: anywhere; min-width: 0; }
 .large-text :is(.can, .tbl .line, .tbl .rsub, .fname, .card .fname) { flex-wrap: wrap; }
 .large-text :is(.tbl .rsub, .can, .fname) { white-space: normal; }
 .large-text :is(.tab, .tab:hover, .tree a, .tbl tr) { height: auto; min-height: var(--ctl); }

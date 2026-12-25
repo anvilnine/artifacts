@@ -786,19 +786,22 @@ const pickHtml = (a) => `<label class="pick" title="Select"><input type="checkbo
 function actionsHtml(a, cls) {
   return `<button class="${cls}" type="button" tabindex="-1" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}" title="Copy link">${ic('copy')}</button><button class="${cls}" type="button" tabindex="-1" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab" title="Open in new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}</button>`;
 }
+// The project's own name, on any list that mixes projects: eight clients can each have a "Monthly report".
+const projectOf = (a) => (a.project && !(S.route.name === 'project' && a.project === S.route.path) ? leafOf(a.project) : '');
 const star = (a) => (stars.has(a.slug) ? '<span class="star" aria-label="Starred">★</span> ' : '');
 // Picture, title, file name, then who can open it and when it changed. One mark at most.
 function cardHtml(a) {
   const off = a.disabled || expired(a);
   const mark = markOf(a);
-  const sr = ', ' + (TYPES[a.type] || a.type) + ', ' + whoText(a) + (mark ? ', ' + mark.text : '') + (a.type === 'redirect' && a.target ? ', goes to ' + a.target : '') + (isNew(a) ? ', new' : '');
+  const project = projectOf(a);
+  const sr = ', ' + (TYPES[a.type] || a.type) + ', ' + (project ? 'in ' + project + ', ' : '') + whoText(a) + (mark ? ', ' + mark.text : '') + (a.type === 'redirect' && a.target ? ', goes to ' + a.target : '') + (isNew(a) ? ', new' : '');
   const live = !a.preview && !off && PAGE_TYPES.has(a.type) ? ` data-live="${esc(a.slug)}"` : '';
   return `<li class="card${S.sel.has(a.slug) ? ' sel' : ''}${off ? ' off' : ''}${S.landed.has(a.slug) ? ' landed' : ''}" data-s="${esc(a.slug)}" draggable="true"><div class="sheet">
       <div class="thumb"><div class="pv"${live} aria-hidden="true">${pvInner(a)}</div>
         <button class="peek" type="button" data-inspect="${esc(a.slug)}" tabindex="-1" aria-label="Preview ${esc(titleOf(a))}" aria-haspopup="dialog">${ic('eye')}</button>
         ${markHtml(mark)}${pickHtml(a)}<span class="quick">${actionsHtml(a, 'btn')}</span></div>
       <div class="name">${star(a)}<a class="ttl" data-stop tabindex="-1" dir="auto" href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>${fileMenuButton(a)}</div>
-      <p class="fname"><span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>${tagsHtml(a, false, 1)}</p>
+      <p class="fname">${project ? `<span class="cproj" dir="auto" title="${esc(pathLabel(a.project))}">${esc(project)}</span><span aria-hidden="true">·</span>` : ''}<span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>${project ? '' : tagsHtml(a, false, 1)}</p>
       <p class="can">${newHtml(a)}${ic(whoIcon(a))}<span class="w">${whoShort(a)}</span><span aria-hidden="true">·</span>${timeHtml(a.updatedAt)}${notesLink(a)}</p>
     </div></li>`;
 }
@@ -811,7 +814,7 @@ function rowHtml(a) {
       <td class="c-pick">${pickHtml(a)}</td>
       <td class="t"><div class="l1">${star(a)}<a data-stop tabindex="-1" dir="auto" href="#a/${encodeURIComponent(a.slug)}" title="${esc(titleOf(a))}">${esc(titleOf(a))}</a>${newHtml(a)}${notesLink(a)}</div>
         <div class="rsub"><span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>${tagsHtml(a, false, 2)}</div>
-        <div class="line">${who}${extra}<span aria-hidden="true">·</span>${timeHtml(a.updatedAt)}</div></td>
+        <div class="line">${projectOf(a) ? `<span class="cproj" dir="auto">${esc(projectOf(a))}</span><span aria-hidden="true">·</span>` : ''}${who}${extra}<span aria-hidden="true">·</span>${timeHtml(a.updatedAt)}</div></td>
       <td class="c-who"><div class="who-cell">${who}</div>${extra}</td>
       <td class="c-proj" title="${esc(a.project ? pathLabel(a.project) : '')}">${esc(a.project ? pathLabel(a.project) : '')}</td>
       <td class="c-upd">${timeHtml(a.updatedAt)}</td>
