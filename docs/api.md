@@ -137,7 +137,7 @@ The zip holds the current version of each file, not earlier versions, [pinned co
 - `files.json` lists each file: `path`, `title`, `slug`, `type`, `project`, `tags`, `state` (`live`, `turned_off`, `expired` or `trash`), `visibility`, dates and `size`. It holds no passwords or link keys.
 - A renamed file inside a site is under `renamed`. A file that could not be read is under `notIncluded`.
 
-The zip is made while it is sent. If something fails on the way, the connection drops, so half a download never looks complete. One download of everything runs at a time.
+The zip is made while it is sent. If something fails on the way, the connection drops, so half a download never looks complete. One download of everything runs at a time. The next one can start as soon as you have the file, leave the download or lose it to an error. A download that receives nothing for five minutes is cut off.
 
 ## Editing a single file
 
