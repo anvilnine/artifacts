@@ -231,7 +231,7 @@ const AUTO_PREVIEW_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'zip']);
 const PDF_MAX_BYTES = 7 * 1024 * 1024;
 const PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
-const SEGMENT_RE = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]{0,63}$/u;
+const SEGMENT_RE = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._,&+()'\u2019-]{0,63}$/u;
 const DAY = 864e5;
 
 const ts = (v) => Date.parse(v || '') || 0;

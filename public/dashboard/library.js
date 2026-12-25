@@ -141,7 +141,7 @@ function pathError(p) {
   if (segs.length > 4) return 'Projects nest four deep at most.';
   if (p.length > 200) return 'That path is over 200 characters.';
   for (const s of segs) {
-    if (!SEGMENT_RE.test(s)) return '“' + s + '” needs to start with a letter or digit and use only letters, digits, spaces, dots, dashes and underscores (64 at most).';
+    if (!SEGMENT_RE.test(s)) return '“' + s + '” needs to start with a letter or digit and use only letters, digits, spaces and - _ . , & + ( ) \' (64 at most).';
   }
   return '';
 }
@@ -1510,7 +1510,7 @@ async function newProject(parent, opts) {
   opts = opts || {};
   const box = document.createElement('div');
   box.innerHTML = `<label class="field"><span>Inside</span><select>${['', ...allPaths().filter((p) => depthOf(p) < 4)].map((p) => `<option value="${esc(p)}"${p === parent ? ' selected' : ''}>${p ? esc(pathLabel(p)) : 'Top level'}</option>`).join('')}</select></label>
-      <label class="field"><span>Name</span><input type="text" autocomplete="off" maxlength="64" placeholder="e.g. Website"><span class="hint">Letters, digits, spaces, dots, dashes and underscores.</span></label>`;
+      <label class="field"><span>Name</span><input type="text" autocomplete="off" maxlength="64" placeholder="e.g. Website"><span class="hint">Letters, digits, spaces and - _ . , &amp; + ( ) ’</span></label>`;
   const sel = qs('select', box), input = qs('input', box);
   const read = () => normPath((sel.value ? sel.value + '/' : '') + input.value.replace(/\//g, ' ').trim());
   let made = '';
