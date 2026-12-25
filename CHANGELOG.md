@@ -4,6 +4,7 @@
 
 ### Added
 
+- `node scripts/preview.mjs` starts a throwaway server with made-up files, for working on the design. It can also take screenshots of every screen.
 - **Download everything.** `GET /api/export` sends one zip with the original of every file: projects and zipped sites as folders, Trash in its own folder, and `files.json` that lists what each path is. It works with every storage backend and on a `closed` server. See [Getting your files back](docs/api.md#getting-your-files-back).
 - `GET /api/trash/:slug/source` downloads a file that is in Trash.
 - `GET /api/usage` says how the used room divides: current files, earlier versions, previews and Trash.
@@ -12,6 +13,8 @@
 
 ### Changed
 
+- **The dashboard loads far less on a repeat visit.** Its styles and scripts are separate files that your browser keeps until they change. The page itself is still fetched each time.
+- The password, not-found, Markdown, PDF, BPMN, app install and toolbar pages use the fonts your server already serves. They no longer load anything from Google Fonts, so their lettering looks a little different. Pages you upload can still load Google Fonts.
 - **The pages a recipient sees.** The password, not-found, expired and app install pages and the viewer toolbar share one new look, with your name and logo on them, on a phone too. With neither set they show a small Dropkiln mark. The headings use everyday words, and no page shows a status number.
 - **Password page.** It has Show password, keeps what was typed after a mistake, and says what went wrong under the field.
 - **Toolbar.** Download for HTML, Markdown and PDF files (not for a PDF with downloads off), Hide toolbar and Show toolbar in place of Hide and Frame, and an Appearance control in place of Auto. It never sits on top of the file.

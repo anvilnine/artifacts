@@ -84,6 +84,7 @@ import {
   countRedirectsByKey,
 } from './lib/redirect.js';
 import { fillShell } from './lib/shells.js';
+import { loadDashboard } from './lib/dashboard-assets.js';
 import {
   wantsHtmlPage,
   NEEDS_KEY_COPY, NOT_FOUND_COPY,
@@ -271,8 +272,9 @@ const BPMN_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'bpmn.html')
 const APP_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'app.html'), 'utf8');
 const PASSWORD_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'password.html'), 'utf8');
 const NOT_FOUND_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'not-found.html'), 'utf8');
-// The console is a shell like any other now: read once, branding filled per request.
-const DASHBOARD_SHELL = await fs.readFile(path.join(__dirname, 'public', 'index.html'), 'utf8');
+// The dashboard page, and the stylesheets and scripts it names under /dashboard/. Read once; the
+// page's branding is filled per request.
+const dashboard = await loadDashboard(path.join(__dirname, 'public'));
 
 // Per-artifact visibility. Absent meta.visibility === 'public' (today's behavior:
 // anyone with the unguessable link views). 'private' and 'password' are gated at
@@ -483,9 +485,9 @@ function buildJsxHtml(source, title) {
 }
 
 const MD_FONT_STACKS = {
-  system: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+  system: '"Funnel Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
   serif:  'Georgia, Charter, "Times New Roman", serif',
-  mono:   '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+  mono:   '"JB Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
 };
 const MD_WIDTH_PX = { narrow: '640px', normal: '760px', wide: '900px' };
 const MD_SIZE_PX  = { small: '15px', normal: '16px', large: '18px' };
@@ -2106,7 +2108,7 @@ app.use((req, res, next) => {
 // explicit style-src here would stop styles falling back to default-src and break artifacts
 // that pull CSS from cdnjs / unpkg / jsdelivr. A stylesheet cannot execute script, so this
 // does not widen the script surface. It does mean a viewer's IP reaches Google on any
-// artifact that asks for a webfont, which is also true of the md shell.
+// artifact that asks for a webfont. Our own shells use the fonts under /fonts/.
 const ARTIFACT_CSP = [
   "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:",
   'https://esm.sh https://cdn.tailwindcss.com https://cdnjs.cloudflare.com',
@@ -4212,9 +4214,9 @@ app.all('/mcp', (req, res) => {
 // Misc
 // ---------------------------------------------------------------------------
 
-// The dashboard's brand fonts, self-hosted so the console makes no third-party request. Four
-// fixed files read once at boot: an allowlist rather than express.static, so nothing else under
-// public/ becomes reachable. The page asks for them with ?v=, which is bumped if they change.
+// The brand fonts, self-hosted so the dashboard and the viewer pages ask no third party for them.
+// Four fixed files read once at boot: an allowlist rather than express.static, so nothing else
+// under public/ becomes reachable. Pages ask for them with ?v=, which is bumped if they change.
 const DASHBOARD_FONTS = new Map(
   await Promise.all(
     ['bricolage', 'funnel-sans-400', 'funnel-sans-600', 'jbmono-500'].map(async (name) => [
@@ -4230,9 +4232,19 @@ app.get('/fonts/:file', (req, res, next) => {
   res.type('font/woff2').send(font);
 });
 
+// The dashboard's own code, the same for everyone: no session value goes into it. A name carries
+// the content's hash, so a browser may keep a file for good; any other name is a 404.
+app.get('/dashboard/:file', (req, res, next) => {
+  const asset = dashboard.assets.get(req.params.file);
+  if (!asset) return next();
+  res.set({ 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
+  res.type(asset.type).send(asset.body);
+});
+
 const DROPKILN_ICON = await fs.readFile(path.join(__dirname, 'public', 'dropkiln.svg'));
 const DROPKILN_FAVICON = await fs.readFile(path.join(__dirname, 'public', 'favicon.ico'));
 app.get('/dropkiln.svg', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=86400');
   res.type('image/svg+xml').send(DROPKILN_ICON);
 });
 
@@ -4268,7 +4280,7 @@ function dropDashboardCache() {
 }
 function dashboardPage() {
   if (dashboardPageCache === null) {
-    const html = fillShell(DASHBOARD_SHELL, dashboardBrandSlots(config.current.branding));
+    const html = fillShell(dashboard.html, dashboardBrandSlots(config.current.branding));
     // Set on the response below so express does not hash the body itself on every request. Same
     // value while the page is the same page, which is what an ETag is for.
     const tag = `W/"${crypto.createHash('sha1').update(html).digest('base64url')}"`;

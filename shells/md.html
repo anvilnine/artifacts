@@ -7,10 +7,11 @@
 <meta name="robots" content="noindex, nofollow">
 <title>{{TITLE}}</title>{{FAVICON}}
 {{SOCIAL}}
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700&family=Inter:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
+  @font-face { font-family: 'Bricolage'; src: url('/fonts/bricolage.woff2?v=1') format('woff2'); font-weight: 200 800; font-stretch: 75% 100%; font-display: swap; }
+  @font-face { font-family: 'Funnel Sans'; src: url('/fonts/funnel-sans-400.woff2?v=1') format('woff2'); font-weight: 400; font-display: swap; }
+  @font-face { font-family: 'Funnel Sans'; src: url('/fonts/funnel-sans-600.woff2?v=1') format('woff2'); font-weight: 600; font-display: swap; }
+  @font-face { font-family: 'JB Mono'; src: url('/fonts/jbmono-500.woff2?v=1') format('woff2'); font-weight: 500; font-display: swap; }
   :root {
     color-scheme: light dark;
     --md-font: {{FONT}};
@@ -51,16 +52,16 @@
     color: var(--fg);
     background: var(--bg);
   }
-  h1, h2, h3, h4 { font-family: 'Archivo', var(--md-font); letter-spacing: -0.01em; }
+  h1, h2, h3, h4 { font-family: 'Bricolage', var(--md-font); letter-spacing: -0.01em; }
   a { color: var(--link); text-underline-offset: 3px; }
   pre { background: var(--codebg); border: 1px solid var(--border); padding: 16px; border-radius: 6px; overflow-x: auto; }
-  code { color: var(--code); background: var(--codebg); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.9em; line-height: 1.5; font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+  code { color: var(--code); background: var(--codebg); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.9em; line-height: 1.5; font-family: 'JB Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-ligatures: none; }
   pre code { padding: 0; background: none; color: inherit; }
   blockquote { margin: 0; padding-left: 16px; border-left: 2px solid {{QUOTE_BORDER}}; color: var(--quote); }
   img { max-width: 100%; }
   table { border-collapse: collapse; display: block; overflow-x: auto; }
   table th, table td { border: 1px solid var(--border); padding: 6px 13px; }
-  table th { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 0.85em; text-transform: uppercase; letter-spacing: 0.04em; border-bottom-color: var(--border-strong); }
+  table th { font-family: 'JB Mono', ui-monospace, monospace; font-size: 0.85em; text-transform: uppercase; letter-spacing: 0.04em; border-bottom-color: var(--border-strong); }
   hr { border: none; border-top: 1px solid var(--border); margin: 24px 0; }
   .mermaid-diagram { margin: 16px 0; overflow-x: auto; text-align: center; }
   .mermaid-diagram svg { max-width: 100%; height: auto; }

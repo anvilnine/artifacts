@@ -15,7 +15,9 @@ This file is the rulebook for every coding agent (Claude Code, Codex, Antigravit
 | `server.js` | every route (3,100 lines). Grep for the route, never read it whole. |
 | `lib/*.js` | pure helpers, one per feature (auth, qr, pdf, branding, ...) |
 | `storage/*.js` | backends; all implement the contract in `storage/index.js` |
-| `shells/*.html`, `public/index.html` | viewer shells and the dashboard |
+| `shells/*.html` | viewer shells |
+| `public/index.html` | the dashboard's markup |
+| `public/dashboard/*.css`, `*.js` | its styles and scripts, one file per screen. Plain scripts sharing one scope, loaded in the order `index.html` lists them: nothing may use a later file while it loads |
 | `cli.js` | the `artifacts` CLI |
 | `test/*.test.js` | unit tests, `node:test`, run by `npm test` |
 | `.github/workflows/smoke.sh` | the end-to-end suite (2,000 lines, curl against a live server). Grep it. |
@@ -29,6 +31,8 @@ npm ci                 # once per checkout
 npm run check          # unit tests + smoke.sh on a throwaway server, ~20s. The gate.
 npm run check -- unit  # unit only, ~5s, for the inner loop
 node --test --test-name-pattern="<name>" test/<file>.test.js   # one test
+node scripts/preview.mjs               # throwaway server with made-up files, for design work
+node scripts/preview.mjs --shots .tmp/shots   # screenshots of every screen; lists overflows and console errors
 npm run clean          # kill this repo's servers, delete .tmp/ and merged worktrees/branches
 npm run clean -- -n    # dry run
 ```

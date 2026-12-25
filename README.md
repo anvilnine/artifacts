@@ -247,9 +247,14 @@ bash .github/workflows/smoke.sh http://localhost:3000 <your-key>
 A few cases cannot be reached over HTTP, such as a hand-edited `auth.json`. Those run as unit
 tests on node's built-in runner (`npm test`), no server needed.
 
-That covers the dashboard too. `dashboard-check.mjs` fetches `/`, parses the inline script in
-`public/index.html`, and checks that every element the script grabs by id is still in the markup.
+That covers the dashboard too. `dashboard-check.mjs` fetches `/`, parses the scripts it names in
+`public/dashboard/`, and checks that every element they grab by id is still in the markup.
 It runs no browser, so it catches a syntax error or a deleted element but not a runtime error.
+
+To work on the design, `node scripts/preview.mjs` starts a throwaway server full of made-up files
+and prints how to sign in. `--state empty`, `one` or `many` sets how many. `--shots <folder>`
+saves screenshots of the dashboard and the visitor pages, at phone and desktop size, light and
+dark. The screenshots need Chrome, or the browser from `npx playwright-core install chromium`.
 
 PRs welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 

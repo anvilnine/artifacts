@@ -1,0 +1,748 @@
+// Helpers, the API, shared state, toasts, links, dialogs, menus and the tag box. Every other file uses these.
+'use strict';
+
+// ---------------------------------------------------------------------------------------------
+// Basics. `$` is only ever handed ids that exist in the static markup (dashboard-check.mjs holds
+// the page to that); anything a template draws is found with qs() inside its own container.
+// ---------------------------------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const qs = (sel, root) => (root || document).querySelector(sel);
+const qsa = (sel, root) => [...(root || document).querySelectorAll(sel)];
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const ic = (name, cls) => `<svg class="${cls || 'i'}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+
+// Every API call carries the session's CSRF token. The server writes it into this page for a
+// signed-in browser that opened it, and hands a fresh one back on sign-in and password change.
+// It lives in this variable only: anything on this origin can read localStorage.
+let CSRF = document.querySelector('meta[name="artifacts-csrf"]')?.content || '';
+const csrfHeader = () => ({ 'X-Artifacts-Csrf': CSRF });
+
+// One shape for every answer: {ok, status, data}. A network failure is status 0, never a throw,
+// so callers branch on one thing.
+async function api(method, url, body, opts) {
+  opts = opts || {};
+  const init = { method, headers: { ...csrfHeader() }, cache: 'no-store' };
+  if (opts.raw !== undefined) {
+    init.body = opts.raw;
+    init.headers['Content-Type'] = opts.type || 'application/octet-stream';
+  } else if (body !== undefined) {
+    init.body = JSON.stringify(body);
+    init.headers['Content-Type'] = 'application/json';
+  }
+  if (opts.keepalive) init.keepalive = true;
+  try {
+    const res = await fetch(url, init);
+    let data = {};
+    try { data = await res.json(); } catch {}
+    if (res.status === 413 && !data.error) data.error = 'Too large for the server or a proxy in front of it.';
+    // Any 401 from the API means the session is gone, reads included (a key list or the
+    // settings that fail to load); the wrong current password is the one 401 that is not.
+    if (res.status === 401 && url !== '/api/auth/password') sessionLost();
+    return { ok: res.ok, status: res.status, data };
+  } catch {
+    return { ok: false, status: 0, data: { error: 'Network error. Check your connection and try again.' } };
+  }
+}
+const errText = (r, fallback) => (r.data && r.data.error) || fallback || ('Request failed (HTTP ' + r.status + ')');
+
+// fetch() reports no upload progress, and a build can run to hundreds of megabytes, so builds go
+// through XHR and their ticket shows a percentage while they upload.
+function upload(method, url, file, type, onProgress) {
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, url);
+    xhr.setRequestHeader('Content-Type', type || 'application/octet-stream');
+    xhr.setRequestHeader('X-Artifacts-Csrf', CSRF);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText); } catch {}
+      // A proxy in front (Cloudflare caps bodies at 100 MB on its free plan) answers 413 in HTML.
+      if (xhr.status === 413 && !data.error) data.error = 'Too large for the server or a proxy in front of it.';
+      if (xhr.status === 401) sessionLost();
+      resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data });
+    };
+    xhr.onerror = () => resolve({ ok: false, status: 0, data: { error: 'Network error. Check your connection and try again.' } });
+    xhr.send(file);
+  });
+}
+
+function readDataUrl(file) {
+  // FileReader rather than btoa(): btoa wants the whole file as one string of char codes, which
+  // blows the call stack around a megabyte. The server strips the data: prefix.
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Vocabulary
+// ---------------------------------------------------------------------------------------------
+const DESKTOP_TYPES = { dmg: 'macOS disk image', pkg: 'macOS installer', msix: 'Windows package', deb: 'Linux package' };
+const TYPES = {
+  html: 'HTML', md: 'Markdown', jsx: 'React', tsx: 'React (TS)', bpmn: 'BPMN', pdf: 'PDF',
+  redirect: 'Redirect', zip: 'Zipped site', apk: 'Android app', aab: 'Android bundle', ipa: 'iPhone app', ...DESKTOP_TYPES,
+};
+const VIS = { private: 'Private', password: 'Password', public: 'Public' };
+const APP_TYPES = new Set(['apk', 'aab', 'ipa', ...Object.keys(DESKTOP_TYPES)]);
+const TEXT_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn']);
+const TYPE_BY_EXT = { html: 'html', htm: 'html', jsx: 'jsx', tsx: 'tsx', md: 'md', markdown: 'md', bpmn: 'bpmn', pdf: 'pdf', zip: 'zip', ...Object.fromEntries([...APP_TYPES].map((t) => [t, t])) };
+const AUTO_PREVIEW_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'zip']);
+// The server's PDF cap (PDF_MAX_BYTES in lib/pdf.js). A bigger file never reaches it: base64
+// costs 4 bytes for every 3, so past about 7.5 MB the 10 MB JSON limit answers first, with an
+// error that mentions neither PDFs nor 7 MB.
+const PDF_MAX_BYTES = 7 * 1024 * 1024;
+const PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
+const SEGMENT_RE = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]{0,63}$/u;
+const DAY = 864e5;
+
+const ts = (v) => Date.parse(v || '') || 0;
+// Same rule as artifactExpired in lib/expiry.js: a value the server cannot read is lapsed, so a
+// card never shows a live file the server answers 410 for.
+const expired = (a) => a.expiresAt != null && a.expiresAt !== ''
+  && (typeof a.expiresAt !== 'string' || !(Date.parse(a.expiresAt) > Date.now()));
+const expiring = (a) => !expired(a) && typeof a.expiresAt === 'string' && Date.parse(a.expiresAt) - Date.now() < 30 * DAY;
+const gated = (a) => a.visibility === 'private' || a.visibility === 'password';
+const titleOf = (a) => (a.title && a.title.trim()) || a.slug;
+const monthDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+const yearMonthDay = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const fmtDate = (v, year) => {
+  const d = new Date(typeof v === 'number' ? v : Date.parse(v));
+  if (isNaN(d)) return '';
+  return (year || d.getFullYear() !== new Date().getFullYear() ? yearMonthDay : monthDay).format(d);
+};
+function ago(v) {
+  const t = ts(v);
+  if (!t) return '';
+  const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (m < 1) return 'just now';
+  if (m < 60) return m + 'm ago';
+  if (m < 1440) return Math.round(m / 60) + 'h ago';
+  if (m < 10080) return Math.round(m / 1440) + 'd ago';
+  return fmtDate(t);
+}
+// "3 days", for a deadline still ahead. From a day out it counts calendar days, to agree with
+// the date printed beside it.
+function timeLeft(v) {
+  const end = Date.parse(v), left = end - Date.now();
+  if (left < 36e5) return plural(Math.max(1, Math.ceil(left / 6e4)), 'minute');
+  if (left < DAY) return plural(Math.floor(left / 36e5), 'hour');
+  return plural(Math.round((new Date(end).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / DAY), 'day');
+}
+// Calendar days are the reader's own, never UTC: at 17:00 in Los Angeles "today" is still today.
+const pad2 = (n) => String(n).padStart(2, '0');
+const dayOf = (d) => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+const isoDay = (offsetDays) => { const d = new Date(); d.setDate(d.getDate() + offsetDays); return dayOf(d); };
+// A date input gives a calendar day. Expire at the end of it, in the reader's own time zone, so
+// "expires 14 Dec" means the whole of the 14th, unless a time of day is given as well.
+const endOfDay = (day, time) => day ? new Date(day + 'T' + (time ? time + ':00' : '23:59:59')).toISOString() : null;
+// The day and time an expiry shows in its inputs; a whole-day expiry leaves the time empty.
+function expiryParts(v) {
+  if (typeof v !== 'string' || !v) return { day: '', time: '' };
+  const d = new Date(v);
+  if (isNaN(d)) return { day: '?', time: '' };
+  const time = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  return { day: dayOf(d), time: time === '23:59' ? '' : time };
+}
+const fmtFull = (v) => { const t = ts(v); return t ? dateTime.format(t) : ''; };
+function slugify(name) {
+  let s = String(name).replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').replace(/-{2,}/g, '-');
+  if (s.length < 3) s = (s ? s + '-' : 'file-') + Math.random().toString(36).slice(2, 6);
+  return s.slice(0, 64).replace(/-+$/, '');
+}
+const prettyName = (name) => String(name).replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^./, (c) => c.toUpperCase());
+
+// What the card prints in mono at the top: the slug with the extension the type implies.
+function fileName(a) {
+  if (APP_TYPES.has(a.type)) return a.slug + '.' + a.type;
+  const ext = { html: '.html', jsx: '.jsx', tsx: '.tsx', md: '.md', bpmn: '.bpmn', pdf: '.pdf', zip: '/' }[a.type];
+  return a.slug + (ext || '');
+}
+function accessText(a) {
+  if (a.disabled) return 'Disabled';
+  if (expired(a)) return 'Expired';
+  return VIS[a.visibility] || 'Public';
+}
+const accessIcon = (a) => a.disabled ? 'off' : expired(a) ? 'clock' : a.visibility === 'private' ? 'lock' : a.visibility === 'password' ? 'key' : 'globe';
+const accessClass = (a) => a.disabled ? 'disabled' : expired(a) ? 'expired' : (a.visibility || 'public');
+
+// ---------------------------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------------------------
+const S = {
+  items: [],
+  loaded: false, loadError: '',
+  projects: new Map(),     // path -> {path, count, descendants, updatedAt}
+  projectsApi: null,       // true once /api/projects answers; false on an older server
+  localFolders: new Set(), // empty folders made on an older server, kept for this tab only
+  baseUrl: location.origin,
+  frame: { enabled: true, default: true },
+  previewsAuto: false,
+  limits: {},              // what the server refuses: { mode, types, uploadBytes }
+  cfg: null,
+  user: store.get('dk-user', 'admin'),
+  q: '', chips: [], sort: store.get('dk-sort', 'updated'), view: store.get('dk-view', 'grid'),
+  sel: new Set(), rank: new Map(), rankSeq: 0, landed: new Set(),
+  route: { name: 'library' },
+  expanded: (() => { try { const v = JSON.parse(store.get('dk-tree', '[]')); return new Set(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []); } catch { return new Set(); } })(),
+  pendingDeletes: new Map(),
+  shown: [], tabs: new Map(), lastDesk: '', hash: '', forceNav: false, detailDirty: false,
+};
+if (!['updated', 'created', 'title', 'type'].includes(S.sort)) S.sort = 'updated';
+if (!['grid', 'list'].includes(S.view)) S.view = 'grid';
+const bySlug = (slug) => S.items.find((a) => a.slug === slug);
+
+// Links are built from the address the server says artifacts answer on, not this page's origin: a
+// reverse proxy or an IP address in the bar does not change the address a visitor gets.
+const canonicalLink = (a) => (S.artifactUrl || S.baseUrl) + '/a/' + a.slug + (a.type === 'zip' ? '/' : '');
+const hostOf = () => { try { return new URL(S.baseUrl).host; } catch { return location.host; } };
+
+// A capability link's key is a signed JSON payload; its exp is the honest "works until".
+function keyExpiry(url) {
+  try {
+    const k = new URL(url).searchParams.get('k');
+    if (!k) return null;
+    const body = k.split('.')[0].replace(/-/g, '+').replace(/_/g, '/');
+    const p = JSON.parse(atob(body));
+    return typeof p.exp === 'number' ? p.exp : null;
+  } catch { return null; }
+}
+// Never print a 200 character token: the chip shows host/a/slug and a muted ?k=… tail.
+function linkChipText(url) {
+  try {
+    const u = new URL(url);
+    const tail = u.searchParams.get('k') ? '<span class="k">?k=…</span>' : '';
+    return esc(u.host + u.pathname) + tail;
+  } catch { return esc(url); }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Toast, live region, clipboard
+// ---------------------------------------------------------------------------------------------
+// Two kinds: a message (one slot; the next message replaces it) and Undo rows, which stack above
+// it so a later message never takes an Undo away. Every timer stops while the pointer or focus
+// is on a toast. A toast raised while a modal is open moves into that modal's top layer, so it
+// is never stuck under the inert backdrop.
+const UNDO_MAX = 3;
+function toastHost() { const open = qsa('dialog[open]'); return open.length ? open[open.length - 1] : document.body; }
+function placeToasts() { const c = $('toasts'), h = toastHost(); if (c.parentElement !== h) h.appendChild(c); }
+const toastsHeld = () => { const c = $('toasts'); return c.matches(':hover') || c.contains(document.activeElement); };
+function armToast(el) {
+  clearTimeout(el._timer);
+  el._timer = null;
+  if (toastsHeld()) return;
+  el._start = Date.now();
+  el._timer = setTimeout(() => (el._expire ? el._expire() : null), el._left);
+}
+function holdToasts() {
+  for (const el of qsa('.toast.on', $('toasts'))) {
+    if (!el._timer) continue;
+    clearTimeout(el._timer);
+    el._timer = null;
+    el._left = Math.max(1500, el._left - (Date.now() - el._start));
+  }
+}
+function releaseToasts() { if (!toastsHeld()) for (const el of qsa('.toast.on', $('toasts'))) armToast(el); }
+$('toasts').addEventListener('mouseenter', holdToasts);
+$('toasts').addEventListener('focusin', holdToasts);
+$('toasts').addEventListener('mouseleave', () => setTimeout(releaseToasts, 0));
+$('toasts').addEventListener('focusout', () => setTimeout(releaseToasts, 0));
+$('toasts').addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const row = e.target.closest('.toast.on');
+  if (!row) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (row === $('toast')) hideToast(); else row._done('dismiss');
+});
+// Focus that was on a toast goes somewhere sensible when the toast goes.
+function focusAfterToast() {
+  const d = $('toasts').closest('dialog');
+  if (d) { const h = qs('h2', d); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } return; }
+  const m = $('main');
+  if (m && document.body.dataset.state === 'app') m.focus({ preventScroll: true });
+}
+
+function toast(msg, opts) {
+  opts = opts || {};
+  if (opts.action) return undoToast(msg, opts.action, opts);
+  placeToasts();
+  const t = $('toast');
+  $('toastMsg').textContent = msg;
+  t.classList.toggle('err', !!opts.error);
+  t.setAttribute('role', opts.error ? 'alert' : 'status');
+  t.classList.remove('on');
+  void t.offsetWidth;
+  t.classList.add('on');
+  // Errors stay long enough to read, and the X or Escape closes one sooner.
+  t._left = opts.error ? 12000 : 3600;
+  t._expire = hideToast;
+  armToast(t);
+}
+function hideToast() {
+  const t = $('toast');
+  const had = t.contains(document.activeElement);
+  clearTimeout(t._timer);
+  t._timer = null;
+  t.classList.remove('on');
+  if (had) focusAfterToast();
+}
+$('toastX').addEventListener('click', hideToast);
+
+// An Undo row. how: 'undo' runs the action; 'expire' and 'dismiss' let the change stand (a
+// pending delete is sent then). Returns the row, so a caller can move focus to its Undo.
+function undoToast(msg, action, opts) {
+  opts = opts || {};
+  placeToasts();
+  const row = document.createElement('div');
+  row.className = 'toast on';
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', 'Undo');
+  row.innerHTML = `<span class="dot"></span><span class="msg"></span><button class="btn sm" type="button" data-u title="Undo (Ctrl+Z)">Undo</button><button class="btn btn-ghost sm ib" type="button" data-x aria-label="Dismiss">${ic('x')}</button>`;
+  qs('.msg', row).textContent = msg;
+  row._done = (how) => {
+    if (row._finished) return;
+    row._finished = true;
+    clearTimeout(row._timer);
+    const had = row.contains(document.activeElement);
+    row.remove();
+    if (how === 'undo') action();
+    else if (opts.onLapse) opts.onLapse();
+    if (had) focusAfterToast();
+  };
+  row._expire = () => row._done('expire');
+  qs('[data-u]', row).addEventListener('click', () => row._done('undo'));
+  qs('[data-x]', row).addEventListener('click', () => row._done('dismiss'));
+  $('undoStack').appendChild(row);
+  const rows = qsa('.toast', $('undoStack'));
+  if (rows.length > UNDO_MAX) rows[0]._done('expire');
+  row._left = opts.ms || 8000;
+  armToast(row);
+  if (!opts.quiet) announce(msg + ' Press Control Z to undo.');
+  return row;
+}
+// Ctrl+Z (Cmd+Z) takes the newest Undo, anywhere outside a text field or a dialog.
+addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() !== 'z' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+  if (e.target.closest('input,textarea,select,[contenteditable]') || document.querySelector('dialog[open]')) return;
+  const rows = qsa('.toast', $('undoStack'));
+  if (!rows.length) return;
+  e.preventDefault();
+  rows[rows.length - 1]._done('undo');
+});
+function announce(msg) { $('live').textContent = ''; setTimeout(() => { $('live').textContent = msg; }, 30); }
+
+function fallbackCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch {}
+  ta.remove();
+  return ok;
+}
+// Called synchronously from the click. A string is written at once. A promise (a private link
+// still being minted) goes into a ClipboardItem, so the write starts inside the gesture and
+// Safari keeps the permission; browsers without one get the await-then-write path.
+async function copyText(textOrPromise) {
+  if (typeof textOrPromise === 'string') {
+    try { await navigator.clipboard.writeText(textOrPromise); return true; } catch { return fallbackCopy(textOrPromise); }
+  }
+  if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': textOrPromise.then((t) => new Blob([t], { type: 'text/plain' })) })]);
+      return true;
+    } catch {}
+  }
+  try { const t = await textOrPromise; await navigator.clipboard.writeText(t); return true; } catch { return false; }
+}
+// When the clipboard refuses, the link is still the user's: show it, selected, to copy by hand.
+function copyByHand(url, what) {
+  const box = document.createElement('div');
+  const many = url.includes('\n');
+  box.innerHTML = `<label class="field"><span>${esc(what || 'Link')}</span>${many ? '<textarea rows="6" readonly></textarea>' : '<input type="text" readonly>'}</label>`;
+  const input = qs('input, textarea', box);
+  input.value = url;
+  ask({ title: 'Copy it by hand', body: 'This browser would not let the page write to the clipboard. The text is selected: press Ctrl+C or Cmd+C.', node: box, okText: 'Done', noCancel: true, focus: input });
+  setTimeout(() => input.select(), 60);
+}
+
+// What every Copy says, by kind of link. The message is the truth about what was copied.
+function copyMessage(a, url) {
+  if (a.visibility === 'private') {
+    // The key outlives the file when the file expires first: say the earlier of the two.
+    const exp = keyExpiry(url);
+    const fileEnd = typeof a.expiresAt === 'string' ? Date.parse(a.expiresAt) : NaN;
+    if (fileEnd && (!exp || fileEnd < exp)) return 'Private link copied. It works until the file expires on ' + fmtDate(fileEnd, true) + '.';
+    return 'Private link copied.' + (exp ? ' Its key works until ' + fmtDate(exp, true) + '.' : '');
+  }
+  if (a.visibility === 'password') return 'Link copied. It asks for the password, so send that separately.';
+  return 'Public link copied.';
+}
+async function mintLink(a, open) {
+  const r = await api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/link' + (open ? '?open=1' : ''));
+  if (!r.ok || !r.data.url) throw new Error(errText(r, 'Could not mint a link'));
+  return r.data.url;
+}
+// The share link for a card. Password files share the bare address: a ?k= link would walk
+// straight past the password. Private files need a minted key link.
+function copyLink(a) {
+  if (a.disabled) return toast('“' + titleOf(a) + '” is disabled. Enable it before sharing it.', { error: true });
+  if (expired(a)) return toast('“' + titleOf(a) + '” has expired. Clear or extend its expiry before sharing it.', { error: true });
+  if (a.visibility !== 'private') {
+    const url = canonicalLink(a);
+    copyText(url).then((ok) => ok ? toast(copyMessage(a, url)) : copyByHand(url));
+    return;
+  }
+  let minted = null;
+  const p = mintLink(a).then((u) => (minted = u));
+  copyText(p).then((ok) => {
+    if (ok && minted) return toast(copyMessage(a, minted));
+    if (minted) return copyByHand(minted, 'Private link');
+    p.catch((err) => toast(err.message + '. Reload and try again.', { error: true }));
+  });
+}
+// The phone's own share sheet. Closing it is not a failure.
+function shareFile(a) {
+  if (a.disabled || expired(a)) return toast('“' + titleOf(a) + '” is ' + (a.disabled ? 'disabled' : 'expired') + ' and cannot be shared.', { error: true });
+  const send = (url) => navigator.share({ title: titleOf(a), url });
+  const p = a.visibility === 'private' ? mintLink(a).then(send) : send(canonicalLink(a));
+  p.catch((err) => { if (err.name !== 'AbortError') toast('Could not share this file. Copy its link instead.', { error: true }); });
+}
+// On this page's own address the sign-in opens a gated file, and a key would leave access behind
+// after signing out. On another address, or one this page has not heard yet, the owner needs a key.
+const needsKey = (a) => {
+  try { return gated(a) && new URL(S.artifactUrl).origin !== location.origin; } catch { return true; }
+};
+// Open in a new tab. A file that needs a key gets a fresh one, so the owner lands on the page
+// rather than the door. The tab is reserved during the click, before anything is awaited.
+async function openFile(a, raw) {
+  if (a.disabled || expired(a)) return toast('You cannot open expired or disabled files.', { error: true });
+  const tab = window.open('about:blank', '_blank');
+  if (!tab) return toast('Your browser blocked the popup. Allow popups and retry.', { error: true });
+  tab.opener = null;
+  try {
+    const url = new URL(needsKey(a) ? await mintLink(a, true) : canonicalLink(a));
+    if (raw) url.searchParams.set('raw', '1');
+    if (!tab.closed) { tab.location.replace(url.href); remember(a.slug); }
+  } catch {
+    tab.close();
+    toast('Could not open this file. Reload and try again.', { error: true });
+  }
+}
+
+// A plain link to such a file leads the owner to the door. A click or a middle click on it asks
+// for a key first.
+function openWithKey(link, a, raw) {
+  if (!needsKey(a)) return;
+  const go = (e) => {
+    if (e.type === 'auxclick' && e.button !== 1) return;
+    e.preventDefault();
+    openFile(a, raw);
+  };
+  link.addEventListener('click', go);
+  link.addEventListener('auxclick', go);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dialogs: native <dialog> modals trap focus and close on Esc; focus goes back to the trigger.
+// ---------------------------------------------------------------------------------------------
+const opener = new WeakMap();
+function openDlg(d, focusEl) {
+  if (d.open) return;
+  // A dialog reopened straight from its own answer (Access, then the password prompt) keeps the
+  // element the first one came from, so focus still goes home at the end.
+  const ae = document.activeElement;
+  if (ae && ae !== document.body && !d.contains(ae)) opener.set(d, ae);
+  closeMenu();
+  d.showModal();
+  placeToasts();
+  if (focusEl) setTimeout(() => focusEl.focus(), 30);
+}
+qsa('dialog').forEach((d) => {
+  d.addEventListener('close', () => {
+    // close() queues this event. When the dialog was opened again before it arrived (a second
+    // ask() from the first one's answer), it belongs to the old session: drop it, or it would
+    // cancel the new one.
+    if (d.open) return;
+    placeToasts();
+    const back = opener.get(d);
+    if (back && back.isConnected && typeof back.focus === 'function') back.focus();
+    d.dispatchEvent(new Event('closed'));
+  });
+  // A click on the backdrop lands on the dialog itself, outside its sheet.
+  d.addEventListener('mousedown', (e) => { if (e.target === d) d.dataset.downOutside = '1'; else delete d.dataset.downOutside; });
+  d.addEventListener('click', (e) => { if (e.target === d && d.dataset.downOutside) d.close(); });
+});
+// Phones: where the on-screen keyboard overlays the page instead of resizing it (iOS Safari),
+// lift the bottom sheet by its height and fit the sheet into what is left, so Publish and the
+// lower fields are never under the keyboard. interactive-widget in the viewport meta covers
+// Chrome on Android.
+if (window.visualViewport) {
+  const vv = window.visualViewport;
+  const root = document.documentElement.style;
+  const syncVV = () => {
+    const kb = Math.round(innerHeight - vv.height - vv.offsetTop);
+    if (kb > 60 && vv.scale <= 1.01) { root.setProperty('--kb', kb + 'px'); root.setProperty('--vvh', Math.round(vv.height) + 'px'); }
+    else { root.removeProperty('--kb'); root.removeProperty('--vvh'); }
+  };
+  vv.addEventListener('resize', syncVV);
+  vv.addEventListener('scroll', syncVV);
+}
+document.addEventListener('click', (e) => {
+  const c = e.target.closest('[data-close]');
+  if (c) { const d = c.closest('dialog'); if (d) d.close(); }
+});
+
+// ask(): one dialog for confirms, prompts, choices and ready-made content.
+//   input:{label,value,type,placeholder,maxlength,hint,list} -> resolves the string
+//   node: an element to show; validate(value) may return an error string to keep it open
+//   choices:[{value,label,desc}] -> radio cards, resolves the chosen value
+// Resolves null on cancel.
+let askState = null, askSeq = 0;
+function ask(o) {
+  return new Promise((resolve) => {
+    if (askState) askState.resolve(null);
+    const id = ++askSeq;
+    const d = $('dAsk');
+    if (o.danger) hideToast();
+    $('dAskT').textContent = o.title;
+    $('dAskB').textContent = o.body || '';
+    $('dAskB').hidden = !o.body;
+    $('dAskErr').textContent = '';
+    const body = $('dAskBody');
+    body.innerHTML = '';
+    let read = () => true;
+    let focus = o.focus || null;
+    if (o.input) {
+      const f = document.createElement('label');
+      f.className = 'field';
+      f.innerHTML = `<span>${esc(o.input.label || '')}</span><input>${o.input.hint ? `<span class="hint">${esc(o.input.hint)}</span>` : ''}`;
+      const input = qs('input', f);
+      input.type = o.input.type || 'text';
+      input.value = o.input.value || '';
+      if (o.input.placeholder) input.placeholder = o.input.placeholder;
+      if (o.input.maxlength) input.maxLength = o.input.maxlength;
+      if (o.input.list) input.setAttribute('list', o.input.list);
+      if (o.input.mono) input.classList.add('mono');
+      if (o.input.url || o.input.mono) { input.spellcheck = false; input.setAttribute('autocapitalize', 'none'); input.setAttribute('autocorrect', 'off'); }
+      if (o.input.autocomplete) input.autocomplete = o.input.autocomplete;
+      body.appendChild(f);
+      read = () => input.value;
+      focus = focus || input;
+    }
+    if (o.choices) {
+      const fs = document.createElement('div');
+      fs.setAttribute('role', 'radiogroup');
+      fs.setAttribute('aria-label', o.title);
+      const name = 'askc' + Math.random().toString(36).slice(2, 7);
+      fs.innerHTML = o.choices.map((c) => `<label class="radio-card"><input type="radio" name="${name}" value="${esc(c.value)}" ${c.value === o.current ? 'checked' : ''}><div><b>${esc(c.label)}</b>${c.desc ? `<span>${esc(c.desc)}</span>` : ''}</div></label>`).join('');
+      body.appendChild(fs);
+      read = () => (qs('input:checked', fs) || {}).value || null;
+      focus = focus || qs('input:checked', fs) || qs('input', fs);
+    }
+    if (o.node) { body.appendChild(o.node); if (o.read) read = o.read; }
+    $('dAskOk').textContent = o.okText || 'Save';
+    $('dAskOk').className = 'btn ' + (o.danger ? 'btn-danger solid' : 'btn-blue');
+    $('dAskOk').hidden = !!o.noOk;
+    $('dAskOk').removeAttribute('aria-disabled');
+    $('dAskCancel').hidden = !!o.noCancel;
+    $('dAskCancel').textContent = o.cancelText || 'Cancel';
+    let done = false;
+    const onClosed = () => { if (askState && askState.id === id) finish(null); };
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      if (askState && askState.id === id) askState = null;
+      d.removeEventListener('closed', onClosed);
+      resolve(v);
+    };
+    askState = { id, resolve: finish, validate: o.validate, read, close: () => d.close() };
+    d.addEventListener('closed', onClosed);
+    // A destructive confirm starts on Cancel, so a double Enter never deletes.
+    openDlg(d, focus || (o.danger && !o.noCancel ? $('dAskCancel') : $('dAskOk')));
+  });
+}
+$('askForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  // A second Enter while the first is still being checked (Duplicate, Repoint) is ignored.
+  if (!askState || askState.busy) return;
+  const st = askState;
+  const v = st.read();
+  if (st.validate) {
+    st.busy = true;
+    $('dAskOk').classList.add('busy');
+    $('dAskOk').setAttribute('aria-disabled', 'true');
+    let problem = '';
+    try { problem = await st.validate(v); } finally {
+      st.busy = false;
+      $('dAskOk').classList.remove('busy');
+      $('dAskOk').removeAttribute('aria-disabled');
+    }
+    if (askState !== st) return;
+    if (problem) { $('dAskErr').textContent = problem; return; }
+  }
+  st.resolve(v);
+  st.close();
+});
+
+// The same guard for every other form: one submit at a time, however Enter is pressed.
+function guardSubmit(form, handler) {
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (form.dataset.busy) return;
+    form.dataset.busy = '1';
+    const btns = qsa('button[type=submit]', form);
+    btns.forEach((b) => { b.classList.add('busy'); b.setAttribute('aria-disabled', 'true'); });
+    try { await handler(e); } finally {
+      delete form.dataset.busy;
+      btns.forEach((b) => { b.classList.remove('busy'); b.removeAttribute('aria-disabled'); });
+    }
+  });
+}
+const confirmDlg = (title, body, okText, danger) => ask({ title, body, okText, danger });
+
+// ---------------------------------------------------------------------------------------------
+// Menus (account, project actions): a list of buttons, arrow keys move, Esc returns focus.
+// ---------------------------------------------------------------------------------------------
+let menuOpener = null;
+function openMenu(anchor, items, label) {
+  const m = $('menu');
+  if (!m.hidden && menuOpener === anchor) { closeMenu(); return; }
+  closeMenu();
+  menuOpener = anchor;
+  m.setAttribute('aria-label', label || 'Actions');
+  m.innerHTML = '';
+  for (const it of items) {
+    if (it.sep) { m.appendChild(document.createElement('hr')); continue; }
+    if (it.head) { const h = document.createElement('div'); h.className = 'mh'; h.textContent = it.head; m.appendChild(h); continue; }
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'mi' + (it.danger ? ' mi-danger' : '');
+    b.setAttribute('role', 'menuitem');
+    b.innerHTML = ic(it.icon || 'chev') + '<span></span>';
+    b.lastChild.textContent = it.label;
+    b.addEventListener('click', () => { closeMenu(true); it.act(); });
+    m.appendChild(b);
+  }
+  m.hidden = false;
+  anchor.setAttribute('aria-expanded', 'true');
+  const r = anchor.getBoundingClientRect();
+  const mw = m.offsetWidth, mh = m.offsetHeight;
+  let left = Math.min(r.left, innerWidth - mw - 8);
+  let top = r.bottom + 6;
+  if (top + mh > innerHeight - 8) top = Math.max(8, r.top - mh - 6);
+  m.style.left = Math.max(8, left) + 'px';
+  m.style.top = top + 'px';
+  const first = qs('.mi', m);
+  if (first) first.focus();
+}
+function closeMenu(keepFocus) {
+  const m = $('menu');
+  if (m.hidden) return;
+  m.hidden = true;
+  if (menuOpener) {
+    menuOpener.setAttribute('aria-expanded', 'false');
+    if (!keepFocus) menuOpener.focus();
+  }
+  menuOpener = null;
+}
+$('menu').addEventListener('keydown', (e) => {
+  const items = qsa('.mi', $('menu'));
+  const i = items.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+  else if (e.key === 'Escape') { e.preventDefault(); closeMenu(); }
+  else if (e.key === 'Tab') closeMenu(true);
+});
+document.addEventListener('mousedown', (e) => {
+  if ($('menu').hidden) return;
+  if (!$('menu').contains(e.target) && !(menuOpener && menuOpener.contains(e.target))) closeMenu(true);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Tag editor: type and press Enter or comma; Backspace on an empty field drops the last one.
+// Tags follow the server rule ([a-z0-9-], 32 max), so a chip shows exactly what is stored.
+// ---------------------------------------------------------------------------------------------
+function makeTagInput(box, initial, labelledBy) {
+  let tags = [];
+  box.innerHTML = '';
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.autocomplete = 'off';
+  input.setAttribute('autocapitalize', 'none');
+  input.spellcheck = false;
+  if (labelledBy) input.setAttribute('aria-labelledby', labelledBy);
+  const render = () => {
+    qsa('.tagchip', box).forEach((c) => c.remove());
+    for (const t of tags) {
+      const chip = document.createElement('span');
+      chip.className = 'tagchip';
+      chip.appendChild(document.createTextNode(t));
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.innerHTML = ic('x');
+      x.setAttribute('aria-label', 'Remove tag ' + t);
+      x.addEventListener('click', (e) => { e.preventDefault(); tags = tags.filter((v) => v !== t); render(); input.focus(); box.dispatchEvent(new Event('input', { bubbles: true })); });
+      chip.appendChild(x);
+      box.insertBefore(chip, input);
+    }
+    input.placeholder = tags.length ? 'Add…' : 'Type a tag, press Enter';
+  };
+  const add = (raw) => { const t = cleanTag(raw); if (t && !tags.includes(t)) tags.push(t); };
+  input.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ',') && input.value.trim()) { e.preventDefault(); add(input.value); input.value = ''; render(); }
+    else if (e.key === 'Enter') e.preventDefault();
+    else if (e.key === 'Backspace' && !input.value && tags.length) { tags.pop(); render(); }
+  });
+  input.addEventListener('blur', () => { if (input.value.trim()) { add(input.value); input.value = ''; render(); box.dispatchEvent(new Event('input', { bubbles: true })); } });
+  box.addEventListener('mousedown', (e) => { if (e.target === box) { e.preventDefault(); input.focus(); } });
+  box.appendChild(input);
+  tags = (initial || []).map(cleanTag).filter((v, i, a) => v && a.indexOf(v) === i);
+  render();
+  return { get: () => { if (input.value.trim()) { add(input.value); input.value = ''; render(); } return tags.slice(); }, set: (arr) => { tags = (arr || []).map(cleanTag).filter(Boolean); render(); } };
+}
+
+// What the server refuses in a redirect target, checked here so a typo is fixed in the box.
+// Same rules as lib/redirect.js; the server still decides.
+function badTarget(url) {
+  let u;
+  try { u = new URL(url); } catch { return 'Needs a whole address, starting with http:// or https://.'; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'Only http:// and https:// addresses work here.';
+  if (u.username || u.password) return 'Remove the username and password before the host: anyone who follows the link gets them.';
+  if (u.href.length > 2048) return 'Too long once encoded (' + u.href.length + ' characters, limit 2048).';
+  return '';
+}
+// The link-preview image, which a chat app fetches itself. Rules from lib/social.js.
+function badCardImage(url) {
+  if (!url) return '';
+  let u;
+  try { u = new URL(url); } catch { return 'The link preview image needs a whole URL, starting with http:// or https://.'; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'The link preview image has to be http:// or https://: a chat app fetches it itself.';
+  if (u.username || u.password) return 'Remove the username and password from the link preview image URL.';
+  if (u.href.length > 2048) return 'The link preview image URL is too long (limit 2048).';
+  return '';
+}
+// Mirrors previewReach() in lib/social.js: where link-preview tags appear for this file.
+function previewNote(a, frame) {
+  if (a.type === 'redirect') return 'A redirect answers with a 301 and has no page, so a link preview never shows.';
+  if (a.type === 'md' || a.type === 'pdf' || a.type === 'bpmn' || APP_TYPES.has(a.type)) return 'Shows wherever the link is pasted.';
+  const own = frame === undefined ? a.frame : frame;
+  const framed = S.frame.enabled && (typeof own === 'boolean' ? own : S.frame.default);
+  if (framed) return 'Shows while this file has the viewer frame on, which is where the tags live.';
+  if (!S.frame.enabled) return 'Frames are off for the whole server, so this will not show until you turn them on in Settings.';
+  return 'The frame is off for this file, so this will not show. Turn the frame on to make it show.';
+}

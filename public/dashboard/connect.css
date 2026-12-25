@@ -1,0 +1,34 @@
+/* The Connect page. */
+/* ---- connect + settings ---- */
+.cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+.slab { position: relative; border-radius: 12px; background: var(--slab); color: var(--slab-ink); padding: 48px 16px 14px; font: 500 12.5px/1.75 var(--mono); overflow-x: auto; margin: 10px 0 0; box-shadow: inset 0 0 0 1.5px var(--slab-line); white-space: pre; }
+.slab .p { color: var(--flame); } .slab .c { color: var(--slab-2); } .slab .s { color: #ADA3FF; }
+.slab-wrap { position: relative; }
+.slab-wrap .btn, .slab-wrap .btn:hover { position: absolute; top: 8px; right: 8px; height: 30px; color: var(--slab-ink); box-shadow: inset 0 0 0 1.5px #4B4870; background: var(--slab); }
+.slab-wrap .btn:hover { background: #1B1A30; }
+.keys { width: 100%; border-collapse: collapse; font-size: 13px; }
+.keys td, .keys th { padding: 10px 6px; border-bottom: 1.5px solid var(--hair); text-align: left; vertical-align: middle; }
+.keys th { font-size: 12px; color: var(--muted); font-weight: 600; }
+.keys tr.off td:not(:last-child) { color: var(--muted); }
+.keys .kname b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.keys .kname small { display: block; font: 500 11.5px/1.4 var(--mono); color: var(--muted); }
+.keys .kacts { text-align: right; white-space: nowrap; }
+.keys-panel { container-type: inline-size; }
+.keys-wrap { overflow-x: auto; }
+@container (max-width: 520px) {
+  .keys thead { display: none; }
+  .keys, .keys tbody { display: block; }
+  .keys tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 0; border-bottom: 1.5px solid var(--hair); }
+  .keys td { display: block; padding: 0; border: 0; }
+  .keys td.kname { flex: 1 1 100%; }
+  .keys td[data-l]::before { content: attr(data-l) ' '; color: var(--muted); font-family: var(--sans); }
+  .keys td.kacts { margin-left: auto; white-space: normal; }
+}
+.reveal { border-radius: 12px; padding: 14px; background: var(--warn-bg); box-shadow: inset 0 0 0 1.5px var(--warn); margin-top: 14px; }
+.reveal p { color: var(--ink); font-size: 13px; }
+.reveal .linkchip code { color: var(--ink); }
+/* ---- phone: designed, not squeezed ---- */
+@media (max-width: 760px) {
+  .cols { grid-template-columns: minmax(0, 1fr); }
+  .keys thead { display: none; }
+}

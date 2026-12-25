@@ -1,0 +1,430 @@
+// Theme, routes and views, the sidebar tree, the command palette and the account menu.
+'use strict';
+
+// ---------------------------------------------------------------------------------------------
+// Theme
+// ---------------------------------------------------------------------------------------------
+const isDark = () => document.documentElement.dataset.theme === 'dark';
+function syncTheme() {
+  qsa('[data-theme-toggle]').forEach((b) => {
+    b.setAttribute('aria-label', isDark() ? 'Switch to light theme' : 'Switch to dark theme');
+    qs('use', b).setAttribute('href', isDark() ? '#i-sun' : '#i-moon');
+  });
+}
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  store.set('dk-theme', t);
+  syncTheme();
+  if (S.route.name === 'settings') renderContrast();
+}
+const toggleTheme = () => setTheme(isDark() ? 'light' : 'dark');
+qsa('[data-theme-toggle]').forEach((b) => b.addEventListener('click', toggleTheme));
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+  if (store.get('dk-theme', null)) return;
+  document.documentElement.dataset.theme = e.matches ? 'dark' : 'light';
+  syncTheme();
+});
+syncTheme();
+
+// The product name: the operator's when set, Dropkiln otherwise (the server fills it in).
+const PRODUCT = ((qs('[data-product]') || {}).textContent || '').trim() || 'Dropkiln';
+
+// ---------------------------------------------------------------------------------------------
+// Routes: #library  #project/<path>  #unfiled  #a/<slug>  #connect  #settings[/<section>]
+// ---------------------------------------------------------------------------------------------
+const views = new Map([
+  ['recent', { label: 'Recent', icon: 'clock', hint: 'Last 50 files opened or previewed in this browser.', has: a => recent.includes(a.slug) }],
+  ['starred', { label: 'Starred', icon: 'star', hint: 'Files starred from the file menu in this browser.', has: a => stars.has(a.slug) }],
+  ['unfiled', { label: 'Unfiled', icon: 'files', hint: 'Files without a project.', has: a => !a.project }],
+  ['expiring', { label: 'Expiring soon', icon: 'clock', hint: 'Links that expire within 30 days.', has: expiring }],
+  ['disabled', { label: 'Disabled', icon: 'off', hint: 'Enable a file in Details to make its link work again.', has: a => a.disabled }],
+]);
+let recent = [], stars = new Set();
+function savedSlugs(name) {
+  try { return JSON.parse(store.get(name + S.user, '[]')).filter(s => typeof s === 'string' && SLUG_RE.test(s)); }
+  catch { return []; }
+}
+function saveLists() {
+  store.set('dk-stars:' + S.user, JSON.stringify([...stars]));
+  store.set('dk-recent:' + S.user, JSON.stringify(recent));
+}
+function remember(slug) {
+  recent = [slug, ...recent.filter(s => s !== slug)].slice(0, 50);
+  saveLists();
+}
+function forget(slug, replacement) {
+  recent = recent.flatMap(s => s !== slug ? [s] : replacement ? [replacement] : []);
+  if (stars.delete(slug) && replacement) stars.add(replacement);
+  saveLists();
+}
+function toggleStar(a) {
+  if (!stars.delete(a.slug)) stars.add(a.slug);
+  saveLists();
+  renderLibrary();
+  (fileElements.get(a.slug)?.querySelector('[data-file-menu]') || $('search')).focus();
+}
+
+$('railViews').innerHTML = [...views, ['trash', { label: 'Trash', icon: 'trash' }]].map(([key, view]) =>
+  `<a href="#${key}" data-r="${key}"${key === 'unfiled' ? ' data-drop=""' : ''}>${ic(view.icon)}<span>${view.label}</span></a>`).join('');
+
+function parseRoute() {
+  let h = location.hash.slice(1);
+  try { h = decodeURI(h); } catch {}
+  if (!h || h === 'library') return { name: 'library' };
+  if (views.has(h) || h === 'trash') return { name: h };
+  if (h.startsWith('project/')) {
+    const raw = location.hash.slice('#project/'.length).split('/').map((s) => { try { return decodeURIComponent(s); } catch { return s; } }).join('/');
+    return { name: 'project', path: normPath(raw) };
+  }
+  if (h.startsWith('a/')) { let s = location.hash.slice(3); try { s = decodeURIComponent(s); } catch {} return { name: 'file', slug: s }; }
+  if (h === 'connect') return { name: 'connect' };
+  if (h === 'settings' || h.startsWith('settings/')) return { name: 'settings', section: h.split('/')[1] || '' };
+  return { name: 'library' };
+}
+const isDesk = (r) => r.name === 'library' || r.name === 'project' || views.has(r.name);
+const locKey = (r) => r.name === 'project' ? projHash(r.path) : '#' + r.name;
+// Back can revisit a path from before a project or one of its parents moved.
+const projectHistory = new Map();
+history.scrollRestoration = 'manual';
+
+function route(initial) {
+  if ($('inspect').open) $('inspect').close();
+  const prev = S.route;
+  const r = parseRoute();
+  if (initial) {
+    recent = savedSlugs('dk-recent:');
+    stars = new Set(savedSlugs('dk-stars:'));
+    projectHistory.clear();
+    S.tabs.clear();
+    S.tabs.set('#library', {});
+    try {
+      const saved = JSON.parse(store.get(tabStorageKey(), '[]'));
+      for (const { path, pinned, view } of saved) {
+        if (views.has(view)) { S.tabs.set('#' + view, { pinned: pinned === true }); continue; }
+        if (typeof path !== 'string' || (path && pathError(path))) continue;
+        S.tabs.set(path ? projHash(path) : '#unfiled', { path, pinned: pinned === true });
+      }
+    } catch {}
+  }
+  if (r.name === 'project') {
+    const moved = projectHistory.get(r.path);
+    if (moved && moved !== r.path && !S.projects.has(r.path) && S.projects.has(moved)) {
+      r.path = moved;
+      history.replaceState(null, '', projHash(moved));
+    }
+    projectHistory.set(r.path, r.path);
+  }
+  const key = locKey(r);
+  if (initial || locKey(prev) !== key) {
+    clearTimeout(searchTimer);
+    const leaving = S.tabs.get(locKey(prev));
+    if (!initial && leaving) Object.assign(leaving, { q: $('search').value, chips: S.chips, y: scrollY });
+    if (isDesk(r)) {
+      if (prev.name !== 'file' || S.lastDesk !== key) S.sel.clear();
+      S.lastDesk = key;
+      if (!S.tabs.has(key)) S.tabs.set(key, { path: r.path });
+      const tab = S.tabs.get(key);
+      $('search').value = S.q = tab.q || '';
+      S.chips = tab.chips || [];
+    }
+  }
+  if (r.name === 'project') {
+    for (let p = r.path; p; p = parentOf(p)) S.expanded.add(p);
+  }
+  S.route = r;
+  S.hash = location.hash;
+  if (r.name === 'trash' && document.body.dataset.state === 'app') loadTrash();
+  if (r.name === 'file' && bySlug(r.slug)) remember(r.slug);
+  closeMenu(true);
+  renderAll();
+  const navName = isDesk(r) || r.name === 'file' ? 'library' : r.name;
+  // In the rail, Library is lit only for the whole library (a project lights its tree row); on
+  // the bottom nav, where there is no tree, Library stays lit anywhere on the desk.
+  const setCur = (a, on) => on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  qsa('.nav [data-r]').forEach((a) => setCur(a, a.dataset.r === 'library' ? r.name === 'library' : a.dataset.r === r.name));
+  qsa('.bnav [data-r]').forEach((a) => setCur(a, a.dataset.r === navName));
+  if (!initial && !isDesk(r)) {
+    window.scrollTo(0, 0);
+    const h = qs('#' + ({ file: 'vFile', trash: 'vTrash', connect: 'vConnect', settings: 'vSettings' })[r.name] + ' h1');
+    if (h && !(r.name === 'settings' && r.section)) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+  }
+  if (!initial && isDesk(r) && locKey(prev) !== key) {
+    const y = S.tabs.get(key).y || 0;
+    if (y) {
+      // Lazy cards can change height on the first paint and shift the saved position.
+      $('items').style.overflowAnchor = 'none';
+      requestAnimationFrame(() => requestAnimationFrame(() => { $('items').style.overflowAnchor = ''; }));
+    }
+    window.scrollTo(0, y);
+    announce(r.name === 'project' ? 'Project ' + pathLabel(r.path) : views.get(r.name)?.label || 'Library');
+  }
+}
+// Unsaved edits on a file's page: leaving asks first (a link, Back, or the rail). The address is
+// put back without a new history entry while the question is open.
+const unsavedHere = () => S.route.name === 'file' && S.detailDirty;
+function go(hash) { S.forceNav = true; if (location.hash === hash) { S.forceNav = false; route(false); } else location.hash = hash; }
+addEventListener('hashchange', async () => {
+  const next = parseRoute();
+  if (!S.forceNav && unsavedHere() && !(next.name === 'file' && next.slug === S.route.slug)) {
+    const target = location.hash;
+    history.replaceState(null, '', S.hash || '#library');
+    const a = bySlug(S.route.slug);
+    const leave = await ask({ title: 'Leave without saving?', body: 'Your changes to “' + (a ? titleOf(a) : S.route.slug) + '” are not saved yet.', okText: 'Leave', cancelText: 'Keep editing', danger: true });
+    if (!leave) return;
+    S.detailDirty = false;
+    go(target);
+    return;
+  }
+  S.forceNav = false;
+  route(false);
+});
+addEventListener('beforeunload', (e) => {
+  if (document.body.dataset.state !== 'app') return;
+  if (unsavedHere() || (savedSettings !== null && JSON.stringify(readSettings()) !== savedSettings)) { e.preventDefault(); e.returnValue = ''; }
+});
+
+function renderAll() {
+  if (document.body.dataset.state !== 'app') return;
+  renderTree();
+  $('nLib').textContent = S.loaded ? S.items.length : '';
+  const r = S.route;
+  const empty = S.loaded && !S.items.length && !S.projects.size;
+  $('vLibrary').hidden = !(isDesk(r) && !(empty && r.name === 'library'));
+  $('vEmpty').hidden = !(empty && r.name === 'library');
+  $('vTrash').hidden = r.name !== 'trash';
+  $('vFile').hidden = r.name !== 'file';
+  $('vConnect').hidden = r.name !== 'connect';
+  $('vSettings').hidden = r.name !== 'settings';
+  let title = 'Library';
+  if (isDesk(r)) { renderLibrary(); title = r.name === 'project' ? leafOf(r.path) : views.get(r.name)?.label || 'Library'; }
+  else if (r.name === 'file') { renderDetail(r.slug); const a = bySlug(r.slug); title = a ? titleOf(a) : 'Not found'; }
+  else if (r.name === 'trash') title = 'Trash';
+  else if (r.name === 'connect') { renderConnect(); title = 'Connect'; }
+  else if (r.name === 'settings') { showSettings(r.section); title = 'Settings'; }
+  document.title = title + ' · ' + PRODUCT;
+  syncBulk();
+}
+
+// ---------------------------------------------------------------------------------------------
+// The rail: a collapsible tree of projects
+// ---------------------------------------------------------------------------------------------
+const desktop = matchMedia('(width > 1100px)');
+const railToggle = $('railToggle');
+let collapsed = store.get('dk-rail-collapsed') === 'true';
+function syncRail() {
+  document.documentElement.classList.toggle('compact', !desktop.matches || collapsed);
+  railToggle.setAttribute('aria-expanded', String(!collapsed));
+  const label = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+  railToggle.title = label + ' (Ctrl or Cmd + B)';
+  railToggle.setAttribute('aria-label', label);
+}
+railToggle.addEventListener('click', () => {
+  collapsed = !collapsed;
+  store.set('dk-rail-collapsed', String(collapsed));
+  syncRail();
+  if (collapsed && document.activeElement.closest('.rail-views, .rail-projects')) railToggle.focus();
+});
+desktop.addEventListener('change', syncRail);
+syncRail();
+
+function saveExpanded() { store.set('dk-tree', JSON.stringify([...S.expanded])); }
+function treeBranch(parent) {
+  const cur = S.route.name === 'project' ? S.route.path : null;
+  return childrenOf(parent).map((p) => {
+    const info = S.projects.get(p);
+    const kids = childrenOf(p);
+    const open = S.expanded.has(p);
+    return `<li><div class="trow">
+        <button class="ttog${kids.length ? '' : ' leaf'}" type="button" data-tog="${esc(p)}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} ${esc(leafOf(p))}"${kids.length ? '' : ' tabindex="-1" aria-hidden="true"'}>${ic('chev')}</button>
+        <a href="${esc(projHash(p))}" data-drop="${esc(p)}" data-dragproj="${esc(p)}" draggable="true"${cur === p ? ' aria-current="page"' : ''}>${ic('folder', 'i fi')}<span class="nm">${esc(leafOf(p))}</span><b class="n" aria-label="${plural(info.descendants, 'file')}">${info.descendants}</b></a>
+      </div>${kids.length && open ? `<ul>${treeBranch(p)}</ul>` : ''}</li>`;
+  }).join('');
+}
+function renderTree() {
+  let html = treeBranch('');
+  if (!S.projects.size) html = `<li class="tree-empty">No projects yet.</li>`;
+  html += `<li><button class="tree-new" type="button" data-newproj="">${ic('folder-plus')}New project</button></li>`;
+  const focused = $('tree').contains(document.activeElement) && document.activeElement.hash;
+  $('tree').innerHTML = html;
+  if (focused) qsa('a', $('tree')).find(a => a.hash === focused)?.focus({ preventScroll: true });
+}
+$('tree').addEventListener('click', (e) => {
+  const t = e.target.closest('[data-tog]');
+  if (!t || t.classList.contains('leaf')) return;
+  const p = t.dataset.tog;
+  const open = !S.expanded.has(p);
+  const row = t.closest('.trow');
+  if (open) {
+    S.expanded.add(p);
+    row.insertAdjacentHTML('afterend', `<ul>${treeBranch(p)}</ul>`);
+  } else {
+    S.expanded.delete(p);
+    row.nextElementSibling?.remove();
+  }
+  saveExpanded();
+  t.setAttribute('aria-expanded', String(open));
+  t.setAttribute('aria-label', (open ? 'Collapse ' : 'Expand ') + leafOf(p));
+  t.focus();
+});
+
+// The icon rail, phone and tab strip share one project picker.
+function openProjectsSheet() {
+  const box = document.createElement('div');
+  const rows = [['#library', 'All files', S.items.length]];
+  for (const [p, info] of S.projects) rows.push([projHash(p), pathLabel(p), info.descendants]);
+  for (const [key, view] of views) rows.push(['#' + key, view.label, S.items.filter(view.has).length]);
+  rows.push(['#trash', 'Trash', '']);
+  box.innerHTML = `<label class="field"><input type="search" aria-label="Search project paths" placeholder="Search project paths" autocomplete="off"></label>
+      <ul class="plist" style="max-height:min(50dvh,460px)"></ul>
+      <button class="btn" type="button" data-newproj="" data-close>${ic('folder-plus')}New project</button>`;
+  const input = qs('input', box), list = qs('ul', box);
+  function filter() {
+    const query = input.value.trim().toLowerCase().replace(/\s*\/\s*/g, '/');
+    list.innerHTML = rows.filter(([, name]) => name.toLowerCase().replaceAll(' / ', '/').includes(query))
+      .map(([href, name, n]) => `<li><a class="mi" title="${esc(name)}" href="${esc(href)}"${href === locKey(S.route) ? ' aria-current="page"' : ''} data-close>${ic(href === '#library' ? 'files' : href === '#trash' ? 'trash' : views.get(href.slice(1))?.icon || 'folder')}<span class="nm" style="flex:1">${esc(name)}</span><b class="mono" style="font-weight:500;color:var(--faint);font-size:12px">${n}</b></a></li>`).join('')
+      || '<li role="status">No matches</li>';
+    list.scrollTop = 0;
+  }
+  filter();
+  input.addEventListener('input', filter);
+  input.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      $('dAsk').close();
+      return;
+    }
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    qs('a', list)?.click();
+  });
+  ask({ title: 'Projects', node: box, focus: input, noOk: true, cancelText: 'Close' });
+}
+document.addEventListener('click', (e) => { if (e.target.closest('[data-projects]')) openProjectsSheet(); });
+
+function commands() {
+  const dialog = $('dCommands'), input = $('commandQuery'), list = $('commandList');
+  const actions = [
+    ['New file', 'plus', () => openNew()],
+    ['New project', 'folder-plus', () => newProject(currentProject())],
+    ['New API key', 'key', openCommandKey, 'create tokens keys'],
+  ];
+  const active = isDesk(S.route) && S.tabs.get(locKey(S.route));
+  if (active && S.route.name !== 'library') actions.push(['Tab menu', 'pin', () => tabActions($('tabMenu'), locKey(S.route))]);
+  const pages = [
+    ['All files', 'files', () => { location.hash = '#library'; }],
+    ['Connect', 'plug', () => { location.hash = '#connect'; }],
+    ['Settings', 'sliders', () => { location.hash = '#settings'; }],
+  ];
+  for (const [key, view] of views) pages.push([view.label, view.icon, () => { location.hash = '#' + key; }]);
+  pages.push(['Trash', 'trash', () => { location.hash = '#trash'; }]);
+  const projects = allPaths().map(path => [pathLabel(path), 'folder', () => { location.hash = projHash(path); }]);
+  const files = [];
+  for (const a of S.items) {
+    const name = titleOf(a) === a.slug ? a.slug : titleOf(a) + ' · ' + a.slug;
+    files.push([name, 'files', () => { location.hash = '#a/' + encodeURIComponent(a.slug); }]);
+    files.push(['Copy link · ' + name, 'copy', () => copyLink(a)]);
+  }
+  let selected;
+  function select(row) {
+    selected?.setAttribute('aria-selected', 'false');
+    selected = row;
+    if (!row) return input.removeAttribute('aria-activedescendant');
+    row.setAttribute('aria-selected', 'true');
+    input.setAttribute('aria-activedescendant', row.id);
+  }
+  function filter() {
+    const words = input.value.toLowerCase().trim().split(/\s+/);
+    list.replaceChildren();
+    let count = 0;
+    for (const [title, items] of [['Actions', actions], ['Go to', pages], ['Projects', projects], ['Files', files]]) {
+      const group = document.createElement('div');
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', title);
+      group.innerHTML = `<p class="kick" aria-hidden="true">${title}</p>`;
+      for (const [label, icon, run, aliases = ''] of items) {
+        if (count === 60) break;
+        const text = (label + ' ' + aliases).toLowerCase();
+        if (!words.every(w => text.includes(w))) continue;
+        const row = document.createElement('div');
+        row.id = 'command-' + count++;
+        row.setAttribute('role', 'option');
+        row.setAttribute('aria-selected', 'false');
+        row.innerHTML = `${ic(icon)}<span>${esc(label)}</span>`;
+        row.onpointermove = e => { if (e.pointerType === 'mouse' && row !== selected) select(row); };
+        row.onmousedown = e => e.preventDefault();
+        row.onclick = () => {
+          if (run !== openCommandKey) dialog.close();
+          run();
+        };
+        group.append(row);
+      }
+      if (group.childElementCount > 1) list.append(group);
+    }
+    $('commandEmpty').hidden = !!count;
+    select(qs('[role=option]', list));
+    list.scrollTop = 0;
+  }
+  $('commandReveal').replaceChildren();
+  $('commandBack').hidden = quickKeyForm.hidden = false;
+  backToCommands();
+  input.value = '';
+  filter();
+  input.oninput = filter;
+  input.onkeydown = e => {
+    if (e.isComposing || !selected) return;
+    if (e.key === 'Enter') { e.preventDefault(); selected.click(); return; }
+    if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    e.preventDefault();
+    const rows = qsa('[role=option]', list);
+    select(rows[(rows.indexOf(selected) + (e.key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length]);
+    selected.scrollIntoView({ block: 'nearest' });
+  };
+  openDlg(dialog);
+}
+qsa('[data-commands]').forEach(b => b.onclick = commands);
+addEventListener('keydown', e => {
+  if (document.body.dataset.state !== 'app' || e.isComposing || e.repeat || e.altKey || qs('dialog[open]')) return;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    commands();
+    return;
+  }
+  if (e.target.closest('input,textarea,select,[contenteditable]')) return;
+  if (e.metaKey || e.ctrlKey) {
+    if (desktop.matches && !e.shiftKey && e.key.toLowerCase() === 'b' && $('menu').hidden) {
+      e.preventDefault();
+      railToggle.click();
+    }
+    return;
+  }
+  const row = e.target.closest('#items [data-s]');
+  if (!row || !['c','F2'].includes(e.key)) return;
+  e.preventDefault();
+  const a = bySlug(row.dataset.s);
+  if (e.key === 'c') copyLink(a);
+  else renameTitle(a);
+});
+
+async function signOut() {
+  const ok = await confirmDlg('Sign out everywhere?', 'This signs out every device signed in to this server, not only this browser. Your links keep working.', 'Sign out');
+  if (!ok) return;
+  // No answer means nothing was revoked; a failed answer still cleared this browser's cookie.
+  const r = await api('POST', '/api/auth/logout');
+  if (r.status === 0) return toast('Sign out failed. Check your connection and try again.', { error: true });
+  SETUP = false;
+  showLock(r.ok ? '' : 'Signed out here, but the server could not revoke the session. Other devices stay signed in.');
+}
+$('logout').addEventListener('click', signOut);
+function accountMenu(anchor) {
+  openMenu(anchor, [
+    { head: S.user + ' · ' + hostOf() },
+    { label: isDark() ? 'Light theme' : 'Dark theme', icon: isDark() ? 'sun' : 'moon', act: toggleTheme },
+    ...(ELSEWHERE ? [] : [{ label: 'Change password', icon: 'key', act: () => { location.hash = '#settings/account'; } }]),
+    { label: 'Connect the CLI or an agent', icon: 'plug', act: () => { location.hash = '#connect'; } },
+    { sep: true },
+    { label: 'Sign out everywhere', icon: 'logout', danger: true, act: signOut },
+  ], 'Account');
+}
+$('whoBtn').addEventListener('click', () => accountMenu($('whoBtn')));
+$('whoBtn2').addEventListener('click', () => accountMenu($('whoBtn2')));
