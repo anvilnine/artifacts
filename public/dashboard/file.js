@@ -375,7 +375,7 @@ function linkHtml(a) {
 function freshHtml(a) {
   if (!FILE.fresh) return '';
   const pin = canPinNow(a) ? `<button class="btn sm" type="button" data-act="pin-new" data-id="">${ic('pin')}Keep a copy of this version for review</button>` : '';
-  return `<div class="fresh" role="status"><p>${ic('check')}<b>${esc(FILE.fresh)}</b></p><div class="acts-row">${pin}<button class="btn btn-ghost sm ib" type="button" data-act="fresh-close" aria-label="Dismiss">${ic('x')}</button></div></div>`;
+  return `<div class="fresh" role="status"><p>${ic('check')}<b>${esc(FILE.fresh)}</b></p>${pin ? `<div class="acts-row">${pin}</div>` : ''}<button class="btn btn-ghost sm ib fresh-x" type="button" data-act="fresh-close" aria-label="Dismiss">${ic('x')}</button></div>`;
 }
 function shotHtml(a) {
   // A code or a frame for a link that does not open would be a dead one.
@@ -955,7 +955,10 @@ async function published(slug, message, warn) {
   FILE.key = '';
   if (FILE.slug === slug) { FILE.fresh = message; FILE.pins = null; }
   renderAll();
-  toast(warn ? message + ' ' + warn : message, warn ? { error: true } : undefined);
+  // On the file's own page the green line says it, so a message would say it twice.
+  if (FILE.slug !== slug) toast(warn ? message + ' ' + warn : message, warn ? { error: true } : undefined);
+  else if (warn) toast(warn, { error: true });
+  else announce(message);
   qs('#vFile [data-part=link] [data-act=copy]')?.focus({ preventScroll: true });
 }
 async function retarget(a) {

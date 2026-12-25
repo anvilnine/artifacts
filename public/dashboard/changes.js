@@ -411,10 +411,12 @@ async function turnOff(list) {
   const on = list.filter((a) => !a.disabled);
   if (!on.length) return toast(list.length === 1 ? 'It is turned off already.' : 'They are all turned off already.');
   if (!(await pinsMayEnd(on, 'Turn off ' + fileNames(on) + '?', 'Turn off'))) return false;
+  // The file's own page already says what a turned off link shows.
+  const onPage = on.length === 1 && S.route.name === 'file' && S.route.slug === on[0].slug;
   return changeMany(on, {
     patch: () => ({ disabled: true }),
     doing: 'Turning off ' + plural(on.length, 'file'),
-    message: (done) => 'Turned off ' + fileNames(done) + '. ' + (done.length === 1 ? 'Its link shows' : 'Their links show') + ' nothing until you turn ' + (done.length === 1 ? 'it' : 'them') + ' on.',
+    message: (done) => (onPage ? 'Turned off.' : 'Turned off ' + fileNames(done) + '. ' + (done.length === 1 ? 'Its link shows' : 'Their links show') + ' nothing until you turn ' + (done.length === 1 ? 'it' : 'them') + ' on.'),
     undo: (done) => turnOn(done),
   });
 }
