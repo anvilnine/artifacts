@@ -1,7 +1,7 @@
 <div class="pinrow{{ASK_CLASS}}" id="pinrow">
   <p class="pinline">
     <strong>Pinned copy</strong>
-    <span>This is the version from <time id="pinDate" datetime="{{SAVED_ISO}}">{{SAVED_DATE}}</time>, kept as it was.</span>
+    <span>The version from <time id="pinDate" datetime="{{SAVED_ISO}}">{{SAVED_DATE}}</time>, kept as it was.</span>
     <span class="answered" id="answered" hidden>Your answer was sent.</span>
   </p>{{ASK_BUTTON}}
 </div>
@@ -67,6 +67,8 @@
     const decision = document.querySelector('.choice[aria-pressed="true"]')?.textContent.trim() || '';
     const unsent = [decision, note].filter(Boolean).join('\n\n');
     const page = document.getElementById('endedPage').content.cloneNode(true);
+    // The sheet's styles sit beside this row, and would leave with the rest of the page.
+    document.head.append(...document.body.querySelectorAll('style'));
     document.body.replaceChildren(page);
     document.body.className = 'ended';
     document.title = 'This copy is no longer shared';

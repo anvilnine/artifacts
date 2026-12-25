@@ -9,7 +9,7 @@
       <button class="choice" type="button" data-decision="needs-changes" aria-pressed="false">Needs changes</button>
     </div>
     <label for="answerNote">Note</label>
-    <textarea id="answerNote" name="note" rows="5" dir="auto" aria-describedby="answerError answerCount answerHint"></textarea>
+    <textarea id="answerNote" name="note" rows="3" dir="auto" aria-describedby="answerError answerCount answerHint"></textarea>
     <p class="field-error" id="answerError" role="alert"></p>
     <p class="count" id="answerCount" hidden></p>
     <p class="hint" id="answerHint">Your name is not added. Anyone who can edit this file can read your answer. You cannot change it after sending, so leave out passwords and other secrets.</p>
@@ -38,11 +38,12 @@
   }
   @media (min-width: 900px), (orientation: landscape) and (min-width: 700px) {
     .answer { width: clamp(20rem, 30vw, 24rem); max-width: 48%; max-height: none; border-top: 0; border-left: 1px solid var(--hair); box-shadow: none; padding: var(--s3) var(--s5) var(--s5); }
+    .answer textarea { min-height: 9rem; }
   }
   .answer-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
   .answer h2 { margin: 0; font: 800 1.25rem/1.2 var(--disp); letter-spacing: -.01em; }
   .answer-head .act { margin-right: calc(var(--s2) * -1); color: var(--muted); }
-  .answer form { display: flex; flex-direction: column; }
+  .answer form { display: flex; flex-direction: column; flex: none; }
   .choices { display: flex; flex-wrap: wrap; gap: var(--s2); }
   .choice {
     flex: 1 1 8rem; display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
@@ -53,10 +54,10 @@
   .choice:hover { background: var(--hover); }
   .choice[aria-pressed="true"] { box-shadow: inset 0 0 0 2.5px var(--acc-t); color: var(--acc-t); }
   .choice[aria-pressed="true"]::before { content: '✓'; }
-  .answer label { margin: var(--s4) 0 var(--s2); font-weight: 600; }
+  .answer label { margin: var(--s3) 0 var(--s1); font-weight: 600; }
   /* 16px or more, or iOS zooms the page when the field takes focus. */
   .answer textarea {
-    display: block; width: 100%; min-height: 5.5rem; padding: var(--s3); resize: vertical;
+    display: block; width: 100%; min-height: 5rem; padding: var(--s3); resize: vertical;
     border: 1.5px solid var(--edge); border-radius: 10px; background: var(--raised); color: var(--ink);
     font: 400 1rem/1.45 var(--sans);
   }
@@ -65,7 +66,7 @@
   .field-error { margin: var(--s2) 0 0; padding: var(--s2) var(--s3); border-radius: 8px; background: var(--danger-bg); color: var(--danger); font-weight: 600; }
   .field-error:empty { margin: 0; padding: 0; }
   .count { margin: var(--s1) 0 0; font-size: .8125rem; color: var(--muted); text-align: right; }
-  .hint { margin: var(--s2) 0 var(--s4); font-size: .8125rem; line-height: 1.5; color: var(--muted); }
+  .hint { margin: var(--s2) 0 var(--s3); font-size: .8125rem; line-height: 1.45; color: var(--muted); }
   .send-state { margin: var(--s3) 0 0; }
   .send-state:empty { margin: 0; }
   #answerCopy { margin-top: var(--s2); }

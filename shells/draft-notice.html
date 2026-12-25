@@ -14,8 +14,9 @@
     background: var(--n-paper); box-shadow: 0 6px 24px rgb(10 6 50 / .2);
   }
   #draftNotice.row { position: static; flex: 0 0 auto; width: auto; max-width: none; margin: 0; }
-  #draftNotice.row.on { padding: 4px 8px 4px 16px; padding-bottom: max(4px, env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 0; box-shadow: none; }
-  #draftNotice span { flex: 0 1 auto; padding: 4px 0; }
+  #draftNotice.row.on { padding: 4px 8px 4px 12px; padding-bottom: max(4px, env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 0; box-shadow: none; }
+  #draftNotice span { flex: 0 1 auto; }
+  #draftNotice.on span { padding: 4px 0; }
   #draftNotice button {
     min-height: 44px; min-width: 44px; padding: 0 12px; border: 0; border-radius: 10px;
     background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer;
@@ -107,7 +108,7 @@
       text = document.createElement('span');
       text.setAttribute('role', 'status');
       box.appendChild(text);
-      load = button('Show newer version', function () { location.reload(); });
+      load = button('Show it', function () { location.reload(); });
       load.className = 'load';
       close = button('Dismiss', function () {
         dismissed = state;

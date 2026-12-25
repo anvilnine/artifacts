@@ -100,6 +100,7 @@ body[data-nopublish] .dragmask { display: none; }
 .parts .hint { display: block; }
 .parts .num, .biggest .num { font: var(--t-strong); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .parts .act { display: flex; justify-content: flex-end; }
+.biggest li { min-width: 0; }
 .biggest a { display: flex; align-items: center; gap: var(--s3); min-height: var(--ctl-touch); padding: var(--s2) 0; border-top: 1px solid var(--hair); color: var(--ink); text-decoration: none; }
 .biggest a:hover b { text-decoration: underline; }
 .biggest a > span:first-child { flex: 1; min-width: 0; }

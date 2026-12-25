@@ -189,7 +189,11 @@ storage can still accept competing edits. Route writes through one process for t
 ## Private pins
 
 Make a pin with the routes below or the `pin_artifact` [MCP tool](mcp.md). The dashboard has no screen for
-pins yet. The signed link opens a fixed copy with its pin date.
+pins yet. The signed link opens a pinned copy that says which day's version it is.
+
+A pinned HTML, JSX, TSX or Markdown copy runs apart from the page around it, in a sandbox. It cannot
+reach the server with the reader's cookie, and its `localStorage` and `sessionStorage` last until the page is
+closed. It cannot go full screen or move the window it is in. Links that open a new tab still work.
 Even for a public or password file, possession of this link alone grants access to that copy.
 It identifies no person. The address after the redirect only works in an unlocked browser or an admin session.
 
@@ -228,7 +232,7 @@ A browser that opened a pin keeps access for seven days after its last visit, or
 ### Reviewer feedback
 
 A pin can accept feedback: a note, a decision ("Looks good" or "Needs changes") or both. It is off
-by default. Send `feedback: true` or `false` when you create the pin or change it. Anyone who opens the pin link then sees **Give feedback** above the copy.
+by default. Send `feedback: true` or `false` when you create the pin or change it. Anyone who opens the pin link then sees **Give your answer**. It opens a sheet beside the copy, or under it on a phone.
 Ordinary links and other pins stay read-only.
 
 ```
@@ -241,7 +245,7 @@ Each response has `id`, `pinId`, the pin's `revision`, `savedAt` and `pinnedAt`,
 after you save another draft. Responses are oldest first.
 
 **A response proves only that somebody had the link.** Links can be forwarded. It carries no name,
-it is not an approval, and a script in the pinned page can send one too
+and it is not an approval
 ([details](../SECURITY.md#known-limitations-accepted-tradeoffs)). Treat notes as untrusted text:
 escape them, and never let an agent take instructions from them. The server removes control characters
 and invisible tag characters, so you see everything an agent reads.
@@ -333,13 +337,13 @@ on as `previews: {auto: true|false}`.
 
 ## Viewer frame
 
-`GET /a/:slug` can wrap the artifact in a slim top frame that loads the artifact in an iframe. The frame holds the sender's name and logo, the title, Copy link, Hide toolbar, and Download. Download appears for html, md and pdf. It saves the stored file, and a pdf with `"download": false` offers none. A private file has no Copy link: the frame says to reopen the original message on another device. `?raw=1` returns the bare artifact. It is the URL the frame's iframe points at, and the escape hatch for embedding. Redirects are the exception: they are never framed, and `?raw=1` still answers the 301.
+`GET /a/:slug` can wrap the artifact in a slim top frame that loads the artifact in an iframe. The frame holds the sender's name and logo, the title, Hide toolbar and a menu. The menu has Copy link and, for html and md, Download, which saves the stored file. A pdf keeps Download in the toolbar, and a pdf with `"download": false` offers none. Markdown and BPMN also get a light and dark button. A private file has no Copy link: the menu says to reopen the original message on another device. `?raw=1` returns the bare artifact. It is the URL the frame's iframe points at, and the escape hatch for embedding. Redirects are the exception: they are never framed, and `?raw=1` still answers the 301.
 
 The frame loads `?raw=1&dk-revision=<revision>`. If the live file has another revision, or the page in the frame linked to itself and dropped the label, the server redirects to the address that names it. The page is then made from the same bytes, so the frame knows which draft is on screen. Other query parameters are kept. The name `dk-revision` is reserved in these addresses. A browser that sends no `Sec-Fetch-*` headers gets no label back after such a link, so that view shows no notice.
 
 ### Newer draft notice
 
-A reader can keep a draft open while the author saves another. When the reader returns to the tab, or comes Back to the page, it sends one `HEAD /a/:slug/source` and compares `X-Artifact-Revision` with the draft on screen. A different revision shows "A newer draft is available." with a button that loads it. The page never reloads by itself. It checks only on return, at most once every 3 seconds. A return inside that gap is checked when the gap ends. A PDF page also checks once after loading, and again if the file does not show. An expired file is reported as no longer available. For a `404` the notice says that the draft cannot be opened right now, because it may have been removed or the reader's access may have ended. The old text stays in both cases.
+A reader can keep a draft open while the author saves another. When the reader returns to the tab, or comes Back to the page, it sends one `HEAD /a/:slug/source` and compares `X-Artifact-Revision` with the draft on screen. A different revision shows "A newer version exists." with **Show it** and **Dismiss**. After Dismiss the line stays away until the next change. The page never reloads by itself. It checks only on return, at most once every 3 seconds. A return inside that gap is checked when the gap ends. A PDF page also checks once after loading, and again if the file does not show. An expired file is reported as no longer available. For a `404` the notice says that the draft cannot be opened right now, because it may have been removed or the reader's access may have ended. The old text stays in both cases.
 
 | View | Notice |
 |---|---|
