@@ -144,6 +144,8 @@ qsa('[data-preset-for]').forEach((box) => box.addEventListener('click', (e) => {
 }));
 
 function openNew(opts) {
+  const blocked = publishBlock();
+  if (blocked) return toast(blocked, { error: true });
   opts = opts || {};
   $('newForm').reset();
   NEW.typeTouched = false;
@@ -361,6 +363,9 @@ async function publishSpec(spec, onProgress, single) {
 
 // One run of publishes, one dialog of tickets, whatever the way in: New, drop or paste.
 async function runPublishes(specs, fromForm = false) {
+  // A drop or a paste lands here without passing a button.
+  const blocked = publishBlock();
+  if (blocked) return toast(blocked, { error: true });
   PUBLISHED_NOW.clear();
   $('dDoneT').textContent = specs.length === 1 ? 'Publishing…' : 'Publishing ' + specs.length + ' files…';
   $('tickets').innerHTML = '';

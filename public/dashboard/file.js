@@ -249,7 +249,7 @@ function renderDetail(slug) {
             ${a.type === 'redirect' ? `<button class="btn" type="button" data-act="retarget">${ic('link')}Repoint</button>`
               : APP_TYPES.has(a.type) ? `<button class="btn" type="button" data-act="rebuild">${ic('upload')}Upload new build</button>`
               : a.type === 'zip' ? '' : `<button class="btn" type="button" data-act="replace">${ic('upload')}Replace content</button>`}
-            <button class="btn" type="button" data-act="download"${unavailable ? ' disabled' : ''}>${ic('download')}Download</button>
+            <button class="btn" type="button" data-act="download">${ic('download')}Download</button>
             <button class="btn" type="button" data-act="dup">${ic('dup')}Duplicate</button>
           </div>
           ${a.type === 'zip' ? `<p class="hint" style="margin-top:10px">Keep existing links with <code>artifacts deploy ./dist --slug ${esc(a.slug)} --replace</code>.</p>` : `<p class="hint" style="margin-top:10px">Replacing keeps the link, the access and every setting above${APP_TYPES.has(a.type) ? ' except the release notes' : ''}.</p>`}

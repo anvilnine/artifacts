@@ -69,6 +69,8 @@
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M9 15l6-6M11 6l.5-.5a4.2 4.2 0 0 1 6 6l-.5.5M13 18l-.5.5a4.2 4.2 0 0 1-6-6l.5-.5"/></symbol>
   <symbol id="i-dup" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2M14 11v6M11 14h6"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m12 12 4-4M8 16h8"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.7M12 17v.01"/></symbol>
 </svg>
 
 <div id="lock">
@@ -124,6 +126,8 @@
     </header>
 
     <main id="main" tabindex="-1">
+      <!-- What the owner needs to know on every screen: closed, paused, nearly full. -->
+      <div id="banners" class="banners" role="region" aria-label="Notices"></div>
       <!-- LIBRARY (also a project, and the unfiled pile) -->
       <section class="view" id="vLibrary" aria-labelledby="libTitle">
         <div id="libCrumbs"></div>
@@ -250,93 +254,200 @@
         </div>
       </section>
 
-      <!-- SETTINGS -->
+      <!-- SETTINGS: one section at a time, each with its own address. On a phone, a list first. -->
       <section class="view" id="vSettings" hidden aria-labelledby="setTitle">
-        <div class="page-head"><div><h1 id="setTitle">Settings</h1><p>Viewer frame, Markdown and branding change what every visitor sees. Nothing applies until you save.</p></div></div>
+        <a class="set-back" href="#settings" id="setBack" hidden><svg class="i" aria-hidden="true"><use href="#i-back"/></svg>Settings</a>
+        <div class="page-head"><div><h1 id="setTitle">Settings</h1></div></div>
         <div class="set-layout">
           <nav class="set-nav" aria-label="Settings sections" id="setNav">
-            <a href="#settings/frame" data-sec="frame"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Viewer frame</a>
-            <a href="#settings/markdown" data-sec="markdown"><svg class="i" aria-hidden="true"><use href="#i-files"/></svg>Markdown</a>
-            <a href="#settings/branding" data-sec="branding"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg>Branding</a>
-            <a href="#settings/usage" data-sec="usage"><svg class="i" aria-hidden="true"><use href="#i-files"/></svg>Usage</a>
-            <a href="#settings/account" data-sec="account"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg>Account</a>
+            <a href="#settings/you" data-sec="you"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg><span><b>You</b><small data-now="you"></small></span><svg class="i go" aria-hidden="true"><use href="#i-chev"/></svg></a>
+            <a href="#settings/room" data-sec="room"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg><span><b>Room left</b><small data-now="room"></small></span><svg class="i go" aria-hidden="true"><use href="#i-chev"/></svg></a>
+            <a href="#settings/sharing" data-sec="sharing"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg><span><b>What people see</b><small data-now="sharing"></small></span><svg class="i go" aria-hidden="true"><use href="#i-chev"/></svg></a>
+            <a href="#settings/brand" data-sec="brand"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg><span><b>Your name and logo</b><small data-now="brand"></small></span><svg class="i go" aria-hidden="true"><use href="#i-chev"/></svg></a>
+            <a href="#settings/files" data-sec="files"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg><span><b>Your files</b><small data-now="files"></small></span><svg class="i go" aria-hidden="true"><use href="#i-chev"/></svg></a>
+            <a href="#settings/about" data-sec="about"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg><span><b>About</b><small data-now="about"></small></span><svg class="i go" aria-hidden="true"><use href="#i-chev"/></svg></a>
           </nav>
           <div class="set-body">
-            <form id="setForm" novalidate>
-              <div class="panel" id="sec-frame"><h2>Viewer frame</h2>
-                <p class="hint" style="margin:-6px 0 14px">A slim bar above each published page with its title, a theme switch and a download link. It is also where link-preview tags live for HTML, React and zipped sites.</p>
-                <label class="radio-card"><input type="checkbox" id="frameEnabled"><div><b>Frames on for this server</b><span>The master switch. Off means no page is framed, whatever its own setting says.</span></div></label>
-                <label class="radio-card"><input type="checkbox" id="frameDefault"><div><b>Frame files that have no setting of their own</b><span>Each file can override this on its own page.</span></div></label>
-                <p class="hint" id="frameCouple" hidden>Frames are off for the whole server, so this default has no effect until you turn them back on.</p>
-              </div>
-              <div class="panel" id="sec-markdown"><h2>Markdown pages</h2>
-                <p class="hint" style="margin:-6px 0 14px">How published <code>.md</code> files read. This does not change the dashboard.</p>
-                <div class="row2">
-                  <label class="field"><span>Reading font</span><select id="mdFont"><option value="system">System</option><option value="serif">Serif</option><option value="mono">Mono</option></select></label>
-                  <label class="field"><span>Content width</span><select id="mdWidth"><option value="narrow">Narrow</option><option value="normal">Normal</option><option value="wide">Wide</option></select></label>
-                  <label class="field"><span>Font size</span><select id="mdSize"><option value="small">Small</option><option value="normal">Normal</option><option value="large">Large</option></select></label>
-                  <label class="field"><span>Default theme</span><select id="mdTheme"><option value="auto">Follow the reader's device</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+            <div class="set-sec" data-sec="you" hidden>
+              <h2 class="set-name">You</h2>
+              <div class="panel set-who"><span class="av" id="youAv" aria-hidden="true"></span><div><b id="youName"></b><small id="youHost"></small></div></div>
+              <div class="panel">
+                <h3 class="set-h">Theme</h3>
+                <p class="hint">For this dashboard in this browser.</p>
+                <div class="seg set-seg" role="radiogroup" aria-label="Theme">
+                  <label><input type="radio" name="theme" value="auto"><span>Match device</span></label>
+                  <label><input type="radio" name="theme" value="light"><span><svg class="i" aria-hidden="true"><use href="#i-sun"/></svg>Light</span></label>
+                  <label><input type="radio" name="theme" value="dark"><span><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg>Dark</span></label>
                 </div>
               </div>
-              <div class="panel" id="sec-branding"><h2>Branding</h2>
-                <p class="hint" style="margin:-6px 0 14px">Leave a field blank to keep the built-in look. These reach the viewer frame, the unlock page, the 404 and 410 pages, Markdown and React pages, link previews and this dashboard.</p>
-                <div class="field">
-                  <label for="brandName">Product name</label>
-                  <input type="text" id="brandName" maxlength="40" placeholder="Dropkiln" autocomplete="off" aria-describedby="brandErrProductName">
-                  <span class="fielderr" id="brandErrProductName" role="status"></span>
+              <div class="panel">
+                <h3 class="set-h">Sign out</h3>
+                <div class="set-row"><div><b>Sign out here</b><p class="hint">This browser only. Other devices stay signed in.</p></div><button class="btn" type="button" id="signOutHere"><svg class="i" aria-hidden="true"><use href="#i-logout"/></svg>Sign out here</button></div>
+                <div class="set-row"><div><b>Sign out everywhere</b><p class="hint">Every browser you are signed in on. Use it after a lost phone or a shared computer.</p></div><button class="btn btn-danger" type="button" id="logout">Sign out everywhere</button></div>
+              </div>
+              <form class="panel" id="pwForm" novalidate>
+                <div id="pwFields">
+                  <h3 class="set-h">Password</h3>
+                  <p class="hint">Changing it signs out every other device.</p>
+                  <input type="text" autocomplete="username" id="pwUser" hidden>
+                  <div class="row2">
+                    <div class="field"><label for="pwCurrent">Current password</label><input type="password" id="pwCurrent" autocomplete="current-password" aria-describedby="pwCurrentErr"><span class="fielderr" id="pwCurrentErr" role="status"></span></div>
+                    <div class="field"><label for="pwNew">New password</label><input type="password" id="pwNew" autocomplete="new-password" aria-describedby="pwHint pwNewErr"><span class="hint" id="pwHint">At least 8 characters.</span><span class="fielderr" id="pwNewErr" role="status"></span></div>
+                  </div>
+                  <label class="check"><input type="checkbox" id="pwShow"> Show passwords</label>
+                  <p class="err" id="pwErr" role="alert"></p>
                 </div>
-                <div class="row2">
+                <div class="set-foot" id="pwFoot" hidden><button class="btn btn-blue" type="submit" id="pwSave">Change password</button></div>
+                <p class="set-state ok" id="pwState" role="status"></p>
+              </form>
+            </div>
+
+            <div class="set-sec" data-sec="room" hidden>
+              <h2 class="set-name">Room left</h2>
+              <div id="roomBody"></div>
+            </div>
+
+            <div class="set-sec" data-sec="sharing" hidden>
+              <h2 class="set-name">What people see</h2>
+              <div id="sharingBody">
+                <div class="panel">
+                  <div class="set-head"><h3 class="set-h" id="frameH">Toolbar on shared pages</h3><span class="set-state" id="frameState" role="status"></span></div>
+                  <p class="hint">A slim bar with your logo, the title and Copy link. For HTML, Markdown and PDF files it also has Download.</p>
+                  <div class="choices" role="radiogroup" aria-labelledby="frameH">
+                    <label><input type="radio" name="frameMode" value="all"><span><b>On every file</b><small>You can turn it off on a file's page.</small></span></label>
+                    <label><input type="radio" name="frameMode" value="chosen"><span><b>Only where you turn it on</b><small>Turn it on from a file's page.</small></span></label>
+                    <label><input type="radio" name="frameMode" value="never"><span><b>Never</b><small>No file shows it, whatever its own page says.</small></span></label>
+                  </div>
+                </div>
+                <div class="panel" id="endsPanel">
+                  <h3 class="set-h">When links stop working</h3>
+                  <dl class="ends">
+                    <div><dt><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>A copied private link</dt><dd id="linkWords"></dd></div>
+                    <div><dt><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg>A file with an expiry date</dt><dd>The file stops working for everyone, whichever link they have. You set the date on the file's page.</dd></div>
+                  </dl>
+                </div>
+                <div class="panel">
+                  <div class="set-head"><h3 class="set-h">Markdown pages</h3><span class="set-state" id="mdState" role="status"></span></div>
+                  <p class="hint">How your <code>.md</code> files read to other people.</p>
+                  <div class="row2">
+                    <label class="field"><span>Reading font</span><select id="mdFont" data-md="font"><option value="system">Sans serif</option><option value="serif">Serif</option><option value="mono">Monospace</option></select></label>
+                    <label class="field"><span>Line width</span><select id="mdWidth" data-md="width"><option value="narrow">Narrow</option><option value="normal">Normal</option><option value="wide">Wide</option></select></label>
+                    <label class="field"><span>Text size</span><select id="mdSize" data-md="size"><option value="small">Small</option><option value="normal">Normal</option><option value="large">Large</option></select></label>
+                    <label class="field"><span>Light or dark</span><select id="mdTheme" data-md="theme"><option value="auto">Match the reader's device</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="set-sec" data-sec="brand" hidden>
+              <h2 class="set-name">Your name and logo</h2>
+              <div id="brandBody">
+                <div class="panel">
+                  <div class="set-head"><h3 class="set-h">What a client sees</h3></div>
+                  <div class="seg set-seg" role="radiogroup" aria-label="Preview">
+                    <label><input type="radio" name="pvw" value="desktop" checked><span>Computer</span></label>
+                    <label><input type="radio" name="pvw" value="phone"><span>Phone</span></label>
+                    <label><input type="radio" name="pvw" value="password"><span>Password</span></label>
+                    <label><input type="radio" name="pvw" value="dead"><span>Dead link</span></label>
+                  </div>
+                  <div class="pvw" id="pvw"></div>
+                  <p class="hint" id="pvwNote" hidden></p>
+                </div>
+                <form class="panel" id="brandForm" novalidate>
                   <div class="field">
-                    <label for="brandLogo">Logo</label>
-                    <input type="text" id="brandLogo" placeholder="/a/brand-kit/logo.png" autocomplete="off" spellcheck="false" aria-describedby="brandLogoHint brandErrLogoUrl">
+                    <label for="brandName">Your name or business name</label>
+                    <input type="text" id="brandName" maxlength="40" autocomplete="organization" aria-describedby="brandNameHint brandErrProductName">
+                    <span class="hint" id="brandNameHint">Shown on the pages a client opens, and at the top of this dashboard.</span>
+                    <span class="fielderr" id="brandErrProductName" role="status"></span>
+                  </div>
+                  <div class="row2">
+                  <div class="field">
+                    <span id="logoLbl">Logo</span>
+                    <div class="imgpick" data-pick="logoUrl">
+                      <span class="imgpick-box" id="logoBox"></span>
+                      <div class="imgpick-acts">
+                        <label class="btn" id="logoChoose"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg><span>Choose image</span><input type="file" class="sr" id="logoFile" accept="image/png,image/jpeg,image/webp,image/gif" aria-describedby="logoHint brandErrLogoUrl"></label>
+                        <button class="btn btn-ghost" type="button" id="logoRemove" hidden>Remove</button>
+                      </div>
+                    </div>
+                    <span class="hint" id="logoHint">PNG, JPEG, WebP or GIF. A large picture is made smaller.</span>
                     <span class="fielderr" id="brandErrLogoUrl" role="status"></span>
                   </div>
                   <div class="field">
-                    <label for="brandFavicon">Favicon</label>
-                    <input type="text" id="brandFavicon" placeholder="/a/brand-kit/favicon.png" autocomplete="off" spellcheck="false" aria-describedby="brandLogoHint brandErrFaviconUrl">
+                    <span id="faviconLbl">Browser tab icon</span>
+                    <div class="imgpick" data-pick="faviconUrl">
+                      <span class="imgpick-box" id="faviconBox"></span>
+                      <div class="imgpick-acts">
+                        <label class="btn" id="faviconChoose"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg><span>Choose image</span><input type="file" class="sr" id="faviconFile" accept="image/png,image/jpeg,image/webp,image/gif" aria-describedby="faviconHint brandErrFaviconUrl"></label>
+                        <button class="btn btn-ghost" type="button" id="faviconRemove" hidden>Remove</button>
+                      </div>
+                    </div>
+                    <span class="hint" id="faviconHint">Optional. A square picture works best.</span>
                     <span class="fielderr" id="brandErrFaviconUrl" role="status"></span>
                   </div>
-                </div>
-                <p class="hint" id="brandLogoHint" style="margin:-6px 0 14px">A path on this server (publish the image as a public file first) or a <code>data:</code> image. No remote URLs and no SVG.</p>
-                <div class="field">
-                  <label for="brandAccent">Accent colour</label>
-                  <span class="colorrow"><input type="color" id="brandAccentPick" value="#2e16df" aria-label="Pick an accent colour"><input type="text" id="brandAccent" class="mono" placeholder="#2E16DF" autocomplete="off" spellcheck="false" aria-describedby="brandAccentHint brandErrAccentColor"></span>
-                  <span class="contrast" id="contrast" aria-live="polite"></span>
-                  <span class="hint" id="brandAccentHint">Hex, rgb() or hsl(). It colours links and buttons, so it needs 4.5:1 on light paper (#FAF9FA). The dark theme gets a lighter tint of it automatically.</span>
-                  <span class="fielderr" id="brandErrAccentColor" role="status"></span>
-                </div>
-                <div class="field">
-                  <label for="brandFooter">Footer line</label>
-                  <input type="text" id="brandFooter" maxlength="160" placeholder="Published with Dropkiln" autocomplete="off" aria-describedby="brandErrFooterText">
-                  <span class="fielderr" id="brandErrFooterText" role="status"></span>
-                </div>
+                  </div>
+                  <div class="field">
+                    <label for="brandAccent">Colour of buttons and links</label>
+                    <span class="colorrow"><input type="color" id="brandAccentPick" value="#2e16df" aria-label="Pick a colour"><input type="text" id="brandAccent" class="mono" placeholder="#2E16DF" autocomplete="off" spellcheck="false" aria-describedby="brandAccentHint brandErrAccentColor"></span>
+                    <span class="contrast" id="contrast" aria-live="polite"></span>
+                    <span class="hint" id="brandAccentHint">It has to be dark enough to read on white. Dark pages get a lighter tint of it.</span>
+                    <span class="fielderr" id="brandErrAccentColor" role="status"></span>
+                  </div>
+                  <div class="field">
+                    <label for="brandFooter">Line at the bottom of the password page</label>
+                    <input type="text" id="brandFooter" maxlength="160" autocomplete="off" aria-describedby="brandFooterHint brandErrFooterText">
+                    <span class="hint" id="brandFooterHint">Optional. Also shown on the page of a dead link.</span>
+                    <span class="fielderr" id="brandErrFooterText" role="status"></span>
+                  </div>
+                  <details class="more-opts" id="brandPaths">
+                    <summary><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>Use an image file on your server</summary>
+                    <div>
+                      <div class="field"><label for="brandLogo">Logo path</label><input type="text" id="brandLogo" class="mono" placeholder="/a/brand-kit/logo.png" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="brandPathHint brandErrLogoUrl"></div>
+                      <div class="field"><label for="brandFavicon">Tab icon path</label><input type="text" id="brandFavicon" class="mono" placeholder="/a/brand-kit/favicon.png" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="brandPathHint brandErrFaviconUrl"></div>
+                      <p class="hint" id="brandPathHint">A path that starts with /, such as a public file you published. Addresses on other sites are refused.</p>
+                    </div>
+                  </details>
+                  <div class="savebar" id="brandBar" hidden><span id="brandState" role="status" aria-live="polite">Not saved yet</span><button class="btn btn-ghost" type="button" id="brandDiscard">Discard</button><button class="btn btn-blue" type="submit" id="brandSave">Save name and logo</button></div>
+                  <p class="set-state ok" id="brandDone" role="status"></p>
+                </form>
               </div>
-              <div class="savebar" id="savebar"><span id="saveState" role="status" aria-live="polite">All changes saved</span><button class="btn btn-ghost" type="button" id="discardSettings">Discard</button><button class="btn btn-blue" type="submit" id="saveSettings">Save settings</button></div>
-            </form>
-            <div class="panel" id="sec-usage"><h2>Usage</h2>
-              <p class="hint" id="useState" role="status" style="margin:-6px 0 14px">Counting…</p>
-              <dl class="kv" id="useRoom" hidden></dl>
-              <div class="cols" id="useTables" hidden>
-                <table class="keys"><caption class="sr">Files by format</caption><thead><tr><th>Format</th><th>Files</th></tr></thead><tbody id="useTypes"></tbody></table>
-                <table class="keys"><caption class="sr">Files by size</caption><thead><tr><th>Size</th><th>Files</th></tr></thead><tbody id="useSizes"></tbody></table>
-              </div>
-              <label class="radio-card" style="margin-top:16px"><input type="checkbox" id="useReport" disabled><div><b>Send a daily usage report to Anvil Nine</b><span id="useReportHint">Off by default. A report holds the counts on this page, failed publishes by kind, the server version, the storage type and a random ID. It never holds titles, links, project names, content or people.</span></div></label>
-              <p class="hint" id="useReportState" role="status"></p>
-              <details id="usePayloadBox" hidden><summary class="hint" style="cursor:pointer">See the exact report</summary><pre class="slab" style="padding-top:14px" id="usePayload" tabindex="0"></pre></details>
             </div>
-            <form class="panel" id="sec-account" novalidate><h2>Account</h2>
-              <div id="pwFields">
-              <p class="hint" style="margin:-6px 0 14px">Changing the password signs out every other device. This browser stays signed in.</p>
-              <input type="text" autocomplete="username" id="pwUser" hidden>
-              <div class="row2">
-                <label class="field"><span>Current password</span><input type="password" id="pwCurrent" autocomplete="current-password"></label>
-                <label class="field"><span>New password</span><input type="password" id="pwNew" autocomplete="new-password" aria-describedby="pwHint"></label>
+
+            <div class="set-sec" data-sec="files" hidden>
+              <h2 class="set-name">Your files</h2>
+              <div class="panel">
+                <h3 class="set-h">Download everything</h3>
+                <p class="hint" id="exportLead">One zip file with the original of every file.</p>
+                <ul class="inzip">
+                  <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Projects and zipped sites are folders.</li>
+                  <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Turned off and expired files are included. Trash has its own folder.</li>
+                  <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><code>files.json</code> lists what each file is.</span></li>
+                  <li class="no"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg>Earlier versions, preview pictures, passwords and settings are not in it.</li>
+                </ul>
+                <div class="set-foot"><button class="btn btn-blue" type="button" id="exportBtn"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Download everything</button></div>
+                <p class="set-state" id="exportState" role="status"></p>
               </div>
-              <p class="hint" id="pwHint" style="margin:-6px 0 12px">At least 8 characters.</p>
+              <div class="panel">
+                <h3 class="set-h">Just one file</h3>
+                <p class="hint">Open the file and press Download. For a file in Trash, press Download next to it in <a href="#trash">Trash</a>.</p>
               </div>
-              <p class="err" id="pwErr" role="alert"></p>
-              <div class="form-foot" style="margin-top:6px"><button class="btn btn-blue" type="submit" id="pwSave">Change password</button><span class="hint" id="pwState" role="status"></span><button class="btn btn-danger" type="button" id="logout"><svg class="i" aria-hidden="true"><use href="#i-logout"/></svg>Sign out everywhere</button></div>
-            </form>
+            </div>
+
+            <div class="set-sec" data-sec="about" hidden>
+              <h2 class="set-name">About</h2>
+              <div class="panel">
+                <h3 class="set-h">Help</h3>
+                <div class="acts-row" id="helpActs"></div>
+                <p class="hint" id="versionLine"></p>
+              </div>
+              <div class="panel" id="reportPanel" hidden>
+                <h3 class="set-h">Usage report</h3>
+                <label class="check"><input type="checkbox" id="useReport"> Send a daily usage report to Anvil Nine</label>
+                <p class="hint">Counts of files, failed publishes by kind, the version, the storage type and a random ID. Never titles, links, project names, content or people.</p>
+                <p class="set-state" id="useReportState" role="status"></p>
+                <details id="usePayloadBox"><summary><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>See the exact report</summary><pre class="slab" id="usePayload" tabindex="0"></pre></details>
+              </div>
+            </div>
           </div>
         </div>
       </section>

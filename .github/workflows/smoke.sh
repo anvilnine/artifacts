@@ -2432,9 +2432,9 @@ echo "ok: settings panel branding inputs"
 
 curl -sf -X PUT "$BASE/api/config" -H "$AUTH" -H "$JSON" \
   -d '{"branding":{"productName":"Consolebrand","logoUrl":"/a/ci-brand-logo/logo.png","faviconUrl":"/a/ci-brand-logo/f.png","accentColor":"#0055ff"}}' > /dev/null
-# an inline favicon is decoded rather than redirected
+# an inline favicon is decoded rather than redirected (a PNG signature, then "hello")
 curl -sf -X PUT "$BASE/api/config" -H "$AUTH" -H "$JSON" \
-  -d '{"branding":{"faviconUrl":"data:image/png;base64,aGVsbG8="}}' > /dev/null
+  -d '{"branding":{"faviconUrl":"data:image/png;base64,iVBORw0KGgpoZWxsbw=="}}' > /dev/null
 curl -s -D - -o /dev/null "$BASE/favicon.ico" | grepq -i '^content-type: image/png' \
   || fail "an inline favicon is not served as an image"
 curl -s "$BASE/favicon.ico" | grepq '^hello$' || fail "inline favicon bytes did not decode"

@@ -70,6 +70,7 @@ async function showApp() {
   $('whoHost').textContent = hostOf();
   S.loaded = false;
   S.loadError = '';
+  shownSection = null;
   // After a session ended and someone signed in again, the key list is that of the new session.
   renderConnect.loaded = false;
   $('keyReveal').innerHTML = '';
@@ -84,7 +85,7 @@ async function showApp() {
     ELSEWHERE = s.signInElsewhere || null;
     if (ELSEWHERE) {
       S.user = 'Owner';
-      $('pwFields').hidden = $('pwSave').hidden = true;
+      $('pwForm').hidden = true;
     }
     // Signed in but holding no token (the page came from a cache or a frame) counts as signed
     // out: signing in hands one back.
