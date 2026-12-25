@@ -155,7 +155,7 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
   .lift-in { padding: var(--s4); }
   .title-row, .title-form { padding-right: var(--s6); }
   .go-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); }
-  .go-row :is(.btn-blue, .ask-btn, [data-act=retarget]) { grid-column: 1 / -1; }
+  .go-row :is(.btn-blue, [data-act=copy], .ask-btn, [data-act=open]:has(+ [data-act=retarget]), [data-act=retarget]) { grid-column: 1 / -1; }
   .who-can { font: var(--t-body); }
 }
 /* Said before a change that cannot be taken back, beside the way to keep a copy. */
