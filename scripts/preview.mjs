@@ -516,7 +516,7 @@ const DASHBOARD = [
 // Scenes that leave something behind on the server. They run after all the others, one at a time.
 // "First" is said to an owner with an empty library, so the page is told that it has one.
 const CHANGES = [
-  ['result-first', on('#library', call(() => { START.info.seen = []; S.items = []; }), pasteNew('<!doctype html><title>Fresh page</title><h1>Fresh page</h1>'), publish, wait('#tickets [data-tcopy]'), (p) => caller(p.base)('DELETE', '/api/artifacts/fresh-page'))],
+  ['result-first', on('#library', (p) => { p.done = () => caller(p.base)('DELETE', '/api/artifacts/fresh-page'); }, call(() => { START.info.seen = []; S.items = []; }), pasteNew('<!doctype html><title>Fresh page</title><h1>Fresh page</h1>'), publish, wait('#tickets [data-tcopy]'))],
   ['result-review-links', async (p) => {
     const api = caller(p.base);
     const slug = 'autumn-menu';
