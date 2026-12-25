@@ -193,8 +193,9 @@ async function loadData() {
   ]);
   if (!list.ok) {
     if (list.status === 401) return sessionLost();
-    if (!S.loaded) S.loadError = list.status === 0 ? 'There is no connection to the server.' : 'The server answered with an error: ' + errText(list);
-    else toast('Could not refresh the list: ' + errText(list), { error: true });
+    const why = list.status === 0 ? 'No answer from the server.' : 'The server answered with an error.';
+    if (!S.loaded) S.loadError = why + ' Nothing was changed.';
+    else toast('Could not refresh your files. ' + why, { error: true });
     return false;
   }
   // Only the sidebar asks: without an answer, Trash stays in view rather than hiding files.
@@ -999,6 +1000,8 @@ function offline(text) {
 }
 async function lookAgain(asked) {
   if (FRESH.busy || document.hidden || document.body.dataset.state !== 'app' || !S.loaded || !isDesk(S.route)) return;
+  // Settings that did not arrive are asked for again: links are built from them.
+  if (!S.cfg) loadConfig().then(() => { if (S.cfg) renderAll(); });
   if (!asked && (Date.now() - FRESH.at < 5000 || changeQueue || qs('dialog[open]') || !$('menu').hidden || qs('.inline-title'))) return;
   FRESH.busy = true;
   let res = null, rows = null, registry = null;

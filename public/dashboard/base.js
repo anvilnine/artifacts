@@ -22,6 +22,7 @@ const store = {
 let CSRF = document.querySelector('meta[name="artifacts-csrf"]')?.content || '';
 const csrfHeader = () => ({ 'X-Artifacts-Csrf': CSRF });
 
+const READ_WAIT = 45000;
 // One shape for every answer: {ok, status, data}. A network failure is status 0, never a throw,
 // so callers branch on one thing.
 async function api(method, url, body, opts) {
@@ -35,10 +36,14 @@ async function api(method, url, body, opts) {
     init.headers['Content-Type'] = 'application/json';
   }
   if (opts.keepalive) init.keepalive = true;
+  // A read that never answers says so in the end. A change is left alone: giving up on it would
+  // not stop it.
+  if (method === 'GET') init.signal = AbortSignal.timeout(READ_WAIT);
   try {
     const res = await fetch(url, init);
     let data = {};
-    try { data = await res.json(); } catch {}
+    // A good answer cut off halfway is no answer. Taken as one, it reads as "there is nothing".
+    try { data = await res.json(); } catch { if (res.ok) throw new Error('cut'); }
     if (res.status === 413 && !data.error) data.error = 'Too large for the server or a proxy in front of it.';
     // Any 401 from the API means the session is gone, reads included (a key list or the
     // settings that fail to load); the wrong current password is the one 401 that is not.

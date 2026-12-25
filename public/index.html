@@ -26,8 +26,31 @@
     try { t = localStorage.getItem('dk-theme'); } catch (e) {}
     if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     document.documentElement.dataset.theme = t;
+    // The sidebar as it was left, so the first drawing has it (syncRail in shell.js).
+    var narrow = !matchMedia('(width > 1100px)').matches, closed = false;
+    try { closed = localStorage.getItem('dk-rail-collapsed') === 'true'; } catch (e) {}
+    document.documentElement.classList.toggle('compact', narrow || closed);
   })();
 </script>
+<script>
+  // A script or stylesheet that never arrived would leave grey boxes for ever.
+  addEventListener('error', function (event) {
+    var el = event.target;
+    if (!el || !((el.tagName === 'SCRIPT' && el.src) || (el.tagName === 'LINK' && el.rel === 'stylesheet'))) return;
+    var show = function () { document.getElementById('broken').hidden = false; };
+    if (document.readyState === 'loading') addEventListener('DOMContentLoaded', show); else show();
+  }, true);
+</script>
+<style>
+#broken { position: fixed; inset: 0; z-index: 200; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center; font: 16px/24px system-ui, sans-serif; background: #EDEEF9; color: #0C0B15; }
+#broken[hidden] { display: none; }
+#broken h1 { margin: 0; font: 700 24px/28px system-ui, sans-serif; }
+#broken p { margin: 0; max-width: 40ch; }
+#broken button { height: 44px; padding: 0 24px; border: 0; border-radius: 8px; background: #2E16DF; color: #FFFFFF; font: 600 16px/24px system-ui, sans-serif; cursor: pointer; }
+html[data-theme=dark] #broken { background: #0C0B15; color: #F0EFF7; }
+html[data-theme=dark] #broken button { background: #6450F7; }
+</style>
+{{LOGO_PRELOAD}}
 <link rel="stylesheet" href="/dashboard/base.css">
 <link rel="stylesheet" href="/dashboard/shell.css">
 <link rel="stylesheet" href="/dashboard/library.css">
@@ -38,6 +61,18 @@
 <style>{{BRAND_STYLE}}</style>
 </head>
 <body data-state="boot">
+<script>
+  // What to draw before the scripts arrive. The server writes the token into this page only for a
+  // signed-in browser, so a signed-out person never sees a grey library.
+  (function () {
+    var b = document.body;
+    b.dataset.frame = document.querySelector('meta[name="artifacts-csrf"]') ? 'app' : 'lock';
+    var h = location.hash;
+    b.dataset.boot = /^(#(library)?)?$/.test(h) ? 'library' : h.indexOf('#a/') === 0 ? 'file' : 'other';
+    try { if (!localStorage.getItem('dk-has-files')) b.classList.add('dk-arriving'); } catch (e) {}
+  })();
+</script>
+<div id="broken" role="alert" hidden><h1>Could not load your dashboard</h1><p>Part of this page did not arrive. Nothing was changed.</p><button type="button" onclick="location.reload()">Try again</button></div>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <!-- Icons drawn on a 24px grid in the Tabler style (MIT). -->
@@ -103,6 +138,7 @@
   <div class="lock-in">
     <div class="lift" id="lockCard"><div class="lift-in">
       <div class="lock-brand">{{MARK}}<span class="wm" data-product>{{PRODUCT}}</span></div>
+      <div class="lock-wait" aria-hidden="true"><span class="skel-line"></span><span class="skel-line"></span><span class="skel-line"></span></div>
       <h1 id="lockTitle">Sign in</h1>
       <p class="sub" id="lockSub">Your files, links and keys live on this server.</p>
       <p class="own" id="lockOwn" hidden>No admin exists yet. Whoever finishes this form first owns this server, so do it now.</p>
@@ -113,6 +149,7 @@
         <p class="err" id="lockError" role="alert" style="margin-top:12px"></p>
       </form>
       <a class="btn btn-blue wide" id="lockLink" hidden>Go to your account</a>
+      <button class="btn btn-blue wide" id="lockRetry" type="button" hidden>Try again</button>
     </div></div>
     <p class="lock-foot" id="lockFoot"><span data-product>{{PRODUCT}}</span> · self-hosted artifact publishing</p>
   </div>
@@ -131,7 +168,7 @@
     <nav class="nav rail-views" id="railViews" aria-label="Library views"></nav>
     <div class="rail-projects">
       <p class="kick"><span id="treeHead">Projects</span><button class="btn btn-ghost sm ib" type="button" data-newproj="" aria-label="New project" title="New project"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button></p>
-      <nav class="tree-scroll" aria-labelledby="treeHead"><ul class="tree" id="tree"></ul></nav>
+      <nav class="tree-scroll" aria-labelledby="treeHead"><ul class="tree" id="tree"><li aria-hidden="true"><span class="skel-line"></span><span class="skel-line"></span><span class="skel-line"></span></li></ul></nav>
     </div>
     <nav class="nav rail-tools" aria-label="Tools">
       <a href="#connect" data-r="connect" title="Connect"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg><span>Connect</span></a>
@@ -139,7 +176,7 @@
       <a href="#settings" data-r="settings" title="Settings"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg><span>Settings</span></a>
     </nav>
     <div class="rail-foot">
-      <button class="who" type="button" id="whoBtn" aria-haspopup="menu" aria-expanded="false"><span class="av" id="whoAv" aria-hidden="true">A</span><span><span class="sr">Account menu: </span><b id="whoName">admin</b><small id="whoHost"></small></span></button>
+      <button class="who" type="button" id="whoBtn" aria-haspopup="menu" aria-expanded="false"><span class="av" id="whoAv" aria-hidden="true"></span><span><span class="sr">Account menu: </span><b id="whoName"></b><small id="whoHost"></small></span></button>
       <button class="btn btn-ghost ib" type="button" data-theme-toggle aria-label="Switch to dark theme"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg></button>
       <button class="btn btn-ghost ib" type="button" id="railToggle" aria-controls="sidebar" aria-expanded="true" aria-keyshortcuts="Control+B Meta+B" aria-label="Collapse sidebar"><svg class="i" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
     </div>
@@ -150,7 +187,7 @@
       <a class="brand" href="#library">{{MARK}}<span class="wm" data-product>{{PRODUCT}}</span></a>
       <button class="btn btn-ghost ib" type="button" data-commands aria-label="Search or run" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg></button>
       <button class="btn btn-ghost ib" type="button" data-theme-toggle aria-label="Switch to dark theme"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg></button>
-      <button class="btn btn-ghost ib" type="button" id="whoBtn2" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu"><span class="av" id="whoAv2">A</span></button>
+      <button class="btn btn-ghost ib" type="button" id="whoBtn2" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu"><span class="av" id="whoAv2"></span></button>
     </header>
 
     <main id="main" tabindex="-1">
@@ -219,7 +256,7 @@
             <button class="btn" type="button" id="bMore" aria-label="More actions" aria-haspopup="menu" aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg><span>More</span></button>
             <button class="btn ib" type="button" id="bClear" aria-label="Clear selection"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
           </div>
-          <div id="items"></div>
+          <div id="items"><p class="sr" role="status">Loading your files…</p><ul class="desk" aria-hidden="true"><li class="skel"></li><li class="skel"></li><li class="skel"></li><li class="skel"></li><li class="skel"></li><li class="skel"></li><li class="skel"></li><li class="skel"></li></ul></div>
         </div>
       </section>
 
@@ -248,7 +285,7 @@
         <div class="page-head"><div><h1 tabindex="-1">Trash</h1><p>Links stop working in Trash. Restore a file within 30 days to keep its address.</p></div></div>
         <div id="trashList" class="panel" aria-live="polite"></div>
       </section>
-      <section class="view" id="vFile" hidden></section>
+      <section class="view" id="vFile" hidden><nav class="crumbs" aria-label="Breadcrumb"><a href="#library">Library</a></nav><div class="skel file-skel"></div></section>
 
       <!-- CONNECT -->
       <section class="view" id="vConnect" hidden aria-labelledby="conTitle">
@@ -708,16 +745,16 @@
   </form>
 </div></dialog>
 
-<script src="/dashboard/base.js"></script>
-<script src="/dashboard/search.js"></script>
-<script src="/dashboard/shell.js"></script>
-<script src="/dashboard/changes.js"></script>
-<script src="/dashboard/library.js"></script>
-<script src="/dashboard/publish.js"></script>
-<script src="/dashboard/file.js"></script>
-<script src="/dashboard/connect.js"></script>
-<script src="/dashboard/settings.js"></script>
-<script src="/dashboard/start.js"></script>
-<script src="/dashboard/boot.js"></script>
+<script defer src="/dashboard/base.js"></script>
+<script defer src="/dashboard/search.js"></script>
+<script defer src="/dashboard/shell.js"></script>
+<script defer src="/dashboard/changes.js"></script>
+<script defer src="/dashboard/library.js"></script>
+<script defer src="/dashboard/publish.js"></script>
+<script defer src="/dashboard/file.js"></script>
+<script defer src="/dashboard/connect.js"></script>
+<script defer src="/dashboard/settings.js"></script>
+<script defer src="/dashboard/start.js"></script>
+<script defer src="/dashboard/boot.js"></script>
 </body>
 </html>

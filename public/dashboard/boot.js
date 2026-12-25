@@ -11,6 +11,8 @@ function showLock(msg) {
   closeMenu(true);
   hideToast();
   document.body.dataset.state = 'lock';
+  $('lockRetry').hidden = true;
+  $('lockForm').hidden = $('lockFoot').hidden = false;
   document.title = (SETUP ? 'Set up' : 'Sign in') + ' · ' + PRODUCT;
   $('lockTitle').textContent = SETUP ? 'Set up ' + PRODUCT : 'Sign in';
   $('lockSub').textContent = SETUP ? 'Create the admin account for this server.' : 'Your files, links and keys live on this server.';
@@ -46,12 +48,13 @@ guardSubmit($('lockForm'), async () => {
   if (SETUP && password.length < 8) { $('lockError').textContent = 'The password needs at least 8 characters.'; return $('lockPass').focus(); }
   let res = null, d = {};
   try {
-    res = await fetch(SETUP ? '/api/auth/setup' : '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
-    d = await res.json().catch(() => ({}));
+    res = await fetch(SETUP ? '/api/auth/setup' : '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }), signal: AbortSignal.timeout(30000) });
+    d = await res.json();
   } catch {}
-  if (!res) { $('lockError').textContent = 'Network error. Check your connection and try again.'; return shakeLock(); }
+  // No answer, or one that was cut off: the token in it never arrived.
+  if (!res || (res.ok && !d.csrf)) { $('lockError').textContent = 'No answer from the server. Check your connection, then try again.'; return shakeLock(); }
   if (!res.ok) {
-    $('lockError').textContent = res.status === 401 ? 'That username and password do not match.' : res.status === 429 ? 'Too many tries. Wait a few minutes, then try again.' : (d.error || 'Sign in failed.');
+    $('lockError').textContent = res.status === 401 ? 'That username and password do not match.' : res.status === 429 ? 'Too many tries. Wait a few minutes, then try again.' : res.status >= 500 ? 'The server could not sign you in. Try again in a moment.' : (d.error || 'Sign in failed.');
     shakeLock();
     return $('lockPass').focus();
   }
@@ -81,18 +84,48 @@ async function showApp() {
   renderAll();
   arrive();
 }
-(async () => {
-  try {
-    const s = await fetch('/api/auth/session', { cache: 'no-store' }).then((r) => r.json());
-    ELSEWHERE = s.signInElsewhere || null;
-    if (ELSEWHERE) {
-      S.user = 'Owner';
-      $('pwForm').hidden = true;
-    }
-    // Signed in but holding no token (the page came from a cache or a frame) counts as signed
-    // out: signing in hands one back.
-    if (s.authenticated && CSRF) return showApp();
-    SETUP = !!s.needsSetup;
-  } catch {}
+// Only an answer from the server says whether someone is signed in. Without one the person is told
+// that, never shown the sign-in form.
+function showUnreachable(answered) {
   showLock();
-})();
+  document.title = PRODUCT;
+  $('lockTitle').textContent = 'Could not reach your dashboard';
+  $('lockSub').textContent = (answered ? 'The server answered with an error.' : 'No answer from the server. Check your connection.') + ' Nothing was changed.';
+  $('lockOwn').hidden = $('lockForm').hidden = $('lockLink').hidden = $('lockFoot').hidden = true;
+  $('lockRetry').hidden = false;
+}
+let checking = false;
+async function checkSession() {
+  if (checking) return;
+  checking = true;
+  let res = null, s = null;
+  try {
+    res = await fetch('/api/auth/session', { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+    if (res.ok) s = await res.json();
+  } catch {}
+  checking = false;
+  if (typeof s?.authenticated !== 'boolean') return showUnreachable(!!res && !res.ok);
+  ELSEWHERE = s.signInElsewhere || null;
+  if (ELSEWHERE) {
+    S.user = 'Owner';
+    $('pwForm').hidden = true;
+  }
+  // Signed in but holding no token (the page came from a cache or a frame) counts as signed
+  // out: signing in hands one back.
+  if (s.authenticated && CSRF) return showApp();
+  SETUP = !!s.needsSetup;
+  showLock();
+}
+async function tryAgain() {
+  const done = busy($('lockRetry'), 'Trying…');
+  await checkSession();
+  done();
+}
+$('lockRetry').addEventListener('click', tryAgain);
+addEventListener('online', () => { if (!$('lockRetry').hidden && document.body.dataset.state === 'lock') tryAgain(); });
+// The name is on screen before the session check, as it will be after it.
+if (document.body.dataset.frame === 'app') {
+  $('whoName').textContent = S.user;
+  $('whoAv').textContent = $('whoAv2').textContent = S.user.slice(0, 1);
+}
+checkSession();

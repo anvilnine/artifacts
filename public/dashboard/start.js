@@ -96,8 +96,8 @@ function openDoor() {
   };
   requestAnimationFrame(step);
 }
-// Until the list is in, a browser that has never shown a file here draws no placeholder cards.
-if (!store.get('dk-has-files', '')) document.body.classList.add('dk-arriving');
+// Until the list is in, a browser that has never shown a file here draws no placeholder cards:
+// the page adds .dk-arriving itself, before the first drawing.
 function arrive() {
   document.body.classList.remove('dk-arriving');
   if (!S.loaded || !hosted() || hasSeen('door')) return;

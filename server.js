@@ -96,7 +96,7 @@ import {
 } from './lib/redirect.js';
 import { fillShell } from './lib/shells.js';
 import { reactPageImports, scriptJson } from './lib/react-page.js';
-import { loadDashboard } from './lib/dashboard-assets.js';
+import { loadDashboard, packed } from './lib/dashboard-assets.js';
 import {
   wantsHtmlPage,
   NEEDS_KEY_COPY, NOT_FOUND_COPY,
@@ -5213,11 +5213,19 @@ app.get('/fonts/:file', (req, res, next) => {
 
 // The dashboard's own code, the same for everyone: no session value goes into it. A name carries
 // the content's hash, so a browser may keep a file for good; any other name is a 404.
+async function sendPacked(req, res, asset) {
+  res.vary('Accept-Encoding');
+  const encoding = req.acceptsEncodings('br', 'gzip', 'identity');
+  if (encoding !== 'br' && encoding !== 'gzip') return res.send(asset.body);
+  const body = await packed(asset, encoding);
+  res.set('Content-Encoding', encoding).send(body);
+}
 app.get('/dashboard/:file', (req, res, next) => {
   const asset = dashboard.assets.get(req.params.file);
   if (!asset) return next();
   res.set({ 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
-  res.type(asset.type).send(asset.body);
+  res.type(asset.type);
+  sendPacked(req, res, asset).catch(next);
 });
 
 const DROPKILN_ICON = await fs.readFile(path.join(__dirname, 'public', 'dropkiln.svg'));
@@ -5263,7 +5271,7 @@ function dashboardPage() {
     // Set on the response below so express does not hash the body itself on every request. Same
     // value while the page is the same page, which is what an ETag is for.
     const tag = `W/"${crypto.createHash('sha1').update(html).digest('base64url')}"`;
-    dashboardPageCache = { html, tag };
+    dashboardPageCache = { html, tag, body: Buffer.from(html) };
   }
   return dashboardPageCache;
 }
@@ -5277,7 +5285,7 @@ function topLevelNavigation(req) {
   return (mode === undefined || mode === 'navigate') && (dest === undefined || dest === 'document');
 }
 
-app.get('/', (req, res) => {
+app.get('/', (req, res, next) => {
   res.set(APP_HEADERS);
   // no-store rather than no-cache: this is the one page carrying the admin session, and the
   // reason no-cache was set here (a branding change showing on the next load) is served just as
@@ -5287,14 +5295,16 @@ app.get('/', (req, res) => {
   // The CSRF token goes into the page only for a signed-in browser opening it. See csrfFor in
   // lib/auth.js for why script on this origin must not be able to read it.
   const csrf = topLevelNavigation(req) ? sessionCsrf(req) : null;
+  res.type('html');
   if (!csrf) {
     res.set('ETag', page.tag);
-    return res.type('html').send(page.html);
+    return sendPacked(req, res, page).catch(next);
   }
+  // Nothing from the request is written into this page, so compressing it beside the token is safe.
   const meta = `<meta name="artifacts-csrf" content="${csrf}">`;
   const html = page.html.replace('</head>', `${meta}\n</head>`);
   res.set('ETag', `W/"${crypto.createHash('sha1').update(html).digest('base64url')}"`);
-  res.type('html').send(html);
+  sendPacked(req, res, { body: Buffer.from(html) }).catch(next);
 });
 
 // The routes that publish or replace content. A refusal here counts as a failed publish, when the

@@ -2869,6 +2869,13 @@ msg=$(curl -s -X PUT "$BASE/api/config" -H "$AUTH" -H "$JSON" -d '{"branding":{"
 # file and greps the file, which is also 16 fewer requests.
 console=$(mktemp)
 curl -s -o "$console" "$BASE/"
+# The dashboard's own code goes out compressed, and unpacks to the same bytes.
+dash_js=$(grep -o '/dashboard/base\.[0-9a-f]*\.js' "$console" | head -1)
+curl -sf -o "$console.plain" "$BASE$dash_js"
+curl -sf -H 'Accept-Encoding: gzip' -D "$console.headers" -o "$console.gz" "$BASE$dash_js"
+grepq -i '^Content-Encoding: gzip' "$console.headers" || fail "the dashboard's script was not compressed"
+gzip -dc "$console.gz" | cmp -s "$console.plain" - || fail "compression changed the dashboard's script"
+rm -f "$console.plain" "$console.gz" "$console.headers"
 for id in brandName brandLogo brandFavicon brandAccent brandFooter brandAccentPick; do
   grep -q "id=\"$id\"" "$console" || fail "settings panel has no $id input"
 done
