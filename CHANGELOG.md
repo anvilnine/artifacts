@@ -39,15 +39,29 @@
 - Pin a current or earlier HTML, JSX, TSX, Markdown, BPMN or PDF version with the REST API, or the current one with the `pin_artifact` MCP tool. Each private link keeps that version until it expires or you revoke it. See [Private pins](docs/api.md#private-pins).
 - A pin can accept feedback. Reviewers send a note, "Looks good" or "Needs changes" from the pinned page, and it stays with that draft after you save the next one. Read and delete responses over REST, or read them with the `get_artifact_feedback` MCP tool. It is off until you turn it on for a pin. A response shows that somebody had the link, never who. Pins and feedback count toward a [storage limit](docs/deploy.md#limits).
 - Source reads now include a revision. Send it with an API, MCP or CLI update to catch edits made since you read the file.
+- **Agents know how to use the server.** The MCP server sends short instructions when a client connects, and every tool has a title and labels that say if it only reads, can end something, is safe to repeat or can open a file to more people. [What an agent is told](docs/mcp.md#what-an-agent-is-told).
+- `rotate_artifact_link`, an MCP tool that replaces the link of a private or password file.
+- The MCP guide covers OpenCode, and Claude Code and Codex without saving the key in their settings. The [publishing skill](docs/mcp.md#publishing-skill) works in every client and says what to do when a key stops working.
 - When you return to an open draft, the page tells you if a newer one was saved and offers a button to load it. Your place and anything you typed stay until you choose to load it. It also says when you can no longer open the draft. This works in the viewer frame and on Markdown, BPMN and PDF pages.
 - `GET /api/artifacts/:slug/versions/:id/compare` shows which lines a restore would change in the current file. Send its `revision` with the restore, and the server refuses it if the file changed meanwhile.
 
 ### Changed
 
+- **A library you can read at a glance.** A card shows the picture, the title, the file name, who can open the file and when it changed. A mark appears only for a password, a file that is off, or one that ends.
+- A file with no preview picture shows a drawing of its type, not a made-up chart.
+- **The list has rows of one height** that fit from a tablet up, and a list of its own on a phone.
+- **One View control:** Cards, Small or List. On a phone, sort, view and filters sit behind one button.
+- **The list stays current** when you come back to the tab and while you look. A file that arrived waits behind "1 new file", and files new since your last visit are marked.
+- **Move to Trash is immediate,** with Undo. Restore no longer asks. Delete permanently names the file first. Links to private files stay off after a restore.
+- **A change to many files says what happened.** It offers Undo where the change can be undone, or names each file that did not change, how it is now and why.
+- Search puts the exact name first, in the library and in Search or run.
+- "Disabled" is now "Turned off", and "Expiring soon" is now "Ends soon".
 - **Calmer dashboard colours.** White paper in the light theme, clearer outlines and grey text in both, and a brighter primary button in the dark theme.
 - **One look across the dashboard.** Buttons, fields, checkboxes, menus, messages and dialogs share one set of sizes and spacing. A dialog's buttons stay in view while it scrolls.
 - **The sidebar shows what you have.** Recent, Starred and the other views appear once they hold something, and Help has its own entry. "Unfiled" is now "No project".
 - **Buttons answer.** A working button says what it is doing, "Copied" shows in the button you pressed, messages move out of the way, and Undo shows how long it stays.
+- **An update keeps the file's type.** Over the API and MCP, an update that leaves `type` out used to turn a Markdown, React, BPMN or redirect file into HTML and delete its source. Scripts that relied on that must now send `type: "html"`.
+- The MCP tools that change access, expiry or the address of a file return the link that works now, also in `structuredContent`. `enable_artifact` does too.
 - **Connect is three steps.** Pick your tool, make a key named after it, and paste one finished command or file with your address and key in it.
 - Connect watches for the first page from the new key and says when it arrives.
 - When uploads are paused or the account is closed, Connect says that a key works again once uploads do.
