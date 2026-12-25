@@ -25,7 +25,7 @@ flowchart LR
 
 The drawing happens in the reader's browser, using Mermaid 11 from jsDelivr. The library is only
 fetched on pages that have a diagram, so plain Markdown loads nothing extra. Diagrams follow the
-page theme, and redraw when the reader flips it with the frame's theme button or their OS setting.
+page theme, and redraw when the reader flips it with the frame's Appearance control or their OS setting.
 
 If Mermaid cannot parse a block, or the reader has no route to jsDelivr, the block stays on the
 page as ordinary code, so nothing is lost. Mermaid runs at its `strict` security level: HTML in
@@ -52,7 +52,7 @@ curl -s -X PUT https://artifacts.example.com/api/config \
 
 A bad value on any key returns 400; absent keys keep their current value.
 
-When the viewer frame is on, a Markdown artifact gets a navbar button that cycles Auto, Light, and Dark. The choice is saved in that reader's browser and overrides `md.theme` for them only. With the frame off there is no button, and the artifact uses `md.theme` (and the reader's OS when that is `auto`).
+When the viewer frame is on, a Markdown artifact gets an Appearance control in the toolbar: Match device, Light or Dark. The choice is saved in that reader's browser and overrides `md.theme` for them only. With the frame off there is no control, and the artifact uses `md.theme` (and the reader's OS when that is `auto`).
 
 ## BPMN process maps
 
@@ -61,7 +61,7 @@ it gets a viewer page at `/a/{slug}` that draws the process. Readers can drag to
 zoom. The buttons in the corner fit the diagram to the window, zoom in and out, and download it as
 SVG or as the `.bpmn` file itself. The SVG always comes out in the light theme, because it is
 usually headed for a document or a slide. The diagram follows the reader's theme, and the frame's
-theme button works on it the same way it does on Markdown.
+Appearance control works on it the same way it does on Markdown.
 
 The original XML stays at `/a/{slug}/source`, so the same file opens in Camunda Modeler, Signavio,
 Bizagi or anything else that reads BPMN 2.0.
@@ -641,7 +641,10 @@ artifact's URL included). Set them on `POST` / `PUT` / `PATCH`, on the zip endpo
 string, from the row menu in the dashboard ("Description…" and "Preview image…"), or with the
 `description` and `ogImage` arguments on the `publish_artifact` and `update_artifact` MCP tools.
 
-The tags land in the three pages the server builds per request:
+With a product name set, the preview names it as the sender, and it is the description when the
+file has none. A password page's preview names the sender and never the file.
+
+The tags land in the pages the server builds per request:
 
 - The **viewer frame**, which is what a top-level visit to `/a/<slug>` gets while frames are on.
   This covers every type, html included.

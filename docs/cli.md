@@ -167,7 +167,7 @@ A **project** groups artifacts built for the same thing (one project per artifac
 
 ## Viewer frame
 
-Artifacts can render inside a slim top **frame** (title + copy-link + a hide toggle), like Claude/Gemini/ChatGPT artifacts. It's controlled at three levels:
+Artifacts can render inside a slim top **frame** (sender, title, Download, Copy link and Hide toolbar). It's controlled at three levels:
 
 - **Globally** — `artifacts config --frame-enabled true|false` (master switch) and `--frame-default true|false` (default for items with no setting). Run `artifacts config` with no flags to print the current config.
 

@@ -83,7 +83,7 @@ import {
 import { fillShell } from './lib/shells.js';
 import {
   wantsHtmlPage,
-  NOT_FOUND_COPY,
+  NEEDS_KEY_COPY, NOT_FOUND_COPY,
   EXPIRED_COPY,
   TICKET_COPY,
   NOT_FOUND_TEXT,
@@ -91,7 +91,7 @@ import {
 } from './lib/status-page.js';
 import {
   dashboardBrandSlots, dashboardFavicon,
-  frameBrandSlots, jsxBrandSlots, mdBrandSlots, notFoundBrandSlots, passwordBrandSlots,
+  appBrandSlots, frameBrandSlots, jsxBrandSlots, mdBrandSlots, notFoundBrandSlots, passwordBrandSlots,
   socialBranding,
 } from './lib/branding.js';
 import {
@@ -349,6 +349,12 @@ function unlockPayload(req, meta) {
     p?.typ === 'unlock' && p.slug === meta.slug && p.epoch === grantEpoch(meta) && Number.isFinite(p.exp) && p.exp > Date.now());
 }
 
+// Remembers that this browser was once given a private link's key. It opens nothing and is only
+// read to choose between two dead-end pages, on the visitor's own say-so, so it tells nobody
+// whether a file is there.
+const hadKeyCookieName = (slug) => `ak_${slug}`;
+const HAD_KEY_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
 // Signed and unexpired. artifactUnlocked still has to match the grant.
 function projectPayloads(req, meta) {
   return readCookies(req, projectCookieName(meta.project)).map((value) => verifySession(value, auth.sessionSecret))
@@ -464,11 +470,16 @@ const MD_FONT_STACKS = {
 const MD_WIDTH_PX = { narrow: '640px', normal: '760px', wide: '900px' };
 const MD_SIZE_PX  = { small: '15px', normal: '16px', large: '18px' };
 
+// Preview tags for the pages the server builds, with the sender's name and logo when set.
+function pageSocial(meta, branding = config.current.branding) {
+  return socialTags(meta, canonicalUrl(meta), socialBranding(branding, ARTIFACT_URL));
+}
+
 function buildMdHtml(source, meta, mdCfg = config.current.md, branding = config.current.branding) {
   return fillShell(MD_SHELL, {
     ...mdBrandSlots(branding),
     TITLE: escapeHtml(meta.title || meta.slug),
-    SOCIAL: socialTags(meta, canonicalUrl(meta), socialBranding(branding, ARTIFACT_URL)),
+    SOCIAL: pageSocial(meta, branding),
     FONT: MD_FONT_STACKS[mdCfg.font],
     MAXWIDTH: MD_WIDTH_PX[mdCfg.width],
     FONTSIZE: MD_SIZE_PX[mdCfg.size],
@@ -532,8 +543,9 @@ function buildPdfHtml(meta) {
     : '';
 
   return fillShell(PDF_SHELL, {
+    ...frameBrandSlots(config.current.branding),
     TITLE: title,
-    SOCIAL: socialTags(meta, canonicalUrl(meta)),
+    SOCIAL: pageSocial(meta),
     MODE: flags.mode,
     BAR: bar,
     // '1' or ''. The shell reads it as a boolean, and only after it knows it is framed.
@@ -547,7 +559,7 @@ function buildPdfHtml(meta) {
     // looks broken.
     FALLBACK_TEXT: flags.download
       ? 'This browser will not show a PDF on the page. Open it in a new tab or save it instead.'
-      : 'This browser will not show a PDF on the page, and downloads are off for this artifact.',
+      : 'This browser will not show a PDF on the page, and the sender turned downloads off. Try another browser.',
     FALLBACK_LINKS: flags.download
       ? `<a class="act" href="${fileUrl}" target="_blank" rel="noopener">Open the PDF</a>\n        <a class="act" href="${downloadUrl}" download>Download the PDF</a>`
       : '',
@@ -560,8 +572,9 @@ function buildPdfHtml(meta) {
 // "</script>" inside a label or a documentation element cannot end the block early.
 function buildBpmnHtml(meta, xml) {
   return fillShell(BPMN_SHELL, {
+    ...frameBrandSlots(config.current.branding),
     TITLE: escapeHtml(meta.title || meta.slug),
-    SOCIAL: socialTags(meta, canonicalUrl(meta)),
+    SOCIAL: pageSocial(meta),
     SOURCE: JSON.stringify(xml).replace(/</g, '\\u003c'),
     // Lands inside a script, so JSON-quoted. The slug matches SLUG_RE on every write, but meta
     // can be hand-edited, the same reason pdfDownloadName re-checks it.
@@ -615,7 +628,7 @@ function buildAppHtml(meta, req) {
     https: ARTIFACT_URL.startsWith('https://'),
     platform: guessPlatform(req.get('user-agent') || ''),
   });
-  return fillShell(APP_SHELL, { ...slots, SOCIAL: socialTags(meta, canonicalUrl(meta)) });
+  return fillShell(APP_SHELL, { ...slots, ...appBrandSlots(config.current.branding), SOCIAL: pageSocial(meta) });
 }
 
 // The files under an app build's slug: the build itself, and for an ipa the manifest iOS reads
@@ -697,16 +710,45 @@ function dropMdRender(slug) {
   }
 }
 
+const icon = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+const DOWNLOAD_ICON = icon('M12 4v11M7 11l5 5 5-5M5 20h14');
+const COPY_ICON = icon('M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-6-6l-1.5 1.5M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 6 6l1.5-1.5');
+const SHARE_ICON = icon('M12 15V4M8 8l4-4 4 4M6 12v7h12v-7');
+const LOCK_ICON = icon('M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z');
+
+// The toolbar's Download: the stored file for a page or a document, the PDF unless its owner
+// turned downloads off. A PDF in presentation mode keeps its own bar, which has one already.
+function frameDownload(meta) {
+  let href;
+  if (meta.type === 'html' || meta.type === 'md') {
+    href = `/a/${meta.slug}/source`;
+  } else if (meta.type === 'pdf') {
+    const flags = pdfViewerFlags(pdfSettings(meta));
+    if (!flags.download || (flags.bar && !flags.hideBarInFrame)) return '';
+    href = `${pdfFileUrl(meta.slug)}?download=1`;
+  } else {
+    return '';
+  }
+  // Named for the title, so the file a client saves is one they can find again.
+  const stem = String(meta.title || '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || meta.slug;
+  return `<a class="act" id="download" href="${href}" download="${escapeHtml(`${stem}.${meta.type}`)}" title="Download">${DOWNLOAD_ICON}<span class="label">Download</span></a>`;
+}
+
 // Parent "frame" page: a slim toolbar with the artifact loaded in an iframe.
 function buildFrameHtml(meta, rawUrl) {
+  // A private file's link carries a key that has left the address bar by now, so there is
+  // nothing useful to copy from here. Say what does work instead.
+  const isPrivate = meta.visibility === 'private';
   return fillShell(FRAME_SHELL, {
     ...frameBrandSlots(config.current.branding),
     TITLE: escapeHtml(meta.title || meta.slug),
-    SOCIAL: socialTags(meta, canonicalUrl(meta), socialBranding(config.current.branding, ARTIFACT_URL)),
+    SOCIAL: pageSocial(meta),
     RAW_URL: escapeHtml(rawUrl),
-    COPY_BTN: meta.visibility === 'private' ? '' : '<button id="copy" type="button" title="Copy link to this artifact">Copy link</button><button id="share" type="button" title="Share this artifact" aria-label="Share this artifact" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7l6.6-3.4M8.7 13.3l6.6 3.4"/></svg></button>',
+    DOWNLOAD: frameDownload(meta),
+    PRIVATE: isPrivate ? `<details id="private"><summary class="act">${LOCK_ICON}Private link</summary><p>To open this on another device, use the link in the message you got. The address in your browser leaves the key out.</p></details>` : '',
+    COPY_BTN: isPrivate ? '' : `<button class="act" id="copy" type="button">${COPY_ICON}<span class="label" aria-live="polite">Copy link</span></button><button class="act" id="share" type="button" hidden>${SHARE_ICON}Share</button>`,
     THEME_BTN: meta.type === 'md' || meta.type === 'bpmn'
-      ? '<button id="theme" type="button" title="Cycle theme (auto, light, dark)">Auto</button>'
+      ? '<label class="act" id="theme-row"><span>Appearance</span><select id="theme"><option value="auto">Match device</option><option value="light">Light</option><option value="dark">Dark</option></select></label>'
       : '',
   });
 }
@@ -714,8 +756,16 @@ function buildFrameHtml(meta, rawUrl) {
 // Unlock prompt for password-mode artifacts. Renders no title and no mode label so it
 // discloses nothing about the artifact to someone who only holds the URL.
 function buildPromptHtml(meta) {
+  const { branding } = config.current;
   return fillShell(PASSWORD_SHELL, {
-    ...passwordBrandSlots(config.current.branding),
+    ...passwordBrandSlots(branding),
+    // A preview of a locked link names the sender and never the file.
+    SOCIAL: pageSocial({
+      title: 'Enter the password',
+      slug: meta.slug,
+      type: meta.type,
+      description: branding.productName ? `From ${branding.productName}. Enter the password to open it.` : '',
+    }),
     SLUG: escapeHtml(meta.slug),
   });
 }
@@ -766,6 +816,14 @@ function notFound(res) {
   return sendStatusCard(res, 404, NOT_FOUND_COPY);
 }
 
+// The 404 a person gets for the link itself. The same answer for missing, turned off and locked.
+// A browser that held the key before and sends none now is told to reopen the original message.
+function deadLink(req, res) {
+  const { slug } = req.params;
+  if (req.query.k !== undefined || !SLUG_RE.test(slug) || !readCookies(req, hadKeyCookieName(slug)).length) return notFound(res);
+  return sendStatusCard(res, 404, NEEDS_KEY_COPY, { 'Cache-Control': 'private, no-store', Vary: 'Accept, Cookie' });
+}
+
 // The expired page. 410 says the artifact was here and is gone on purpose, and the card says the
 // same thing in words, so a reader stops hunting for a typo in the link. Callers gate this behind
 // artifactUnlocked, so a locked artifact still answers the flat 404 and expiry stays off the
@@ -774,7 +832,7 @@ function expired(res) {
   return sendStatusCard(res, 410, EXPIRED_COPY);
 }
 
-function sendStatusCard(res, status, copy) {
+function sendStatusCard(res, status, copy, headers = {}) {
   return res.status(status).set({
     'Content-Security-Policy': FRAME_CSP,
     'X-Content-Type-Options': 'nosniff',
@@ -783,6 +841,7 @@ function sendStatusCard(res, status, copy) {
     // These URLs answer two different bodies depending on Accept, so a shared cache has to key
     // on it. Without this, one visitor's card could be handed to the next caller's fetch().
     Vary: 'Accept',
+    ...headers,
   }).type('html').send(buildStatusHtml(copy));
 }
 
@@ -2234,6 +2293,11 @@ app.use('/a/:slug', async (req, res, next) => {
     const p = verifySession(token, auth.sessionSecret);
     const end = p.until ?? p.exp;
     await issueUnlock(res, meta, typeof end === 'number' ? end : undefined);
+    if (meta.visibility === 'private') {
+      res.cookie(hadKeyCookieName(slug), '1', {
+        httpOnly: true, secure: ARTIFACT_URL.startsWith('https'), sameSite: 'lax', maxAge: HAD_KEY_TTL_MS, path: `/a/${slug}`,
+      });
+    }
     // Rebuild the URL without `k`, preserving everything else and the (zip) path.
     const url = new URL(req.originalUrl, BASE_URL);
     url.searchParams.delete('k');
@@ -2247,14 +2311,14 @@ app.use('/a/:slug', async (req, res, next) => {
 app.get('/a/:slug', zipSites.track, async (req, res) => {
   const { slug } = req.params;
   const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
-  if (!meta || meta.disabled || meta.slug !== slug) return notFound(res);
+  if (!meta || meta.disabled || meta.slug !== slug) return deadLink(req, res);
   // Expiry is 410 only once the caller has proved access; otherwise a 404 like any other
   // miss, so expiry does not become an existence oracle for a locked artifact.
   if (isExpired(meta)) {
     // Same Accept split as every other dead end. This route sent plain text on origin/main and
     // was changed to always send the card, which put 3 kB of HTML in front of curl, fetch() and
     // every embed that had been reading one line.
-    return await artifactUnlocked(req, meta) ? expiredFor(req, res) : notFound(res);
+    return await artifactUnlocked(req, meta) ? expiredFor(req, res) : deadLink(req, res);
   }
   // Visibility gate. password → the unlock prompt (401) until a valid unlock cookie is
   // present. private with no valid cookie → a flat 404 identical to a missing artifact
@@ -2270,7 +2334,7 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
       });
       return res.status(401).type('html').send(buildPromptHtml(meta));
     }
-    return notFound(res);
+    return deadLink(req, res);
   }
   keepOutOfSharedCaches(res, meta);
   // A redirect artifact is the Location header, so it runs before the frame and raw

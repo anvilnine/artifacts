@@ -1,10 +1,18 @@
 <!doctype html>
-<html>
+<html class="dk-wait">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>{{TITLE}}</title>{{FAVICON}}
+<!-- Ahead of the CDN scripts, which hold the first paint: in dark mode the wait is dark. Both go
+     once the app draws, so the app owns the page's colours. -->
+<meta id="__scheme" name="color-scheme" content="light dark">
+<style>
+  html.dk-wait { background: Canvas; color-scheme: light dark; }
+  #__loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; font: 14px/1.4 system-ui, sans-serif; color: GrayText; animation: dk-appear .3s .25s both; }
+  @keyframes dk-appear { from { opacity: 0; } }
+</style>
 <script src="https://cdn.tailwindcss.com"></script>
 <script type="importmap">
 {{IMPORT_MAP}}
@@ -20,6 +28,29 @@
 <body>
 <div id="root"></div>
 <div id="__artifact_error"></div>
+<div id="__loading" role="status">Opening</div>
+<script>
+  (function () {
+    var note = document.getElementById('__loading');
+    var root = document.getElementById('root');
+    var html = document.documentElement;
+    var slow;
+    function done() {
+      clearTimeout(slow);
+      watch.disconnect();
+      note.remove();
+      html.classList.remove('dk-wait');
+      var scheme = document.getElementById('__scheme');
+      if (scheme) scheme.remove();
+    }
+    var watch = new MutationObserver(done);
+    // The preview renderer takes a picture, and a picture of "Opening" is worse than none.
+    if (/HeadlessChrome/.test(navigator.userAgent)) return done();
+    watch.observe(root, { childList: true });
+    window.addEventListener('error', done);
+    slow = setTimeout(function () { note.textContent = 'Still opening. If nothing appears, check your connection and reload.'; }, 12000);
+  })();
+</script>
 <script>
   window.addEventListener('error', function (e) {
     // Read by the automatic preview renderer (lib/preview.js), which then stores nothing.

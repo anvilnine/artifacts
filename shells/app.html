@@ -3,60 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex, nofollow">
 <meta name="format-detection" content="telephone=no">
-<title>{{TITLE}}</title>
+<title>{{TITLE}}</title>{{FAVICON}}
 {{SOCIAL}}
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-  /* Light by default, Anvil Nine "Molten Steel" in dark, the same pair the pdf and markdown
-     shells use, so an install page reads like the rest of the viewer chrome. */
+{{PAGE_CSS}}
   :root {
-    color-scheme: light dark;
-    --bg: #f0ece7;
-    --card: #ffffff;
-    --fg: #1f2328;
-    --muted: #59636e;
-    --line: #e2dcd5;
-    --line-strong: #d0c8bf;
-    --accent: #c73d1d;
-    --accent-fg: #ffffff;
-    --accent-hover: #a8331a;
-    --quiet-bg: #f6f3ef;
-    --warn-bg: #fff4e0; --warn-fg: #7a4b00; --warn-line: #f0d39a;
-    --stop-bg: #fdecea; --stop-fg: #8a1f12; --stop-line: #f2c0b8;
-    --info-bg: #f6f3ef; --info-fg: #3d444c; --info-line: #e2dcd5;
-    --shadow: 0 1px 2px rgb(31 35 40 / 0.06), 0 12px 32px -12px rgb(31 35 40 / 0.18);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0b0d0f;
-      --card: #101317;
-      --fg: #edeae4;
-      --muted: #9da3a9;
-      --line: #242b33;
-      --line-strong: #333d47;
-      --accent: #f0502a;
-      --accent-fg: #ffffff;
-      --accent-hover: #ff7550;
-      --quiet-bg: #15191e;
-      --warn-bg: #2a2010; --warn-fg: #f3c77a; --warn-line: #4d3a17;
-      --stop-bg: #2b1310; --stop-fg: #ff9d80; --stop-line: #5a2418;
-      --info-bg: #15191e; --info-fg: #cfccc5; --info-line: #242b33;
-      --shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 16px 40px -16px rgb(0 0 0 / 0.7);
-    }
+    --line: var(--hair);
+    --shadow: 0 12px 32px -14px rgb(20 14 70 / .28);
   }
 
-  * { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
+  html { -webkit-text-size-adjust: 100%; background: var(--wall); }
   body {
     margin: 0;
     min-height: 100vh;
-    background: var(--bg);
-    color: var(--fg);
-    font: 400 14px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--wall);
+    color: var(--ink);
+    font: 400 14px/1.55 var(--sans);
     padding: max(24px, env(safe-area-inset-top)) 16px max(32px, env(safe-area-inset-bottom));
   }
 
@@ -68,33 +36,44 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .card {
-    background: var(--card);
+    background: var(--paper);
     border: 1px solid var(--line);
     border-radius: 16px;
     box-shadow: var(--shadow);
   }
 
   /* ---- header ---- */
-  .hero { padding: 28px 24px 24px; }
+  /* The same folded corner as the password and dead-end sheets. */
+  .hero {
+    --ear: 28px; position: relative; padding: var(--s5);
+    clip-path: polygon(0 0, calc(100% - var(--ear)) 0, 100% var(--ear), 100% 100%, 0 100%);
+  }
+  .hero::after {
+    content: ''; position: absolute; top: -1px; right: -1px; width: var(--ear); height: var(--ear);
+    background: linear-gradient(225deg, var(--wall) 50%, var(--fold) 50%); border-radius: 0 0 0 6px;
+  }
+  .hero > .sender { margin-bottom: var(--s5); padding-bottom: var(--s4); border-bottom: 1px solid var(--line); padding-right: var(--s6); }
+  .trust { margin: var(--s5) 0 0; font-size: 14px; color: var(--muted); }
+  .trust + .panel { margin-top: var(--s3); }
   .id { display: flex; align-items: center; gap: 16px; }
   .share {
     flex: 0 0 auto; align-self: flex-start;
     margin-left: auto; width: 44px; height: 44px;
     display: grid; place-items: center;
     border: 1px solid var(--line); border-radius: 12px;
-    background: var(--quiet-bg); color: var(--fg); cursor: pointer;
+    background: var(--raised); color: var(--ink); cursor: pointer;
   }
-  .share:hover { border-color: var(--line-strong); }
+  .share:hover { border-color: var(--edge); }
   .share svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   [hidden] { display: none !important; }
 
   .notes { margin-top: 20px; }
-  .notes h2 { margin: 0 0 4px; font: 600 14px/1.4 Inter, system-ui, sans-serif; }
+  .notes h2 { margin: 0 0 4px; font: 600 14px/1.4 var(--sans); }
   .notes p { margin: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .notes .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
   .notes button, .copy {
-    border: 0; background: none; color: var(--accent); cursor: pointer;
-    font: 600 13px/1.4 Inter, system-ui, sans-serif;
+    border: 0; background: none; color: var(--acc-t); cursor: pointer;
+    font: 600 13px/1.4 var(--sans);
   }
   .notes button { min-height: 44px; padding: 0; margin-bottom: -14px; }
   .copy { float: right; min-width: 64px; min-height: 44px; margin: -12px -10px -8px 8px; padding: 0 10px; text-align: right; }
@@ -105,20 +84,20 @@
     display: grid; place-items: center;
     background: linear-gradient(145deg, var(--tile-a), var(--tile-b));
     color: #fff;
-    font: 700 34px/1 Archivo, Inter, system-ui, sans-serif;
+    font: 700 34px/1 var(--disp);
     letter-spacing: -0.02em;
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 6px 16px -6px var(--tile-b);
     user-select: none;
   }
   h1 {
     margin: 0;
-    font: 700 26px/1.15 Archivo, Inter, system-ui, sans-serif;
+    font: 700 26px/1.15 var(--disp);
     letter-spacing: -0.015em;
     overflow-wrap: anywhere;
   }
   .sub {
     margin-top: 6px;
-    font: 500 12px/1.4 "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 500 12px/1.4 var(--mono);
     letter-spacing: 0.02em;
     color: var(--muted);
   }
@@ -131,20 +110,20 @@
     display: flex; align-items: center; justify-content: center; gap: 8px;
     min-height: 50px; padding: 12px 18px;
     border-radius: 12px;
-    font: 600 16px/1.2 Inter, system-ui, sans-serif;
+    font: 600 16px/1.2 var(--sans);
     text-decoration: none;
     transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
     -webkit-tap-highlight-color: transparent;
   }
   .btn:active { transform: scale(0.985); }
-  .btn-primary { background: var(--accent); color: var(--accent-fg); }
-  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-primary { background: var(--btn); color: var(--on-btn); }
+  .btn-primary:hover { filter: brightness(1.12); }
   .btn-quiet {
-    background: var(--quiet-bg); color: var(--fg);
+    background: var(--raised); color: var(--ink);
     border: 1px solid var(--line);
     min-height: 46px;
   }
-  .btn-quiet:hover { border-color: var(--line-strong); }
+  .btn-quiet:hover { border-color: var(--edge); }
   .btn .dim { font-weight: 500; opacity: 0.72; }
   .btn[aria-disabled="true"] { cursor: progress; }
   .btn[data-state="transfer"] {
@@ -154,28 +133,27 @@
     background-repeat: no-repeat;
   }
   .btn[data-state="sent"] {
-    background: var(--info-bg); color: var(--info-fg); transition: none;
-    box-shadow: inset 0 0 0 1px var(--line-strong);
+    background: var(--raised); color: var(--ink); transition: none;
+    box-shadow: inset 0 0 0 1px var(--edge);
     flex-wrap: wrap;
   }
   .btn[data-state="sent"]::before { content: '✓'; }
   .btn[data-state="sent"] .dim { font-size: 13px; text-decoration: underline; }
-  .btn[data-state="error"] { background: var(--stop-bg); color: var(--stop-fg); }
+  .btn[data-state="error"] { background: var(--danger-bg); color: var(--danger); }
   button.btn { width: 100%; cursor: pointer; }
-  button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   /* ---- notes and steps ---- */
   .note {
     margin: 0; padding: 11px 14px;
-    border-radius: 10px; border: 1px solid var(--info-line);
-    background: var(--info-bg); color: var(--info-fg);
+    border-radius: 10px; border: 1px solid var(--hair);
+    background: var(--raised); color: var(--ink);
     font-size: 14px;
   }
-  .note-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-line); }
-  .note-new { margin-top: 20px; border-color: var(--accent); }
-  .note-new strong { display: block; font-weight: 600; color: var(--fg); }
-  .note-stop { background: var(--stop-bg); color: var(--stop-fg); border-color: var(--stop-line); }
-  .note-quiet { background: transparent; border-color: transparent; padding: 0 2px; color: var(--muted); font-size: 12px; }
+  .note-warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+  .note-new { margin-top: 20px; border-color: var(--acc-t); }
+  .note-new strong { display: block; font-weight: 600; color: var(--ink); }
+  .note-stop { background: var(--danger-bg); color: var(--danger); border-color: var(--danger); }
+  .note-quiet { background: transparent; border-color: transparent; padding: 0 2px; color: var(--muted); font-size: 13px; }
 
   .steps {
     margin: 4px 0 0; padding: 0;
@@ -187,7 +165,7 @@
     position: relative;
     padding-left: 34px;
     font-size: 14px;
-    color: var(--fg);
+    color: var(--ink);
   }
   .steps li::before {
     content: counter(step);
@@ -195,8 +173,8 @@
     width: 22px; height: 22px;
     border-radius: 50%;
     display: grid; place-items: center;
-    border: 1px solid var(--line-strong);
-    font: 500 12px/1 "IBM Plex Mono", ui-monospace, monospace;
+    border: 1px solid var(--edge);
+    font: 500 12px/1 var(--mono);
     color: var(--muted);
   }
   .steps strong { font-weight: 600; }
@@ -204,9 +182,9 @@
   .cmd {
     margin: 0; padding: 12px 14px;
     border-radius: 10px;
-    background: var(--quiet-bg); border: 1px solid var(--line);
+    background: var(--raised); border: 1px solid var(--line);
     white-space: pre-wrap; overflow-wrap: anywhere;
-    font: 400 12px/1.6 "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 400 12px/1.6 var(--mono);
   }
 
   /* ---- device switch: the body class picks one panel ---- */
@@ -217,7 +195,7 @@
   .qr {
     display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: center;
     padding: 16px; border-radius: 12px;
-    border: 1px dashed var(--line-strong);
+    border: 1px dashed var(--edge);
   }
   .qr .code {
     width: 132px; height: 132px; padding: 8px;
@@ -225,7 +203,7 @@
   }
   .qr .code svg { display: block; width: 100%; height: 100%; }
   .qr p { margin: 0; font-size: 14px; color: var(--muted); }
-  .qr strong { display: block; color: var(--fg); font-weight: 600; font-size: 16px; margin-bottom: 4px; }
+  .qr strong { display: block; color: var(--ink); font-weight: 600; font-size: 16px; margin-bottom: 4px; }
   .no-qr .qr { display: none; }
 
   /* ---- details ---- */
@@ -239,7 +217,7 @@
   .row:first-child { border-top: 0; }
   dt { color: var(--muted); font-size: 12px; padding-top: 1px; }
   dd { margin: 0; font-size: 14px; }
-  dd.mono { font: 400 12px/1.5 "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+  dd.mono { font: 400 12px/1.5 var(--mono); }
   dd.wrap { overflow-wrap: anywhere; }
   .hash { color: var(--muted); font-size: 12px; }
 
@@ -256,6 +234,7 @@
 <body class="p-{{PLATFORM}} t-{{TYPE}} {{QR_CLASS}}" data-build="{{BUILD_SHA}}" data-version="{{BUILD_VERSION}}">
 <main>
   <section class="card hero" aria-labelledby="app-name">
+    {{PUBLISHER}}
     <div class="id">
       <div class="tile" style="{{TILE_STYLE}}" aria-hidden="true">{{TILE_LETTER}}</div>
       <div>
@@ -268,6 +247,7 @@
     <p class="note note-new" id="newer" hidden></p>
     {{NOTES}}
 
+    <p class="trust">{{TRUST}}</p>
     <div class="panel for-ios">{{PANEL_IOS}}</div>
     <div class="panel for-android">{{PANEL_ANDROID}}</div>
     <div class="panel for-desktop">
