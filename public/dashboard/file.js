@@ -343,6 +343,8 @@ function statusHtml(a) {
   if (a.disabled) return box('warn', 'Turned off. Its link shows nothing until you turn it on. You can still download the file.', `<button class="btn sm" type="button" data-act="toggle">Turn on</button>` + download);
   if (expired(a)) return box('warn', 'Remove the end date, or set a later one, to open the link again. You can still download the file.', `<button class="btn sm" type="button" data-act="end" data-ed="0">Remove the end date</button>` + download);
   if (FILE.versions && FILE.versions.revision === null) return box('bad', 'The stored file is missing. Send a new version to repair it. The link stays the same.', `<button class="btn sm" type="button" data-act="replace">${ic('upload')}Send the file again</button>`);
+  // The tester is only told to ask for another link; what has to change is said here, to the owner.
+  if (a.type === 'ipa' && S.cfg && !S.cfg.hosted && String(S.artifactUrl).startsWith('http:')) return box('warn', 'iPhones install apps only from an https address, and this server is on http. Put it behind HTTPS. Until then testers get the file only.', '');
   if (a.shows === false) return box('bad', 'This page cannot be shown yet. ' + a.problem, `<button class="btn btn-blue sm" type="button" data-act="replace">${ic('upload')}Send a fixed version</button>`);
   return '';
 }
