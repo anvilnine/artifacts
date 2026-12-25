@@ -46,8 +46,11 @@ Merge only if the person asked you to.
 
 ```bash
 npm run clean -- -n   # look first
-npm run clean         # kill this repo's servers, delete .tmp/, remove merged worktrees and branches
+npm run clean         # stop this checkout's servers, delete its .tmp/
 ```
+
+Never add `--all` unless the person asked for it: it stops the servers of every other checkout on the machine and
+removes their merged worktrees and branches while others may be at work there.
 
 If you worked in a worktree that is not merged yet, leave it, and say where it is in the report.
 
