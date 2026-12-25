@@ -493,7 +493,7 @@ function whoLine(a, url) {
   const fileEnds = Number.isFinite(file) ? ' The file ends on ' + longDate.format(file) + '.' : '';
   if (a.visibility === 'private') {
     const ends = [keyExpiry(url), file].filter(Number.isFinite);
-    return 'Only people with this link can open it.' + (ends.length ? ' Links you copy today end on ' + longDate.format(Math.min(...ends)) + '.' : '');
+    return 'Anyone with this link can open it, also if it is forwarded.' + (ends.length ? ' Links you copy today end on ' + longDate.format(Math.min(...ends)) + '.' : '');
   }
   if (a.visibility === 'password') return 'People with the link also need the password. Send it separately.' + fileEnds;
   return 'Anyone with the link can open it.' + fileEnds;
@@ -570,12 +570,11 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
     <div class="result-acts">
       <button class="btn btn-blue" type="button" data-tcopy>${ic('copy')}${copyWords(url)}</button>
       ${ask ? `<button class="btn" type="button" data-tanswer>${ic('note')}Ask for an answer</button>` : ''}
-      <a class="btn" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">${ic('open')}Open</a>
       ${navigator.share && TOUCH ? `<button class="btn" type="button" data-tshare>${ic('share')}Share</button>` : ''}
     </div>
     ${ask ? `<p class="result-ask">${ASK_SAYS}</p>` : ''}
     <p class="result-who">${esc(whoLine(a, url))}</p>
-    <p class="result-change"><a href="#a/${encodeURIComponent(a.slug)}" data-close>Change who can open it</a></p>
+    <p class="result-change"><a data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open</a><span aria-hidden="true"> · </span><a href="#a/${encodeURIComponent(a.slug)}" data-close>Change who can open it</a></p>
     ${here ? reachNote(here) : ''}`;
   const copy = qs('[data-tcopy]', el);
   copy.addEventListener('click', () => copyInto(copy, ready, copyWords(url), () => copyMessage(a, url)).then((ok) => { if (ok) offerSender(); }));

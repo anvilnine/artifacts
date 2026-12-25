@@ -78,7 +78,7 @@ body.dk-drag:has(#vEmpty:not([hidden])) .dragmask div { display: none; }
 .result-file { margin-top: var(--s1); font: var(--t-code); color: var(--muted); overflow-wrap: anywhere; }
 .result-acts { display: flex; flex-wrap: wrap; gap: var(--s3); align-self: stretch; margin-top: var(--s4); }
 .result-acts .btn { height: var(--ctl-touch); }
-.result-acts .btn-blue { flex: 1 1 180px; }
+.result-acts .btn { flex: 1 1 160px; }
 .result-ask { margin-top: var(--s2); font: var(--t-small); color: var(--muted); }
 .result-who { margin-top: var(--s3); max-width: 44ch; font: var(--t-small); color: var(--muted); text-wrap: balance; }
 .result-change { margin-top: var(--s2); font: var(--t-label); }
