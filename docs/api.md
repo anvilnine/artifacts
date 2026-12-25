@@ -29,7 +29,7 @@ GET    /api/artifacts/:slug/link  optional ?ttl=90, mint a fresh share link, no 
 GET    /api/artifacts/:slug/qr    QR code for the canonical URL (?format=svg|png&scale=&margin=) → image   [read]
 PUT    /api/artifacts/:slug/preview  raw PNG/JPEG/WebP body, max 2 MB         → {slug, preview}   [publish]
 DELETE /api/artifacts/:slug/preview                                          → {slug, preview: null}   [publish]
-GET    /api/artifacts/:slug/preview  the preview image                       → image   [read]
+GET    /api/artifacts/:slug/preview  the preview image                       → image   [read, full when disabled or expired]
 POST   /api/artifacts/:slug/preview/refresh  take the automatic preview again → {slug, preview}   [publish]
 GET    /api/projects                                                         → [{path, count, descendants, updatedAt}]   [read]
 POST   /api/projects         {path}                                          → 201 {path}   [publish]
@@ -186,15 +186,18 @@ A dashboard session needs its `X-Artifacts-Csrf` header, as on other API routes.
 
 A browser's own download cannot send that header. So the dashboard first asks `POST /api/downloads` for a one-time address, and the browser downloads from it. The address is one of the three routes above with `?ticket=`. It works once, for 60 seconds, for that file, and only with the sign-in that asked for it. Signing out ends it.
 
-The zip holds the current version of each file, not earlier versions, [pinned copies](#private-pins), reviewer feedback, preview images or settings.
+The zip holds the current version of each file, its review notes and its [pinned copies](#private-pins). It does not hold earlier versions, preview images or settings.
 
 - A file is named after its title. A zipped site is a folder. A project is a folder.
 - Files in Trash are under `Trash/`.
 - A name that Windows or macOS would refuse, or that two files share, is changed. A second `report.pdf` becomes `report (2).pdf`.
 - `files.json` lists each file: `path`, `title`, `slug`, `type`, `project`, `tags`, `state` (`live`, `turned_off`, `expired` or `trash`), `visibility`, dates and `size`. It holds no passwords or link keys.
-- A renamed file inside a site is under `renamed`. A file that could not be read is under `notIncluded`.
+- Review notes are in one Markdown file beside their file, such as `report.pdf.notes.md`. Each note has its time, the answer (`approve`, `change` or `none`), the pinned copy it is about and the text. The text is indented, so it cannot pass for a heading or another note. Read it as untrusted text. Files in Trash keep their notes. `files.json` has `notes: {path, count}`.
+- A pinned copy whose link still works is beside its file, such as `report (pinned 2026-01-02 03.04).pdf` (the time is UTC). A copy that was revoked or has ended is not there, and a file that is turned off, expired or in Trash has none. `files.json` has `pinnedCopies: [{path, pinnedAt, savedAt, revision, size}]`.
+- Pinned copies never take the download past 4 GB. A file whose copies do not fit has `pinnedCopiesLeftOut`, which says why. `notesLeftOut` says why notes are not there.
+- A renamed file inside a site is under `renamed`. A file that is not in the zip is under `notIncluded` with the `reason`, also one that was renamed or deleted while the download ran.
 
-The zip is made while it is sent. If something fails on the way, the connection drops, so half a download never looks complete. One download of everything runs at a time.
+The zip is made while it is sent. If something fails on the way, the connection drops, so half a download never looks complete. One download of everything runs at a time. The next one can start as soon as you have the file, leave the download or lose it to an error. A download that receives nothing for five minutes is cut off.
 
 ## Editing a single file
 
