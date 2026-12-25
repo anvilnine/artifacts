@@ -778,7 +778,7 @@ $('helpSee').addEventListener('click', () => {
 $('helpKeysBtn').addEventListener('click', () => {
   const show = $('helpKeys').hidden;
   const mod = MAC ? '⌘' : 'Ctrl';
-  $('helpKeys').innerHTML = [[mod + ' K', 'Search or run'], ['/', 'Search files'], [mod + ' V', 'Paste to publish'], ['C', 'Copy the link of the chosen file'], ['F2', 'Rename it'], ['Space', 'Preview it'], [mod + ' Z', 'Undo'], [mod + ' B', 'Show or hide the sidebar'], ['Esc', 'Close']]
+  $('helpKeys').innerHTML = [[mod + ' K', 'Search or run'], ['/', 'Search files'], [mod + ' V', 'Paste to publish'], ['Arrows', 'Move between files'], ['Enter', 'Open the chosen file'], ['Shift F10', 'Its menu (or the menu key)'], ['X', 'Select it'], ['C', 'Copy its link'], ['F2', 'Rename it'], ['Space', 'Preview it'], [mod + ' Z', 'Undo'], [mod + ' B', 'Show or hide the sidebar'], ['Esc', 'Close']]
     .map(([key, what]) => `<div><dt><kbd>${key}</kbd></dt><dd>${what}</dd></div>`).join('');
   $('helpKeys').hidden = !show;
   $('helpKeysBtn').setAttribute('aria-expanded', String(show));

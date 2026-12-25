@@ -346,8 +346,9 @@ function headHtml(a) {
     : `<div class="title-row"><h1 id="dTitle" tabindex="-1">${esc(titleOf(a))}</h1><button class="btn btn-ghost sm ib" type="button" data-act="title" aria-label="Edit the title" title="Edit the title">${ic('edit')}</button></div>`;
   return `<div>${title}<p class="file-line"><code>${stars.has(a.slug) ? '★ ' : ''}${esc(fileName(a))}</code><span>${esc(TYPES[a.type] || a.type)}${appLine ? ' · ' + esc(appLine) : ''} · updated ${timeHtml(a.updatedAt)}</span></p>${said('title')}</div>`;
 }
+const nextVersion = (a) => (a.type === 'redirect' ? ['retarget', 'Edit destination', 'link'] : APP_TYPES.has(a.type) ? ['rebuild', 'New build', 'upload'] : ['replace', 'New version', 'upload']);
 function newVersionButton(a) {
-  const [act, words, icon] = a.type === 'redirect' ? ['retarget', 'Change where it goes', 'link'] : APP_TYPES.has(a.type) ? ['rebuild', 'New build', 'upload'] : ['replace', 'New version', 'upload'];
+  const [act, words, icon] = nextVersion(a);
   return `<button class="btn" type="button" data-act="${act}">${ic(icon)}${words}</button>`;
 }
 function linkHtml(a) {
@@ -825,7 +826,8 @@ async function newVersion(a, dropped) {
   if (S.limits.mode && S.limits.mode !== 'active') return toast(publishBlock(), { error: true });
   const app = APP_TYPES.has(a.type), zip = a.type === 'zip', text = !app && !zip && a.type !== 'pdf';
   // The version the page shows now. A new one made elsewhere since is refused, not overwritten.
-  let revision = currentRevision();
+  // Asked from a card, there is no page to have read it: the server is asked.
+  let revision = FILE.slug === a.slug ? currentRevision() : undefined;
   if (!app && !zip && revision === undefined) {
     const r = await api('GET', fileApi(a, '/versions'));
     if (!r.ok) return toast(errText(r, 'Could not read the file. Try again'), { error: true });
@@ -1388,12 +1390,13 @@ async function inspectFile(slug) {
   inspector.dataset.slug = slug;
   $('inspectTitle').textContent = titleOf(a);
   $('inspectIndex').textContent = (index + 1) + ' / ' + S.shown.length;
-  $('inspectPrev').disabled = $('inspectNext').disabled = S.shown.length < 2;
+  // One file has nothing to step to.
+  $('inspectPrev').hidden = $('inspectNext').hidden = $('inspectIndex').hidden = S.shown.length < 2;
   $('inspectDetails').href = '#a/' + encodeURIComponent(slug);
   $('inspectLinks').innerHTML = `<button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}Open</button><button class="btn btn-blue" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}">${ic('copy')}Copy link</button>`;
   const body = $('inspectBody');
   const readable = ['html', 'md', 'jsx', 'tsx', 'bpmn'].includes(a.type) && !a.disabled && !expired(a);
-  body.innerHTML = `<p>${esc(pathLabel(a.project))} · ${esc(subLine(a))}</p><p class="hint">${accessHtml(a)} · ${timeHtml(a.updatedAt)}</p>
+  body.innerHTML = `<p>${esc(pathLabel(a.project))} · ${esc(subLine(a))}</p><p class="hint pv-line">${accessHtml(a)}<span aria-hidden="true">·</span>${timeHtml(a.updatedAt)}</p>
     ${readable ? `<div class="seg" role="radiogroup" aria-label="Show"><label><input type="radio" name="inspectShow" value="page" checked><span>Page</span></label><label><input type="radio" name="inspectShow" value="source"><span>Source</span></label></div>` : ''}
     <div data-show="page" class="shot">${pagePicture(a, titleOf(a))}</div><pre data-show="source" hidden></pre>`;
   wirePreviews(body);

@@ -611,7 +611,7 @@ function subLine(a) {
   return fileName(a);
 }
 const noteCount = (a) => a.feedbackCount || 0;
-const notesLink = (a) => noteCount(a) ? `<a class="notes" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${plural(noteCount(a), 'review note')} on ${esc(nameOf(a))}">${ic('note')}${noteCount(a)}<span class="word">${noteCount(a) === 1 ? 'note' : 'notes'}</span></a>` : '';
+const notesLink = (a) => noteCount(a) ? `<a class="notes" tabindex="-1" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${plural(noteCount(a), 'review note')} on ${esc(nameOf(a))}">${ic('note')}${noteCount(a)}<span class="word">${noteCount(a) === 1 ? 'note' : 'notes'}</span></a>` : '';
 // The file page moves focus to its list of notes.
 addEventListener('click', (e) => { const link = e.target.closest?.('[data-notes]'); if (link) S.showFeedback = link.dataset.notes; });
 // New since the last visit, or arrived while this page was open, and not opened here yet.
@@ -687,16 +687,20 @@ function toggleSelect(slug) {
   markPicked(slug);
   selectionChanged(before);
 }
-function fileMenu(anchor, a) {
+// byKeys: opened from the keyboard, where a card's checkbox cannot be reached.
+function fileMenu(anchor, a, byKeys) {
   if (!a) return;
+  const [, nextWords, nextIcon] = nextVersion(a);
   openMenu(anchor, [
     { head: titleOf(a) },
     { label: 'Copy link', icon: 'copy', act: () => copyLink(a) },
+    { label: nextWords, icon: nextIcon, act: () => { anchor.focus(); newVersion(a); } },
     ...(navigator.share ? [{ label: 'Share', icon: 'share', act: () => shareFile(a) }] : []),
     { label: 'Open in new tab', icon: 'open', act: () => openFile(a) },
     { label: 'Preview', icon: 'eye', act: () => { anchor.focus(); inspectFile(a.slug); } },
     { label: 'Details', icon: 'files', act: () => { location.hash = '#a/' + encodeURIComponent(a.slug); } },
-    { label: S.sel.has(a.slug) ? 'Deselect' : 'Select', icon: 'check', act: () => toggleSelect(a.slug) },
+    // With a mouse the checkbox does this. On touch and by keyboard it is out of reach.
+    ...(TOUCH || byKeys ? [{ label: S.sel.has(a.slug) ? 'Deselect' : 'Select', icon: 'check', act: () => toggleSelect(a.slug) }] : []),
     { label: stars.has(a.slug) ? 'Unstar' : 'Star', icon: 'star', act: () => toggleStar(a) },
     { label: 'Download', icon: 'download', act: () => downloadFile(a) },
     { sep: true },
@@ -715,19 +719,72 @@ $('items').addEventListener('contextmenu', e => {
   const row = e.target.closest('[data-s]');
   if (!row) return;
   e.preventDefault();
-  fileMenu(qs('[data-file-menu]', row), bySlug(row.dataset.s));
+  fileMenu(qs('[data-file-menu]', row), bySlug(row.dataset.s), byKeyboard());
 });
+const byKeyboard = () => !!document.activeElement?.matches(':focus-visible');
 $('items').addEventListener('click', e => {
   const button = e.target.closest('[data-file-menu]');
-  if (button) fileMenu(button, bySlug(button.dataset.fileMenu));
+  if (button) fileMenu(button, bySlug(button.dataset.fileMenu), byKeyboard());
+});
+
+// ---------------------------------------------------------------------------------------------
+// One Tab stop for the whole list: the title of one file. Arrows move between files, Enter opens,
+// the menu key (or Shift and F10) opens the menu, X selects. The rest is in the menu.
+// ---------------------------------------------------------------------------------------------
+let stopSlug = '';
+const titleLink = (el) => el && qs('[data-stop]', el);
+function syncStop(slug) {
+  if (slug) stopSlug = slug;
+  if (!(S.shown || []).includes(stopSlug)) stopSlug = S.shown?.[0] || '';
+  const now = titleLink(fileElements.get(stopSlug));
+  for (const link of qsa('#items [data-stop][tabindex="0"]')) if (link !== now) link.tabIndex = -1;
+  if (now) now.tabIndex = 0;
+}
+$('items').addEventListener('focusin', (e) => {
+  const row = e.target.closest('[data-s]');
+  if (row && row.dataset.s !== stopSlug) syncStop(row.dataset.s);
+});
+// The file one row up or down: the nearest across, in the next line of cards.
+function rowAway(shown, at, step) {
+  const here = fileElements.get(shown[at]);
+  let found = null;
+  for (let i = at + step; i >= 0 && i < shown.length; i += step) {
+    const el = fileElements.get(shown[i]);
+    if (el.offsetTop === here.offsetTop) continue;
+    if (found && el.offsetTop !== found.offsetTop) break;
+    if (!found || Math.abs(el.offsetLeft - here.offsetLeft) < Math.abs(found.offsetLeft - here.offsetLeft)) found = el;
+  }
+  return found?.dataset.s;
+}
+$('items').addEventListener('keydown', (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.target.matches('input:not([type=checkbox]), select, textarea')) return;
+  const row = e.target.closest('[data-s]');
+  if (!row) return;
+  const a = bySlug(row.dataset.s);
+  if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+    e.preventDefault();
+    return fileMenu(titleLink(row), a, true);
+  }
+  if (e.key === 'x' || e.key === 'X') {
+    e.preventDefault();
+    return toggleSelect(a.slug);
+  }
+  const shown = S.shown || [], at = shown.indexOf(row.dataset.s);
+  const list = S.view === 'list';
+  const to = e.key === 'ArrowRight' ? shown[at + 1] : e.key === 'ArrowLeft' ? shown[at - 1]
+    : e.key === 'ArrowDown' ? (list ? shown[at + 1] : rowAway(shown, at, 1)) : e.key === 'ArrowUp' ? (list ? shown[at - 1] : rowAway(shown, at, -1))
+      : e.key === 'Home' ? shown[0] : e.key === 'End' ? shown[shown.length - 1] : undefined;
+  if (!/^(Arrow|Home$|End$)/.test(e.key)) return;
+  e.preventDefault();
+  if (to) titleLink(fileElements.get(to))?.focus();
 });
 
 function fileMenuButton(a) {
-  return `<button type="button" class="btn btn-ghost sm ib file-more" data-file-menu="${esc(a.slug)}" aria-label="File menu for ${esc(titleOf(a))}" aria-haspopup="menu" aria-expanded="false">${ic('dots')}</button>`;
+  return `<button type="button" tabindex="-1" class="btn btn-ghost sm ib file-more" data-file-menu="${esc(a.slug)}" aria-label="File menu for ${esc(titleOf(a))}" aria-haspopup="menu" aria-expanded="false">${ic('dots')}</button>`;
 }
-const pickHtml = (a) => `<label class="pick" title="Select"><input type="checkbox" data-pick="${esc(a.slug)}"${S.sel.has(a.slug) ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></label>`;
+const pickHtml = (a) => `<label class="pick" title="Select"><input type="checkbox" tabindex="-1" data-pick="${esc(a.slug)}"${S.sel.has(a.slug) ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></label>`;
 function actionsHtml(a, cls) {
-  return `<button class="${cls}" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}" title="Copy link">${ic('copy')}</button><button class="${cls}" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab" title="Open in new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}</button>`;
+  return `<button class="${cls}" type="button" tabindex="-1" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}" title="Copy link">${ic('copy')}</button><button class="${cls}" type="button" tabindex="-1" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab" title="Open in new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}</button>`;
 }
 const star = (a) => (stars.has(a.slug) ? '<span class="star" aria-label="Starred">★</span> ' : '');
 // Picture, title, file name, then who can open it and when it changed. One mark at most.
@@ -740,7 +797,7 @@ function cardHtml(a) {
       <div class="thumb"><div class="pv"${live} aria-hidden="true">${pvInner(a)}</div>
         <button class="peek" type="button" data-inspect="${esc(a.slug)}" tabindex="-1" aria-label="Preview ${esc(titleOf(a))}" aria-haspopup="dialog">${ic('eye')}</button>
         ${markHtml(mark)}${pickHtml(a)}<span class="quick">${actionsHtml(a, 'btn')}</span></div>
-      <div class="name">${star(a)}<a class="ttl" href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>${fileMenuButton(a)}</div>
+      <div class="name">${star(a)}<a class="ttl" data-stop tabindex="-1" href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>${fileMenuButton(a)}</div>
       <p class="fname"><span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>${tagsHtml(a, false, 1)}</p>
       <p class="can">${newHtml(a)}${ic(whoIcon(a))}<span class="w">${whoShort(a)}</span><span aria-hidden="true">·</span>${timeHtml(a.updatedAt)}${notesLink(a)}</p>
     </div></li>`;
@@ -752,8 +809,8 @@ function rowHtml(a) {
   const extra = mark && mark.text !== 'Password' ? `<span class="soft ${mark.tone}" title="${esc(mark.title)}">${esc(mark.text)}</span>` : '';
   return `<tr class="${S.sel.has(a.slug) ? 'sel' : ''}${a.disabled || expired(a) ? ' off' : ''}" data-s="${esc(a.slug)}" draggable="true">
       <td class="c-pick">${pickHtml(a)}</td>
-      <td class="t"><div class="l1">${star(a)}<a href="#a/${encodeURIComponent(a.slug)}" title="${esc(titleOf(a))}">${esc(titleOf(a))}</a>${newHtml(a)}${notesLink(a)}</div>
-        <div class="rsub"><span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>${tagsHtml(a, true, 2)}</div>
+      <td class="t"><div class="l1">${star(a)}<a data-stop tabindex="-1" href="#a/${encodeURIComponent(a.slug)}" title="${esc(titleOf(a))}">${esc(titleOf(a))}</a>${newHtml(a)}${notesLink(a)}</div>
+        <div class="rsub"><span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>${tagsHtml(a, false, 2)}</div>
         <div class="line">${who}${extra}<span aria-hidden="true">·</span>${timeHtml(a.updatedAt)}</div></td>
       <td class="c-who"><div class="who-cell">${who}</div>${extra}</td>
       <td class="c-proj" title="${esc(a.project ? pathLabel(a.project) : '')}">${esc(a.project ? pathLabel(a.project) : '')}</td>
@@ -927,6 +984,7 @@ function applyFilter() {
     else files.insertBefore(el, at);
   }
   S.shown = shown;
+  syncStop();
   const folders = r.name === 'project' && !filt ? childrenOf(r.path) : [];
   const showSec = (n, on) => { const el = qs(`[data-sec="${n}"]`, box); if (el) el.hidden = !on; };
   qsa('tr[data-fold]', box).forEach((tr) => { tr.hidden = !folders.length; });
@@ -1092,6 +1150,7 @@ function redraw(a) {
   wirePreviews(t.content);
   el.replaceWith(next);
   fileElements.set(a.slug, next);
+  syncStop();
   if (focus) (mark ? qs(`[${mark}="${CSS.escape(focus.getAttribute(mark))}"]`, next) : qs('.ttl, .t a', next))?.focus({ preventScroll: true });
 }
 // A new file shows as a button until it is asked for, so nothing jumps.
