@@ -1043,7 +1043,7 @@ function compareView(a, v, listed) {
         qs('button', box).onclick = () => show(false);
         return qs('button', box).focus();
       }
-      box.append(c.note ? node(`<p class="hint">${esc(c.note)}</p>`) : versionDiffNode(c));
+      box.append(c.note ? node(`<p class="hint">${esc(c.note)}</p>`) : versionDiffNode(c, true));
       if (c.identical) return;
       const acts = node('<div class="dlg-f"><button class="btn" type="button">Back</button><button class="btn btn-blue" type="button">Bring back…</button></div>');
       acts.firstElementChild.onclick = () => pop();

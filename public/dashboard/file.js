@@ -161,8 +161,10 @@ CARD_PAGE.draw = (holder, a) => {
 
 // ---------------------------------------------------------------------------------------------
 // What a version changes, from GET /versions/:id/compare. Text nodes only: it is somebody's source.
+// The server says what bringing the version back would do. "Compare" (`since`) reads forwards in
+// time instead: green is new since that version, red was there before.
 // ---------------------------------------------------------------------------------------------
-function versionDiffNode(c) {
+function versionDiffNode(c, since) {
   const box = document.createElement('div');
   box.className = 'changes';
   const add = (tag, cls, text) => {
@@ -180,9 +182,23 @@ function versionDiffNode(c) {
     return box;
   }
   const count = (mark) => c.hunks.reduce((n, h) => n + h.lines.filter((l) => l[0] === mark).length, 0);
-  const gone = count('-'), back = count('+');
-  add('p', 'changes-sum', (c.cut ? 'At least ' : '') + plural(gone, 'line') + ' removed, ' + plural(back, 'line') + ' added.');
-  add('p', 'hint', 'Red lines are in the current version and would go. Green lines would come back.' + (c.cut ? ' Only the first part of the changes is shown.' : ''));
+  const red = count(since ? '+' : '-'), green = count(since ? '-' : '+');
+  const atLeast = c.cut ? 'At least ' : '';
+  add('p', 'changes-sum', since ? atLeast + plural(green, 'line') + ' added since then, ' + plural(red, 'line') + ' removed.'
+    : 'If you bring it back: ' + atLeast.toLowerCase() + plural(red, 'line') + ' removed, ' + plural(green, 'line') + ' added.');
+  add('p', 'hint', (since ? 'Green lines are new since that version. Red lines were there before.' : 'Red lines are in the current version and would go. Green lines would come back.')
+    + (c.cut ? ' Only the first part of the changes is shown.' : ''));
+  // Turned round, each run of changed lines still shows the red ones first.
+  const turned = (hunk) => {
+    const out = [];
+    let run = [];
+    const end = () => { out.push(...run.filter((l) => l[0] === '-'), ...run.filter((l) => l[0] === '+')); run = []; };
+    for (const text of hunk.lines) {
+      if (text[0] === ' ') { end(); out.push(text); } else run.push((text[0] === '-' ? '+' : '-') + text.slice(1));
+    }
+    end();
+    return out;
+  };
   const lines = add('div', 'changes-lines', '');
   lines.tabIndex = 0;
   lines.setAttribute('role', 'region');
@@ -191,7 +207,7 @@ function versionDiffNode(c) {
     const head = document.createElement('b');
     head.textContent = 'Around line ' + hunk.line;
     lines.append(head);
-    for (const text of hunk.lines) {
+    for (const text of since ? turned(hunk) : hunk.lines) {
       const el = document.createElement(text[0] === '-' ? 'del' : text[0] === '+' ? 'ins' : 'span');
       el.textContent = (text[0] === '-' ? '−' : text[0]) + ' ' + text.slice(1);
       lines.append(el);
@@ -843,6 +859,8 @@ async function setProject(a, to) {
   }
   change(a, 'details', { project: to });
 }
+// The message with the Undo of the last access change, which a new choice makes out of date.
+let accessUndo = null;
 async function setAccess(a, vis) {
   const was = a.visibility || 'public';
   FILE.pending = vis === 'password' && was !== 'password' ? 'password' : '';
@@ -857,6 +875,7 @@ async function setAccess(a, vis) {
   if (vis === 'public' && !(await confirmDlg('Make ' + nameOf(a) + ' public?', 'Anyone with the address can open it.' + (was === 'private' ? publicAgain([a]) : ''), 'Make public'))) return no();
   if (vis === 'private' && was === 'password' && !(await confirmDlg('Stop using the password?', 'The address and password you sent stop working. Send those people a private link instead.', 'Make private'))) return no();
   const r = await change(a, 'access', { visibility: vis });
+  if (r.ok) accessUndo?._done('dismiss');
   // Undo puts back what was. After "Now public" that includes the private links already sent.
   const undo = (body, words) => ({ action: async () => {
     const live = current();
@@ -865,9 +884,9 @@ async function setAccess(a, vis) {
     if (back.ok && words) toast(words(back.data));
   } });
   if (r.ok && was === 'public' && vis === 'private') {
-    toast('Now private. Links you sent before do not open any more. Copy a new one.', undo({ visibility: 'public' }));
+    accessUndo = toast('Now private. Links you sent before do not open any more. Copy a new one.', undo({ visibility: 'public' }));
   } else if (r.ok && was === 'private' && vis === 'public') {
-    toast('Now public. Anyone with the address can open it.', undo({ visibility: 'private', undo: true },
+    accessUndo = toast('Now public. Anyone with the address can open it.', undo({ visibility: 'private', undo: true },
       (data) => data.linksRestored ? 'Private again. The links you sent work again.' : 'Private again. Links you sent before do not open. Copy a new one.'));
   }
 }
@@ -1063,8 +1082,27 @@ async function newVersion(a, dropped, to, asked) {
     box.append(mine);
     box.className = 'nv-split';
   }
+  const paste = qs('.paste textarea', box);
+  // What was typed is kept in this tab until it is published, also through a reload or a new sign-in.
+  const draftKey = 'dk-newtext:' + a.slug + ':' + (a.createdAt || '');
+  const draft = (value) => {
+    try {
+      if (value === undefined) return sessionStorage.getItem(draftKey) || '';
+      value.trim() ? sessionStorage.setItem(draftKey, value) : sessionStorage.removeItem(draftKey);
+    } catch {}
+    return '';
+  };
+  const kept = paste ? draft() : '';
+  if (kept) {
+    const line = document.createElement('p');
+    line.className = 'resume';
+    line.innerHTML = '<span>Text you typed last time is still here.</span><button class="btn sm" type="button">Resume</button>';
+    qs('.paste', box).before(line);
+    qs('button', line).addEventListener('click', () => { line.remove(); paste.value = kept; paste.closest('details').open = true; paste.focus(); });
+  }
+  paste?.addEventListener('input', () => { qs('.resume', box)?.remove(); draft(paste.value); });
   const input = qs('input[type=file]', box), picked = qs('.picked', box), drop = qs('.drop', box);
-  const paste = qs('.paste textarea', box), notes = app ? qs('textarea', box) : null;
+  const notes = app ? qs('textarea', box) : null;
   const conflict = qs('.conflict', box), progress = qs('.progress', box);
   const guard = app ? guardBox('', false) : null;
   if (guard) qs('.kept', box).before(guard.el);
@@ -1126,7 +1164,7 @@ async function newVersion(a, dropped, to, asked) {
       r = await sendJson('PUT', fileApi(a), body, onProgress);
     }
     progress.textContent = '';
-    if (r.ok) { result = r; if (app) await sendNotes(r, a.slug, notes.value.trim()); return ''; }
+    if (r.ok) { draft(''); result = r; if (app) await sendNotes(r, a.slug, notes.value.trim()); return ''; }
     if (r.data.code === 'content_changed') {
       waiting = true;
       conflict.hidden = false;
@@ -1521,7 +1559,7 @@ async function bringBack(a, id, button, looking) {
     done();
     // Something else opened while this loaded. Leave it alone.
     if (S.route.slug !== a.slug || qs('dialog[open]')) return;
-    if (c.ok) { node = versionDiffNode(c.data); revision = c.data.revision; live = c.data.live; }
+    if (c.ok) { node = versionDiffNode(c.data, looking); revision = c.data.revision; live = c.data.live; }
     else return toast(errText(c, 'Could not compare the versions'), { error: true });
   }
   const kept = FILE.versions.limit > 1 ? 'The version there now is kept under Versions.' : 'Only 1 version is kept, so the current one is deleted.';
