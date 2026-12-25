@@ -5,7 +5,7 @@
 ### Before you upgrade
 
 - Update the server before the CLI and your scripts. The new CLI stops when an older server cannot do what an option asks.
-- Some requests that used to succeed now return `409`: a change with an old `updatedAt`, `createdAt` or revision, a ZIP replacement of a site in Trash, and a delete of a file with a damaged record. The answer has a `code` such as `changed_elsewhere`, `content_changed`, `artifact_in_trash` or `record_damaged`. [All codes](docs/api.md).
+- Some requests that used to succeed now return `409`: a change with an old `updatedAt`, `createdAt` or revision, a ZIP replacement of a site in Trash, and a delete of a file with a damaged record. The answer has a `code` such as `changed_elsewhere`, `content_changed`, `artifact_in_trash` or `record_damaged`. [All codes](docs/api.md#errors).
 - `artifacts publish` and `artifacts update` print the revision of a single file on stderr. The link stays alone on stdout.
 - Take a complete copy of your storage first. If you go back to 1.9.2, [only read there](docs/deploy.md#go-back-to-an-older-version).
 
@@ -48,6 +48,7 @@
 - Pin a current or earlier HTML, JSX, TSX, Markdown, BPMN or PDF version with the REST API, or the current one with the `pin_artifact` MCP tool. Each private link keeps that version until it expires or you revoke it. See [Private pins](docs/api.md#private-pins).
 - A pin can accept feedback. Reviewers send a note, "Looks good" or "Needs changes" from the pinned page, and it stays with that draft after you save the next one. Read and delete responses over REST, or read them with the `get_artifact_feedback` MCP tool. It is off until you turn it on for a pin. A response shows that somebody had the link, never who. Pins and feedback count toward a [storage limit](docs/deploy.md#limits).
 - Source reads now include a revision. Send it with an API, MCP or CLI update to catch edits made since you read the file.
+- **Every refusal says what it is and what to do next.** REST, MCP and the CLI give the same `code`, a `next_step` for an agent and, where they help, `docs_url` and `retry_after`. A missing, unknown or ended key and a missing scope each have their own code. [All codes](docs/api.md#errors).
 - **Agents know how to use the server.** The MCP server sends short instructions when a client connects, and every tool has a title and labels that say if it only reads, can end something, is safe to repeat or can open a file to more people. [What an agent is told](docs/mcp.md#what-an-agent-is-told).
 - `rotate_artifact_link`, an MCP tool that replaces the link of a private or password file.
 - The MCP guide covers OpenCode, and Claude Code and Codex without saving the key in their settings. The [publishing skill](docs/mcp.md#publishing-skill) works in every client and says what to do when a key stops working.
@@ -71,6 +72,9 @@
 - **Buttons answer.** A working button says what it is doing, "Copied" shows in the button you pressed, messages move out of the way, and Undo shows how long it stays.
 - **An update keeps the file's type.** Over the API and MCP, an update that leaves `type` out used to turn a Markdown, React, BPMN or redirect file into HTML and delete its source. Scripts that relied on that must now send `type: "html"`.
 - The MCP tools that change access, expiry or the address of a file return the link that works now, also in `structuredContent`. `enable_artifact` does too.
+- A refused MCP tool call has its fields in `structuredContent`. An internal failure there no longer shows its details to the client.
+- An unknown `/api` path and a source that cannot be read answer with JSON instead of a page. A browser that opens a source link still gets the page.
+- The CLI prints the reason of a refusal in words instead of the JSON the server sent.
 - **Connect is three steps.** Pick your tool, make a key named after it, and paste one finished command or file with your address and key in it.
 - Connect watches for the first page from the new key and says when it arrives.
 - When uploads are paused or the account is closed, Connect says that a key works again once uploads do.

@@ -183,7 +183,7 @@ for method in PATCH POST DELETE; do
   path="$item"
   if [ "$method" = POST ]; then path="$item/trash"; fi
   out=$(curl -s -w '%{http_code}' -X "$method" "$path?updatedAt=$old" -H "$AUTH" -H "$JSON" -d '{"title":"Stale"}')
-  case "$out" in *'"code":"changed_elsewhere"}409') ;; *) fail "stale $method: $out" ;; esac
+  case "$out" in *'"code":"changed_elsewhere"'*'}409') ;; *) fail "stale $method: $out" ;; esac
 done
 [ "$(list_field ci-stamp title)" = Keep ] || fail "a stale write changed or removed the file"
 curl -sf -X POST "$item/trash?updatedAt=$stamp" -H "$AUTH" >/dev/null
@@ -1581,9 +1581,9 @@ for route in source link; do
   expect_code 404 "$code" "trashed $route unavailable"
 done
 out=$(curl -s -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$trash_body")
-case "$out" in *'"code":"name_taken"}409') ;; *) fail "Trash reserves the slug: $out" ;; esac
+case "$out" in *'"code":"name_taken"'*'}409') ;; *) fail "Trash reserves the slug: $out" ;; esac
 out=$(curl -s -w '%{http_code}' -X PUT "$trash_item" -H "$AUTH" -H "$JSON" -d '{"content":"replacement","type":"html"}')
-case "$out" in *'"code":"artifact_in_trash"}404') ;; *) fail "replace cannot overwrite Trash: $out" ;; esac
+case "$out" in *'"code":"artifact_in_trash"'*'}404') ;; *) fail "replace cannot overwrite Trash: $out" ;; esac
 code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$trash_row?trashedAt=2000-01-01T00:00:00.000Z" -H "$AUTH")
 expect_code 409 "$code" "stale Trash view cannot delete a later copy"
 curl -sf -X POST "$trash_row/restore?trashedAt=$stamp" -H "$AUTH" > /dev/null
@@ -2240,6 +2240,20 @@ printf '%s' "$mcp_unavailable" | grepq '"isError":true' || fail "MCP card offere
 curl -sf -X DELETE "$BASE/api/artifacts/ci-vis-default" -H "$AUTH" > /dev/null
 echo "ok: MCP cards keep private access and refuse disabled artifacts"
 
+# A refusal has to carry its code and what to do next, or an agent with only these tools is stuck. The
+# library answers a wrong argument itself, so an update of it can drop the fields there.
+mcp_refusal() { # mcp_refusal <id> <tool> <args-json> -> "<status> <code>", if text and next_step are there
+  mcp_call "$1" tools/call "{\"name\":\"$2\",\"arguments\":$3}" | sed -n 's/^data: //p' | node -e '
+    const { isError, content, structuredContent: s } = JSON.parse(require("node:fs").readFileSync(0, "utf8")).result;
+    if (isError && s.next_step && content[0].text.includes(s.code) && content[0].text.includes(s.next_step)) console.log(s.status, s.code);'
+}
+[ "$(mcp_refusal 87 publish_artifact '{"slug":"ci-mcp","content":"x"}')" = '409 name_taken' ] || fail "MCP refusal of a taken name"
+[ "$(mcp_refusal 88 update_artifact '{"slug":"ci-mcp","content":"x","expectedRevision":"old"}')" = '409 content_changed' ] || fail "MCP refusal of a stale edit"
+[ "$(mcp_refusal 89 publish_artifact '{"type":"html"}')" = '400 invalid_request' ] || fail "MCP refusal of a wrong argument"
+expect_code '404 application/json; charset=utf-8' "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$BASE/api/no-such-route" -H "$AUTH")" "unknown API route"
+expect_code '404 application/json; charset=utf-8' "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$BASE/api/artifacts/ci-no-such/source" -H "$AUTH")" "source of a missing file"
+echo "ok: refusals over MCP and the API say what to do next"
+
 # publish sits one rank above read. The refusal arrives as a tool result carrying isError,
 # not as a JSON-RPC error, so a check for '"error"' would never match it.
 mcp_denied=$(mcp_call_as "$mcp_read_key" 9 tools/call \
@@ -2728,7 +2742,7 @@ cmp -s "$APP_DL" "$APP_FIXTURE" || fail "the apk download is not the uploaded fi
 # This server makes no APK from a bundle, so the install check refuses one and the APK stays up.
 out=$(curl -s -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-apk/app/installable" \
   -H "$AUTH" --data-binary "@$REPO_DIR/test/fixtures/app/sample.aab")
-case "$out" in *'"code":"build_not_installable"}422') ;; *) fail "the install check took an aab: $out" ;; esac
+case "$out" in *'"code":"build_not_installable"'*'}422') ;; *) fail "the install check took an aab: $out" ;; esac
 curl -sf -o "$APP_DL" "$BASE/a/ci-apk/app.apk" || fail "a refused build took the last one down"
 cmp -s "$APP_DL" "$APP_FIXTURE" || fail "a refused build changed the last one"
 rm "$APP_DL"
