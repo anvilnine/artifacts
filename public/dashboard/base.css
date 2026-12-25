@@ -395,6 +395,7 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
 /* ---- phone: designed, not squeezed ---- */
 @media (max-width: 760px) {
   input, select, textarea { font-size: var(--fs-lead) !important; }
+  textarea { line-height: 24px; }
   .toasts { left: var(--s3); right: var(--s3); max-width: none; align-items: stretch; bottom: calc(var(--bnav) + var(--s5) + env(safe-area-inset-bottom)); }
   .toasts.top { bottom: auto; top: calc(var(--topbar) + var(--s2)); }
   body.has-bulk .toasts:not(.top) { bottom: calc(var(--bnav) + var(--s5) + var(--bulk-h, 160px) + env(safe-area-inset-bottom)); }
@@ -415,6 +416,7 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
 /* Touch, at any width: 16px inputs, so a phone or iPad never zooms on focus. */
 @media (pointer: coarse) {
   input, select, textarea { font-size: var(--fs-lead) !important; }
+  textarea { line-height: 24px; }
   .presets button { min-height: var(--ctl-touch); }
   details > summary { min-height: var(--ctl-touch); }
 }
