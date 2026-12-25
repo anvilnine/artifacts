@@ -378,15 +378,20 @@ function fail(message, status = null, detail, code = 1) {
     process.exit(code);
   }
   console.error(`artifacts: ${message}`);
-  if (typeof detail?.next_step === 'string') {
+  // Written for an agent ("tell the person"). A person at a terminal has read the message already.
+  if (typeof detail?.next_step === 'string' && !process.stderr.isTTY) {
     const wait = Number.isFinite(detail.retry_after) ? ` (retry_after: ${detail.retry_after} seconds)` : '';
     console.error(`next: ${detail.next_step}${wait}`);
   }
   process.exit(code);
 }
 
+// A name as a shell takes it back.
+const inShell = (name) => (/^[\w./-]+$/.test(name) && !name.startsWith('-') ? name : `'${name.replaceAll("'", "'\\''")}'`);
+
 function readInputError(err, file) {
   if (err.code === 'ENOENT' || err.code === 'ENOTDIR') fail(`No file called ${file} here.`);
+  if (err.code === 'EISDIR') fail(`${file} is a folder. To publish it as a website, use: artifacts deploy ${inShell(file)}`);
   fail(`Can't read ${file}. Check the path and permissions.`);
 }
 
@@ -397,6 +402,11 @@ function readInput(file) {
 function inferType(file) {
   if (opts.type) return opts.type;
   const type = EXT_TYPES[path.extname(file).toLowerCase()];
+  const ext = path.extname(file).slice(1);
+  if (!type && ext.toLowerCase() === 'zip') fail(`${file} is a ZIP. To publish it as a website, use: artifacts deploy ${inShell(file)}`);
+  if (!type && ext) {
+    fail(`${ext.toUpperCase()} files cannot be published. Use HTML, JSX, TSX, Markdown, BPMN, PDF or an app build (${APP_TYPES.join(', ')}). If this is one of them under another name, say which with --type.`);
+  }
   if (!type) fail(`cannot infer type from "${file}": pass --type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}`);
   return type;
 }
@@ -427,6 +437,21 @@ async function warnUnreachablePreview(slug) {
     const reach = previewReach({ type: item.type, framed, frameEnabled: cfg.frame.enabled });
     if (!reach.shows) console.error(`warning: ${reach.why}`);
   } catch {}
+}
+
+// Publishing a file a second time makes a second file. Say so, with the command that would have
+// replaced the first. The dashboard takes the address from the file name, so that counts as well.
+async function tellSameFile(slug, file) {
+  try {
+    // Not through api(), which ends the command on an error. The file is published already.
+    const res = await fetch(`${url}/api/artifacts`, { headers: { authorization: `Bearer ${key}` }, redirect: 'manual', signal: AbortSignal.timeout(5000) });
+    const items = await res.json();
+    const made = items.find((item) => item.slug === slug);
+    const named = path.basename(file, path.extname(file)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const same = items.find((item) => item.slug !== slug && item.type === made.type && (item.slug === named || item.title === made.title)
+      && /^[a-z0-9][a-z0-9-]{2,63}$/.test(item.slug));
+    if (same) console.error(`This is a second file: "${same.slug}" has the same name. To change that one instead, use: artifacts update ${same.slug} ${inShell(file)}`);
+  } catch { /* only a hint */ }
 }
 
 // Upload a PNG, JPEG or WebP as the artifact's preview image. The bytes are checked here too, so
@@ -512,6 +537,7 @@ switch (command) {
     if (!opts.json) console.log(link);
     if (!opts.json && out.revision) console.error('revision:', out.revision);
     if (!opts.json) for (const warning of out.warnings ?? []) console.error(warning);
+    if (!opts.json && !opts.slug) await tellSameFile(out.slug, args[0]);
     if (opts.preview) await uploadPreviewImage(out.slug, opts.preview);
     if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
     break;
