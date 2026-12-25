@@ -408,7 +408,7 @@ const DASHBOARD = [
   ['dialog-rename-address', on('#a/launch-checklist', act('rename')), ['one', 'many']],
   ['dialog-repoint', on('#a/supplier-portal', act('retarget')), ['many']],
   ['dialog-new-build', on('#a/field-app-ios', act('rebuild')), ['many']],
-  ['dialog-published', on('#library', call(() => { openNew({ text: '<!doctype html><title>Fresh page</title><h1>Fresh page</h1>' }); }), click('#newForm [type=submit]'), (p) => p.waitForSelector('#dDone .linkchip')), ['changes']],
+  ['dialog-published', on('#library', call(() => { openNew({ text: '<!doctype html><title>Fresh page</title><h1>Fresh page</h1>' }); }), click('#newForm [type=submit]'), (p) => p.waitForSelector('#dDone [data-tcopy]')), ['changes']],
   ['toast', on('#library', call(() => { toast('Copied.'); })), ['many']],
 ];
 
