@@ -17,6 +17,7 @@ import {
   parseAccentColor,
   parseBrandUrl,
   parseFooterText,
+  updateBranding,
 } from '../lib/branding.js';
 
 function memStorage() {
@@ -251,3 +252,10 @@ test('a flag nobody passed stays out of the patch, so the other four survive a s
   assert.deepEqual(brandingPatchFromFlags(undefined), {});
 });
 
+
+// A file that only says it is an image would be saved, then shown as a broken logo to every client.
+test('a new inline image must be the kind it says it is', () => {
+  const png = `data:image/png;base64,${Buffer.from('89504e470d0a1a0a', 'hex').toString('base64')}`;
+  assert.equal(updateBranding({ logoUrl: png }, {}).logoUrl, png);
+  assert.throws(() => updateBranding({ logoUrl: `data:image/png;base64,${Buffer.from('<html>').toString('base64')}` }, {}), /logoUrl is not a png/);
+});

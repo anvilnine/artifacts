@@ -16,9 +16,17 @@
 - **Welcome back.** On a later day the library says what is new since your last visit and which links end this week.
 - **Help and feedback** in the sidebar, the account menu and search: the guides, keyboard shortcuts and a short form. Unexpected errors offer "Report this".
 - A hosted copy opens like a door the first time you arrive.
+- **Settings in sections.** You, Room left, What people see, Your name and logo, Your files and About, each with its own address. On a phone they open one at a time from a list.
+- **Room left** shows files and storage as two bars, what uses the storage and the largest files.
+- **Upload your logo** from your computer or phone, and see the shared page, password page and broken link as a client does.
+- **Download everything** has a button. Turned off and expired files and files in Trash have a Download button too.
+- Notices on every screen say when the account or server is closed, paused or nearly full.
+- **Sign out here** ends one browser's sign-in and leaves the others.
 
 ### Changed
 
+- Toolbar and Markdown settings save by themselves. Name and logo have one Save button that appears when something changed.
+- A new inline logo or icon must really be that kind of picture, and may be up to 49152 characters (was 8192).
 - **The dashboard loads far less on a repeat visit.** Its styles and scripts are separate files that your browser keeps until they change. The page itself is still fetched each time.
 - The password, not-found, Markdown, PDF, BPMN, app install and toolbar pages use the fonts your server already serves. They no longer load anything from Google Fonts, so their lettering looks a little different. Pages you upload can still load Google Fonts.
 - **The pages a recipient sees.** The password, not-found, expired and app install pages and the viewer toolbar share one new look, with your name and logo on them, on a phone too. With neither set they show a small Dropkiln mark. The headings use everyday words, and no page shows a status number.

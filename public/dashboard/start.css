@@ -23,7 +23,7 @@ body.dk-arriving .arriving { display: block; margin: var(--s8) 0 0; text-align: 
 .first-sheet .kiln { width: 144px; height: 144px; }
 .first-sheet h1 { font: var(--t-hero); letter-spacing: -.03em; font-stretch: 88%; margin: var(--s5) 0 var(--s3); }
 .first-lead { font: var(--t-lead); color: var(--muted); }
-.first-paused { margin-top: var(--s4); padding: var(--s2) var(--s3); border-radius: var(--r-ctl); background: var(--warn-bg); font: var(--t-body); }
+.first-sheet [aria-disabled=true] { opacity: .55; }
 .first-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s3); margin-top: var(--s6); }
 .first-acts .btn { height: var(--ctl-touch); min-width: 160px; }
 .first-err { margin-top: var(--s3); max-width: 48ch; font: var(--t-label); color: var(--danger); }

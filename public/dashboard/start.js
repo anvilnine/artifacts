@@ -110,7 +110,6 @@ function arrive() {
 // ---------------------------------------------------------------------------------------------
 // The empty library
 // ---------------------------------------------------------------------------------------------
-const paused = () => !!S.limits.mode && S.limits.mode !== 'active';
 function formatsText() {
   const names = [
     offers('html') && 'HTML', offers('md') && 'Markdown', (offers('jsx') || offers('tsx')) && 'React',
@@ -120,21 +119,13 @@ function formatsText() {
   return names.length > 1 ? names.slice(0, -1).join(', ') + ' or ' + names[names.length - 1] : names[0] || '';
 }
 const localNote = () => (!S.cfg || !S.cfg.localOnly ? '' : hosted() ? 'Links work only on this computer.' : 'Links work only on this computer. Set BASE_URL to share them.');
-function pausedHtml() {
-  if (!hosted()) return `Uploads are paused on this server. SERVICE_MODE is ${esc(S.limits.mode)}.`;
-  return 'Uploads are paused.' + (S.cfg.accountUrl ? ` <a href="${esc(S.cfg.accountUrl)}">Go to your account</a>` : '');
-}
 const firstShowing = () => !$('vEmpty').hidden;
 function renderFirst() {
   const slot = $('firstKiln');
   if (!slot.firstChild) slot.innerHTML = kilnSvg('lit');
   $('firstFormats').textContent = formatsText();
-  const off = paused();
-  $('firstPaused').hidden = !off;
-  if (off) $('firstPaused').innerHTML = pausedHtml();
-  $('firstPick').disabled = $('firstPaste').disabled = off;
   $('firstPaste').hidden = !['html', 'md', 'jsx', 'tsx'].some(offers);
-  $('firstSampleRow').hidden = off || !offers('html');
+  $('firstSampleRow').hidden = !offers('html');
   $('firstLocal').hidden = !localNote();
   $('firstLocal').textContent = localNote();
 }
@@ -142,6 +133,8 @@ function renderFirst() {
 // The picker publishes at once, as a drop does. The dialog with options stays under "New file".
 let pickAt = null;
 function pickFiles(at) {
+  const blocked = publishBlock();
+  if (blocked) return refuse(blocked);
   pickAt = at || null;
   $('quickIn').value = '';
   $('quickIn').accept = acceptList();
@@ -190,7 +183,8 @@ function publishFiles(files, at) {
   if (!files.length) return;
   $('firstErr').textContent = '';
   $('firstSheet').classList.remove('refused');
-  if (paused()) return refuse(hosted() ? 'Uploads are paused.' : 'Uploads are paused on this server.');
+  const blocked = publishBlock();
+  if (blocked) return refuse(blocked);
   const fields = { project: currentProject(), visibility: 'private' };
   const specs = [], bad = [];
   for (const file of files) {
@@ -291,6 +285,8 @@ function runTitle(text) {
   announce(text);
 }
 async function runPublishes(specs, fromForm = false, refused = []) {
+  const blocked = publishBlock();
+  if (blocked) return refuse(blocked);
   const joined = RUN.busy;
   if (!joined) {
     RUN.jobs = [];
@@ -355,7 +351,7 @@ async function drainRun(fromForm) {
 // What went wrong, in words, and what to do about it.
 function problemOf(r, spec) {
   const text = errText(r, 'Publish failed');
-  const account = hosted() && S.cfg.accountUrl ? [{ label: 'Get more room', href: S.cfg.accountUrl }] : [];
+  const account = hosted() && S.cfg.accountUrl ? [{ label: 'See plans', href: S.cfg.accountUrl }] : [];
   const retry = { label: 'Try again', retry: true };
   if (r.cancelled) return { text: 'Not published.', actions: [] };
   if (r.status === 0) return { text: 'Couldn’t reach Dropkiln. Check your connection, then try again.', actions: [retry] };
@@ -393,6 +389,8 @@ function showFailure(job, r) {
 }
 function retryJob(job) {
   if (job.state !== 'err') return;
+  const blocked = publishBlock();
+  if (blocked) return toast(blocked, { error: true });
   job.state = 'wait';
   job.el.className = 'slip';
   job.el.innerHTML = slipHtmlFor(job.spec.name);
@@ -616,7 +614,8 @@ function welcomeBack() {
 }
 function nextSteps() {
   const info = START.info;
-  if (!info) return '';
+  // Nobody can open a link while the account is closed, so there is nothing to try.
+  if (!info || S.limits.mode === 'closed') return '';
   const done = [info.seen.includes('tried'), info.steps.versioned, info.steps.keyUsed];
   if (!START.forced && (info.hidden || S.items.length >= 5 || done.every(Boolean))) return '';
   const rows = [
@@ -776,7 +775,7 @@ function openHelp(opts) {
 function reportError() {
   openHelp({ kind: 'bug', text: 'I got this error: ' + LAST.text + '\n\nWhat I was doing: ' });
 }
-document.addEventListener('click', (e) => { if (e.target.closest('[data-help]')) openHelp(); });
+document.addEventListener('click', (e) => { if (e.target.closest('[data-help]') && !$('dHelp').open) openHelp(); });
 qsa('input[name=helpKind]').forEach((r) => r.addEventListener('change', () => { syncHelp(); saveDraft(); }));
 $('helpText').addEventListener('input', () => { $('helpTextErr').textContent = ''; $('helpText').removeAttribute('aria-invalid'); saveDraft(); });
 $('helpSee').addEventListener('click', () => {

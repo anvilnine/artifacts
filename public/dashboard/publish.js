@@ -144,6 +144,8 @@ qsa('[data-preset-for]').forEach((box) => box.addEventListener('click', (e) => {
 }));
 
 function openNew(opts) {
+  const blocked = publishBlock();
+  if (blocked) return toast(blocked, { error: true });
   opts = opts || {};
   $('newForm').reset();
   NEW.typeTouched = false;
