@@ -134,3 +134,15 @@ test('a new server with the key set cannot be claimed by whoever arrives first',
   assert.equal((await session(server, '')).needsSetup, false);
   assert.equal((await server.api('POST', '/api/auth/setup', { username: 'operator', password: 'correct-horse' })).status, 403);
 });
+
+// Two services with one key, or one service with many owners: a good signature is not enough.
+test('a server with a named owner takes a ticket for nobody else', async (t) => {
+  const { privateKey, publicKey } = pair();
+  const server = await startServer({ LOGIN_TICKET_PUBLIC_KEY: pem(publicKey), LOGIN_TICKET_SUBJECT: 'owner-1' });
+  t.after(() => server.stop());
+  await new Promise((resolve) => setTimeout(resolve, 2100)); // tickets from before the start are refused
+  const enter = async (sub) => (await fetch(`${server.base}/api/auth/ticket`, {
+    method: 'POST', redirect: 'manual', body: new URLSearchParams({ ticket: ticket(privateKey, { aud: server.base, sub }) }),
+  })).status;
+  assert.deepEqual([await enter('owner-2'), await enter('owner-1')], [401, 303]);
+});
