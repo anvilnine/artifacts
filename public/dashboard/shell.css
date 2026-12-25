@@ -147,6 +147,7 @@ main { flex: 1; min-width: 0; width: 100%; max-width: var(--main-max); margin: 0
   .page-head .head-acts [data-new] { display: none; }
   .search { flex: 1 1 100%; max-width: none; }
   .search kbd { display: none; }
+  .search input { padding-right: var(--s3); }
   .bnav { display: grid; grid-template-columns: repeat(5, 1fr); align-items: center; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; min-height: calc(var(--bnav) + env(safe-area-inset-bottom)); background: var(--paper); border-top: 1px solid var(--line); padding: var(--s1) var(--s1) calc(var(--s1) + env(safe-area-inset-bottom)); }
   .bnav a, .bnav button, .bnav button:hover { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s1); min-height: var(--s8); border: 0; background: none; color: var(--muted); font: var(--t-micro); font-size: var(--fs-nav); text-align: center; min-width: 0; text-decoration: none; border-radius: var(--r-panel); padding: 0; }
   .bnav a:active, .bnav button:active { background: var(--wash); }

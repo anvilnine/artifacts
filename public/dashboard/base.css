@@ -206,14 +206,21 @@ details[open] > summary svg { transform: rotate(90deg); }
 .menu .mh { padding: var(--s1) var(--s3) var(--s2); color: var(--muted); font: var(--t-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: var(--s2) var(--s1); }
 /* .large-text: a root size of 20px and up (base.js): words that are cut to one line wrap instead. */
-.large-text :is(.ttl, .cproj, .tab .nm, .fc-name, .fc-meta, .fname .fn, .tbl .l1 a, .tbl .rsub .fn, .tbl .line span, .tree a .nm, .plist .nm, .can .w, .can time, .linkchip code, .brand .wm) { white-space: normal; overflow: visible; overflow-wrap: anywhere; min-width: 0; }
+.large-text :is(.ttl, .cproj, .fc-name, .fc-meta, .fname .fn, .tbl .l1 a, .tbl .rsub .fn, .tbl .line span, .tree a .nm, .plist .nm, .can .w, .can time, .linkchip code, .brand .wm) { white-space: normal; overflow: visible; overflow-wrap: anywhere; min-width: 0; }
 .large-text :is(.can, .tbl .line, .tbl .rsub, .fname, .card .fname) { flex-wrap: wrap; }
 .large-text :is(.tbl .rsub, .can, .fname) { white-space: normal; }
-.large-text :is(.tab, .tab:hover, .tree a, .tbl tr) { height: auto; min-height: var(--ctl); }
+.large-text :is(.tab, .tab:hover, .tree a, .tbl tr) { height: auto; min-height: var(--ctl); max-width: 100%; }
 .large-text :is(.menu .mh, .set-nav small, .tbl .line .soft, .bulk strong) { white-space: normal; overflow: visible; overflow-wrap: anywhere; min-width: 0; }
 .large-text .tbl .line { flex-wrap: wrap; }
 .large-text .tbl .line .soft { flex: 0 1 auto; }
 .large-text .topbar .wm { display: none; }
+/* Tabs take another row rather than scroll out of sight, and a name stays whole. */
+.large-text .tab-strip { flex-wrap: wrap; margin-bottom: 0; }
+.large-text .tabs { flex: 1 0 100%; flex-wrap: wrap; overflow: visible; }
+.large-text .tbl .line .cproj + [aria-hidden] { display: none; }
+.large-text .tbl .line .cproj { flex: 0 0 100%; max-width: 100%; }
+.large-text .tbl tr { grid-template-columns: var(--s8) minmax(0, 1fr) var(--s8); }
+.large-text .tbl :is(td.c-pick, td.act) { width: var(--s8); }
 .large-text .tools { flex-wrap: wrap; }
 .large-text .tools .search { flex: 1 0 100%; max-width: 100%; }
 .large-text .bulk { flex-wrap: wrap; }
