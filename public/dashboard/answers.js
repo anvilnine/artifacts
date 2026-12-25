@@ -108,10 +108,11 @@ function noteCopied(url) {
   const a = bySlug(slug);
   if (a) linkHandedOut(a, end);
 }
-// A private file needs a link with a key, or the reader could not open it.
+// A private file needs a link with a key, or the reader could not open it. Somebody with a pinned
+// link does not have "the same link", so with pinned copies the message does not say it.
 function copyMessageFor(a) {
-  const words = (url) => 'Here is the new version, same link: ' + url;
-  const message = a.visibility === 'private' ? mintLink(a).then(words) : Promise.resolve(words(canonicalLink(a)));
+  const pinned = PINNABLE.has(a.type) ? api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/pins').then((r) => !r.ok || r.data.pins.length > 0) : Promise.resolve(false);
+  const message = pinned.then(async (other) => 'Here is the new version' + (other ? '' : ', same link') + ': ' + (a.visibility === 'private' ? await mintLink(a) : canonicalLink(a)));
   let text = '';
   message.then((t) => { text = t; }, () => {});
   copyText(message).then((ok) => {
