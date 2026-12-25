@@ -245,10 +245,14 @@ async function loadTrash() {
     const row = document.createElement('div');
     row.className = 'trash-row';
     row.innerHTML = `<div><b>${esc(titleOf(a))}</b><div class="hint">${esc(a.slug)} · Deletes ${esc(fmtDate(a.purgeAt, true))}</div></div>
-        <button class="btn" type="button" data-restore>Restore</button><button class="btn btn-danger" type="button" data-purge>Delete permanently</button>`;
+        <button class="btn" type="button" data-download aria-label="Download ${esc(titleOf(a))}">${ic('download')}Download</button><button class="btn" type="button" data-restore>Restore</button><button class="btn btn-danger" type="button" data-purge>Delete permanently</button>`;
     row.onclick = async e => {
       const button = e.target.closest('button');
       if (!button) return;
+      if (button.hasAttribute('data-download')) {
+        const problem = await ownerDownload('trash', a.type === 'zip' ? a.slug + '.zip' : a.slug + (a.type === 'redirect' ? '.txt' : '.' + a.type), a.slug);
+        return toast(problem ? 'Could not download ' + titleOf(a) + ': ' + problem : 'Download started.', { error: Boolean(problem) });
+      }
       const purge = button.hasAttribute('data-purge');
       const action = purge ? 'Delete permanently' : 'Restore';
       const message = purge ? 'This deletes the file permanently. You cannot undo it.' : 'The same address will use its previous access settings. Old key links stay revoked.';
@@ -597,21 +601,15 @@ function renameTitle(a) {
     toast('Renamed title');
   };
 }
-// Fetched rather than linked: the route wants the CSRF header, which a plain link cannot send.
+// The browser downloads it, from a one-time address. Turned off and expired files too: they are
+// still the owner's.
 async function downloadFile(a, button) {
-  if (button) button.disabled = true;
-  try {
-    const res = await fetch('/api/artifacts/' + encodeURIComponent(a.slug) + '/source', { headers: csrfHeader() });
-    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'the server answered ' + res.status);
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(await res.blob());
-    link.download = a.type === 'zip' ? a.slug + '.zip' : a.type === 'redirect' ? a.slug + '.txt' : fileName(a);
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-  } catch (e) {
-    toast('Could not download ' + titleOf(a) + ': ' + e.message, { error: true });
-  }
-  if (button) button.disabled = false;
+  const done = busy(button, 'Downloading…');
+  const name = a.type === 'zip' ? a.slug + '.zip' : a.type === 'redirect' ? a.slug + '.txt' : fileName(a);
+  const problem = await ownerDownload('file', name, a.slug);
+  done();
+  if (problem) toast('Could not download ' + titleOf(a) + ': ' + problem, { error: true });
+  else toast('Download started: ' + name);
 }
 function fileMenu(anchor, a) {
   openMenu(anchor, [
@@ -621,7 +619,7 @@ function fileMenu(anchor, a) {
     { label: 'Copy link (C)', icon: 'copy', act: () => copyLink(a) },
     ...(navigator.share ? [{ label: 'Share', icon: 'share', act: () => shareFile(a) }] : []),
     { label: 'Open in new tab', icon: 'open', act: () => openFile(a) },
-    ...(a.disabled || expired(a) ? [] : [{ label: 'Download', icon: 'download', act: () => downloadFile(a) }]),
+    { label: 'Download', icon: 'download', act: () => downloadFile(a) },
     { label: stars.has(a.slug) ? 'Unstar' : 'Star', icon: 'star', act: () => toggleStar(a) },
     { label: 'Move to Trash', icon: 'trash', act: () => trashFiles([a]) },
     { label: 'Rename title (F2)', icon: 'edit', act: () => renameTitle(a) },
@@ -979,6 +977,7 @@ $('bCopy').addEventListener('click', () => {
   copyText(p).then((ok) => {
     if (ok) {
       const left = picked.length - list.length;
+      if (S.limits.mode === 'closed') return toast(plural(list.length, 'link') + ' copied, but links do not open while ' + closedWhat() + ' is closed.');
       return toast([plural(list.length, 'link') + ' copied.',
         list.some((a) => a.visibility === 'private') && 'Anyone with a private link can open that file.',
         list.some((a) => a.visibility === 'password') && 'Send passwords separately.',

@@ -10,12 +10,12 @@ function syncTheme() {
     b.setAttribute('aria-label', isDark() ? 'Switch to light theme' : 'Switch to dark theme');
     qs('use', b).setAttribute('href', isDark() ? '#i-sun' : '#i-moon');
   });
+  document.dispatchEvent(new Event('themechange'));
 }
 function setTheme(t) {
   document.documentElement.dataset.theme = t;
   store.set('dk-theme', t);
   syncTheme();
-  if (S.route.name === 'settings') renderContrast();
 }
 const toggleTheme = () => setTheme(isDark() ? 'light' : 'dark');
 qsa('[data-theme-toggle]').forEach((b) => b.addEventListener('click', toggleTheme));
@@ -203,7 +203,7 @@ addEventListener('hashchange', async () => {
 });
 addEventListener('beforeunload', (e) => {
   if (document.body.dataset.state !== 'app') return;
-  if (unsavedHere() || (savedSettings !== null && JSON.stringify(readSettings()) !== savedSettings)) { e.preventDefault(); e.returnValue = ''; }
+  if (unsavedHere() || brandDirty()) { e.preventDefault(); e.returnValue = ''; }
 });
 
 function renderAll() {
@@ -211,7 +211,6 @@ function renderAll() {
   renderTree();
   syncViews();
   $('nLib').textContent = S.loaded && S.items.length ? S.items.length : '';
-  $('navHelp').href = helpUrl();
   const r = S.route;
   const empty = S.loaded && !S.items.length && !S.projects.size;
   $('vLibrary').hidden = !(isDesk(r) && !(empty && r.name === 'library'));
@@ -228,6 +227,7 @@ function renderAll() {
   else if (r.name === 'settings') { showSettings(r.section); title = 'Settings'; }
   document.title = title + ' · ' + PRODUCT;
   syncBulk();
+  afterRender();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -431,28 +431,38 @@ addEventListener('keydown', e => {
   else renameTitle(a);
 });
 
-// The operator's help page when set, else the README.
-const helpUrl = () => (S.cfg && S.cfg.helpUrl) || 'https://github.com/anvilnine/artifacts#readme';
-
 async function signOut() {
-  const ok = await confirmDlg('Sign out everywhere?', 'This signs out every device signed in to this server, not only this browser. Your links keep working.', 'Sign out');
+  const ok = await confirmDlg('Sign out everywhere?', 'This signs out every browser you are signed in on, this one too. Your links keep working.', 'Sign out');
   if (!ok) return;
   // No answer means nothing was revoked; a failed answer still cleared this browser's cookie.
   const r = await api('POST', '/api/auth/logout');
   if (r.status === 0) return toast('Sign out failed. Check your connection and try again.', { error: true });
   SETUP = false;
-  showLock(r.ok ? '' : 'Signed out here, but the server could not revoke the session. Other devices stay signed in.');
+  showLock(r.ok ? '' : 'Signed out here, but the other devices could not be signed out. Sign in and try again.');
 }
 $('logout').addEventListener('click', signOut);
+$('navHelp').addEventListener('click', (e) => { e.preventDefault(); helpAction()(); });
+async function signOutHere(button) {
+  const done = busy(button, 'Signing out…');
+  const r = await api('POST', '/api/auth/logout', { here: true });
+  done();
+  if (!r.ok) return toast('Sign out failed. Check your connection and try again.', { error: true });
+  SETUP = false;
+  CSRF = '';
+  $('pwForm').reset();
+  $('pwFoot').hidden = true;
+  showLock('');
+}
 function accountMenu(anchor) {
+  const cfg = S.cfg || {};
   openMenu(anchor, [
     { head: S.user + ' · ' + hostOf() },
     { label: isDark() ? 'Light theme' : 'Dark theme', icon: isDark() ? 'sun' : 'moon', act: toggleTheme },
-    ...(ELSEWHERE ? [] : [{ label: 'Change password', icon: 'key', act: () => { location.hash = '#settings/account'; } }]),
-    { label: 'Connect the CLI or an agent', icon: 'plug', act: () => { location.hash = '#connect'; } },
-    { label: 'Help', icon: 'help', act: () => window.open(helpUrl(), '_blank', 'noopener') },
+    { label: 'Help and feedback', icon: 'help', act: helpAction() },
+    { label: 'Settings', icon: 'sliders', act: () => { location.hash = '#settings'; } },
+    ...(cfg.hosted && cfg.accountUrl ? [{ label: 'Plan and billing', icon: 'open', act: () => window.open(cfg.accountUrl, '_blank', 'noopener') }] : []),
     { sep: true },
-    { label: 'Sign out everywhere', icon: 'logout', danger: true, act: signOut },
+    { label: 'Sign out here', icon: 'logout', act: () => signOutHere() },
   ], 'Account');
 }
 $('whoBtn').addEventListener('click', () => accountMenu($('whoBtn')));

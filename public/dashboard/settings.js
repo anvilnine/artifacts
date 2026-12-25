@@ -1,33 +1,73 @@
-// The Settings page: viewer, branding, usage and account.
+// Settings, the notices on every screen, and the owner's own downloads.
 'use strict';
 
 // ---------------------------------------------------------------------------------------------
-// Settings
+// Sections: #settings/<name>. A phone shows the list first; wider screens open on the first one.
 // ---------------------------------------------------------------------------------------------
-const BRAND_INPUTS = { brandName: 'productName', brandLogo: 'logoUrl', brandFavicon: 'faviconUrl', brandAccent: 'accentColor', brandFooter: 'footerText' };
-const brandErrEl = (field) => $('brandErr' + field[0].toUpperCase() + field.slice(1));
-const brandInputEl = (field) => $(Object.keys(BRAND_INPUTS).find((id) => BRAND_INPUTS[id] === field));
-let savedSettings = null;
-function readSettings() {
-  const branding = {};
-  for (const [id, field] of Object.entries(BRAND_INPUTS)) branding[field] = $(id).value.trim();
-  return {
-    frame: { enabled: $('frameEnabled').checked, default: $('frameDefault').checked },
-    md: { font: $('mdFont').value, width: $('mdWidth').value, size: $('mdSize').value, theme: $('mdTheme').value },
-    branding,
+const SECTIONS = { you: 'You', room: 'Room left', sharing: 'What people see', brand: 'Your name and logo', files: 'Your files', about: 'About' };
+// Addresses older dashboards used.
+const OLD_SECTIONS = { account: 'you', usage: 'room', frame: 'sharing', markdown: 'sharing', branding: 'brand' };
+const phoneSettings = matchMedia('(max-width: 760px)');
+let shownSection = null; // null while another screen is open
+
+function showSettings(section) {
+  const asked = OLD_SECTIONS[section] || section;
+  const known = SECTIONS[asked] ? asked : '';
+  const shown = known || (phoneSettings.matches ? '' : 'you');
+  const view = $('vSettings');
+  view.dataset.sec = shown;
+  qsa('.set-sec', view).forEach((el) => { el.hidden = el.dataset.sec !== shown; });
+  qsa('a', $('setNav')).forEach((a) => a.dataset.sec === shown ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  $('setTitle').textContent = phoneSettings.matches && shown ? SECTIONS[shown] : 'Settings';
+  $('setBack').hidden = !(phoneSettings.matches && shown);
+  renderYou();
+  renderNow();
+  if (shown === shownSection) return;
+  const moved = shownSection !== null;
+  shownSection = shown;
+  if (shown === 'you') $('pwUser').value = S.user;
+  if (shown === 'room' || shown === 'files' || shown === 'about' || !shown) loadUsage();
+  if (shown === 'room') renderRoom();
+  if (shown === 'brand') { renderContrast(); renderPreview(); }
+  if (shown === 'about') renderAbout();
+  if (shown === 'files') renderExportLead();
+  if (moved && phoneSettings.matches) {
+    window.scrollTo(0, 0);
+    $('setTitle').tabIndex = -1;
+    $('setTitle').focus({ preventScroll: true });
+  }
+}
+phoneSettings.addEventListener('change', () => { if (S.route.name === 'settings') showSettings(S.route.section); });
+
+// The line under each name in the phone's list: what it is set to now.
+function renderNow() {
+  const branding = (S.cfg && S.cfg.branding) || {};
+  const room = usageData && usageData.limits;
+  const now = {
+    you: S.user,
+    room: room ? roomLine(room) : usageData ? plural(usageData.report.artifacts, 'file') : '',
+    sharing: S.cfg ? (!S.frame.enabled ? 'No toolbar' : S.frame.default ? 'Toolbar on every file' : 'Toolbar where you turn it on') : '',
+    brand: branding.productName || (branding.logoUrl ? 'Your logo' : 'Not set'),
+    files: 'Download everything',
+    about: S.cfg && S.cfg.version ? 'Version ' + S.cfg.version : 'Help',
   };
+  qsa('[data-now]', $('setNav')).forEach((el) => { el.textContent = now[el.dataset.now]; });
 }
-function writeSettings(cfg) {
-  $('frameEnabled').checked = !!(cfg.frame && cfg.frame.enabled);
-  $('frameDefault').checked = !!(cfg.frame && cfg.frame.default);
-  if (cfg.md) { $('mdFont').value = cfg.md.font; $('mdWidth').value = cfg.md.width; $('mdSize').value = cfg.md.size; $('mdTheme').value = cfg.md.theme; }
-  for (const [id, field] of Object.entries(BRAND_INPUTS)) $(id).value = (cfg.branding && cfg.branding[field]) || '';
-  syncAccentPicker();
-  syncFrameCouple();
-}
+
+// ---------------------------------------------------------------------------------------------
+// Loading
+// ---------------------------------------------------------------------------------------------
+let configError = '';
 async function loadConfig() {
+  // Until the answer is here, the forms would show defaults as if they were the owner's choices.
+  if (!S.cfg) { configError = ''; renderConfigError(); }
   const r = await api('GET', '/api/config');
-  if (!r.ok) return;
+  if (!r.ok) {
+    configError = errText(r);
+    renderConfigError();
+    return;
+  }
+  configError = '';
   const cfg = r.data;
   S.cfg = cfg;
   if (cfg.baseUrl) S.baseUrl = cfg.baseUrl;
@@ -37,83 +77,617 @@ async function loadConfig() {
   S.limits = cfg.limits || {};
   offerTypes();
   $('whoHost').textContent = hostOf();
-  writeSettings(cfg);
-  savedSettings = JSON.stringify(readSettings());
-  setDirty();
-}
-function setDirty(bad) {
-  const dirty = savedSettings !== null && JSON.stringify(readSettings()) !== savedSettings;
-  $('savebar').classList.toggle('dirty', dirty && !bad);
-  $('savebar').classList.toggle('bad', !!bad);
-  if (!bad) $('saveState').textContent = dirty ? 'Unsaved changes' : 'All changes saved';
-  $('discardSettings').disabled = !dirty;
-}
-const syncFrameCouple = () => { $('frameCouple').hidden = $('frameEnabled').checked; };
-$('setForm').addEventListener('input', () => { setDirty(); syncFrameCouple(); });
-$('setForm').addEventListener('change', () => { setDirty(); syncFrameCouple(); });
-$('discardSettings').addEventListener('click', () => { if (savedSettings) { writeSettings(JSON.parse(savedSettings)); clearBrandErrors(); setDirty(); renderContrast(); } });
-function showSettings(section) {
-  qsa('#setNav a').forEach((a) => a.setAttribute('aria-current', a.dataset.sec === (section || 'frame') ? 'true' : 'false'));
-  renderContrast();
-  $('pwUser').value = S.user;
-  loadUsage();
-  if (section) {
-    const el = $('sec-' + section);
-    if (el) setTimeout(() => { el.scrollIntoView({ block: 'start' }); const h = qs('h2', el); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }, 0);
-  }
+  // A hosted owner has no server to put a file on.
+  $('brandPaths').hidden = Boolean(cfg.hosted);
+  renderConfigError();
+  writeSharing(cfg);
+  if (!brandDirty()) writeBrand(cfg.branding);
+  renderYou();
+  renderNow();
+  renderBanners();
+  syncBlocked();
+  if (S.limits.limited) loadUsage();
+  if (shownSection === 'about') renderAbout();
+  if (shownSection === 'room') renderRoom();
 }
 
-// Usage. The switch saves by itself: it is outside the settings form and its save bar.
-const USE_TYPES = { html: 'HTML', jsx: 'React (JSX)', tsx: 'React (TSX)', md: 'Markdown', zip: 'Zipped site', redirect: 'Redirect', pdf: 'PDF', bpmn: 'BPMN', other: 'Unknown' };
-const USE_SIZES = { under100KB: 'Under 100 KB', under1MB: '100 KB to 1 MB', under10MB: '1 to 10 MB', under50MB: '10 to 50 MB', over50MB: 'Over 50 MB' };
-function useRows(id, rows) {
-  $(id).replaceChildren(...rows.map(([label, n]) => {
-    const tr = document.createElement('tr');
-    for (const text of [label, n.toLocaleString()]) { const td = document.createElement('td'); td.textContent = text; tr.append(td); }
-    return tr;
-  }));
-}
-function showUsage({ report: u, reporting: r, limits: room }) {
-  const size = (n) => (n < 1e6 ? Math.ceil(n / 1e3).toLocaleString() + ' KB' : n < 1e9 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e9).toFixed(1) + ' GB');
-  const files = (n) => n.toLocaleString() + (n === 1 ? ' file' : ' files');
-  $('useState').textContent = files(u.artifacts) + ', ' + size(u.bytes) + ' of content. ' + files(u.publishedLast24h) + ' added in the last 24 hours.'
-    + (u.unmeasured ? ' The size leaves out ' + files(u.unmeasured) + ' this server could not measure.' : '');
-  $('useRoom').hidden = !room;
-  if (room) {
-    // Limits are set in units of 1,048,576 bytes, so they are shown in the same ones.
-    const mb = (n) => (n < 1048576 ? Math.ceil(n / 1024) + ' KB' : n < 1024 * 1048576 ? +(n / 1048576).toFixed(1) + ' MB' : +(n / 1073741824).toFixed(2) + ' GB');
-    const rows = [
-      ['Files', room.files.toLocaleString() + (room.limitFiles ? ' of ' + room.limitFiles.toLocaleString() : '')],
-      ['Storage', mb(room.bytes) + (room.limitBytes ? ' of ' + mb(room.limitBytes) : '') + '. Old versions and Trash count too.'],
-    ];
-    $('useRoom').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
+// Nothing here can be changed until the settings are read, so say that instead of showing defaults.
+function renderConfigError() {
+  for (const id of ['sharingBody', 'brandBody']) {
+    const body = $(id);
+    const old = body.previousElementSibling;
+    if (old && old.classList.contains('set-fail')) old.remove();
+    body.hidden = !S.cfg;
+    if (S.cfg) continue;
+    body.before(failPanel(configError ? 'Your settings did not load. ' + configError : 'Loading your settings…', configError && loadConfig));
   }
-  useRows('useTypes', Object.entries(u.types).sort((a, b) => b[1] - a[1]).map(([k, n]) => [USE_TYPES[k] || k.toUpperCase(), n]));
-  useRows('useSizes', Object.keys(USE_SIZES).filter((k) => u.sizes[k]).map((k) => [USE_SIZES[k], u.sizes[k]]));
-  $('useTables').hidden = !u.artifacts;
-  $('useReport').checked = r.enabled && r.available;
-  $('useReport').disabled = !r.available;
-  $('useReportState').textContent = !r.available ? 'This server has no report address. Set USAGE_REPORT_URL and restart it to use this.'
-    : !r.enabled ? '' : r.lastError ? 'The last report was not sent: ' + r.lastError + '. The server tries again within a day.'
-    : r.lastSentAt ? 'Last report sent ' + new Date(r.lastSentAt).toLocaleString() + ' to ' + r.url : 'On. The next report goes to ' + r.url;
-  $('usePayload').textContent = JSON.stringify(u, null, 2);
-  $('usePayloadBox').hidden = false;
 }
-async function loadUsage() {
-  const r = await api('GET', '/api/usage');
-  if (r.ok) showUsage(r.data);
-  else $('useState').textContent = 'Could not count the files: ' + errText(r);
+function failPanel(message, retry) {
+  const box = document.createElement('div');
+  box.className = 'panel set-fail';
+  const p = document.createElement('p');
+  p.textContent = message;
+  p.setAttribute('role', retry ? 'alert' : 'status');
+  box.append(p);
+  if (retry) {
+    const again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'btn';
+    again.textContent = 'Try again';
+    again.onclick = () => { busy(again, 'Loading…'); retry(); };
+    box.append(again);
+  }
+  return box;
 }
-$('useReport').addEventListener('change', async (e) => {
-  const box = e.target;
-  box.disabled = true;
-  $('useReportState').textContent = box.checked ? 'Sending the first report…' : 'Turning reports off…';
-  const r = await api('PUT', '/api/usage', { enabled: box.checked });
-  if (r.ok) return showUsage(r.data);
-  box.checked = !box.checked;
-  box.disabled = false;
-  $('useReportState').textContent = 'Not saved: ' + errText(r);
+
+// ---------------------------------------------------------------------------------------------
+// Save by itself: a sign beside the setting, and "Try again" when the server says no.
+// ---------------------------------------------------------------------------------------------
+let saveQueue = Promise.resolve();
+const signTimers = new Map();
+function sign(el, kind, text, retry) {
+  clearTimeout(signTimers.get(el));
+  el.className = 'set-state ' + kind;
+  el.innerHTML = (kind === 'ok' && text ? ic('check') : '') + '<span></span>';
+  qs('span', el).textContent = text;
+  if (retry) {
+    const again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'linkbtn';
+    again.textContent = 'Try again';
+    again.onclick = retry;
+    el.append(again);
+  }
+  if (kind === 'ok') signTimers.set(el, setTimeout(() => { el.textContent = ''; }, 4000));
+}
+// One write at a time, so a quick second choice can never land before the first.
+function saveSetting(el, patch) {
+  sign(el, '', 'Saving…');
+  saveQueue = saveQueue.then(async () => {
+    const r = await api('PUT', '/api/config', patch);
+    if (!r.ok) return sign(el, 'bad', 'Not saved. ' + errText(r), () => saveSetting(el, patch));
+    adoptConfig(r.data);
+    sign(el, 'ok', 'Saved');
+  });
+  return saveQueue;
+}
+function adoptConfig(data) {
+  S.cfg = { ...S.cfg, frame: data.frame, md: data.md, branding: data.branding };
+  S.frame = { enabled: !!data.frame.enabled, default: !!data.frame.default };
+  renderNow();
+}
+
+function writeSharing(cfg) {
+  const mode = !cfg.frame.enabled ? 'never' : cfg.frame.default ? 'all' : 'chosen';
+  qsa('input[name=frameMode]').forEach((r) => { r.checked = r.value === mode; });
+  qsa('[data-md]').forEach((el) => { el.value = cfg.md[el.dataset.md]; });
+  const days = cfg.linkDays;
+  const lasts = !days ? 'for a limited time' : days >= 1 ? 'for ' + plural(Math.round(days), 'day') : 'for ' + plural(Math.max(1, Math.round(days * 24)), 'hour');
+  $('linkWords').textContent = 'Works ' + lasts + ' after you copy it. The file stays, and you can copy a new link.'
+    + (cfg.hosted ? '' : ' Set CAP_TOKEN_TTL_DAYS on the server to change how long.');
+}
+qsa('input[name=frameMode]').forEach((r) => r.addEventListener('change', () => {
+  const frame = r.value === 'never' ? { enabled: false } : { enabled: true, default: r.value === 'all' };
+  saveSetting($('frameState'), { frame });
+}));
+qsa('[data-md]').forEach((el) => el.addEventListener('change', () => saveSetting($('mdState'), { md: { [el.dataset.md]: el.value } })));
+
+// ---------------------------------------------------------------------------------------------
+// You
+// ---------------------------------------------------------------------------------------------
+function renderYou() {
+  $('youName').textContent = S.user;
+  $('youAv').textContent = (S.user || 'a').slice(0, 1);
+  $('youHost').textContent = 'Signed in on ' + hostOf();
+  const chosen = store.get('dk-theme', null);
+  const theme = chosen === 'light' || chosen === 'dark' ? chosen : 'auto';
+  qsa('input[name=theme]').forEach((r) => { r.checked = r.value === theme; });
+}
+qsa('input[name=theme]').forEach((r) => r.addEventListener('change', () => {
+  if (r.value !== 'auto') return setTheme(r.value);
+  try { localStorage.removeItem('dk-theme'); } catch {}
+  document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  syncTheme();
+}));
+document.addEventListener('themechange', () => { if (S.route.name === 'settings') renderYou(); });
+$('signOutHere').addEventListener('click', () => signOutHere($('signOutHere')));
+
+// Password: the button appears once something is typed, and each field answers when it is left.
+const PW_RULES = {
+  pwCurrent: (v) => v ? '' : 'Enter your current password.',
+  pwNew: (v) => v.length >= 8 ? '' : 'At least 8 characters.',
+};
+function pwCheck(id, show) {
+  const input = $(id);
+  const problem = PW_RULES[id](input.value);
+  if (show || !problem) {
+    $(id + 'Err').textContent = problem;
+    if (problem) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+  }
+  return !problem;
+}
+for (const id of Object.keys(PW_RULES)) {
+  $(id).addEventListener('blur', () => { if ($(id).value) pwCheck(id, true); });
+  $(id).addEventListener('input', () => {
+    if ($(id).hasAttribute('aria-invalid')) pwCheck(id);
+    $('pwFoot').hidden = !($('pwCurrent').value || $('pwNew').value);
+    $('pwState').textContent = '';
+    $('pwErr').textContent = '';
+  });
+}
+$('pwShow').addEventListener('change', () => { for (const id of Object.keys(PW_RULES)) $(id).type = $('pwShow').checked ? 'text' : 'password'; });
+guardSubmit($('pwForm'), async () => {
+  $('pwErr').textContent = '';
+  const bad = Object.keys(PW_RULES).filter((id) => !pwCheck(id, true));
+  if (bad.length) return $(bad[0]).focus();
+  const r = await api('POST', '/api/auth/password', { currentPassword: $('pwCurrent').value, newPassword: $('pwNew').value });
+  if (r.status === 401) {
+    $('pwCurrentErr').textContent = 'That is not your current password.';
+    $('pwCurrent').setAttribute('aria-invalid', 'true');
+    return $('pwCurrent').focus();
+  }
+  if (!r.ok) { $('pwErr').textContent = 'Not changed. ' + errText(r); return; }
+  if (r.data.csrf) CSRF = r.data.csrf;
+  $('pwForm').reset();
+  for (const id of Object.keys(PW_RULES)) $(id).type = 'password';
+  $('pwFoot').hidden = true;
+  sign($('pwState'), 'ok', 'Password changed. Other devices were signed out.');
 });
+
+// ---------------------------------------------------------------------------------------------
+// Room left
+// ---------------------------------------------------------------------------------------------
+let usageData = null, usageError = '', usageAsked = null;
+function loadUsage() {
+  if (usageAsked) return usageAsked;
+  usageAsked = (async () => {
+    const r = await api('GET', '/api/usage');
+    usageAsked = null;
+    if (r.ok) { usageData = r.data; usageError = ''; }
+    else usageError = errText(r);
+    renderRoom();
+    renderReport();
+    renderExportLead();
+    renderNow();
+    renderBanners();
+    syncBlocked();
+  })();
+  return usageAsked;
+}
+
+// Limits are set in units of 1,048,576 bytes, so sizes are shown in the same ones.
+const roomSize = (n) => (n < 1048576 ? Math.ceil(n / 1024) + ' KB' : n < 1073741824 ? +(n / 1048576).toFixed(1) + ' MB' : +(n / 1073741824).toFixed(2) + ' GB');
+const NEARLY = 0.9;
+const share = (used, limit) => (limit ? used / limit : 0);
+// What one more small file needs at least. With less than this free, nothing new fits.
+const SMALLEST_UPLOAD = 8192;
+function roomState(room) {
+  if (!room) return { files: '', storage: '' };
+  const files = !room.limitFiles ? '' : room.files >= room.limitFiles ? 'full' : share(room.files, room.limitFiles) >= NEARLY ? 'near' : '';
+  const storage = !room.limitBytes ? '' : room.limitBytes - room.bytes < SMALLEST_UPLOAD ? 'full' : share(room.bytes, room.limitBytes) >= NEARLY ? 'near' : '';
+  return { files, storage };
+}
+const roomLine = (room) => [
+  room.limitFiles ? room.files + ' of ' + room.limitFiles + ' files' : plural(room.files, 'file'),
+  room.limitBytes ? roomSize(room.bytes) + ' of ' + roomSize(room.limitBytes) : '',
+].filter(Boolean).join(', ');
+
+function meterHtml(label, used, limit, usedText, limitText, state) {
+  const pct = Math.min(100, Math.max(used ? 1 : 0, (used / limit) * 100));
+  return `<div class="meter ${state}">
+    <div class="meter-h"><b>${label}</b><span>${usedText} of ${limitText}</span></div>
+    <div class="meter-bar" role="meter" aria-label="${label}" aria-valuemin="0" aria-valuemax="${limit}" aria-valuenow="${Math.min(used, limit)}" aria-valuetext="${usedText} of ${limitText}"><i style="width:${pct.toFixed(1)}%"></i></div>
+  </div>`;
+}
+
+const PARTS = [
+  ['current', 'Current files', 'The files as they are now.'],
+  ['versions', 'Earlier versions', 'Older copies kept after you replace a file.'],
+  ['previews', 'Preview pictures', 'The small pictures on your cards.'],
+  ['trash', 'Trash', 'Kept for 30 days, then removed.'],
+];
+const fileHref = (own) => own.trashed ? '#trash' : '#a/' + encodeURIComponent(own.slug);
+function partAction(key, room) {
+  if (!room.parts[key]) return '';
+  if (key === 'current') return '<button class="btn sm" type="button" data-largest>See the largest</button>';
+  if (key === 'trash') return '<a class="btn sm" href="#trash">Open Trash</a>';
+  const own = key === 'versions' ? room.history : room.picture;
+  if (!own) return '';
+  const label = key === 'versions' ? 'Keep fewer' : 'Remove one';
+  return `<a class="btn sm" href="${esc(fileHref(own))}" title="${esc(own.title)}" aria-label="${label}, on ${esc(own.title)}">${label}</a>`;
+}
+
+function planHtml(cfg, low) {
+  if (!cfg.hosted || !cfg.accountUrl) return '';
+  return `<div class="panel"><div class="set-row"><div><h3 class="set-h">Your plan</h3><p class="hint">${low ? 'More room comes with another plan.' : 'Plan and billing are on your account page.'}</p></div>
+    <a class="btn${low ? ' btn-blue' : ''}" href="${esc(cfg.accountUrl)}" target="_blank" rel="noopener">${low ? 'See plans' : 'Plan and billing'}${ic('open')}</a></div></div>`;
+}
+
+function renderRoom() {
+  const body = $('roomBody');
+  if (!usageData) {
+    body.replaceChildren(failPanel(usageError ? 'The room used could not be worked out. ' + usageError : 'Working out the room used…', usageError && (() => { usageError = ''; renderRoom(); loadUsage(); })));
+    return;
+  }
+  const cfg = S.cfg || {};
+  const room = usageData.limits;
+  const report = usageData.report;
+  const upload = S.limits.uploadBytes ? ` One upload can be up to ${roomSize(S.limits.uploadBytes)}.` : '';
+  if (!room) {
+    body.innerHTML = `<div class="panel"><h3 class="set-h">What you use</h3>
+      <p class="big">${esc(plural(report.artifacts, 'file'))}, ${esc(roomSize(report.bytes))}</p>
+      <p class="hint">${cfg.hosted ? 'There is no limit on files or storage.' : 'This server has no limit on files or storage.'} Earlier versions and Trash are not counted here.${esc(upload)}</p>
+      <div class="set-foot"><a class="btn" href="#library">Open the library</a></div></div>` + planHtml(cfg, false);
+    return;
+  }
+  const state = roomState(room);
+  const low = Boolean(state.files || state.storage);
+  const free = Math.max(0, room.limitBytes - room.bytes);
+  const bars = [
+    room.limitFiles
+      ? meterHtml('Files', room.files, room.limitFiles, room.files.toLocaleString(), room.limitFiles.toLocaleString() + ' files', state.files)
+      : `<div class="meter"><div class="meter-h"><b>Files</b><span>${esc(plural(room.files, 'file'))}, no limit</span></div></div>`,
+    room.limitBytes
+      ? meterHtml('Storage', room.bytes, room.limitBytes, roomSize(room.bytes), roomSize(room.limitBytes), state.storage)
+      : `<div class="meter"><div class="meter-h"><b>Storage</b><span>${esc(roomSize(room.bytes))}, no limit</span></div></div>`,
+  ].join('');
+  const parts = PARTS.map(([key, name, hint]) => `<li>
+      <i class="dot part-${key}" aria-hidden="true"></i>
+      <div><b>${name}</b><span class="hint">${hint}</span></div>
+      <span class="num">${room.parts[key] ? esc(roomSize(room.parts[key])) : 'None'}</span>
+      <span class="act">${partAction(key, room)}</span></li>`).join('');
+  const stack = PARTS.map(([key]) => room.parts[key] ? `<i class="part-${key}" style="flex-grow:${room.parts[key]}"></i>` : '').join('');
+  const largest = (room.largest || []).map((own) => {
+    const more = [own.trashed ? 'In Trash' : '', own.versions ? roomSize(own.versions) + ' in earlier versions' : ''].filter(Boolean).join(' · ');
+    return `<li><a href="${esc(fileHref(own))}"><span><b>${esc(own.title)}</b>${more ? `<small>${esc(more)}</small>` : ''}</span><span class="num">${esc(roomSize(own.bytes))}</span>${ic('chev')}</a></li>`;
+  }).join('');
+  const env = !cfg.hosted && low
+    ? '<p class="hint">These limits are yours to raise: set STORAGE_LIMIT_MB or MAX_LIVE_FILES on the server and restart it.</p>' : '';
+  body.innerHTML = `<div class="panel">${bars}
+      <p class="hint">${room.limitBytes ? esc(roomSize(free)) + ' of storage is free.' : ''}${esc(upload)}</p>${env}</div>
+    ${planHtml(cfg, low)}
+    <div class="panel"><h3 class="set-h">What uses the storage</h3>
+      <div class="stack" aria-hidden="true">${stack}</div>
+      <ul class="parts">${parts}</ul>
+      <p class="hint">Each stored item counts as 4 KB more than its size.</p></div>
+    ${largest ? `<div class="panel" id="largest"><h3 class="set-h" tabindex="-1">Largest files</h3><ul class="biggest">${largest}</ul></div>` : ''}
+    <div class="panel"><h3 class="set-h">At the limit</h3>
+      <p class="hint">${room.limitFiles ? 'With no room for another file, you cannot publish a new one. You can still replace a file. Files in Trash do not count. Turned off and expired files do. ' : ''}${room.limitBytes ? 'With storage full, uploads that need more room are refused. Trash and earlier versions count until they are removed. ' : ''}Links you already shared keep working.</p></div>`;
+}
+$('roomBody').addEventListener('click', (e) => {
+  if (!e.target.closest('[data-largest]')) return;
+  const h = qs('#largest h3', $('roomBody'));
+  if (!h) return;
+  h.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  h.focus({ preventScroll: true });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Notices on every screen, and what cannot work right now
+// ---------------------------------------------------------------------------------------------
+// Why a new file cannot be published now, in the owner's words, or '' when it can.
+function publishBlock() {
+  const { mode } = S.limits;
+  const hosted = S.cfg && S.cfg.hosted;
+  if (mode === 'closed') return (hosted ? 'Your account is closed' : 'This server is closed') + ', so nothing new can be published.';
+  if (mode === 'no_uploads') return 'Uploads are paused, so nothing new can be published.';
+  const room = usageData && usageData.limits;
+  const state = roomState(room);
+  if (state.files === 'full') return 'You have reached your limit of ' + plural(room.limitFiles, 'file') + '. Move one to Trash first.';
+  if (state.storage === 'full') return 'Your storage is full. Make room in Settings first.';
+  return '';
+}
+function notice() {
+  const cfg = S.cfg;
+  if (!cfg) return null;
+  const hosted = cfg.hosted;
+  const account = hosted && cfg.accountUrl ? [{ href: cfg.accountUrl, label: 'Go to your account', out: true }] : [];
+  if (S.limits.mode === 'closed') {
+    return {
+      kind: 'bad',
+      title: hosted ? 'Your account is closed. Links you shared do not open.' : 'This server is closed. Shared links do not open.',
+      body: hosted
+        ? 'You can still sign in and download your files. Nothing new can be published.'
+        : 'You can still sign in and download your files. To open it again, set SERVICE_MODE=active and restart the server.',
+      acts: [{ href: '#settings/files', label: 'Download your files' }, ...account],
+    };
+  }
+  if (S.limits.mode === 'no_uploads') {
+    return {
+      kind: 'warn',
+      title: 'Uploads are paused. Links you shared still work.',
+      body: hosted
+        ? 'You cannot publish or replace files for now. You can still download them.'
+        : 'SERVICE_MODE is no_uploads. Set it to active and restart the server to publish again.',
+      acts: account,
+    };
+  }
+  const room = usageData && usageData.limits;
+  const state = roomState(room);
+  if (!state.files && !state.storage) return null;
+  const full = state.files === 'full' || state.storage === 'full';
+  const titles = [];
+  if (state.storage) titles.push((state.storage === 'full' ? 'Your storage is full: ' : 'Your storage is nearly full: ') + roomSize(room.bytes) + ' of ' + roomSize(room.limitBytes) + ' used.');
+  if (state.files) titles.push((state.files === 'full' ? 'You have reached your file limit: ' : 'You are close to your file limit: ') + room.files + ' of ' + room.limitFiles + ' files.');
+  return {
+    kind: 'warn',
+    title: titles.join(' '),
+    body: hosted
+      ? (full ? 'Links you shared still work. Make room, or move to a plan with more.' : 'Make room now, or move to a plan with more.')
+      : 'Make room, or raise STORAGE_LIMIT_MB or MAX_LIVE_FILES on the server and restart it.',
+    acts: [{ href: '#settings/room', label: 'Make room' }, ...(hosted && cfg.accountUrl ? [{ href: cfg.accountUrl, label: 'See plans', out: true }] : [])],
+  };
+}
+let noticeShown = '';
+function renderBanners() {
+  const n = notice();
+  const html = !n ? '' : `<div class="banner ${n.kind}">${ic(n.kind === 'bad' ? 'off' : 'clock')}
+    <div><b>${esc(n.title)}</b><p>${esc(n.body)}</p></div>
+    ${n.acts.length ? `<div class="acts-row">${n.acts.map((a) => `<a class="btn sm" href="${esc(a.href)}"${a.out ? ' target="_blank" rel="noopener"' : ''}>${esc(a.label)}${a.out ? ic('open') : ''}</a>`).join('')}</div>` : ''}
+  </div>`;
+  // Redrawn only on a change, so a screen reader is not told the same thing again.
+  if (html === noticeShown) return;
+  noticeShown = html;
+  $('banners').innerHTML = html;
+}
+
+// Buttons that cannot work look off and say why. They stay focusable, so the reason can be found.
+const NEW_ACTIONS = '[data-new], #vFile [data-act=dup]';
+const REPLACE_ACTIONS = '#vFile [data-act=replace], #vFile [data-act=rebuild], #vFile [data-act=pv-up], #vFile [data-act=pv-regen], [data-version-restore]';
+const offReason = (el) => {
+  if (el.matches(NEW_ACTIONS)) return publishBlock();
+  return S.limits.mode && S.limits.mode !== 'active' ? publishBlock() : '';
+};
+function syncBlocked() {
+  for (const el of qsa(NEW_ACTIONS + ', ' + REPLACE_ACTIONS)) {
+    const why = offReason(el);
+    if (why) {
+      if (!el.dataset.off) el.dataset.off = el.getAttribute('title') || ' ';
+      el.setAttribute('aria-disabled', 'true');
+      el.title = why;
+    } else if (el.dataset.off) {
+      el.removeAttribute('aria-disabled');
+      if (el.dataset.off === ' ') el.removeAttribute('title'); else el.title = el.dataset.off;
+      delete el.dataset.off;
+    }
+  }
+  document.body.toggleAttribute('data-nopublish', Boolean(publishBlock()));
+}
+document.addEventListener('click', (e) => {
+  const el = e.target.closest(NEW_ACTIONS + ', ' + REPLACE_ACTIONS);
+  const why = el && offReason(el);
+  if (!why) return;
+  e.preventDefault();
+  e.stopPropagation();
+  toast(why, { error: true });
+}, true);
+
+// The file page and the cards are drawn again and again, and the version list arrives later.
+new MutationObserver(() => syncBlocked()).observe($('vFile'), { childList: true, subtree: true });
+
+// Called after every redraw. The room used is asked again only when the files changed.
+let roomSeen = '';
+function afterRender() {
+  if (S.route.name !== 'settings') shownSection = null;
+  const stamp = S.items.length + ':' + S.items.reduce((max, a) => (a.updatedAt > max ? a.updatedAt : max), '');
+  if (S.loaded && stamp !== roomSeen) {
+    roomSeen = stamp;
+    if (S.limits.limited) loadUsage();
+  }
+  renderBanners();
+  syncBlocked();
+}
+
+// ---------------------------------------------------------------------------------------------
+// The owner's downloads. The browser does the download itself, from a one-time address.
+// ---------------------------------------------------------------------------------------------
+async function ownerDownload(what, name, slug) {
+  const r = await api('POST', '/api/downloads', { what, slug });
+  if (!r.ok) {
+    return r.data.code === 'export_running'
+      ? 'A download of everything is already running. Try again when it has finished.'
+      : errText(r);
+  }
+  const link = document.createElement('a');
+  link.href = r.data.url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  return '';
+}
+function renderExportLead() {
+  const report = usageData && usageData.report;
+  $('exportLead').textContent = !report || !report.artifacts
+    ? 'One zip file with the original of every file.'
+    : 'One zip file with the original of every file: ' + plural(report.artifacts, 'file') + ', ' + roomSize(report.bytes) + '.';
+}
+$('exportBtn').addEventListener('click', async () => {
+  const button = $('exportBtn');
+  if (button.classList.contains('busy')) return;
+  const done = busy(button, 'Preparing…');
+  sign($('exportState'), '', 'Preparing your download…');
+  const problem = await ownerDownload('everything', 'library-' + isoDay(0) + '.zip');
+  done();
+  if (problem) return sign($('exportState'), 'bad', 'Not started. ' + problem, () => button.click());
+  sign($('exportState'), 'ok', 'Download started. Your browser shows how far it is.');
+  clearTimeout(signTimers.get($('exportState')));
+});
+
+// ---------------------------------------------------------------------------------------------
+// About
+// ---------------------------------------------------------------------------------------------
+const PROJECT_URL = 'https://github.com/anvilnine/artifacts';
+// The help dialog where there is one, else the help page, else the section that lists what there is.
+function helpAction() {
+  if (typeof openHelp === 'function') return () => openHelp();
+  const url = S.cfg && S.cfg.helpUrl;
+  if (url) return () => window.open(url, '_blank', 'noopener');
+  return () => { location.hash = '#settings/about'; };
+}
+function renderAbout() {
+  const cfg = S.cfg || {};
+  const out = (href, label) => `<a class="btn" href="${esc(href)}" target="_blank" rel="noopener">${label}${ic('open')}</a>`;
+  const acts = [
+    typeof openHelp === 'function' ? `<button class="btn" type="button" data-help>${ic('help')}Help and feedback</button>` : '',
+    cfg.helpUrl ? out(cfg.helpUrl, 'Help') : '',
+    cfg.hosted ? '' : out(PROJECT_URL + '#readme', 'Documentation'),
+    !cfg.hosted && typeof openHelp !== 'function' ? out(PROJECT_URL + '/issues/new/choose', 'Report a problem') : '',
+  ].join('');
+  $('helpActs').innerHTML = acts;
+  $('versionLine').textContent = cfg.version ? PRODUCT + ', version ' + cfg.version + '.' : PRODUCT + '.';
+  renderReport();
+}
+$('helpActs').addEventListener('click', (e) => { if (e.target.closest('[data-help]')) openHelp(); });
+
+// Only for someone who runs the server, and only when it has an address to send to.
+function renderReport() {
+  const r = usageData && usageData.reporting;
+  const show = Boolean(r && r.available && S.cfg && !S.cfg.hosted);
+  $('reportPanel').hidden = !show;
+  if (!show) return;
+  $('useReport').checked = r.enabled;
+  if ($('useReportState').classList.contains('bad')) return;
+  $('useReportState').textContent = !r.enabled ? '' : r.lastError ? 'The last report was not sent: ' + r.lastError + '. It is tried again within a day.'
+    : r.lastSentAt ? 'Last sent ' + fmtFull(r.lastSentAt) + ' to ' + r.url : 'The next report goes to ' + r.url;
+  $('usePayload').textContent = JSON.stringify(usageData.report, null, 2);
+}
+$('useReport').addEventListener('change', async () => {
+  const box = $('useReport');
+  box.disabled = true;
+  sign($('useReportState'), '', 'Saving…');
+  const r = await api('PUT', '/api/usage', { enabled: box.checked });
+  box.disabled = false;
+  if (!r.ok) {
+    box.checked = !box.checked;
+    return sign($('useReportState'), 'bad', 'Not saved. ' + errText(r));
+  }
+  usageData = r.data;
+  $('useReportState').className = 'set-state';
+  renderReport();
+});
+
+// ---------------------------------------------------------------------------------------------
+// Your name and logo
+// ---------------------------------------------------------------------------------------------
+const BRAND_TEXT = { brandName: 'productName', brandAccent: 'accentColor', brandFooter: 'footerText' };
+const BRAND_ERR = { productName: 'brandErrProductName', logoUrl: 'brandErrLogoUrl', faviconUrl: 'brandErrFaviconUrl', accentColor: 'brandErrAccentColor', footerText: 'brandErrFooterText' };
+const BRAND_INPUT = { productName: 'brandName', logoUrl: 'logoFile', faviconUrl: 'faviconFile', accentColor: 'brandAccent', footerText: 'brandFooter' };
+const PICKERS = { logoUrl: { key: 'logo', path: 'brandLogo', side: 384 }, faviconUrl: { key: 'favicon', path: 'brandFavicon', side: 128 } };
+// The server's limit for an image kept in the settings (MAX_BRAND_URL_LEN in lib/branding.js).
+const BRAND_IMAGE_MAX = 49152;
+const images = { logoUrl: '', faviconUrl: '' };
+let brandSaved = null;
+
+function readBrand() {
+  const branding = { ...images };
+  for (const [id, field] of Object.entries(BRAND_TEXT)) branding[field] = $(id).value.trim();
+  return branding;
+}
+const brandDirty = () => brandSaved !== null && JSON.stringify(readBrand()) !== JSON.stringify(brandSaved);
+function writeBrand(branding) {
+  for (const [id, field] of Object.entries(BRAND_TEXT)) $(id).value = branding[field] || '';
+  for (const field of Object.keys(PICKERS)) setImage(field, branding[field] || '', true);
+  brandSaved = readBrand();
+  for (const field of Object.keys(BRAND_ERR)) brandError(field, '');
+  syncAccentPicker();
+  renderContrast();
+  syncBrand();
+}
+function syncBrand() {
+  const dirty = brandDirty();
+  $('brandBar').hidden = !dirty;
+  if (dirty) $('brandDone').textContent = '';
+  else { $('brandBar').classList.remove('bad'); $('brandState').textContent = 'Not saved yet'; }
+  renderPreview();
+}
+function setImage(field, value, quiet) {
+  const { key, path } = PICKERS[field];
+  images[field] = value;
+  if (document.activeElement !== $(path)) $(path).value = value.startsWith('data:') ? '' : value;
+  const box = $(key + 'Box');
+  box.replaceChildren();
+  if (value) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.src = value;
+    img.onerror = () => { box.replaceChildren(); box.insertAdjacentHTML('beforeend', ic('image')); brandError(field, 'No picture loads from that path.'); };
+    box.append(img);
+  } else box.innerHTML = ic('image');
+  qs('span', $(key + 'Choose')).textContent = value ? 'Replace' : 'Choose image';
+  $(key + 'Remove').hidden = !value;
+  if (!quiet) { brandError(field, ''); syncBrand(); }
+}
+function brandError(field, message) {
+  $(BRAND_ERR[field]).textContent = message ? message.charAt(0).toUpperCase() + message.slice(1) : '';
+  const input = $(BRAND_INPUT[field]);
+  if (message) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+}
+
+// The picture is drawn again at a smaller size until it fits. That also leaves behind the camera
+// details and the place a photo may carry.
+async function shrinkImage(file, side) {
+  const bitmap = await createImageBitmap(file);
+  const longest = Math.max(bitmap.width, bitmap.height);
+  // A small GIF is kept as it is, so it goes on moving.
+  if (file.type === 'image/gif' && longest <= side && file.size * 4 / 3 + 30 <= BRAND_IMAGE_MAX) return readDataUrl(file);
+  const canvas = document.createElement('canvas');
+  for (let target = Math.min(side, longest); target >= 16; target = Math.floor(target * 0.8)) {
+    const k = target / longest;
+    canvas.width = Math.max(1, Math.round(bitmap.width * k));
+    canvas.height = Math.max(1, Math.round(bitmap.height * k));
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const png = canvas.toDataURL('image/png');
+    if (png.length <= BRAND_IMAGE_MAX) return png;
+    // Safari answers PNG here; the next size down is tried then.
+    const webp = canvas.toDataURL('image/webp', 0.9);
+    if (webp.startsWith('data:image/webp') && webp.length <= BRAND_IMAGE_MAX) return webp;
+  }
+  throw new Error('too big');
+}
+async function pickImage(field, file) {
+  if (!file) return;
+  brandError(field, '');
+  if (file.type === 'image/svg+xml') return brandError(field, 'SVG pictures are not accepted. Save it as a PNG first.');
+  if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) return brandError(field, '“' + file.name + '” is not a PNG, JPEG, WebP or GIF picture.');
+  if (file.size > 10 * 1048576) return brandError(field, 'That picture is ' + roomSize(file.size) + '. Choose one under 10 MB.');
+  const button = $(PICKERS[field].key + 'Choose');
+  button.classList.add('busy');
+  try {
+    setImage(field, await shrinkImage(file, PICKERS[field].side));
+  } catch {
+    brandError(field, 'This file could not be read as a picture. Try another one.');
+  }
+  button.classList.remove('busy');
+}
+for (const [field, { key, path }] of Object.entries(PICKERS)) {
+  const input = $(key + 'File');
+  input.addEventListener('change', () => { pickImage(field, input.files[0]); input.value = ''; });
+  $(key + 'Remove').addEventListener('click', () => { setImage(field, ''); $(key + 'File').focus(); });
+  $(path).addEventListener('input', () => setImage(field, $(path).value.trim()));
+  $(path).addEventListener('blur', () => brandError(field, localAssetError(images[field])));
+  // A picture dropped here is for this field. It is not a file to publish.
+  const zone = qs(`[data-pick="${field}"]`, $('brandForm'));
+  zone.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.stopPropagation(); zone.classList.add('over'); });
+  zone.addEventListener('dragenter', (e) => { if (hasFiles(e)) e.stopPropagation(); });
+  zone.addEventListener('dragleave', (e) => { e.stopPropagation(); if (!zone.contains(e.relatedTarget)) zone.classList.remove('over'); });
+  zone.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    zone.classList.remove('over');
+    pickImage(field, e.dataTransfer.files[0]);
+  });
+}
+
+// Pictures are same-origin or inline, never taken from another site. The server says so too.
+function localAssetError(value) {
+  const raw = value.trim();
+  if (!raw || raw.startsWith('data:image/') || (raw.startsWith('/') && !raw.startsWith('//'))) return '';
+  return 'A path has to start with a single /. Addresses on other sites are not accepted.';
+}
 
 // Live contrast against the papers the viewer pages use. The rule mirrors lib/branding.js:
 // 4.5:1 on #FAF9FA, and the dark theme lightens the accent toward white until it reads 4.5:1 on
@@ -149,83 +723,115 @@ function syncAccentPicker() {
   const c = parseColor($('brandAccent').value.trim());
   $('brandAccentPick').value = c && !c.alpha ? hex(c) : '#2e16df';
 }
+function accentProblem(raw) {
+  if (!raw || legacyAccent(raw)) return '';
+  const c = parseColor(raw);
+  if (!c) return 'That is not a colour. Try a value such as #2E16DF.';
+  if (c.alpha) return 'The colour cannot be see-through.';
+  return ratio(c, LIGHT_PAPER) >= 4.5 ? '' : 'Too light to read on white. Try a darker shade.';
+}
 function renderContrast() {
   const raw = $('brandAccent').value.trim();
   const c = parseColor(raw || '#2E16DF');
   const box = $('contrast');
-  if (!c) { box.innerHTML = `<span class="fail">Not a colour this browser can read</span>`; return; }
-  if (c.alpha) { box.innerHTML = `<span class="fail">Must be opaque: no transparency</span>`; return; }
+  if (!c || c.alpha) { box.innerHTML = ''; return; }
   const L = ratio(c, LIGHT_PAPER);
   // The built-in accent ships its own dark tint; a configured one gets the derived variant.
   const dv = raw ? darkVariant(c) : { r: 0xAD, g: 0xA3, b: 0xFF };
-  const D = ratio(dv, DARK_PAPER);
   const okL = L >= 4.5;
   // The server keeps a stored accent that predates the rule: the viewer pages may still paint it
   // (when it passed the old 3:1 rule), but this dashboard uses its built-in accent instead.
   const legacy = !okL && legacyAccent(raw);
-  box.innerHTML = `<span class="${okL ? '' : 'fail'}"><i style="background:#FAF9FA;color:${hex(c)}">Aa</i>Light paper ${L.toFixed(2)}:1 ${okL ? 'passes' : 'fails, needs 4.5'}</span>`
-    + (legacy ? `<span class="fail">Saved before the 4.5:1 rule. Viewer pages keep it if it read 3:1; this dashboard uses the built-in accent. Saving other fields keeps it; a new accent has to pass.</span>` : '')
-    + `<span><i style="background:#201F37;color:${hex(dv)}">Aa</i>Dark paper ${D.toFixed(2)}:1${hex(dv) !== hex(c) ? ' as ' + hex(dv).toUpperCase() : ''}</span>`
-    + (raw ? '' : `<span>Built-in ink blue</span>`);
+  box.innerHTML = `<span class="${okL ? '' : 'fail'}"><i style="background:#FAF9FA;color:${hex(c)}">Aa</i>Light pages ${L.toFixed(1)}:1 ${okL ? 'readable' : 'needs 4.5'}</span>`
+    + `<span><i style="background:#201F37;color:${hex(dv)}">Aa</i>Dark pages ${ratio(dv, DARK_PAPER).toFixed(1)}:1</span>`
+    + (legacy ? '<span class="fail">Saved before the 4.5:1 rule. A new colour has to pass it.</span>' : '');
 }
-$('brandAccent').addEventListener('input', () => { syncAccentPicker(); renderContrast(); });
-$('brandAccentPick').addEventListener('input', () => { $('brandAccent').value = $('brandAccentPick').value.toUpperCase(); renderContrast(); setDirty(); });
-function clearBrandErrors() {
-  for (const field of Object.values(BRAND_INPUTS)) { brandErrEl(field).textContent = ''; brandInputEl(field).removeAttribute('aria-invalid'); }
+
+// What each field has to say. Shown once the field is left, and cleared while it is being fixed.
+function textProblem(id) {
+  const value = $(id).value;
+  if (id === 'brandAccent') return accentProblem(value.trim());
+  return /[<>]/.test(value) ? 'Remove the < and > signs.' : '';
 }
-function showBrandError(field, message) {
-  brandErrEl(field).textContent = message.charAt(0).toUpperCase() + message.slice(1);
-  const input = brandInputEl(field);
-  input.setAttribute('aria-invalid', 'true');
-  input.focus();
+for (const [id, field] of Object.entries(BRAND_TEXT)) {
+  $(id).addEventListener('input', () => {
+    if ($(id).hasAttribute('aria-invalid') && !textProblem(id)) brandError(field, '');
+    if (id === 'brandAccent') { syncAccentPicker(); renderContrast(); }
+    syncBrand();
+  });
+  $(id).addEventListener('blur', () => brandError(field, textProblem(id)));
 }
-// Brand assets are same-origin or inline, never hotlinked. The server refuses a remote URL too;
-// saying so here is quicker.
-function localAssetError(value) {
-  const raw = value.trim();
-  if (!raw || (raw.startsWith('/') && !raw.startsWith('//'))) return '';
-  if (/^data:image\/svg/i.test(raw)) return 'cannot be an SVG: an SVG runs script and nothing here sanitizes one. Use PNG, JPEG, WebP or GIF.';
-  if (/^data:/i.test(raw)) return '';
-  return 'must be a path on this server starting with a single /, or a data: image. Remote URLs are refused.';
-}
-guardSubmit($('setForm'), async () => {
-  const body = readSettings();
-  clearBrandErrors();
-  for (const field of ['logoUrl', 'faviconUrl']) {
-    const problem = localAssetError(body.branding[field]);
-    if (problem) { $('saveState').textContent = 'Not saved: fix the field marked below.'; setDirty(true); return showBrandError(field, problem); }
+$('brandAccentPick').addEventListener('input', () => {
+  $('brandAccent').value = $('brandAccentPick').value.toUpperCase();
+  brandError('accentColor', textProblem('brandAccent'));
+  renderContrast();
+  syncBrand();
+});
+$('brandDiscard').addEventListener('click', () => { writeBrand(brandSaved); $('brandName').focus(); });
+
+guardSubmit($('brandForm'), async () => {
+  const body = readBrand();
+  const problems = [
+    ...Object.entries(BRAND_TEXT).map(([id, field]) => [field, textProblem(id)]),
+    ...Object.keys(PICKERS).map((field) => [field, localAssetError(body[field])]),
+  ].filter(([, problem]) => problem);
+  const refuse = (words) => { $('brandBar').classList.add('bad'); $('brandState').textContent = words; };
+  if (problems.length) {
+    for (const [field, problem] of problems) brandError(field, problem);
+    refuse('Not saved. Fix the field marked above.');
+    return $(BRAND_INPUT[problems[0][0]]).focus();
   }
-  const c = body.branding.accentColor ? parseColor(body.branding.accentColor) : null;
-  // A saved accent from before the 4.5:1 rule may stay as it is; only a new one has to pass.
-  if (c && !c.alpha && ratio(c, LIGHT_PAPER) < 4.5 && !legacyAccent(body.branding.accentColor)) { $('saveState').textContent = 'Not saved: the accent is too light.'; setDirty(true); return showBrandError('accentColor', 'reads ' + ratio(c, LIGHT_PAPER).toFixed(2) + ':1 on the light paper (#FAF9FA) and needs 4.5:1. Try a darker shade.'); }
-  const r = await api('PUT', '/api/config', body);
-  if (r.ok) {
-    S.frame = { enabled: body.frame.enabled, default: body.frame.default };
-    savedSettings = JSON.stringify(body);
-    setDirty();
-    $('saveState').textContent = 'Saved. Visitors see the change on their next page load.';
-    toast('Settings saved.' + (JSON.stringify(body.branding) !== JSON.stringify((S.cfg && S.cfg.branding) || {}) ? ' Reload to see the new branding here.' : ''));
-    S.cfg = { ...(S.cfg || {}), ...body };
-    return;
+  $('brandBar').classList.remove('bad');
+  $('brandState').textContent = 'Saving…';
+  const r = await api('PUT', '/api/config', { branding: body });
+  if (!r.ok) {
+    // Every branding refusal starts with `branding.<field>`, so it lands under that field.
+    const named = /^branding\.([A-Za-z]+)\s+(.*)$/s.exec(r.data.error || '');
+    if (named && BRAND_ERR[named[1]]) {
+      brandError(named[1], named[2]);
+      refuse('Not saved. Fix the field marked above.');
+      return $(BRAND_INPUT[named[1]]).focus();
+    }
+    return refuse('Not saved. ' + errText(r));
   }
-  // Every branding refusal starts with `branding.<field>`, so it lands under that field.
-  const named = /^branding\.([A-Za-z]+)\s+(.*)$/s.exec(r.data.error || '');
-  setDirty(true);
-  if (named && Object.values(BRAND_INPUTS).includes(named[1])) { $('saveState').textContent = 'Not saved: fix the field marked below.'; showBrandError(named[1], named[2]); }
-  else $('saveState').textContent = 'Not saved: ' + errText(r);
+  adoptConfig(r.data);
+  writeBrand(r.data.branding);
+  $('brandDone').innerHTML = ic('check') + '<span>Saved. Clients see it the next time they open a link.</span><button class="linkbtn" type="button">Reload to see it here</button>';
+  qs('button', $('brandDone')).onclick = () => location.reload();
 });
 
-// Account
-guardSubmit($('sec-account'), async () => {
-  $('pwErr').textContent = '';
-  $('pwState').textContent = '';
-  const cur = $('pwCurrent').value, next = $('pwNew').value;
-  if (!cur) { $('pwErr').textContent = 'Enter your current password.'; return $('pwCurrent').focus(); }
-  if (next.length < 8) { $('pwErr').textContent = 'The new password needs at least 8 characters.'; return $('pwNew').focus(); }
-  const r = await api('POST', '/api/auth/password', { currentPassword: cur, newPassword: next });
-  if (!r.ok) { $('pwErr').textContent = r.status === 401 ? 'The current password is not right.' : errText(r); return; }
-  if (r.data.csrf) CSRF = r.data.csrf;
-  $('sec-account').reset();
-  $('pwState').textContent = 'Password changed. Other devices were signed out.';
-  toast('Password changed.');
-});
+// What a client sees, drawn here because this page may not frame another one. It follows
+// shells/frame.html, shells/password.html and shells/not-found.html in their light colours.
+function renderPreview() {
+  const box = $('pvw');
+  if (!box.offsetParent) return;
+  const { productName: name, logoUrl: logo, accentColor, footerText: footer } = readBrand();
+  const c = accentColor ? parseColor(accentColor) : null;
+  const fill = c && !c.alpha && (ratio(c, LIGHT_PAPER) >= 4.5 || legacyAccent(accentColor)) ? c : parseColor('#2E16DF');
+  const onFill = ratio(fill, { r: 11, g: 13, b: 15 }) >= ratio(fill, { r: 255, g: 255, b: 255 }) ? '#0b0d0f' : '#ffffff';
+  const kind = (qs('input[name=pvw]:checked') || {}).value || 'desktop';
+  const mark = (cls) => logo ? `<img class="${cls}" data-logo alt="">` : '';
+  const quiet = '<img class="pvw-quiet" src="/dropkiln.svg" alt="">';
+  const sender = `<div class="pvw-sender">${logo ? mark('pvw-logo') : name ? '' : quiet}${name || !logo ? `<b>${esc(name || 'Dropkiln')}</b>` : ''}</div>`;
+  const foot = footer ? `<p class="pvw-foot">${esc(footer)}</p>` : '';
+  const lines = '<div class="pvw-doc"><i></i><i></i><i></i><i></i></div>';
+  const toolbar = !S.frame.enabled ? '' : `<div class="pvw-bar">${logo ? mark('pvw-logo') : name ? '' : quiet}
+      <div class="pvw-title">${name ? `<small>${esc(name)}</small>` : ''}<b>Project proposal</b></div>
+      <span class="pvw-btn">${ic('download')}<em>Download</em></span><span class="pvw-plain">${ic(kind === 'phone' ? 'dots' : 'copy')}<em>Copy link</em></span></div>`;
+  const pages = {
+    desktop: `<div class="pvw-screen wide">${toolbar}${lines}</div>`,
+    phone: `<div class="pvw-screen tall">${toolbar}${lines}</div>`,
+    password: `<div class="pvw-screen wide pvw-wall"><div class="pvw-sheet">${sender}<b class="pvw-h">Enter the password</b><p>Ask the person who sent this link if you do not have it.</p><span class="pvw-input"></span><span class="pvw-btn wide">Open</span>${foot}</div></div>`,
+    dead: `<div class="pvw-screen wide pvw-wall"><div class="pvw-sheet">${sender}<b class="pvw-h">This link does not work</b><p>Open it again from the message you got, or ask the person who sent it for a new one.</p>${foot}</div></div>`,
+  };
+  box.style.setProperty('--pvw-fill', hex(fill));
+  box.style.setProperty('--pvw-on', onFill);
+  box.setAttribute('role', 'img');
+  box.setAttribute('aria-label', { desktop: 'A shared page on a computer', phone: 'A shared page on a phone', password: 'The password page', dead: 'The page of a link that does not work' }[kind] + (name ? ', from ' + name : ''));
+  box.innerHTML = pages[kind];
+  for (const img of qsa('[data-logo]', box)) { img.onerror = () => img.remove(); img.src = logo; }
+  const barless = !S.frame.enabled && (kind === 'desktop' || kind === 'phone');
+  $('pvwNote').hidden = !barless;
+  $('pvwNote').textContent = barless ? 'The toolbar is off, so a shared page shows only the file.' : '';
+}
+qsa('input[name=pvw]').forEach((r) => r.addEventListener('change', renderPreview));

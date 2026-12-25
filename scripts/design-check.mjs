@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIR = path.join(ROOT, 'public/dashboard');
 // Not moved to the system yet. Take a name out once its screen is.
-const SKIP = ['connect.css', 'settings.css'];
+const SKIP = ['connect.css'];
 
 const SPACE = [0, 2, 4, 8, 12, 16, 20, 24, 32, 48];
 // Small sizes: icons, controls and rows. From 100px up a size is layout, not a control.

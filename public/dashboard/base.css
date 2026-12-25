@@ -23,6 +23,9 @@
   --slab-edge: #6B6796; --slab-hover: #1B1A30; --slab-acc: #ADA3FF; --slab-danger: #FF8A7A;
   --danger: #B42318; --danger-bg: #FDEBE8; --on-danger: #FFFFFF; --ok: #1A6B43; --ok-bg: #E3F4EA; --warn: #855000; --warn-bg: #FFF3D6;
   --qr-bg: #FFFFFF; --qr-ink: #0C0B15;
+  /* The light colours of the pages visitors see (lib/page-style.js), for drawings of them. */
+  --page-wall: #E7E9F8; --page-paper: #FAF9FA; --page-raised: #FFFFFF; --page-ink: #0C0B15; --page-muted: #4B4766; --page-faint: #625E80;
+  --page-line: #C9C6DF; --page-edge: #847FA9; --page-rule: #E3E1EE; --page-fold: #D7D5E7;
   --srgb: 40, 34, 90; --rim: transparent; --shadow: #C3C0DF; --scrim: rgba(20, 18, 40, .38);
   --st-private: #4B4766;
   --acc: var(--dk-accent, #2E16DF);
@@ -143,7 +146,8 @@ kbd { font: var(--t-code); }
 .btn:active { transform: translateY(2px); transition-duration: 0s; }
 .btn-blue:active, .btn-danger.solid:active { box-shadow: none; }
 /* Working: busy(button, 'Saving…') in base.js keeps the width and says what is happening. */
-.btn.busy { pointer-events: none; padding-inline: var(--s1); overflow: hidden; }
+.btn.busy { pointer-events: none; opacity: .55; }
+.btn.busy[aria-busy] { opacity: 1; padding-inline: var(--s1); overflow: hidden; }
 .spin { width: var(--i-s); height: var(--i-s); flex: none; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin var(--moment-wait) linear 100; }
 @keyframes spin { to { transform: rotate(1turn); } }
 /* Copied: copyText() marks the button that was pressed. An icon button says it in a bubble. */
@@ -328,11 +332,9 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
 .slab-wrap .btn:hover { background: var(--slab-hover); }
 .slab-wrap :focus-visible { outline-color: var(--slab-acc); }
 
-/* ---- save bar: there only when there is something to save ---- */
-.savebar { position: sticky; bottom: var(--s4); z-index: 5; display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s2) var(--s2) var(--s4); border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--paper); box-shadow: var(--lift-menu); margin: var(--s2) 0 var(--s4); animation: toastin var(--move) var(--ease); }
-.savebar:not(.dirty):not(.bad) { display: none; }
-.savebar > span { flex: 1; min-width: 0; color: var(--muted); font: var(--t-strong); }
-.savebar.dirty > span { color: var(--warn); }
+/* ---- save bar: shown (without [hidden]) only when there is something to save; .bad when it failed ---- */
+.savebar { position: sticky; bottom: var(--s4); z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s2); padding: var(--s2) var(--s2) var(--s2) var(--s4); border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--paper); box-shadow: var(--lift-menu); margin: var(--s2) 0 var(--s4); animation: toastin var(--move) var(--ease); }
+.savebar > span { flex: 1 1 160px; min-width: 0; color: var(--warn); font: var(--t-strong); }
 .savebar.bad > span { color: var(--danger); }
 
 /* ---- skeletons: the shape of what is coming. The shimmer stops by itself. ---- */

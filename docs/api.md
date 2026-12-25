@@ -43,6 +43,7 @@ GET    /a/:slug?k=<token>    capability-link exchange: sets the unlock cookie, 3
 GET    /a/:slug?raw=1        bare artifact without the frame
 GET    /api/artifacts/:slug/source  original source with read scope; a zip site comes back as a new zip of its files
 GET    /api/export           one zip with the original of every file, and files.json   [full]
+POST   /api/downloads        {what: "everything" | "file" | "trash", slug?} → {url, expiresIn: 60}, a one-time address   [dashboard session]
 GET    /a/:slug/source       original uploaded source, text/plain (for a redirect, the stored target; for a pdf, the file as an attachment)
 GET    /a/:slug/file.pdf     a pdf artifact's file, application/pdf (?download=1 for an attachment; a falsy value renders inline)
 GET    /a/:slug/<Name>-<version>.<ext>  an app build's file as an attachment; also at /a/:slug/app.<ext> (?t=<install token> on private/password builds)
@@ -63,7 +64,7 @@ Semantics:
   | `no_room_storage` | 413 | The upload does not fit. Delete files from Trash or keep fewer earlier versions. |
   | `export_running` | 429 | A download of everything is already running. `Retry-After` says when to try again. |
 
-- `limits` in `GET /api/usage` is `null` unless `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` is set. Otherwise it is `{bytes, parts: {current, versions, previews, trash}, files, limitBytes, limitFiles}`. The four parts add up to `bytes`. A file in Trash counts under `trash` with its versions and preview.
+- `limits` in `GET /api/usage` is `null` unless `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` is set. Otherwise it is `{bytes, parts: {current, versions, previews, trash}, files, limitBytes, limitFiles}`. The four parts add up to `bytes`. A file in Trash counts under `trash` with its versions and preview. It also has `largest`, the five files that take the most room, and `history` and `picture`, the live file with the most earlier versions and the largest preview (or `null`).
 - A new file without a title uses its HTML title or first heading when available, then the original file name in words. Pass `filename` in the publish body or query string. Use the query string for ZIPs and app builds, and to name an upload that exceeds the body limit before the server can read it. A replacement keeps its title when you omit `title`.
 - Body limits by caller: a key with `publish` scope or better, and an admin session, get 10 MB of JSON (50 MB on the zip route, `APP_MAX_MB` on the app routes, 200 MB by default). Everyone else gets 256 kB, because no route here takes a bigger body below `publish` scope. The credential routes (`/api/auth/*`, `/a/:slug/unlock`) get 16 kB whoever is calling.
 - Over whichever body limit applied is a `413` with `{"error":"body too large: the limit on this request is 256 kb"}`, naming the limit the request actually hit rather than every limit there is. A body the JSON parser refuses is a `400` with `{"error":"invalid JSON body: expected a JSON object"}`, which includes a bare `null`, `"x"`, `5` or `true`: the parser is in strict mode, so only an object or an array counts as a body. A body the parser refuses before it gets that far answers its own `4xx` carrying the parser's own message, and the full set is `invalid JSON body: expected a JSON object` (400), `unsupported charset "X"` (415), `unsupported content encoding "X"` (415), `content encoding unsupported` (415), `request aborted` (400) and `request size did not match content length` (400). Each one repeats only what the request itself carried. Everything else is a `500` with `{"error":"internal server error"}` and nothing else, apart from the one `503` in the write-queue bullet below, so a 5xx still never means your request was malformed.
@@ -111,6 +112,8 @@ curl -f -H "Authorization: Bearer $ARTIFACTS_API_KEY" -o library.zip https://art
 ```
 
 A dashboard session needs its `X-Artifacts-Csrf` header, as on other API routes.
+
+A browser's own download cannot send that header. So the dashboard first asks `POST /api/downloads` for a one-time address, and the browser downloads from it. The address is one of the three routes above with `?ticket=`. It works once, for 60 seconds, for that file, and only with the sign-in that asked for it. Signing out ends it.
 
 The zip holds the current version of each file, not earlier versions, preview images or settings.
 
@@ -210,7 +213,7 @@ built-in behavior.
 | Field | Accepts | Refused with a 400 |
 |---|---|---|
 | `productName` | Plain text, up to 40 chars. Whitespace collapses. | Not a string, over 40 chars, or containing `<` / `>`. |
-| `logoUrl` | A same-origin path starting with a single `/`, or a base64 `data:` URI for a `png`, `jpeg`, `webp` or `gif`. Up to 8192 chars. | Any `http://` or `https://` URL, a `data:image/svg+xml` URI, any other `data:` type, a `javascript:` URL, a protocol-relative `//host/x`, a relative `assets/x`, or quotes, angle brackets, backslashes or spaces anywhere in it. |
+| `logoUrl` | A same-origin path starting with a single `/`, or a base64 `data:` URI for a `png`, `jpeg`, `webp` or `gif`. Up to 49152 chars. A new `data:` image has to hold the kind of picture it names. | Any `http://` or `https://` URL, a `data:image/svg+xml` URI, any other `data:` type, a `javascript:` URL, a protocol-relative `//host/x`, a relative `assets/x`, or quotes, angle brackets, backslashes or spaces anywhere in it. |
 | `faviconUrl` | Same rules as `logoUrl`. | Same as `logoUrl`. |
 | `accentColor` | A fully opaque hex color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`) or `rgb()`, `rgba()`, `hsl()`, `hsla()` color that reads at 4.5:1 against the light paper, `#FAF9FA`. Both argument forms work: `rgb(29, 78, 216)` and `rgb(29 78 216 / 100%)`. | Anything else, color names included, plus any color with an alpha below 1, plus any color under 4.5:1 on `#FAF9FA`. Mid-tone colors that the old 3:1 rule took, oranges such as `#f0502a` among them, are refused now. The value lands inside a `<style>` block, so it is parsed rather than pattern-matched: a shape-only check let `rgb(--)` and `rgba(1,2)` through, and a color the browser cannot parse voids the whole declaration it sits in. |
 | `footerText` | Plain text, up to 160 chars. Whitespace collapses. | Not a string, over 160 chars, or containing `<` / `>`. |
@@ -225,7 +228,7 @@ A hotlinked logo is also a third-party request from every page a viewer opens, w
 out. There is no general static file route on this server, so until T2.6.10 adds a real upload the three
 working options are: publish the image as a public artifact and point at `/a/<slug>/logo.png`,
 serve the path from whatever reverse proxy or CDN sits in front of this server on the same origin,
-or inline it as a `data:` URI (the 8192-char cap holds a small PNG). SVG is refused as a `data:`
+or inline it as a `data:` URI (the 49152-char cap holds about 36 KB of image; the dashboard shrinks an uploaded picture to fit). SVG is refused as a `data:`
 URI on purpose: an SVG runs script, it would load from our own origin, and nothing on this build
 sanitizes one.
 
