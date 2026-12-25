@@ -141,7 +141,8 @@ html[data-theme=dark] .bars em { background: var(--acc-t); }
 /* art: end */
 
 /* folder cards: a sub-project on the desk, its first files peeking out */
-.fcard { position: relative; min-width: 0; }
+/* The whole folder opens it. The clip keeps that area to the card, with room for the focus ring. */
+.fcard { position: relative; min-width: 0; clip-path: inset(calc(var(--s2) * -1)); }
 .fc-in { position: relative; height: 100%; min-height: var(--card-h); display: flex; flex-direction: column; padding-top: var(--s4); transition: transform var(--move) var(--ease); }
 @media (hover: hover) { .fcard:hover .fc-in { transform: translateY(-3px); } }
 /* art: start. The folder's back, its tab and the slips of paper in it. */
