@@ -53,7 +53,10 @@ async function api(method, url, body, opts) {
     return { ok: false, status: 0, data: { error: 'Network error. Check your connection and try again.' } };
   }
 }
-const errText = (r, fallback) => (r.data && r.data.error) || fallback || ('Request failed (HTTP ' + r.status + ')');
+// A server fault has no words for a person ("internal error"), so ours are said: that it failed,
+// and what the caller names.
+const errText = (r, fallback) => (r.status >= 500 ? 'The server had a problem. ' + (fallback ? fallback.replace(/\.?$/, '.') : 'Try again.')
+  : (r.data && r.data.error) || fallback || ('Request failed (HTTP ' + r.status + ')'));
 
 // fetch() reports no upload progress, and a build can run to hundreds of megabytes, so builds go
 // through XHR and their ticket shows a percentage while they upload.

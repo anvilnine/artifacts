@@ -635,23 +635,65 @@ document.addEventListener('visibilitychange', async () => {
 // ---------------------------------------------------------------------------------------------
 // Changes
 // ---------------------------------------------------------------------------------------------
-const whyFile = (r, typed) => r.data.code === 'changed_elsewhere'
-  ? 'This file was changed somewhere else. Nothing was saved.' + (typed ? ' What you typed is still here.' : ' This is how it is now.')
-  : errText(r, 'Could not save');
+// What the server did not do, and how the file is instead. No words of the server's own: they do
+// not say either.
+function notSaved(a, body) {
+  const is = a.visibility === 'password' ? 'behind its password' : (a.visibility || 'public');
+  if ('visibility' in body) {
+    if (body.visibility === 'password') return a.visibility === 'password' ? 'Could not change the password. The old one still works.' : 'Could not protect it with a password. It is still ' + is + '.';
+    return 'Could not make it ' + body.visibility + '. It is still ' + is + '.';
+  }
+  if ('expiresAt' in body) return 'Could not change the end date. ' + (a.expiresAt ? 'It still ends on ' + fmtDate(a.expiresAt, true) + '.' : 'It still has no end date.');
+  if ('rotateToken' in body) return 'Could not change the link. The links you sent still work.';
+  if ('title' in body) return 'Could not change the title. It is as it was.';
+  if ('project' in body) return 'Could not move it. It is still in ' + (a.project ? pathLabel(a.project) : 'no project') + '.';
+  if ('tags' in body) return 'Could not save the tags. They are as they were.';
+  if ('frame' in body) return 'Could not change the toolbar. It is as it was.';
+  if ('pdf' in body) return 'Could not change the PDF view. It is as it was.';
+  return 'Could not save this. The file is as it was.';
+}
+// Whether the file already is what was asked for. Asked when the answer was lost on the way.
+function isSaved(a, body, before) {
+  return Object.entries(body).every(([k, v]) => {
+    if (k === 'rotateToken' || k === 'password') return false;
+    if (k === 'releaseNotes') return ((a.app && a.app.releaseNotes) || '') === v;
+    if (k === 'visibility') return (a.visibility || 'public') === v && (v !== 'password' || before.visibility !== 'password');
+    if (k === 'expiresAt') return (a.expiresAt || null) === (v || null);
+    if (k === 'tags') return (a.tags || []).join() === v.join();
+    if (k === 'pdf' || k === 'frame') return JSON.stringify(a[k] ?? null) === JSON.stringify(v);
+    return (a[k] || '') === (v || '');
+  });
+}
+const whyFile = (r, typed, a, body) => {
+  if (r.data.code === 'changed_elsewhere') return 'This file was changed somewhere else. Nothing was saved.' + (typed ? ' What you typed is still here.' : ' This is how it is now.');
+  const kept = typed ? ' What you typed is still here.' : '';
+  if (r.status >= 500) return notSaved(a, body) + kept + ' Try again.';
+  if (r.status === 404) return 'It is no longer at this address.';
+  return errText(r, notSaved(a, body));
+};
 // One change to this file. The server refuses it when the file moved on since the page read it;
 // then the list is read again and the page says so.
 async function change(a, part, body, typed) {
   say(part, 'Saving…');
   const item = { a: { ...a } };
   await sendChanges([item], { patch: () => body });
-  const r = item.result;
+  let r = item.result, lost = '';
+  // No answer, or a broken one, does not say whether it was saved. The list does.
+  if (!r.ok && (r.status === 0 || r.status >= 500)) {
+    const read = await loadData();
+    const live = read && bySlug(a.slug);
+    if (live && isSaved(live, body, a)) r = { ok: true, status: 200, data: {} };
+    else if (r.status === 0) lost = live && !('rotateToken' in body) && !('password' in body)
+      ? notSaved(live, body) + (typed ? ' What you typed is still here.' : '') + ' Check your connection, then try again.'
+      : 'No answer from the server, so it is not known whether this was saved. Check your connection, then look again.';
+  }
   if (r.ok) {
     const live = bySlug(body.slug || a.slug);
     if (live && 'releaseNotes' in body) { live.app = { ...live.app, releaseNotes: body.releaseNotes || undefined }; delete live.releaseNotes; }
     FILE.msg[part] = { ok: 'Saved' };
     setTimeout(() => { if (FILE.msg[part] && FILE.msg[part].ok) { say(part, ''); } }, 4000);
   } else {
-    FILE.msg[part] = { bad: whyFile(r, typed) };
+    FILE.msg[part] = { bad: lost || whyFile(r, typed, a, body) };
     if (r.data.code === 'changed_elsewhere' || r.status === 404) await loadData();
     repaintPart(part);
   }
@@ -702,7 +744,7 @@ async function setEnd(a, days) {
   // What was typed is dropped only once it is saved, or when a preset takes its place.
   const fields = [day, time].filter(Boolean);
   if (days !== undefined) for (const f of fields) f.value = f.defaultValue;
-  const r = await change(a, 'access', { expiresAt: iso }, true);
+  const r = await change(a, 'access', { expiresAt: iso }, days === undefined);
   if (!r.ok) return;
   for (const f of qsa('#vFile [data-f=expires], #vFile [data-f=expTime]')) f.value = f.defaultValue;
   syncSaves();
@@ -862,7 +904,7 @@ async function newVersion(a, dropped) {
     const r = live && await api('GET', fileApi(a, '/versions'));
     done();
     const theirs = qs('.theirs', conflict);
-    if (!live || !r.ok) { theirs.textContent = !live ? 'The file is no longer at this address.' : errText(r); return; }
+    if (!live || !r.ok) { theirs.textContent = !live ? 'The file is no longer at this address.' : errText(r, 'The other version did not load. Press See the other version again'); return; }
     revision = r.data.revision;
     theirs.innerHTML = `<p class="hint">Changed ${esc(fmtFull(live.updatedAt))}.${r.data.limit > 1 ? ' It is kept under Versions if you replace it.' : ' Only 1 version is kept, so replacing it deletes it.'}</p><div class="shot">${pagePicture(live, 'The other version')}</div>`;
     if (!LIVE_TYPES.has(live.type) && !live.preview && TEXT_TYPES.has(live.type)) {
@@ -1042,11 +1084,11 @@ async function pinChange(a, id, what) {
   }
   if (what === 'answers') {
     const r = await api('PATCH', url, { feedback: !pin.feedback });
-    return r.ok ? after(pin.feedback ? 'The reader can no longer send notes.' : 'The reader can send notes.') : toast(errText(r), { error: true });
+    return r.ok ? after(pin.feedback ? 'The reader can no longer send notes.' : 'The reader can send notes.') : toast(errText(r, 'The pinned copy was not changed. Try again'), { error: true });
   }
   if (!(await confirmDlg('End this pinned copy?', 'Its link stops working, also in tabs that have it open. This cannot be undone.', 'End it', true))) return;
   const r = await api('DELETE', url);
-  return r.ok ? after('The pinned copy has ended.') : toast(errText(r), { error: true });
+  return r.ok ? after('The pinned copy has ended.') : toast(errText(r, 'The pinned copy was not ended. Its link still works. Try again'), { error: true });
 }
 // Only the notes on screen are named, so one that arrived meanwhile is not deleted unread.
 async function deleteNotes(a, ids) {
@@ -1054,7 +1096,7 @@ async function deleteNotes(a, ids) {
   const quote = one && one.note ? '“' + ([...one.note].length > 120 ? [...one.note].slice(0, 120).join('') + '…' : one.note) + '” ' : '';
   if (!(await confirmDlg(ids.length === 1 ? 'Delete this note?' : 'Delete these ' + ids.length + ' notes?', quote + 'You cannot undo this.', 'Delete', true))) return;
   const r = await api('DELETE', fileApi(a, '/feedback'), { ids });
-  if (!r.ok) return toast(errText(r), { error: true });
+  if (!r.ok) return toast(errText(r, 'Nothing was deleted. Try again'), { error: true });
   await loadFile(a);
   repaint();
   focusPart(qs('#notesHead') ? 'notesHead' : 'dTitle');
@@ -1149,7 +1191,7 @@ async function keepVersions(a, select) {
     return;
   }
   const r = await api('PATCH', fileApi(a, '/versions'), { limit: next });
-  if (!r.ok) { select.value = String(limit); return toast(errText(r), { error: true }); }
+  if (!r.ok) { select.value = String(limit); return toast(errText(r, 'The number of versions kept was not changed. Try again'), { error: true }); }
   say('versions', 'Saved');
   await loadFile(a);
   repaint();

@@ -1434,7 +1434,7 @@ async function deleteProject(p) {
   if (S.projectsApi) {
     const r = await api('DELETE', '/api/projects?path=' + encodeURIComponent(p));
     // 404: it went with its last file (a folder that only a file kept alive).
-    if (!r.ok && r.status !== 404) return toast(errText(r), { error: true });
+    if (!r.ok && r.status !== 404) return toast(errText(r, 'The project was not deleted. Try again'), { error: true });
   }
   for (const q of [...S.localFolders]) if (under(q, p)) S.localFolders.delete(q);
   await loadData();
