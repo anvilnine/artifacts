@@ -284,11 +284,11 @@ function trashRowHtml(a) {
   const says = trashSays(a);
   const back = undoMinutes(a) ? 'Undo' : 'Restore';
   return `<li class="trash-row" data-at="${esc(trashKey(a))}"><div class="tr-what"><b>${esc(titleOf(a))}</b><p class="hint"><code>${esc(fileName(a))}</code><span>Deleted for good on ${esc(fmtDate(a.purgeAt, true))}</span></p>${says ? `<p class="hint tr-says">${esc(says)}</p>` : ''}</div>
-    <div class="tr-acts"><button class="btn" type="button" data-download aria-label="Download ${esc(nameOf(a))}">${ic('download')}<span>Download</span></button><button class="btn" type="button" data-restore aria-label="${back} ${esc(nameOf(a))}">${ic('rotate')}<span>${back}</span></button><button class="btn btn-danger" type="button" data-purge aria-label="Delete permanently ${esc(nameOf(a))}">${ic('trash')}<span>Delete permanently</span></button></div></li>`;
+    <div class="tr-acts"><button class="btn" type="button" data-download aria-label="Download ${esc(nameOf(a))}">${ic('download')}<span>Download</span></button><button class="btn" type="button" data-restore aria-label="${back} ${esc(nameOf(a))}">${ic('rotate')}<span>${back}</span></button><button class="btn btn-danger" type="button" data-purge aria-label="Delete ${esc(nameOf(a))} for good">${ic('trash')}<span>Delete for good</span></button></div></li>`;
 }
 async function purgeTrashed(a) {
   const r = await api('DELETE', '/api/trash/' + encodeURIComponent(a.slug) + '?trashedAt=' + encodeURIComponent(a.trashedAt));
-  if (r.ok) { forget(a.slug); toast('Deleted ' + nameOf(a) + ' permanently.'); }
+  if (r.ok) { forget(a.slug); toast('Deleted ' + nameOf(a) + ' for good.'); }
   else toast('Could not delete ' + nameOf(a) + '. ' + whyNot(r), { error: true });
 }
 async function loadTrash() {
@@ -333,7 +333,7 @@ $('trashList').addEventListener('click', async (e) => {
   }
   const at = qsa('.trash-row', $('trashList')).indexOf(row);
   const purge = button.hasAttribute('data-purge');
-  if (purge && !(await confirmDlg('Delete ' + nameOf(a) + ' permanently?', 'You cannot undo this.', 'Delete permanently', true))) return;
+  if (purge && !(await confirmDlg('Delete ' + nameOf(a) + ' for good?', 'You cannot undo this.', 'Delete for good', true))) return;
   if (trashBusy.has(a.slug)) return;
   trashBusy.add(a.slug);
   const mine = () => qs(`.trash-row[data-at="${CSS.escape(trashKey(a))}"]`, $('trashList'));
@@ -1303,7 +1303,7 @@ async function bulkTag() {
 const bulkToggle = () => { const list = selected(); return list.every((a) => a.disabled) ? turnOn(list) : turnOff(list); };
 async function bulkDelete() {
   const list = selected();
-  if (!(await confirmDlg('Delete ' + fileNames(list) + ' permanently?', 'Their links stop working for everyone. They do not go to Trash. You have a few seconds to undo.', 'Delete permanently', true))) return;
+  if (!(await confirmDlg('Delete ' + fileNames(list) + ' for good?', 'Their links stop working for everyone. They do not go to Trash. You have a few seconds to undo.', 'Delete for good', true))) return;
   clearSelection();
   // The bar goes away under the keyboard: focus moves to Undo, which holds the timer while it
   // has focus, so a keyboard user can take it back.
@@ -1329,7 +1329,7 @@ $('bMore').addEventListener('click', () => {
       { sep: true },
       { label: 'Move to Trash', icon: 'trash', act: () => trashFiles(selected()) },
     ] : []),
-    { label: 'Delete permanently', icon: 'trash', danger: true, act: bulkDelete },
+    { label: 'Delete for good', icon: 'trash', danger: true, act: bulkDelete },
   ], 'More actions');
 });
 

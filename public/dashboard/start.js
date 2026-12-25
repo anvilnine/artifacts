@@ -676,7 +676,7 @@ function nextSteps() {
     : ['Open ' + name + ' in a private window to see what others see', `<button class="btn sm" type="button" data-step="try">${copyWords(url)}</button>`];
   const rows = [
     tried,
-    ['Drop a ' + (app ? 'new build' : 'new version') + ' of ' + name + '. The link stays the same', '<button class="btn sm" type="button" data-step="version">Open it</button>'],
+    ['Drop a ' + (app ? 'new build' : 'new version') + ' of ' + name + '. The link stays the same', '<button class="btn sm" type="button" data-step="version">Open</button>'],
     ['Publish from your AI agent or terminal', '<a class="btn sm" href="#connect">Connect</a>'],
     ['Put your name on what clients see', `<form class="step-name" data-name-form novalidate><input type="text" id="stepName" maxlength="40" autocomplete="organization" aria-label="Your name or business name" placeholder="Your name or business" value="${esc(START.name || '')}"><button class="btn sm" type="submit">Save</button><span class="err" id="stepNameErr" role="alert"></span></form>`],
   ];

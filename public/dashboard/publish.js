@@ -113,7 +113,7 @@ function offerTypes() {
   for (const o of qsa('#type option')) if (!offers(o.value)) o.remove();
   if (!offers('redirect')) qs('input[name=src][value=link]').closest('label').remove();
   const mb = (uploadBytes || 0) / 1048576;
-  $('typeHint').textContent = types.map((t) => TYPES[t] || t).join(', ') + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (offers('pdf') && mb > 7 ? ', 7 MB for a PDF.' : '.') : '');
+  $('typeHint').textContent = [...new Set(types.map((t) => (t === 'tsx' ? TYPES.jsx : TYPES[t] || t)))].join(', ') + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (offers('pdf') && mb > 7 ? ', 7 MB for a PDF.' : '.') : '');
 }
 function setPicked(files) {
   NEW.files = [...files];
@@ -373,7 +373,7 @@ function guessTitle(type, text) {
 function fileSpec(file, fields) {
   const ext = extOf(file.name);
   const type = TYPE_BY_EXT[ext];
-  if (!type) return { error: '“' + file.name + '” is a .' + ext + ' file. Dropkiln publishes HTML, Markdown, JSX, TSX, BPMN, PDF, ZIP, APK, AAB, IPA, DMG, PKG, MSIX and DEB.' };
+  if (!type) return { error: '“' + file.name + '” is a .' + ext + ' file. Dropkiln publishes HTML, Markdown, React, BPMN, PDF, zipped sites, and APK, AAB, IPA, DMG, PKG, MSIX and DEB.' };
   if (type === 'pdf' && file.size > PDF_MAX_BYTES) return { error: '“' + file.name + '” is ' + (file.size / 1048576).toFixed(1) + ' MB, over the 7 MB PDF limit.' };
   const f = { ...fields };
   if (type === 'zip' || APP_TYPES.has(type)) delete f.frame;

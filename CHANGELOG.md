@@ -87,7 +87,7 @@
 - **The list has rows of one height** that fit from a tablet up, and a list of its own on a phone.
 - **One View control:** Cards, Small or List. On a phone, sort, view and filters sit behind one button.
 - **The list stays current** when you come back to the tab and while you look. A file that arrived waits behind "1 new file", and files new since your last visit are marked.
-- **Move to Trash is immediate,** with Undo. Restore no longer asks. Delete permanently names the file first. Links to private files stay off after a restore.
+- **Move to Trash is immediate,** with Undo. Restore no longer asks. **Delete for good** names the file first. Links to private files stay off after a restore, unless it is the Undo of the move.
 - **A change to many files says what happened.** It offers Undo where the change can be undone, or names each file that did not change, how it is now and why.
 - Search puts the exact name first, in the library and in Search or run.
 - "Disabled" is now "Turned off", and "Expiring soon" is now "Ends soon".

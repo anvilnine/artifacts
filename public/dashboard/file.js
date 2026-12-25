@@ -856,7 +856,7 @@ function wrongFile(a, file) {
   if (APP_TYPES.has(a.type)) return APP_TYPES.has(type) ? '' : 'Choose an app build (APK, AAB, IPA, DMG, PKG, MSIX or DEB).';
   if (a.type === 'zip') return type === 'zip' ? '' : 'Choose a zipped site (.zip).';
   if (a.type === 'pdf') return type !== 'pdf' ? 'Choose a PDF.' : file.size > PDF_MAX_BYTES ? 'That PDF is over the 7 MB limit.' : '';
-  return TEXT_TYPES.has(type) ? '' : 'Choose an HTML, Markdown, JSX, TSX or BPMN file.';
+  return TEXT_TYPES.has(type) ? '' : 'Choose an HTML, Markdown, React or BPMN file.';
 }
 async function newVersion(a, dropped) {
   if (a.type === 'redirect') return retarget(a);
