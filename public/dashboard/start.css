@@ -118,7 +118,7 @@ dialog.flare { animation: round-flare .9s var(--ease); }
 .next-strip { max-width: 720px; margin-bottom: var(--s4); padding: var(--s4) var(--s5); border-radius: var(--r-panel); background: var(--paper); box-shadow: inset 0 0 0 1px var(--hair); }
 .next-head { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s2); }
 .next-head h2 { flex: 1; font: var(--t-section); }
-.next-strip ol { list-style: none; margin: 0; padding: 0; }
+.next-strip ol { display: grid; gap: var(--s2); list-style: none; margin: 0; padding: 0; }
 .next-strip li { display: flex; align-items: center; gap: var(--s3); min-height: var(--ctl-touch); }
 .next-strip .tick { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: var(--r-pill); box-shadow: inset 0 0 0 1.5px var(--edge); }
 .next-strip .done .tick { background: var(--ok); color: var(--paper); box-shadow: none; }
@@ -163,7 +163,7 @@ dialog.flare { animation: round-flare .9s var(--ease); }
   .first-hint { display: none; }
   .first-formats { margin-top: var(--s3); }
   .next-strip { padding: var(--s3) var(--s4); }
-  .next-strip li { flex-wrap: wrap; row-gap: var(--s1); padding: var(--s1) 0; }
+  .next-strip li { flex-wrap: wrap; row-gap: var(--s1); }
   .next-strip li .btn { margin-left: var(--s7); }
   .help-keys { grid-template-columns: 1fr; }
 }
