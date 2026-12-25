@@ -14,7 +14,10 @@ function nameOf(a) {
   const title = (a.title || '').trim();
   // Each name is set apart, so one written right to left does not reorder the sentence around it.
   const apart = (text) => '\u2068' + text + '\u2069';
-  return title && title !== a.slug ? '“' + apart(title) + '” (' + apart(fileName(a)) + ')' : '“' + apart(fileName(a)) + '”';
+  // Among files with one title, the project says whose file a question is about.
+  const which = whichOf(a);
+  const file = which && !which.includes(fileName(a)) ? apart(which) + ', ' + apart(fileName(a)) : apart(fileName(a));
+  return title && title !== a.slug ? '“' + apart(title) + '” (' + file + ')' : '“' + apart(fileName(a)) + '”';
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -129,7 +132,7 @@ function matchesChange(a, op) {
 // Why, from the server's code; its own words only when there is no code for it.
 function whyNot(r) {
   if (!r) return '';
-  if (r.status === 0) return 'No connection to the server.';
+  if (r.status === 0) return 'No connection.';
   const code = r.data && r.data.code;
   if (code === 'changed_elsewhere') return 'It was changed somewhere else.';
   if (code === 'artifact_in_trash') return 'It is in Trash.';
@@ -153,6 +156,8 @@ async function checkChanges(items, op) {
     const current = (item.current = files.get(a.slug));
     const answered = result?.ok || result?.status === 0;
     Object.assign(item, { retry: false, why: whyNot(result), unknown: !rows || (needTrash && !current && !binned) });
+    // Once the list has been read, what did not change is known.
+    if (result?.status === 0 && !item.unknown && !op.remove) item.why = NO_CONNECTION;
     if (item.unknown) {
       item.done = item.done && !!item.saved;
       item.state = 'Not known';
@@ -281,8 +286,8 @@ function changeMany(list, op) {
 // ---------------------------------------------------------------------------------------------
 const PINNABLE = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf']);
 const pinDayFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
-const pinTimeFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const pinSecondFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const pinTimeFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+const pinSecondFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', second: '2-digit' });
 function pinLabel(pin, all = []) {
   if (pin.name) return pin.name;
   const made = (p, format) => 'Version of ' + pinDayFmt.format(new Date(p.savedAt)) + ', link made ' + format.format(new Date(p.createdAt));

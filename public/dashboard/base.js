@@ -23,6 +23,9 @@ let CSRF = document.querySelector('meta[name="artifacts-csrf"]')?.content || '';
 const csrfHeader = () => ({ 'X-Artifacts-Csrf': CSRF });
 
 const READ_WAIT = 45000;
+// The one sentence for a request that got no answer. An upload has its own: it may have arrived.
+const NO_CONNECTION = 'No connection. Nothing was changed. Try again.';
+const UNCONFIRMED = 'We could not confirm the upload.';
 // One shape for every answer: {ok, status, data}. A network failure is status 0, never a throw,
 // so callers branch on one thing.
 async function api(method, url, body, opts) {
@@ -36,6 +39,7 @@ async function api(method, url, body, opts) {
     init.headers['Content-Type'] = 'application/json';
   }
   if (opts.keepalive) init.keepalive = true;
+  Object.assign(init.headers, opts.headers);
   // A read that never answers says so in the end. A change is left alone: giving up on it would
   // not stop it.
   if (method === 'GET') init.signal = AbortSignal.timeout(READ_WAIT);
@@ -50,7 +54,7 @@ async function api(method, url, body, opts) {
     if (res.status === 401 && url !== '/api/auth/password') sessionLost();
     return { ok: res.ok, status: res.status, data };
   } catch {
-    return { ok: false, status: 0, data: { error: 'Network error. Check your connection and try again.' } };
+    return { ok: false, status: 0, data: { error: NO_CONNECTION } };
   }
 }
 // A server fault has no words for a person ("internal error"), so ours are said: that it failed,
@@ -60,25 +64,29 @@ const errText = (r, fallback) => (r.status >= 500 ? 'The server had a problem. '
 
 // fetch() reports no upload progress, and a build can run to hundreds of megabytes, so builds go
 // through XHR and their ticket shows a percentage while they upload.
-function upload(method, url, file, type, onProgress) {
+function upload(method, url, file, type, onProgress, headers) {
   return new Promise((resolve) => {
+    // No answer, or one that was cut off: not a refusal, and it may well be done.
+    const lost = () => resolve({ ok: false, status: 0, data: { code: 'answer_lost', error: UNCONFIRMED } });
     const xhr = new XMLHttpRequest();
     xhr.open(method, url);
     xhr.setRequestHeader('Content-Type', type || 'application/octet-stream');
     xhr.setRequestHeader('X-Artifacts-Csrf', CSRF);
+    for (const [name, value] of Object.entries(headers || {})) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
     xhr.onload = () => {
       let data = {};
       try { data = JSON.parse(xhr.responseText); } catch {
-        // Taken, but the answer was cut off: not a refusal, and it may well be done.
-        if (xhr.status >= 200 && xhr.status < 300) return resolve({ ok: false, status: 0, data: { code: 'answer_lost', error: 'The answer did not arrive, so it may already be published. Look in your library before you send it again.' } });
+        if (xhr.status >= 200 && xhr.status < 300) return lost();
       }
+      // A server on the way that gave up says nothing about what arrived.
+      if (xhr.status >= 502 && !data.error) return lost();
       // A proxy in front (Cloudflare caps bodies at 100 MB on its free plan) answers 413 in HTML.
       if (xhr.status === 413 && !data.error) data.error = 'Too large for the server or a proxy in front of it.';
       if (xhr.status === 401) sessionLost();
       resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data });
     };
-    xhr.onerror = () => resolve({ ok: false, status: 0, data: { error: 'Network error. Check your connection and try again.' } });
+    xhr.onerror = lost;
     xhr.send(file);
   });
 }
@@ -278,6 +286,12 @@ function expiryParts(v) {
   return { day: dayOf(d), time: time === '23:59' ? '' : time };
 }
 const fmtFull = (v) => { const t = typeof v === 'number' ? v : ts(v); return t ? dateTime.format(t) : ''; };
+// Two versions from one minute must not read the same, so those are named to the second.
+const dateTimeSeconds = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+const versionTime = (at, all) => {
+  const minute = (v) => Math.floor(ts(v) / 60000);
+  return all.filter((v) => minute(v.updatedAt) === minute(at)).length > 1 ? dateTimeSeconds.format(ts(at)) : fmtFull(at);
+};
 function slugify(name) {
   let s = String(name).replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').replace(/-{2,}/g, '-');
   if (s.length < 3) s = (s ? s + '-' : 'file-') + Math.random().toString(36).slice(2, 6);
@@ -766,6 +780,8 @@ document.addEventListener('click', (e) => {
 const phone = matchMedia('(max-width: 760px)');
 let backLeaving = false, heldAt = '';
 const layerOpen = () => !!(qs('dialog[open]') || !$('menu').hidden);
+// A reload with something open leaves the held entry behind. It goes, or the next Back would miss.
+if (history.state?.dkOver) { heldAt = location.href; releaseBack(); }
 function holdBack() {
   if (history.state?.dkOver) return;
   history.pushState({ dkOver: true }, '');
@@ -999,7 +1015,8 @@ $('menu').addEventListener('keydown', (e) => {
   const i = items.indexOf(document.activeElement);
   if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
   else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
-  else if (e.key === 'Escape') { e.preventDefault(); closeMenu(); }
+  // Escape closes the menu and no more: what was selected behind it stays.
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(); }
   else if (e.key === 'Tab') closeMenu(true);
 });
 document.addEventListener('mousedown', (e) => {

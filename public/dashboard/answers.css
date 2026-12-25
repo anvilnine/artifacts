@@ -33,7 +33,8 @@
 @media (max-width: 760px) {
   /* One thing to a line: a sentence with a button in the middle of it wraps badly. */
   .welcome { align-items: flex-start; }
-  .welcome p { display: grid; justify-items: start; gap: var(--s2); }
+  .welcome p { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--s2); overflow-wrap: anywhere; }
+  .large-text .welcome p { flex-basis: 100%; }
   .welcome p > [aria-hidden] { display: none; }
   /* The words of a warning need the room its icon takes. */
   .flag.warn svg.i { display: none; }
