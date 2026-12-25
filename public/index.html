@@ -1000,7 +1000,7 @@
           <div class="lift"><div class="lift-in">
             <p class="fname">your-first-file.html</p>
             <p class="h1" id="emTitle" role="heading" aria-level="1">Drop a file.<br>Get a link.</p>
-            <p class="lead">Your desk is empty. HTML, Markdown, React, PDF, BPMN, a zipped site or an app build. Files live on this server, and new ones stay private until you say otherwise.</p>
+            <p class="lead">Your desk is empty. <span id="emTypes">HTML, Markdown, React, PDF, BPMN, a zipped site or an app build</span>. Files live on this server, and new ones stay private until you say otherwise.</p>
             <div class="drop" id="emptyDrop"><svg class="i" style="width:28px;height:28px;color:var(--acc-t)" aria-hidden="true"><use href="#i-upload"/></svg><p class="hint">Drag a file anywhere on this page, paste with Ctrl+V, or</p><button class="btn btn-blue" type="button" data-new>Choose a file</button></div>
           </div></div>
           <div class="paths">
@@ -4282,9 +4282,16 @@
   const offers = (type) => !S.limits.types || S.limits.types.includes(type);
   const acceptList = () => ['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'zip', ...APP_TYPES].filter(offers)
     .flatMap((t) => (t === 'html' ? ['.html', '.htm'] : t === 'md' ? ['.md', '.markdown'] : ['.' + t])).join(',');
+  // The formats in words, for the empty desk. A server that takes only links has none to name.
+  function offeredWords() {
+    const words = [['HTML', 'html'], ['Markdown', 'md'], ['React', 'jsx', 'tsx'], ['PDF', 'pdf'], ['BPMN', 'bpmn'], ['a zipped site', 'zip'], ['an app build', ...APP_TYPES]]
+      .filter(([, ...types]) => types.some(offers)).map(([word]) => word);
+    return words.length > 1 ? words.slice(0, -1).join(', ') + ' or ' + words.at(-1) : words[0] || 'Links only';
+  }
   function offerTypes() {
     const { types, uploadBytes } = S.limits;
     $('fileIn').accept = acceptList();
+    $('emTypes').textContent = offeredWords().replace(/^a/, 'A');
     if (!types) return;
     for (const o of qsa('#type option')) if (!offers(o.value)) o.remove();
     if (!offers('redirect')) qs('input[name=src][value=link]').closest('label').remove();

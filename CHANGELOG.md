@@ -46,6 +46,7 @@
 - Replacing an app build from an old dashboard tab is refused when a different file has taken the address since.
 - A file whose stored record is damaged can no longer be deleted by a request to its address. Storage and file limits now count it, and **Settings → Usage** says so.
 - After you publish a private file, the dashboard shows the date its key ends. The date was missing.
+- With `ALLOWED_TYPES` set, the empty dashboard names only the formats the server accepts.
 - Details asks for a date when you enter only an expiry time.
 - Trash shows which file you are about to restore or delete when two have the same title. The buttons carry the title and slug for screen readers, and the question and the message after it show both. Questions in Details and the library do the same. Pins, versions and feedback show their ID, draft or date, projects show their full path, and API keys that share a name show their prefix.
 - The pull request comments in the [preview](docs/ci-preview.md) and Playwright workflows link to the artifact address when you use `CONTENT_URL`. Copy the workflow again to get this.
