@@ -142,6 +142,7 @@
 ### Fixed
 
 - **A password says what it does not cover before you set it.** With pinned links on a file, the form says they keep opening without the password, and shows them.
+- A file that is too big for the server says so and names the limit, instead of asking you to empty a Trash that holds nothing.
 - **A link past its date says it ended.** A client who opens a private or pinned link after its end reads "This link has ended" instead of "This link does not work". Any other link answers as before.
 - **The first file an agent publishes shows up.** An empty library that is open shows it as soon as it sees it and says it is there, instead of keeping it behind a button nobody could see.
 - **A yes says who and to what.** The message, the page title and search name a file as its card does, so two files with one title stay apart, and they name the client when the client typed a name.
