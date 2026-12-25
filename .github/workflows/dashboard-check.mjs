@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Dashboard guard for the smoke suite.
 //
-// The dashboard is a single public/index.html: ~1150 lines of inline JS, no build step,
-// no module graph, nothing else in CI ever looks at it. This runs the cheapest set of
-// checks that still go red on a real dashboard break, and it needs no browser:
+// The dashboard is public/index.html plus plain scripts and stylesheets in public/dashboard/,
+// no build step, no module graph, and nothing else in CI ever looks at it. This runs the cheapest
+// set of checks that still go red on a real dashboard break, and it needs no browser:
 //
-//   1. GET / serves the app shell, as HTML, from the running instance
-//   2. the inline script still parses (a syntax error anywhere in it fails here)
+//   1. GET / serves the app shell, as HTML, from the running instance, and its files are served
+//   2. the scripts still parse, one by one and side by side (they share one global scope)
 //   3. every element the script grabs by id is still in the markup (a deleted or
 //      renamed element makes the script throw on the first line that touches it)
 //   4. GET /api/auth/session still answers with the fields the boot path branches on
@@ -67,33 +67,46 @@ for (const type of types) {
 console.log(`ok: the compose type select offers all ${types.length} publishable types`);
 console.log('ok: dashboard shell served');
 
-// --- 2. the inline script parses ---
+// The stylesheets and scripts: served under a name that carries their content, and kept for good.
+const assets = [...html.matchAll(/(?:href|src)="(\/dashboard\/[^"]+)"/g)].map((m) => m[1]);
+if (assets.length === 0) fail('dashboard names no file under /dashboard/');
+const sources = [];
+for (const url of assets) {
+  const got = await fetch(base + url);
+  if (got.status !== 200) fail(`GET ${url} returned ${got.status}`);
+  const script = url.endsWith('.js');
+  const type = got.headers.get('content-type') || '';
+  if (!type.startsWith(script ? 'text/javascript' : 'text/css')) fail(`GET ${url} is served as '${type}'`);
+  if (!(got.headers.get('cache-control') || '').includes('immutable')) fail(`GET ${url} may not be kept by the browser`);
+  const body = await got.text();
+  if (script) sources.push([url, body]);
+}
+const stale = await fetch(base + assets[0].replace(/\.[0-9a-f]{12}\./, '.000000000000.'));
+if (stale.status !== 404) fail(`a name with an old hash returned ${stale.status}, so a browser could keep the wrong file for good`);
+console.log(`ok: all ${assets.length} dashboard files are served`);
 
-// Attributes allowed, so a later `<script defer>` is still parsed instead of silently
-// skipped. `src` scripts have no inline body to check and would fail the empty-body parse.
-const SCRIPT_RE = /<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g;
-const scripts = [...html.matchAll(SCRIPT_RE)];
-if (scripts.length === 0) fail('dashboard has no inline script');
+// --- 2. the scripts parse ---
 
-for (const match of scripts) {
-  // Line numbers in a parse error should point at public/index.html, not at the fragment.
-  const lineOffset = html.slice(0, match.index).split('\n').length - 1;
+const parse = (code, filename) => {
   try {
-    new vm.Script(match[1], { filename: 'public/index.html', lineOffset });
+    new vm.Script(code, { filename });
   } catch (err) {
     // The first stack frames carry the file, the line and the offending source.
     console.error(err.stack.split('\n').slice(0, 4).join('\n'));
     fail(`dashboard script does not parse: ${err.message}`);
   }
-}
-console.log(`ok: dashboard inline script parses (${scripts.length} block(s))`);
+};
+for (const [url, body] of sources) parse(body, url);
+// Joined, because two files declaring one name parse alone and fail in the browser.
+parse(sources.map(([, body]) => body).join('\n'), 'all dashboard scripts');
+console.log(`ok: the ${sources.length} dashboard scripts parse, alone and together`);
 
 // --- 3. every id the script grabs still exists in the markup ---
 
-const code = scripts.map((m) => m[1]).join('\n');
+const code = sources.map(([, body]) => body).join('\n');
 // Ids declared by the script itself (inside template strings) do not count: the point is
 // that the static markup still carries what the script reaches for on load.
-const markup = html.replace(SCRIPT_RE, '');
+const markup = html.replace(/<script[^>]*>[\s\S]*?<\/script>/g, '');
 const declared = new Set([...markup.matchAll(/\sid=["']([^"']+)["']/g)].map((m) => m[1]));
 const grabbed = new Set([
   ...[...code.matchAll(/\$\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]),

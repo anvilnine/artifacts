@@ -2180,7 +2180,7 @@ curl -sf -X DELETE "$BASE/api/artifacts/ci-apk" -H "$AUTH" > /dev/null
 echo "ok: app build upload, install page and download"
 
 # --- dashboard: the served shell parses and still lines up with its own markup ---
-# Nothing else in CI loads `/`, so a broken inline script in public/index.html used to
+# Nothing else in CI loads `/`, so a broken dashboard script used to
 # ship green. No browser here; see the header of dashboard-check.mjs for what that
 # leaves uncovered.
 node "$(dirname "$0")/dashboard-check.mjs" "$BASE"

@@ -81,6 +81,7 @@ import {
   countRedirectsByKey,
 } from './lib/redirect.js';
 import { fillShell } from './lib/shells.js';
+import { loadDashboard } from './lib/dashboard-assets.js';
 import {
   wantsHtmlPage,
   NOT_FOUND_COPY,
@@ -250,8 +251,9 @@ const BPMN_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'bpmn.html')
 const APP_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'app.html'), 'utf8');
 const PASSWORD_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'password.html'), 'utf8');
 const NOT_FOUND_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'not-found.html'), 'utf8');
-// The console is a shell like any other now: read once, branding filled per request.
-const DASHBOARD_SHELL = await fs.readFile(path.join(__dirname, 'public', 'index.html'), 'utf8');
+// The dashboard page, and the stylesheets and scripts it names under /dashboard/. Read once; the
+// page's branding is filled per request.
+const dashboard = await loadDashboard(path.join(__dirname, 'public'));
 
 // Per-artifact visibility. Absent meta.visibility === 'public' (today's behavior:
 // anyone with the unguessable link views). 'private' and 'password' are gated at
@@ -3932,9 +3934,19 @@ app.get('/fonts/:file', (req, res, next) => {
   res.type('font/woff2').send(font);
 });
 
+// The dashboard's own code, the same for everyone: no session value goes into it. A name carries
+// the content's hash, so a browser may keep a file for good; any other name is a 404.
+app.get('/dashboard/:file', (req, res, next) => {
+  const asset = dashboard.assets.get(req.params.file);
+  if (!asset) return next();
+  res.set({ 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
+  res.type(asset.type).send(asset.body);
+});
+
 const DROPKILN_ICON = await fs.readFile(path.join(__dirname, 'public', 'dropkiln.svg'));
 const DROPKILN_FAVICON = await fs.readFile(path.join(__dirname, 'public', 'favicon.ico'));
 app.get('/dropkiln.svg', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=86400');
   res.type('image/svg+xml').send(DROPKILN_ICON);
 });
 
@@ -3970,7 +3982,7 @@ function dropDashboardCache() {
 }
 function dashboardPage() {
   if (dashboardPageCache === null) {
-    const html = fillShell(DASHBOARD_SHELL, dashboardBrandSlots(config.current.branding));
+    const html = fillShell(dashboard.html, dashboardBrandSlots(config.current.branding));
     // Set on the response below so express does not hash the body itself on every request. Same
     // value while the page is the same page, which is what an ETag is for.
     const tag = `W/"${crypto.createHash('sha1').update(html).digest('base64url')}"`;

@@ -1,0 +1,46 @@
+/* The file page. */
+.detail { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 40px; align-items: start; }
+.lift { --ear: 40px; position: relative; isolation: isolate; animation: lift .5s var(--ease); }
+.detail > .lift { position: sticky; top: 24px; }
+@keyframes lift { from { transform: translateY(24px) scale(.94) rotate(-1.5deg); opacity: 0; } }
+.lift::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: 18px; background: var(--shadow); transform: translate(8px, 9px); clip-path: polygon(0 0, calc(100% - var(--ear)) 0, 100% var(--ear), 100% 100%, 0 100%); }
+.lift-in { position: relative; background: var(--paper); border-radius: 18px; padding: 22px 24px 24px; clip-path: polygon(0 0, calc(100% - var(--ear)) 0, 100% var(--ear), 100% 100%, 0 100%); box-shadow: inset 0 0 0 3px var(--edge); }
+.lift-in::after { content: ''; position: absolute; top: 0; right: 0; width: var(--ear); height: var(--ear); background: linear-gradient(to top right, var(--fold) calc(50% - 2px), var(--edge) calc(50% - 2px) 50%, transparent 50%); border-left: 3px solid var(--edge); border-bottom: 3px solid var(--edge); border-bottom-left-radius: 12px; }
+.lift .fname { font-size: 14px; color: var(--acc-t); padding-right: 40px; }
+.lift h1 { margin: 8px 0 0; font-size: 34px; overflow-wrap: anywhere; padding-right: 30px; }
+.lift .stamps { position: static; flex-direction: row; align-items: center; margin-top: 12px; flex-wrap: wrap; gap: 8px; }
+.pvwrap { position: relative; border-radius: 10px; background: var(--well); box-shadow: inset 0 0 0 1.5px var(--hair); margin-top: 18px; overflow: hidden; aspect-ratio: 16 / 10; display: grid; }
+.pvwrap img.shot { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
+.pvwrap .pv { height: auto; margin: 0; padding: 18px 22px; zoom: 1.9; }
+.pv-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.pv-acts .hint { flex: 1 1 100%; }
+.share { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px; align-items: center; margin-top: 18px; }
+.qrbtn, .qrbtn:hover { padding: 0; border: 0; background: #fff; border-radius: 10px; box-shadow: inset 0 0 0 1.5px var(--hair); width: 112px; height: 112px; display: grid; place-items: center; overflow: hidden; color: #0C0B15; }
+.qrbtn img { width: 100px; height: 100px; image-rendering: pixelated; }
+.noqr { max-width: 140px; }
+.version-row, .retention { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.version-row { border-top: 1.5px solid var(--hair); padding-top: 12px; margin-top: 12px; }
+.version-row > div, .version-row > b, .retention label { flex: 1 1 150px; }
+.retention select { width: auto; }
+.retention { margin-bottom: 8px; }
+.version-source { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45dvh; overflow: auto; padding: 14px; border-radius: 12px; background: var(--well); }
+.kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0 0 14px; font-size: 13px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
+.danger { box-shadow: inset 0 0 0 1.5px var(--danger); background: color-mix(in srgb, var(--danger-bg) 55%, var(--paper)); }
+.danger h2 { color: var(--danger); }
+.dz { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1.5px solid color-mix(in srgb, var(--danger) 28%, transparent); }
+.dz:first-of-type { border-top: 0; }
+.dz p { flex: 1; color: var(--muted); font-size: 13px; min-width: 0; }
+.dz b { display: block; color: var(--ink); }
+@media (max-width: 1100px) {
+  .detail { grid-template-columns: minmax(0, 1fr); }
+  .detail > .lift { position: relative; top: 0; }
+}
+/* ---- phone: designed, not squeezed ---- */
+@media (max-width: 760px) {
+  .detail { gap: 26px; }
+  .lift { --ear: 28px; } .lift-in { padding: 18px; } .lift h1 { font-size: 28px; }
+  .pvwrap .pv { zoom: 1.4; padding: 12px 14px; }
+  .share { grid-template-columns: minmax(0, 1fr); }
+  .dz { flex-wrap: wrap; } .dz .btn { flex: 1 1 100%; }
+}

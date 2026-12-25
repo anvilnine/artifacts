@@ -1,0 +1,95 @@
+// Sign in, first run and startup. Loads last.
+'use strict';
+
+// ---------------------------------------------------------------------------------------------
+// Sign in, first run, boot
+// ---------------------------------------------------------------------------------------------
+let SETUP = false;
+let ELSEWHERE = null; // { url } when another service signs people in
+function showLock(msg) {
+  qsa('dialog[open]').forEach((d) => d.close());
+  closeMenu(true);
+  hideToast();
+  document.body.dataset.state = 'lock';
+  document.title = (SETUP ? 'Set up' : 'Sign in') + ' · ' + PRODUCT;
+  $('lockTitle').textContent = SETUP ? 'Set up ' + PRODUCT : 'Sign in';
+  $('lockSub').textContent = SETUP ? 'Create the admin account for this server.' : 'Your files, links and keys live on this server.';
+  $('lockOwn').hidden = !SETUP;
+  $('lockUserHint').hidden = !SETUP;
+  $('lockPassHint').hidden = !SETUP;
+  $('lockSubmit').textContent = SETUP ? 'Create account' : 'Sign in';
+  $('lockPass').setAttribute('autocomplete', SETUP ? 'new-password' : 'current-password');
+  $('lockPass').value = '';
+  $('lockError').textContent = msg || '';
+  // Another service signs people in here, so there is no password to ask for.
+  if (ELSEWHERE) {
+    $('lockForm').hidden = $('lockFoot').hidden = true;
+    $('lockLink').hidden = !ELSEWHERE.url;
+    if (ELSEWHERE.url) $('lockLink').href = ELSEWHERE.url;
+    $('lockSub').textContent = (msg ? 'Your session ended. ' : '') + 'Open this dashboard from your account page.';
+    return;
+  }
+  setTimeout(() => ($('lockUser').value ? $('lockPass') : $('lockUser')).focus(), 30);
+}
+function sessionLost() {
+  if (document.body.dataset.state !== 'app') return;
+  SETUP = false;
+  showLock('Your session ended. Sign in again to carry on.');
+}
+function shakeLock() { const c = $('lockCard'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); }
+guardSubmit($('lockForm'), async () => {
+  const username = $('lockUser').value.trim(), password = $('lockPass').value;
+  $('lockError').textContent = '';
+  if (!username || !password) { $('lockError').textContent = 'Enter your username and password.'; shakeLock(); return (username ? $('lockPass') : $('lockUser')).focus(); }
+  if (SETUP && !/^[a-zA-Z0-9._-]{3,32}$/.test(username)) { $('lockError').textContent = 'Usernames are 3 to 32 letters, digits, dots, dashes or underscores.'; return $('lockUser').focus(); }
+  if (SETUP && password.length < 8) { $('lockError').textContent = 'The password needs at least 8 characters.'; return $('lockPass').focus(); }
+  let res = null, d = {};
+  try {
+    res = await fetch(SETUP ? '/api/auth/setup' : '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
+    d = await res.json().catch(() => ({}));
+  } catch {}
+  if (!res) { $('lockError').textContent = 'Network error. Check your connection and try again.'; return shakeLock(); }
+  if (!res.ok) {
+    $('lockError').textContent = res.status === 401 ? 'That username and password do not match.' : res.status === 429 ? 'Too many tries. Wait a few minutes, then try again.' : (d.error || 'Sign in failed.');
+    shakeLock();
+    return $('lockPass').focus();
+  }
+  CSRF = d.csrf || '';
+  S.user = d.username || username;
+  store.set('dk-user', S.user);
+  SETUP = false;
+  showApp();
+});
+
+async function showApp() {
+  document.body.dataset.state = 'app';
+  $('whoName').textContent = S.user;
+  $('whoAv').textContent = $('whoAv2').textContent = (S.user || 'a').slice(0, 1);
+  $('whoBtn').setAttribute('aria-label', 'Account menu, ' + S.user);
+  $('whoBtn2').setAttribute('aria-label', 'Account menu, ' + S.user);
+  $('whoHost').textContent = hostOf();
+  S.loaded = false;
+  S.loadError = '';
+  // After a session ended and someone signed in again, the key list is that of the new session.
+  renderConnect.loaded = false;
+  $('keyReveal').innerHTML = '';
+  route(true);
+  await Promise.all([loadConfig(), loadData()]);
+  if (S.route.name === 'file' && bySlug(S.route.slug)) remember(S.route.slug);
+  renderAll();
+}
+(async () => {
+  try {
+    const s = await fetch('/api/auth/session', { cache: 'no-store' }).then((r) => r.json());
+    ELSEWHERE = s.signInElsewhere || null;
+    if (ELSEWHERE) {
+      S.user = 'Owner';
+      $('pwFields').hidden = $('pwSave').hidden = true;
+    }
+    // Signed in but holding no token (the page came from a cache or a frame) counts as signed
+    // out: signing in hands one back.
+    if (s.authenticated && CSRF) return showApp();
+    SETUP = !!s.needsSetup;
+  } catch {}
+  showLock();
+})();
