@@ -17,6 +17,8 @@ test('CLI replaces a zip with one PUT and sends link lifetimes to the right endp
   const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
+    // The look for a file of the same name fails here, and the publish must not.
+    if (req.method === 'GET' && req.url === '/api/artifacts') return res.writeHead(500).end();
     requests.push({ method: req.method, url: req.url, body: Buffer.concat(chunks) });
     res.end(JSON.stringify({ slug: 'demo', url: 'https://example.test/a/demo/?k=token', visibility: 'private', files: 1 }));
   });
@@ -114,6 +116,25 @@ test('--require-installable uses a route that an older server does not have', as
   old = false;
   await update();
   assert.deepEqual(new Set(requests), new Set(['PUT /api/artifacts/demo/app/installable?type=ipa&filename=Kiln.ipa']));
+});
+
+test('a second publish names the first file, and a folder is sent to deploy, in words a shell takes back', async (t) => {
+  const srv = await startServer();
+  t.after(() => srv.stop());
+  const dir = await tmpDir();
+  const file = join(dir, "it's a draft.md");
+  await writeFile(file, '# Plan');
+  const script = fileURLToPath(new URL('../cli.js', import.meta.url));
+  const run = (...args) => promisify(execFile)(process.execPath, [script, ...args], { env: { PATH: process.env.PATH, ARTIFACTS_URL: srv.base, ARTIFACTS_API_KEY: TEST_KEY } });
+  const first = await run('publish', file);
+  assert.doesNotMatch(first.stderr, /second file/);
+  const slug = new URL(first.stdout.trim()).pathname.split('/').at(-1);
+  const command = (await run('publish', file)).stderr.match(/use: (artifacts update .+)/)[1];
+  const { stdout } = await promisify(execFile)('/bin/sh', ['-c', `artifacts() { printf '%s\\n' "$@"; }; ${command}`]);
+  assert.deepEqual(stdout.trim().split('\n'), ['update', slug, file]);
+  await assert.rejects(run('publish', dir), /artifacts deploy/);
+  await writeFile(join(dir, 'a.png'), 'x');
+  await assert.rejects(run('publish', join(dir, 'a.png')), /PNG files cannot be published/);
 });
 
 test('source gives the files of a site as a ZIP, never the page the site has at that address', async (t) => {

@@ -905,8 +905,9 @@ curl -sf -X DELETE "$BASE/api/artifacts/ci-proj-ws" -H "$AUTH" > /dev/null
 
 # non-ASCII project accepted
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"<h1>u</h1>","type":"html","slug":"ci-proj-uni","project":"Café"}')
+  -d '{"content":"<h1>u</h1>","type":"html","slug":"ci-proj-uni","project":"Café & Søn, O\u0027Brien (A+B)"}')
 expect_code 201 "$code" "unicode project accepted"
+curl -s "$BASE/api/artifacts?project=Caf%C3%A9%20%26%20S%C3%B8n%2C%20O%27Brien%20%28A%2BB%29" -H "$AUTH" | grepq '"ci-proj-uni"' || fail "a project named like a client is not found"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-proj-uni" -H "$AUTH" > /dev/null
 
 # ?project= filter includes matches and excludes non-matches
