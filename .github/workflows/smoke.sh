@@ -183,7 +183,7 @@ for method in PATCH POST DELETE; do
   path="$item"
   if [ "$method" = POST ]; then path="$item/trash"; fi
   out=$(curl -s -w '%{http_code}' -X "$method" "$path?updatedAt=$old" -H "$AUTH" -H "$JSON" -d '{"title":"Stale"}')
-  case "$out" in *'"code":"changed_elsewhere"}409') ;; *) fail "stale $method: $out" ;; esac
+  case "$out" in *'"code":"changed_elsewhere"'*'}409') ;; *) fail "stale $method: $out" ;; esac
 done
 [ "$(list_field ci-stamp title)" = Keep ] || fail "a stale write changed or removed the file"
 curl -sf -X POST "$item/trash?updatedAt=$stamp" -H "$AUTH" >/dev/null
@@ -800,20 +800,24 @@ expect_code 404 "$code" "the pdf sub-path after converting away"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-conv" -H "$AUTH" > /dev/null
 echo "ok: every type conversion serves the type it was given"
 
-# T2.1.19: a PUT is a replace, and `type` falls back to html when the body leaves it out, so an
-# update that omits it converts the artifact and drops the source the old type owned. Z kept the
-# behaviour and had the docs say so on every surface that describes a PUT. This is the case that
-# keeps that claim honest. The two exceptions refuse instead, and both are covered where their own
-# blocks are: a pdf answers 400, a zip site answers 400 on any inline PUT.
+# T2.1.19: an update that leaves `type` out keeps the stored one, over REST and MCP. It used to
+# rewrite the artifact as html and drop its source. A pdf and a zip site refuse instead, and are
+# covered where their own blocks are.
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"# no type given\n\nhi","type":"md","slug":"ci-notype","visibility":"public"}' > /dev/null
+  -d '{"content":"# first\n\nhi","type":"md","slug":"ci-notype","visibility":"public"}' > /dev/null
 curl -sf -X PUT "$BASE/api/artifacts/ci-notype" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"<h1>became html</h1>"}' > /dev/null
-[ "$(list_field ci-notype type)" = 'html' ] || fail "a PUT with no type left the md artifact as md"
-[ "$(curl -s "$BASE/a/ci-notype/source")" = '<h1>became html</h1>' ] \
-  || fail "the converted artifact does not serve the html it was given"
+  -d '{"content":"# over rest"}' > /dev/null
+[ "$(list_field ci-notype type)" = 'md' ] || fail "a PUT with no type changed the md artifact's type"
+[ "$(curl -s "$BASE/a/ci-notype/source")" = '# over rest' ] || fail "a PUT with no type lost the md source"
+curl -sf -X POST "$BASE/mcp" -H "$AUTH" -H "$JSON" -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"update_artifact","arguments":{"slug":"ci-notype","content":"# over mcp"}}}' > /dev/null
+[ "$(list_field ci-notype type)" = 'md' ] || fail "update_artifact with no type changed the md artifact's type"
+[ "$(curl -s "$BASE/a/ci-notype/source")" = '# over mcp' ] || fail "update_artifact with no type lost the md source"
+curl -sf -X PUT "$BASE/api/artifacts/ci-notype" -H "$AUTH" -H "$JSON" \
+  -d '{"content":"<h1>asked for</h1>","type":"html"}' > /dev/null
+[ "$(list_field ci-notype type)" = 'html' ] || fail "a PUT that names html did not convert the artifact"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-notype" -H "$AUTH" > /dev/null
-echo "ok: a PUT with no type converts the artifact to html"
+echo "ok: an update with no type keeps the type"
 
 # a copy keeps the target
 dupslug=$(curl -s -X POST "$BASE/api/artifacts/ci-redir/duplicate" -H "$AUTH" -H "$JSON" \
@@ -1171,7 +1175,7 @@ expect_code 201 "$code" "zip duplicate"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-zip-dup/css/s.css")
 expect_code 200 "$code" "zip duplicate asset served"
 
-# T2.1.19: the other exception to "an omitted type converts the artifact". A zip site is many
+# T2.1.19: the other exception to "an omitted type keeps the stored one". A zip site is many
 # files and a PUT carries one body, so an inline PUT is refused whether or not it names a type,
 # and the site keeps serving.
 for zipput in '{"content":"<h1>flattened</h1>"}' '{"content":"<h1>flattened</h1>","type":"html"}'; do
@@ -1588,9 +1592,9 @@ for route in source link; do
   expect_code 404 "$code" "trashed $route unavailable"
 done
 out=$(curl -s -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$trash_body")
-case "$out" in *'"code":"name_taken"}409') ;; *) fail "Trash reserves the slug: $out" ;; esac
+case "$out" in *'"code":"name_taken"'*'}409') ;; *) fail "Trash reserves the slug: $out" ;; esac
 out=$(curl -s -w '%{http_code}' -X PUT "$trash_item" -H "$AUTH" -H "$JSON" -d '{"content":"replacement","type":"html"}')
-case "$out" in *'"code":"artifact_in_trash"}404') ;; *) fail "replace cannot overwrite Trash: $out" ;; esac
+case "$out" in *'"code":"artifact_in_trash"'*'}404') ;; *) fail "replace cannot overwrite Trash: $out" ;; esac
 code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$trash_row?trashedAt=2000-01-01T00:00:00.000Z" -H "$AUTH")
 expect_code 409 "$code" "stale Trash view cannot delete a later copy"
 curl -sf -X POST "$trash_row/restore?trashedAt=$stamp" -H "$AUTH" > /dev/null
@@ -2020,6 +2024,7 @@ mcp_version=$(printf '%s' "$mcp_init" | sed -n 's/.*"serverInfo":{[^}]*"version"
 [ -n "$mcp_version" ] || fail "MCP initialize returned no serverInfo version (got: $mcp_init)"
 [ "$mcp_version" = "$pkg_version" ] || fail "MCP serverInfo version '$mcp_version' != package.json '$pkg_version'"
 echo "ok: MCP serverInfo version matches package.json"
+printf '%s' "$mcp_init" | grepq '"instructions":"' || fail "MCP initialize sent no instructions"
 
 # --- MCP tools: the list matches what server.js registers, and publish/list/tags/delete round-trip ---
 # The transport is stateless (sessionIdGenerator: undefined), so each POST stands on its own
@@ -2074,6 +2079,15 @@ registered_tools=$(grep -c '^  server.registerTool(' "$REPO_DIR/server.js" || tr
 [ "$listed_tools" = "$registered_tools" ] \
   || fail "MCP tools/list served $listed_tools tools, server.js registers $registered_tools"
 echo "ok: MCP tools/list serves all $registered_tools registered tools"
+# A label left out reads as "destructive" or "open world" in a client, so every tool sends all four.
+printf '%s' "$mcp_tools" | node -e '
+  const line = require("node:fs").readFileSync(0, "utf8").split("\n").find(s => s.startsWith("data:"));
+  const hints = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"];
+  const bad = JSON.parse(line.slice(5)).result.tools.filter(({ title, annotations: a }) =>
+    !title || !hints.every(h => typeof a?.[h] === "boolean") || (a.readOnlyHint && a.destructiveHint));
+  if (bad.length) { console.error(bad.map(t => t.name).join(", ")); process.exit(1); }
+' || fail "an MCP tool has no title, lacks a label or is read-only and destructive at once"
+echo "ok: every MCP tool has a title and all four labels"
 
 # Clear both slugs this block uses before claiming them. An abort anywhere between here and
 # the delete at the end leaves ci-mcp published, and MCP publish 409s on a duplicate slug, so
@@ -2219,11 +2233,37 @@ printf '%s' "$mcp_card" | grepq -F "\"structuredContent\":{\"url\":\"$BASE/a/ci-
 if printf '%s' "$mcp_card" | grepq -E '"(password|tokenEpoch|visibilityId|keyId)":'; then
   fail "MCP card exposed internal metadata"
 fi
+# An agent with only these tools needs the new link after a change of access.
+mcp_change() { # mcp_change <id> <tool> <args-json> -> the link in structuredContent
+  mcp_call "$1" tools/call "{\"name\":\"$2\",\"arguments\":$3}" | sed -n 's/.*"structuredContent":{"url":"\([^"]*\)".*/\1/p'
+}
+link=$(mcp_change 83 set_artifact_visibility '{"slug":"ci-vis-default","visibility":"public"}')
+[ "$link" = "$BASE/a/ci-vis-default" ] || fail "set_artifact_visibility public returned '$link'"
+old_link=$(mcp_change 84 set_artifact_visibility '{"slug":"ci-vis-default","visibility":"private"}')
+expect_code 200 "$(curl -sL -c /dev/null -o /dev/null -w '%{http_code}' "$old_link")" "link from set_artifact_visibility private"
+new_link=$(mcp_change 85 rotate_artifact_link '{"slug":"ci-vis-default"}')
+expect_code 200 "$(curl -sL -c /dev/null -o /dev/null -w '%{http_code}' "$new_link")" "link from rotate_artifact_link"
+expect_code 404 "$(curl -sL -c /dev/null -o /dev/null -w '%{http_code}' "$old_link")" "link from before rotate_artifact_link"
+echo "ok: MCP access changes return the link that works now"
 curl -sf -X PATCH "$BASE/api/artifacts/ci-vis-default" -H "$AUTH" -H "$JSON" -d '{"disabled":true}' > /dev/null
 mcp_unavailable=$(mcp_call_as "$mcp_read_key" 82 tools/call '{"name":"get_artifact_card","arguments":{"slug":"ci-vis-default"}}')
 printf '%s' "$mcp_unavailable" | grepq '"isError":true' || fail "MCP card offered a disabled artifact"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-vis-default" -H "$AUTH" > /dev/null
 echo "ok: MCP cards keep private access and refuse disabled artifacts"
+
+# A refusal has to carry its code and what to do next, or an agent with only these tools is stuck. The
+# library answers a wrong argument itself, so an update of it can drop the fields there.
+mcp_refusal() { # mcp_refusal <id> <tool> <args-json> -> "<status> <code>", if text and next_step are there
+  mcp_call "$1" tools/call "{\"name\":\"$2\",\"arguments\":$3}" | sed -n 's/^data: //p' | node -e '
+    const { isError, content, structuredContent: s } = JSON.parse(require("node:fs").readFileSync(0, "utf8")).result;
+    if (isError && s.next_step && content[0].text.includes(s.code) && content[0].text.includes(s.next_step)) console.log(s.status, s.code);'
+}
+[ "$(mcp_refusal 87 publish_artifact '{"slug":"ci-mcp","content":"x"}')" = '409 name_taken' ] || fail "MCP refusal of a taken name"
+[ "$(mcp_refusal 88 update_artifact '{"slug":"ci-mcp","content":"x","expectedRevision":"old"}')" = '409 content_changed' ] || fail "MCP refusal of a stale edit"
+[ "$(mcp_refusal 89 publish_artifact '{"type":"html"}')" = '400 invalid_request' ] || fail "MCP refusal of a wrong argument"
+expect_code '404 application/json; charset=utf-8' "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$BASE/api/no-such-route" -H "$AUTH")" "unknown API route"
+expect_code '404 application/json; charset=utf-8' "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$BASE/api/artifacts/ci-no-such/source" -H "$AUTH")" "source of a missing file"
+echo "ok: refusals over MCP and the API say what to do next"
 
 # publish sits one rank above read. The refusal arrives as a tool result carrying isError,
 # not as a JSON-RPC error, so a check for '"error"' would never match it.
@@ -2713,7 +2753,7 @@ cmp -s "$APP_DL" "$APP_FIXTURE" || fail "the apk download is not the uploaded fi
 # This server makes no APK from a bundle, so the install check refuses one and the APK stays up.
 out=$(curl -s -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-apk/app/installable" \
   -H "$AUTH" --data-binary "@$REPO_DIR/test/fixtures/app/sample.aab")
-case "$out" in *'"code":"build_not_installable"}422') ;; *) fail "the install check took an aab: $out" ;; esac
+case "$out" in *'"code":"build_not_installable"'*'}422') ;; *) fail "the install check took an aab: $out" ;; esac
 curl -sf -o "$APP_DL" "$BASE/a/ci-apk/app.apk" || fail "a refused build took the last one down"
 cmp -s "$APP_DL" "$APP_FIXTURE" || fail "a refused build changed the last one"
 rm "$APP_DL"

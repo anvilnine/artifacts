@@ -57,30 +57,15 @@ The `[read|publish|full]` tag on each route is the minimum key scope required (`
 
 Semantics:
 
-- A refusal is `{"error": "..."}`. Some also carry a `code`, a fixed name for a client that has to tell two answers with one status apart. The text in `error` can change:
-
-  | `code` | Status | Meaning |
-  |---|---|---|
-  | `name_taken` | 409 | Another file, or one in Trash, has this address. Also a project path that exists. This is the only `409` that another name solves. |
-  | `changed_elsewhere` | 409 | The record changed since you read it: `updatedAt`, `createdAt` or `trashedAt` does not match. |
-  | `content_changed` | 409 | The content changed since you read it. The answer has `currentRevision`. |
-  | `artifact_not_found` | 404 | A replace or delete found nothing, and the address is free. |
-  | `artifact_in_trash` | 404 or 409 | The file is in Trash and keeps its address. |
-  | `record_damaged` | 404 or 409 | Something is stored at the address, but its record cannot be read or names another file. |
-  | `rename_unfinished` | 409 | A rename of this file stopped halfway. Try again later. |
-  | `build_not_installable` | 422 | The upload asked for a build that can install, and this one cannot. |
-  | `no_room_files` | 409 | The server holds as many files as it may. Move one to Trash. |
-  | `no_room_storage` | 413 | The upload does not fit. Delete files from Trash or keep fewer earlier versions. |
-  | `export_running` | 429 | A download of everything is already running. `Retry-After` says when to try again. |
-
+- Every refusal has a `code`. See [Errors](#errors).
 - `limits` in `GET /api/usage` is `null` unless `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` is set. Otherwise it is `{bytes, parts: {current, versions, previews, pins, trash}, files, damaged, limitBytes, limitFiles}`. The parts add up to `bytes`. `pins` holds pinned copies and the feedback on them. A file in Trash counts under `trash` with all it keeps. `damaged` is the number of files whose stored record cannot be read. They count toward both limits. It also has `largest`, the five files that take the most room, and `history` and `picture`, the live file with the most earlier versions and the largest preview (or `null`). When the server cannot count the files just now, it still answers, with `report` or `limits` set to `null`.
 - A new file without a title uses its HTML title or first heading when available, then the original file name in words. Pass `filename` in the publish body or query string. Use the query string for ZIPs and app builds, and to name an upload that exceeds the body limit before the server can read it. A replacement keeps its title when you omit `title`.
 - Body limits by caller: a key with `publish` scope or better, and an admin session, get 10 MB of JSON (50 MB on the zip route, `APP_MAX_MB` on the app routes, 200 MB by default). Everyone else gets 256 kB, because no route here takes a bigger body below `publish` scope. The credential routes (`/api/auth/*`, `/a/:slug/unlock`) get 16 kB whoever is calling.
-- Over whichever body limit applied is a `413` with `{"error":"body too large: the limit on this request is 256 kb"}`, naming the limit the request actually hit rather than every limit there is. A body the JSON parser refuses is a `400` with `{"error":"invalid JSON body: expected a JSON object"}`, which includes a bare `null`, `"x"`, `5` or `true`: the parser is in strict mode, so only an object or an array counts as a body. A body the parser refuses before it gets that far answers its own `4xx` carrying the parser's own message, and the full set is `invalid JSON body: expected a JSON object` (400), `unsupported charset "X"` (415), `unsupported content encoding "X"` (415), `content encoding unsupported` (415), `request aborted` (400) and `request size did not match content length` (400). Each one repeats only what the request itself carried. Everything else is a `500` with `{"error":"internal server error"}` and nothing else, apart from the one `503` in the write-queue bullet below, so a 5xx still never means your request was malformed.
+- Over whichever body limit applied is a `413` whose `error` is `body too large: the limit on this request is 256 kb`, naming the limit the request actually hit rather than every limit there is. A body the JSON parser refuses is a `400` whose `error` is `invalid JSON body: expected a JSON object`, which includes a bare `null`, `"x"`, `5` or `true`: the parser is in strict mode, so only an object or an array counts as a body. A body the parser refuses before it gets that far answers its own `4xx` carrying the parser's own message, and the full set is `invalid JSON body: expected a JSON object` (400), `unsupported charset "X"` (415), `unsupported content encoding "X"` (415), `content encoding unsupported` (415), `request aborted` (400) and `request size did not match content length` (400). Each one repeats only what the request itself carried. Everything else is a `500` with `{"error":"internal server error"}` and nothing else, apart from the one `503` in the write-queue bullet below, so a 5xx still never means your request was malformed.
 - Large bodies from a caller below `publish` scope are capped: 20 a minute per client IP, counting any request that carries a body and declares 256 kB or more in `Content-Length`, whatever its method or route. A chunked body declares no length and never counts; the 256 kB parser below is what bounds it. Over the budget is a `429` with `Retry-After` and `{"error":"too many large publishes, try again later"}`. The check runs above the body parser, so a refused request is never buffered. A key that may publish and an admin session never count against it, and an ordinary write is a few kB and never touches it. See [rate limiting and the edge](deploy.md#rate-limiting-and-the-edge).
 - Within one server process, writes to one slug run one at a time, so a `PUT`, `PATCH`, `DELETE` or duplicate waits for the write ahead of it. One write gets 3 minutes, which clears the longest publish this server can be asked to make (a zip deploy is one handler writing every file in the archive). A storage call that has not answered by then answers `503` with `{"error":"the storage backend did not answer in time; retry"}` and `Retry-After: 5`. The server is fine and that one call is not, which is why it is worth retrying. The slug is not handed on: the stalled call is still running and cannot be cancelled, so letting the next write land underneath it meant the stalled one put its own snapshot back on top and undid a visibility flip or a token rotation with a `200` on it. It may still land later, so a retry can find the change already made.
 - Everyone queued behind that write hears the same `503` at the same moment, and their writes are dropped where they stand rather than run later. Otherwise the caller in front got its answer and the callers in line got nothing at all: their writes never started, so their clocks never ran, and nothing else here closes an idle socket. A failure that is not a storage timeout (a `404` on a missing slug, a `409` on a taken one) belongs to the caller that made it and does not travel down the queue.
-- `type` is required on a `PUT` of anything that is not html. A `PUT` replaces the artifact, and `type` falls back to `html` when the body leaves it out, so an update that omits it rewrites a jsx, tsx, md or redirect artifact as an html page and deletes the files the old type owned, the source you uploaded among them. Every other optional field goes the other way and keeps its stored value when omitted (`title`, `tags`, `project`, `description`, `ogImage`, `frame`, `visibility`, `pdf`), which is what makes this one easy to miss. Two types refuse the call instead of converting: a pdf answers `400` (below), and a zip site refuses an inline `PUT` at all. `PATCH` never touches the body or the type, so reach for it when you only want to change metadata.
+- A `PUT` keeps the stored `type` when the body leaves it out, like every other optional field (`title`, `tags`, `project`, `description`, `ogImage`, `frame`, `visibility`, `pdf`). Send `type` only to convert the artifact, which deletes the files the old type owned, the source you uploaded among them. A pdf answers `400` without one (below), and a zip site refuses an inline `PUT` at all. `PATCH` never touches the body or the type.
 - `type: "pdf"` takes the file base64-encoded in `content` (a `data:application/pdf;base64,` prefix and wrapped lines are both fine). Max 7 MB measured on the decoded bytes. Two checks on the decoded body, both a `400`: it has to start with `%PDF-`, and it has to carry `%%EOF` in its last 1 KB, which is what a truncated upload fails. Nothing beyond those two is parsed. `GET /a/:slug` is a viewer page around the browser's own PDF viewer, `GET /a/:slug/file.pdf` is the file, and `?download=1` on it sends the same bytes as an attachment. Full behavior in [PDF](formats.md#pdf).
 - `PUT` on a pdf must name `type`. Where any other artifact converts, a pdf would lose bytes the caller cannot rebuild from anything it holds, so it is a `400` instead. Pass `type: "pdf"` to send new bytes, or another type to convert the artifact and drop the file.
 - PDF viewer controls: the `pdf` field takes `{mode, download}`. `mode` is `standard` (the default), `presentation` or `minimal`; `download` is a boolean, `true` by default. A patch naming one key keeps the other, `{"pdf": null}` restores both defaults, and an unknown key or value is a `400`. So is `pdf` on an artifact that is not a pdf, on any route that takes it. A `PUT` that omits `pdf` keeps the stored settings, the way it keeps `tags` and `project`; `{"pdf": null}` on a `PUT` resets them too. `POST /api/artifacts/:slug/duplicate` inherits the source's settings and takes a `pdf` override in the body, validated the same way. An artifact left on both defaults stores nothing and shows no `pdf` field in the list. `download: false` is viewer-level only: `/a/:slug/file.pdf` still answers with the bytes. See [What "disable download" actually does](formats.md#what-disable-download-actually-does).
@@ -110,6 +95,78 @@ Semantics:
   - `DELETE /api/projects?path=<path>` removes an empty project and every created path under it. A `409` names how many artifacts are still at or under it; move or delete those first.
   - Created paths live in one reserved key next to `config.json` (`DATA_DIR/artifacts/projects.json` on the local backend). Nothing is written until the first project is created, and a hand-edited entry this build refuses is skipped.
   - Known limit: project writes are ordered within one process only. Two replicas creating, deleting or renaming projects at the same moment each read, change and write `projects.json`, and the last write wins, so an empty folder one of them created can disappear. Artifacts are not affected (their `project` lives on each artifact). `config.json` behaves the same way.
+
+## Errors
+
+A refusal is JSON with the HTTP status. MCP tools return the same fields in `structuredContent`, with the
+`status` beside them, and the CLI prints them.
+
+```json
+{
+  "error": "slug \"launch\" already exists",
+  "code": "name_taken",
+  "next_step": "If this is the one you meant, update it. Otherwise ask for or choose another name."
+}
+```
+
+- `error` says what went wrong. The text can change, so do not match on it.
+- `code` is a fixed name from the table below.
+- `next_step` is one sentence for an agent: what to do now, or when to stop and ask. Left out when `error` says enough.
+- `docs_url` links the guide for this refusal, when there is one.
+- `retry_after` is the number of seconds in the `Retry-After` header.
+- `currentRevision` comes with `content_changed`.
+
+Pages under `/a/` answer visitors with a page or a line of text, and give the same answer for a file that is
+missing, turned off or locked. `POST /api/feedback` sends `error` without a `code` when the feedback service refuses.
+
+| `code` | Status | Meaning |
+|---|---|---|
+| `invalid_request` | 400, 415 | A field, the body or its encoding is wrong. `error` names it. |
+| `wrong_type` | 400 | This type of file cannot be read, changed or pinned this way. |
+| `password_required` | 400 | Password access needs a `password`. |
+| `link_is_public` | 400 | A public file has no secret link to replace. |
+| `key_missing` | 401 | The request has no key and no usable dashboard session. |
+| `key_invalid` | 401 | The server does not know this key. It was mistyped or revoked. |
+| `key_ended` | 401 | The key was right, but it has expired or was turned off. Only somebody who holds the whole key sees this. |
+| `admin_required` | 401 | The key works, but only the signed-in admin or the bootstrap key may do this. |
+| `sign_in_required` | 401 | Only the signed-in dashboard may do this. |
+| `wrong_password` | 401 | The password or user name is wrong. A shared file that does not exist gets the same answer. |
+| `link_ended` | 401 | A one-time download or sign-in link has expired or was used. |
+| `scope_missing` | 403 | The key works, but not for this. `error` names the scope. |
+| `not_allowed` | 403 | This server does not allow it, for example because uploads are paused or it does not take this type. |
+| `wrong_origin` | 403 | A page on another address sent the request. |
+| `reload_needed` | 403 | A review note came without the token of the open pin page. Reloading the page gives a new one. |
+| `artifact_not_found` | 404 | No file has this address. After `PUT`, `PATCH`, `DELETE`, a copy, or a call on pins, feedback or versions, the address is also free. Other routes give the same code for a file in Trash. |
+| `not_found` | 404 | A version, pin, key, project or preview does not exist, or the file is not in Trash. |
+| `route_not_found` | 404 | The API has no such path or method. |
+| `name_taken` | 409 | Another file, or one in Trash, has this address. Also a project path that exists. This is the only `409` that another name solves. |
+| `changed_elsewhere` | 409 | The record changed since you read it: `updatedAt`, `createdAt` or `trashedAt` does not match. Also a file that changed while its preview was drawn. |
+| `content_changed` | 409 | The content changed since you read it. The answer has `currentRevision`. |
+| `access_changed` | 409 | Somebody changed who can open the file after you picked the version to restore. |
+| `artifact_disabled` | 404, 409 | The file is turned off. |
+| `artifact_expired` | 409, 410 | The file has expired. |
+| `artifact_in_trash` | 404, 409 | The file is in Trash and keeps its address. |
+| `record_damaged` | 404, 409 | Something is stored at the address, but its record cannot be read or names another file. |
+| `rename_unfinished` | 409 | A rename of this file stopped halfway. Try again later. |
+| `source_missing` | 404, 409 | The record is there, but the stored content cannot be read. |
+| `storage_blocked` | 409 | The address leads outside the storage folder, usually through a symlink. |
+| `expiry_passed` | 409 | The expiry of a pin passed while it was being saved. |
+| `pin_limit` | 409 | The file has 10 pins, or its pins would take more than 32 MiB. |
+| `preview_blocked` | 409 | Automatic previews are off, cannot draw this type here, or an uploaded picture is in the way. |
+| `project_not_empty` | 409 | The project still has files. |
+| `setup_closed` | 409 | The server already has an admin account or keys. |
+| `setup_needed` | 409 | The server has no admin account yet. |
+| `no_room_files` | 409 | The server holds as many files as it may. Move one to Trash. |
+| `no_room_feedback` | 409 | A pin or the file cannot hold more feedback. |
+| `too_large` | 413 | The body or the file is over a limit. |
+| `no_room_storage` | 413 | The upload does not fit in the storage limit. |
+| `build_not_installable` | 422 | The upload asked for a build that can install, and this one cannot. |
+| `conversion_failed` | 422 | An Android App Bundle could not be turned into an APK. |
+| `too_many_requests` | 429 | Too many calls or failed passwords, or the server is busy. |
+| `export_running` | 429 | A download of everything is already running. |
+| `server_error` | 500 | The server failed. Its log has the reason. |
+| `preview_failed` | 502 | The browser on the server could not draw the preview. |
+| `storage_timeout` | 503 | The storage did not answer in time. The change may still have been saved. |
 
 ## Getting your files back
 
@@ -472,7 +529,7 @@ When the frame is globally disabled or off for an item, `/a/:slug` serves the ar
 ## Dashboard onboarding and feedback
 
 The routes below use the signed-in owner's session cookie and `X-Artifacts-Csrf` header.
-Calls without both receive `401` and `{"error":"unauthorized"}`.
+Calls without both receive `401` with the `code` `sign_in_required`.
 
 `GET /api/config` keeps its regular fields. `limits.types` is the allowed type list, or
 `null` when all formats are allowed. For the owner session it also returns these fields.

@@ -110,12 +110,12 @@ try {
   assert.equal(await p.inputValue('#search'), 'browser');
   assert.equal(await p.locator('#chips [data-rmchip="0"]').count(), 1);
   await Promise.all([
-    p.waitForResponse(r => r.url().endsWith('/api/artifacts/browser-public') && r.request().method() === 'PATCH' && r.ok()),
+    p.waitForResponse(r => new URL(r.url()).pathname === '/api/artifacts/browser-public' && r.request().method() === 'PATCH' && r.ok()),
     p.dragAndDrop('.card[data-s="browser-public"] .ttl', `#tabs a[href="${acme}"]`),
   ]);
   assert.equal((await (await s.api('GET','/api/artifacts')).json()).find(a => a.slug === 'browser-public').project, 'Acme');
   console.log('tabs reorder independently of filing, sidebar shortcuts respect typing');
-  await p.click('#density');
+  await p.locator('input[name=view][value=compact]').check();
   await p.press('[data-s="browser-private"] .ttl', 'Space');
   await p.locator('#inspectBody pre', {hasText:'<p>browser-private</p>'}).waitFor();
   assert.equal(await p.locator('#inspectBody pre *').count(), 0);
@@ -126,7 +126,7 @@ try {
   assert.equal(await p.getAttribute('#inspect', 'data-slug'), 'browser-private');
   await p.keyboard.press('Escape');
   await p.waitForSelector('#inspect', { state:'hidden' });
-  await p.click('#density');
+  await p.locator('input[name=view][value=grid]').check();
   await p.click('#chips [data-rmchip=all]');
   await p.fill('#search', '');
   await p.waitForSelector('[data-s="sample"]');
@@ -149,7 +149,8 @@ try {
     }
     console.log(view + ' opens all four link kinds in isolated tabs and blocks unavailable files');
   }
-  await p.click('[data-inspect="browser-public"]');
+  // A list row has no preview button of its own: Space on its name opens it.
+  await p.press('[data-s="browser-public"] .t a', 'Space');
   await p.locator('#inspectBody pre', {hasText:'<p>browser-public</p>'}).waitFor();
   await p.keyboard.press('Escape');
   await p.waitForSelector('#inspect', {state:'hidden'});
@@ -171,7 +172,13 @@ try {
   assert.equal((await fetch(s.base+'/a/browser-zip/asset.svg')).status,404);
 
   await p.setViewportSize({ width: 375, height: 812 });
-  await p.locator('input[name=view][value=grid]').check();
+  // On a phone the view is chosen in the sheet behind the filter button.
+  const onPhone = async view => {
+    await p.click('#filterBtn');
+    await p.selectOption('#dAsk [data-sheet=view]', view);
+    await p.click('#dAskOk');
+  };
+  await onPhone('grid');
   await p.tap('[data-s="browser-public"] .ttl');
   await p.waitForSelector('#vFile:not([hidden])');
   await p.goBack();
@@ -182,11 +189,12 @@ try {
   await p.goBack();
   await current('#library');
   const touched = ctx.waitForEvent('page');
-  await p.tap('[data-open="browser-public"]');
+  await p.tap('[data-file-menu="browser-public"]');
+  await p.locator('#menu .mi', {hasText:'Open in new tab'}).click();
   const mobileTab = await touched;
   await mobileTab.waitForURL('**/a/browser-public');
   await mobileTab.close();
-  await p.locator('input[name=view][value=list]').check();
+  await onPhone('list');
   await p.click('#tabProjects');
   await p.click('.plist a[href="#unfiled"]');
   await p.waitForSelector('#tabs a[href="#unfiled"][aria-current]');
@@ -301,13 +309,11 @@ try {
   await current('#starred');
   await p.click('[data-file-menu="browser-public"]');
   await p.locator('#menu .mi', {hasText:'Move to Trash'}).click();
-  await p.click('#dAskOk');
   await p.waitForSelector('#items [data-s="browser-public"]', {state:'detached'});
   assert.equal((await fetch(s.base + '/a/browser-public')).status, 404);
   await p.click('#railViews [href="#trash"]');
   await p.waitForSelector('[data-restore]');
   await p.click('[data-restore]');
-  await p.click('#dAskOk');
   await p.waitForSelector('[data-restore]', {state:'detached'});
   assert.equal((await fetch(s.base + '/a/browser-public')).status, 200);
   console.log('Recent, Starred, Disabled, Expiring soon, Trash and restore passed');
