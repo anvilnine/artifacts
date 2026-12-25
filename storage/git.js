@@ -129,7 +129,12 @@ export async function create() {
           // Any other copy has commits the remote lacks. If the remote moved on as well, the push is
           // refused, and every write says so until the two are reconciled by hand.
           if (await contains(remote, local)) await git.writeRef({ fs, dir: workDir, ref: `refs/heads/${branch}`, value: remote, force: true });
-          else unpushed = true;
+          else {
+            unpushed = true;
+            if (!(await contains(local, remote))) {
+              console.error('This copy and the Git remote went separate ways. Nothing can be saved until you reconcile them: docs/storage-github.md, "When the copies disagree".');
+            }
+          }
         }
         await git.checkout({ fs, dir: workDir, ref: branch, force: true });
       } else {

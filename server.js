@@ -6040,8 +6040,10 @@ async function scanTrashAndPins() {
       await withMetaChains([from, slug], () => settleRename(from, slug)).catch(err => console.error('Could not settle a rename', from, slug, err));
     }
     // A folder that names another file. A copy made by hand has its original beside it.
-    const records = new Map(metas.map(({ slug, buffer }) => { try { return [slug, JSON.parse(buffer.toString('utf8'))]; } catch { return [slug]; } }));
-    const lost = [...records].filter(([slug, m]) => SLUG_RE.test(slug) && SLUG_RE.test(m?.slug) && m.slug !== slug && m.renamingTo !== slug
+    const records = new Map(metas.map(({ slug, buffer }) => [slug, parseRecord(buffer)]));
+    // Named each hour, because nothing else tells the owner which file it is.
+    for (const [slug, m] of records) if (!m && SLUG_RE.test(slug)) console.error(`The record of "${slug}" is damaged. Repair or remove ${slug}/meta.json in storage.`);
+    const lost = [...records].filter(([slug, m]) => m && SLUG_RE.test(slug) && SLUG_RE.test(m.slug) && m.slug !== slug && m.renamingTo !== slug
       && m.trashedAt === undefined && records.get(m.slug)?.createdAt !== m.createdAt);
     for (const [slug, { slug: was }] of lost) {
       await withMetaChains([was, slug], () => findAgain(was, slug)).catch(err => console.error('Could not look at a folder that names another file', slug, err));
