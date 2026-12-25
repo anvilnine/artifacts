@@ -49,6 +49,7 @@ password. Set two variables and restart:
 |---|---|
 | `LOGIN_TICKET_PUBLIC_KEY` | The service's Ed25519 public key, in PEM form. In an env file, write line breaks as `\n`. |
 | `LOGIN_TICKET_URL` | Optional, and recommended. Where the sign-in screen sends people, such as the service's account page. Tickets posted from a page on any other address are refused. |
+| `LOGIN_TICKET_SUBJECT` | Optional. The one `sub` this server accepts. A ticket for anybody else is refused, also when it is signed correctly. Set it when the service signs tickets for more than one person. |
 
 The service sends the owner's browser to `POST /api/auth/ticket` with one form field, `ticket`:
 
