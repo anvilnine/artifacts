@@ -290,9 +290,13 @@ function pinCalled(pin, all, when) {
   return '“' + pin.name + '”' + (when ? ' (made ' + pinTimeFmt.format(new Date(pin.createdAt)) + ')' : '');
 }
 function pinsCalled(pins, all = pins) {
-  const names = pins.slice(0, 3).map((p) => (p.name ? '“' + p.name + '”' : pinLabel(p, all)));
+  // A copy without a name goes by when its link was made, to the second where the minute is not enough.
+  const madeAt = (p) => (all.some((o) => o.id !== p.id && !o.name && pinTimeFmt.format(new Date(o.createdAt)) === pinTimeFmt.format(new Date(p.createdAt))) ? pinSecondFmt : pinTimeFmt).format(new Date(p.createdAt));
+  const names = pins.slice(0, 3).map((p) => (p.name ? '“' + p.name + '”' : (pins.length === 1 ? 'made ' : 'the one made ') + madeAt(p)));
   const rest = pins.length - names.length;
-  return (pins.length === 1 ? 'the pinned copy ' : 'the pinned copies ') + names.join(', ') + (rest ? ' and ' + rest + ' more' : '');
+  if (rest) names.push(rest + ' more');
+  const last = names.pop();
+  return (pins.length === 1 ? 'the pinned copy ' : 'the pinned copies ') + (names.length ? names.join(', ') + ' and ' + last : last);
 }
 
 // ---------------------------------------------------------------------------------------------

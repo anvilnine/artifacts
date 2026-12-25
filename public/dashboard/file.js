@@ -452,7 +452,7 @@ function pinsHtml() {
     <p class="hint">${esc(what)}Ends ${esc(fmtFull(p.expiresAt))}. ${p.feedback ? 'Takes answers.' : 'The reader can only look.'}</p>
     <div class="acts-row">
       <button class="btn sm" type="button" data-act="pin-copy" data-id="${esc(p.id)}" aria-label="${copyWords(p.url)}: ${esc(label)}">${ic('copy')}${copyWords(p.url)}</button>
-      <button class="btn btn-ghost sm" type="button" data-act="pin-date" data-id="${esc(p.id)}">Name and date</button>
+      <button class="btn btn-ghost sm" type="button" data-act="pin-date" data-id="${esc(p.id)}" aria-label="Change the name or date: ${esc(label)}">Edit</button>
       <button class="btn btn-ghost sm" type="button" data-act="pin-answers" data-id="${esc(p.id)}">${p.feedback ? 'Stop answers' : 'Allow answers'}</button>
       <button class="btn btn-ghost sm" type="button" data-act="pin-end" data-id="${esc(p.id)}">End it</button>
     </div></li>`;
@@ -1049,12 +1049,14 @@ async function linkDialog(a, pin, { title, copied, had } = {}) {
   const input = qs('input[data-name]', box);
   const body = '“' + titleOf(a) + '”, the version of ' + fmtFull(pin.savedAt) + '. Anyone with this link sees that version'
     + (pin.feedback ? ' and can answer. No account needed.' : '.') + ' ' + cutoffOf(dayOf(new Date(pin.expiresAt)), { keep: pin.expiresAt }).says;
+  const closed = ask({ title: title || (here ? 'Test link ready' : 'Send this to your client'), body, node: box, noOk: true, cancelText: 'Done', focus: qs('button', link) });
+  // Inside the dialog, which is open by now.
   if (copied) offerSender();
-  await ask({ title: title || (here ? 'Test link ready' : 'Send this to your client'), body, node: box, noOk: true, cancelText: 'Done', focus: qs('button', link) });
+  await closed;
   const name = input.value.trim();
   if (name !== (pin.name || '')) {
     const r = await api('PATCH', fileApi(a, '/pins/' + encodeURIComponent(pin.id)), { name });
-    if (!r.ok) toast('The name of the link was not saved. The link works. Change the name under Pinned copies.', { error: true });
+    if (!r.ok) toast('The name of the link was not saved. The link works. Press Edit under Pinned copies.', { error: true });
     await refreshPins(a);
   }
   if (another) askForAnswer(a, null, true);
@@ -1131,7 +1133,7 @@ async function pinChange(a, id, what) {
     const end = endField(pin.expiresAt, { keep: pin.expiresAt, latest });
     box.append(end.box);
     const name = qs('input[data-name]', box);
-    const ok = await ask({ title: 'Name and date of ' + pinCalled(pin, FILE.pins, true), body: 'The link stays the same.', node: box, okText: 'Save', focus: name,
+    const ok = await ask({ title: pin.name ? 'Edit ' + pinCalled(pin, FILE.pins) : 'Edit this pinned copy', body: pinLabel({ ...pin, name: '' }, FILE.pins) + '. The link stays the same.', node: box, okText: 'Save', focus: name,
       validate: async () => {
         const cut = end.read();
         if (cut.error) return cut.error;
@@ -1144,8 +1146,8 @@ async function pinChange(a, id, what) {
     const r = await api('PATCH', url, { feedback: !pin.feedback });
     return r.ok ? after(pin.feedback ? 'Answers stopped for ' + called + '.' : Called + ' takes answers again.') : toast('Could not change that. The link is as it was. Press again.', { error: true });
   }
-  const shows = 'It shows the version of ' + pinTimeFmt.format(new Date(pin.savedAt)) + ' and was made ' + pinTimeFmt.format(new Date(pin.createdAt)) + '. ';
-  if (!(await confirmDlg('End ' + called + '?', shows + 'Its link stops working, also in tabs that have it open. This cannot be undone.', 'End it', true))) return;
+  const shows = pin.name ? 'It shows the version of ' + pinTimeFmt.format(new Date(pin.savedAt)) + ' and was made ' + pinTimeFmt.format(new Date(pin.createdAt)) + '. ' : pinLabel(pin, FILE.pins) + '. ';
+  if (!(await confirmDlg(pin.name ? 'End ' + called + '?' : 'End this pinned copy?', shows + 'Its link stops working, also in tabs that have it open. This cannot be undone.', 'End it', true))) return;
   const r = await api('DELETE', url);
   return r.ok ? after(Called + ' has ended.') : toast('Could not end it. The link still works. Press again.', { error: true });
 }
