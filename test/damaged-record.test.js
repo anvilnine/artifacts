@@ -7,6 +7,7 @@ import AdmZip from 'adm-zip';
 
 import { fixture } from './helpers/app-builds.js';
 import { startServer } from './helpers/server.js';
+import { tmpDir } from './helpers/tmp.js';
 
 test('no way in writes over a file with a damaged record', async (t) => {
   const server = await startServer();
@@ -87,4 +88,24 @@ test('a rename goes to an address where only files without a record are left', a
   assert.equal((await server.api('PATCH', '/api/artifacts/notes', { slug: 'left' })).status, 200);
   assert.equal(await (await server.api('GET', '/api/artifacts/left/source')).text(), 'mine');
   assert.deepEqual((await readdir(left)).sort(), ['meta.json', 'source.md']);
+});
+
+test('a file that an old version lost halfway through a rename comes back, turned off', async (t) => {
+  const DATA_DIR = await tmpDir();
+  const folder = (...parts) => path.join(DATA_DIR, 'artifacts', ...parts);
+  const record = (slug, createdAt) => JSON.stringify({ slug, type: 'md', title: 'Lost', createdAt, updatedAt: createdAt });
+  const day = '2026-01-01T00:00:00.000Z';
+  // `two` was renamed from `one`. `copy` was made by hand and its original is there.
+  for (const [name, slug] of [['two', 'one'], ['copy', 'kept'], ['kept', 'kept']]) {
+    await mkdir(folder(name), { recursive: true });
+    await writeFile(folder(name, 'source.md'), name);
+    await writeFile(folder(name, 'meta.json'), record(slug, day));
+  }
+  const server = await startServer({ DATA_DIR });
+  t.after(() => server.stop());
+  while (!server.output().includes('Found "two" again')) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(await (await server.api('GET', '/api/artifacts/two/source')).text(), 'two');
+  const two = JSON.parse(await readFile(folder('two', 'meta.json'), 'utf8'));
+  assert.deepEqual([two.slug, two.disabled], ['two', true]);
+  assert.equal(await readFile(folder('copy', 'meta.json'), 'utf8'), record('kept', day));
 });

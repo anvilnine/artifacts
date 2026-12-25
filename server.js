@@ -30,7 +30,7 @@ import {
   validateCredentials,
   parseKeyInput,
 } from './lib/auth.js';
-import { SOURCE_EXT, appBuildFiles, dropOrphanObjects, dropStaleObjects } from './lib/artifact-files.js';
+import { SOURCE_EXT, appBuildFiles, dropOrphanObjects, dropStaleObjects, sourceKey } from './lib/artifact-files.js';
 import { artifactGzip, entityTag, notModified, responseEncoding } from './lib/artifact-response.js';
 import {
   APP_MIME,
@@ -2451,6 +2451,23 @@ async function settleRename(was, slug, { hold = false } = {}) {
   await dropMark(meta);
   if (marked) await dropMark(from);
   stoppedRenames.delete(was);
+}
+
+// Up to 1.9.2 a rename left no mark. If it stopped after the original was gone, the record at the new
+// address still names the old one, and the file answers at neither. A folder that somebody copied by hand
+// looks the same once its original is deleted. So the file comes back turned off, for the owner to decide.
+async function findAgain(was, slug) {
+  const [meta, from] = await Promise.all([readStoredMeta(slug), readStoredMeta(was)]);
+  if (meta?.slug !== was || meta.trashedAt !== undefined || stoppedRename(meta, slug) || from?.createdAt === meta.createdAt) return;
+  if (!leftBehind.stopped(`${was} ${slug}`, meta)) return;
+  const content = meta.type === 'zip' ? `${siteRoot({ ...meta, slug })}/` : sourceKey({ ...meta, slug });
+  if (!content || !(await storage.listKeys(slug)).some((key) => (meta.type === 'zip' ? key.startsWith(content) : key === content))) return;
+  meta.slug = slug;
+  meta.disabled = true;
+  retirePins(meta);
+  meta.updatedAt = nextUpdatedAt(meta);
+  await dropMark(meta);
+  console.error(`Found "${slug}" again. Its rename from "${was}" stopped halfway on an older version. It is in the library, turned off. Turn it on if it should be online.`);
 }
 
 async function dropMark(meta) {
@@ -5533,7 +5550,14 @@ async function scanTrashAndPins() {
     for (const [from, slug] of stopped) {
       await withMetaChains([from, slug], () => settleRename(from, slug)).catch(err => console.error('Could not settle a rename', from, slug, err));
     }
-    if (stopped.length) metas = undefined;
+    // A folder that names another file. A copy made by hand has its original beside it.
+    const records = new Map(metas.map(({ slug, buffer }) => { try { return [slug, JSON.parse(buffer.toString('utf8'))]; } catch { return [slug]; } }));
+    const lost = [...records].filter(([slug, m]) => SLUG_RE.test(slug) && SLUG_RE.test(m?.slug) && m.slug !== slug && m.renamingTo !== slug
+      && m.trashedAt === undefined && records.get(m.slug)?.createdAt !== m.createdAt);
+    for (const [slug, { slug: was }] of lost) {
+      await withMetaChains([was, slug], () => findAgain(was, slug)).catch(err => console.error('Could not look at a folder that names another file', slug, err));
+    }
+    if (stopped.length || lost.length) metas = undefined;
     const all = await listArtifactMetas({ trash: null }, metas);
     await purgeTrash({ listTrash: () => all.filter(m => m.trashedAt && (!goneForGood(m) || leftBehind.stopped(m.slug, m))), withMetaChain, readStoredMeta, removeArtifact });
     for (const meta of all) {
