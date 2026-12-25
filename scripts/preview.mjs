@@ -619,6 +619,8 @@ export async function shoot({ base, out, state, setupBase, now, only, allWidths 
         localStorage.clear();
         localStorage.setItem('dk-theme', t);
         localStorage.setItem('artifactTheme', t);
+        // The signed-in name, which Recent and Starred are saved under.
+        localStorage.setItem('dk-user', user);
         localStorage.setItem('dk-recent:' + user, JSON.stringify(['quarter-report', 'launch-checklist', 'trail-map']));
         localStorage.setItem('dk-stars:' + user, JSON.stringify(['studio-handbook', 'launch-checklist']));
       }, [theme, USER]);
