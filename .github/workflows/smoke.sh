@@ -368,7 +368,11 @@ bpmnsrc=$(curl -s "$BASE/a/ci-bpmn/source")
 echo "$bpmnsrc" | grepq 'bpmndi:BPMNDiagram' || fail "bpmn source was stored without a layout"
 echo "$bpmnsrc" | grepq 'bpmnElement="L1"' || fail "bpmn layout left the lane out"
 bpmnpage=$(curl -s "$BASE/a/ci-bpmn?raw=1")
-echo "$bpmnpage" | grepq 'bpmn-navigated-viewer' || fail "bpmn page does not load the viewer"
+bpmn_viewer=$(printf '%s\n' "$bpmnpage" | sed -nE 's|.*<script src="(/viewer-assets/bpmn-navigated-viewer\.[a-f0-9]+\.js)".*|\1|p')
+[ -n "$bpmn_viewer" ] || fail "bpmn page does not load a local viewer"
+bpmn_headers=$(curl -sfI -H 'Origin: null' "$BASE$bpmn_viewer")
+echo "$bpmn_headers" | grepq -i '^cache-control: public, max-age=31536000, immutable' || fail "bpmn viewer is not cached for a year"
+echo "$bpmn_headers" | grepq -i '^access-control-allow-origin: \*' || fail "bpmn viewer cannot load from an opaque origin"
 echo "$bpmnpage" | grepq 'bpmn smoke' || fail "bpmn page does not carry the diagram"
 curl -s "$BASE/a/ci-bpmn" | grepq 'id="theme"' || fail "framed bpmn missing theme toggle"
 echo "ok: bpmn laid out, stored and served"

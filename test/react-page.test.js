@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parse } from '@babel/parser';
-import babel from '@babel/standalone';
-import { compileReactPage } from '../shells/jsx-runtime.js';
-import { scriptJson } from '../lib/react-page.js';
+import { compileReactPage as compile } from '../lib/compile-react-page.js';
+import { reactPageImports, scriptJson } from '../lib/react-page.js';
 
 const base = 'https://artifacts.example.com/a/test';
-const compile = (source) => compileReactPage(babel, source, base);
 const load = (code) => import(`data:text/javascript,${encodeURIComponent(code)}`);
 
 test('React imports and the JSX transform share one binding', () => {
@@ -66,4 +64,21 @@ test('source and import errors keep their text without creating markup', () => {
   const encoded = scriptJson({ source, imports });
   assert.doesNotMatch(encoded, /</);
   assert.deepEqual(JSON.parse(encoded), { source, imports });
+});
+
+test('imports resolve from the document and warnings describe the required outside URLs', () => {
+  const page = compile(`
+    import type { Props } from 'types-only';
+    import * as chart from 'recharts';
+    export const App = () => chart;
+    export const open = () => import('./second.js');
+    export const online = () => import('https://cdn.jsdelivr.net/npm/lit@3/index.js');
+  `);
+  const { map, warnings } = reactPageImports(page, {}, base);
+  const relative = page.imports.find(({ name }) => name === './second.js');
+  assert.equal(new URL(map.imports[relative.target], base).href, 'https://artifacts.example.com/a/second.js');
+  assert.deepEqual(warnings, [
+    'This React page loads https://esm.sh/recharts@2.15.0?external=react,react-dom.',
+    'This React page loads https://cdn.jsdelivr.net/npm/lit@3/index.js.',
+  ]);
 });

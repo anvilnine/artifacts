@@ -146,10 +146,9 @@ A small example, with no layout section:
 
 ### What the reader's browser needs
 
-The viewer is [bpmn-js](https://bpmn.io/toolkit/bpmn-js/) 18.31, loaded from jsDelivr, so like JSX
-artifacts a BPMN page needs a route to the internet to draw. Without one the page says the viewer
-did not load and points at `/source`. bpmn-js draws a small bpmn.io mark in the bottom corner of
-the diagram. Its licence requires the mark to stay visible, so the viewer leaves it alone.
+Dropkiln serves [bpmn-js](https://bpmn.io/toolkit/bpmn-js/) 18.31 with the diagram. The reader
+only needs access to the Dropkiln server. The viewer keeps the bpmn.io mark visible in the
+bottom corner, as required by its licence.
 
 ## JSX/TSX artifacts
 
@@ -158,7 +157,10 @@ default export, or looks for `App` or a named component when there is no default
 calls `createRoot` at the top level can render itself.
 
 Use regular React imports and TypeScript syntax, including type imports and hook types such as
-`useState<number>(0)`. The browser compiles the file. Tailwind classes work without a build step.
+`useState<number>(0)`. Dropkiln compiles the file on publish and keeps the result with its source.
+It compiles older uploads and pinned copies from source when needed. Dropkiln serves React,
+React DOM and Tailwind CSS 3.4 from the same address as the page. Tailwind classes work without
+a build step, including classes added while the page runs.
 
 ```jsx
 import { useState } from 'react';
@@ -174,13 +176,13 @@ export default function Demo() {
 }
 ```
 
-React, React DOM, Recharts and Lucide React use pinned versions. Other package imports load from
-esm.sh when available. For a project with local files or aliases such as `@/components/ui/button`,
-build the site and [publish its output as a zip](#zip-sites).
+Recharts, Lucide React and other package imports still load from esm.sh. Explicit CDN imports
+keep their addresses. The API, CLI and MCP tools report the outside URLs mentioned in imports,
+including literal dynamic imports. A reader who cannot reach a required library sees a
+**Try again** button. Syntax and runtime errors show the source line when available.
 
-The browser needs internet access to load Babel, React and Tailwind. If the page fails, it shows
-the error and the source line when available. The API, CLI and MCP tools return source warnings
-they can find during publishing, such as a syntax error or an import using a project alias.
+For a project with local files or aliases such as `@/components/ui/button`, or a page that
+exceeds the server's compiler limits, build the site and [publish its output as a zip](#zip-sites).
 
 ## PDF
 
