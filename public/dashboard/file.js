@@ -1,4 +1,5 @@
-// The file page and preview images.
+// The page of a file: its link and who can open it first, then new versions, then what is rarer.
+// Also the real page drawn small, what a version changes, and the preview, QR and embed dialogs.
 'use strict';
 
 // ---------------------------------------------------------------------------------------------
@@ -33,10 +34,10 @@ function pickPreview(a, after) {
     if (!PREVIEW_TYPES.includes(f.type)) return toast('Use a PNG, JPEG or WebP image. SVG is not accepted.', { error: true });
     if (f.size > PREVIEW_MAX_BYTES) return toast('That image is ' + (f.size / 1048576).toFixed(1) + ' MB; the limit is 2 MB.', { error: true });
     const r = await api('PUT', '/api/artifacts/' + encodeURIComponent(a.slug) + '/preview', undefined, { raw: f, type: f.type });
-    if (!r.ok) return toast(r.status === 404 ? 'This server does not take preview images yet.' : errText(r, 'Could not set the preview'), { error: true });
+    if (!r.ok) return toast(r.status === 404 ? 'This server does not take preview images yet.' : errText(r, 'Could not set the picture'), { error: true });
     const live = bySlug(a.slug);
     if (live) live.preview = r.data.preview;
-    toast('Preview image set.');
+    toast('Picture set.');
     renderAll();
     if (after) after();
   });
@@ -44,24 +45,187 @@ function pickPreview(a, after) {
 }
 async function removePreview(a) {
   const r = await api('DELETE', '/api/artifacts/' + encodeURIComponent(a.slug) + '/preview');
-  if (!r.ok) return toast(errText(r, 'Could not remove the preview'), { error: true });
+  if (!r.ok) return toast(errText(r, 'Could not remove the picture'), { error: true });
   delete a.preview;
-  toast('Preview removed. The desk shows the drawn miniature again.');
+  toast('Picture removed. The page itself is shown again.');
   renderAll();
 }
 async function regenPreview(a, btn) {
   const done = busy(btn, 'Drawing…');
   const r = await api('POST', '/api/artifacts/' + encodeURIComponent(a.slug) + '/preview/refresh');
   done();
-  if (!r.ok) return toast(errText(r, 'Could not draw a preview'), { error: true });
+  if (!r.ok) return toast(errText(r, 'Could not draw a picture'), { error: true });
   a.preview = r.data.preview;
-  toast('Preview redrawn.');
+  toast('Picture redrawn.');
   renderAll();
 }
 
 // ---------------------------------------------------------------------------------------------
-// The file page
+// The real page, small
+//
+// HTML and Markdown are drawn in a frame with an empty sandbox: an origin of its own, no scripts,
+// no forms, no way to click or tab into it. The policy written into the document also stops it
+// asking the network for anything, this server included. The dashboard's own policy still applies
+// underneath, so neither rule has to hold alone.
 // ---------------------------------------------------------------------------------------------
+const LIVE_TYPES = new Set(['html', 'md']);
+const LIVE_BYTES = 1536 * 1024;
+const FRAME_RULES = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+const TYPE_ICONS = { html: 'code', md: 'markdown', jsx: 'code', tsx: 'code', bpmn: 'move', pdf: 'files', zip: 'folder', redirect: 'link' };
+
+// A calm drawing for what cannot be shown: the kind of thing it is, and nothing made up.
+function pageDrawing(a) {
+  let what = TYPES[a.type] || a.type;
+  if (a.type === 'redirect') what = 'Short link to ' + (a.target || 'another address');
+  else if (a.app && a.app.version) what += ' ' + a.app.version;
+  return `<span class="draw">${ic(TYPE_ICONS[a.type] || 'download')}<b>${esc(what)}</b></span>`;
+}
+// The frame for a card or a page, or '' when this file has none. wireLive() fills it in view.
+function livePicture(a) {
+  if (!LIVE_TYPES.has(a.type)) return '';
+  return `<div class="live" data-live="${esc(a.slug)}" data-type="${a.type}" data-v="${esc(a.updatedAt || '')}" inert aria-hidden="true">${pageDrawing(a)}</div>`;
+}
+// What stands for a file wherever it is shown large: the stored picture, the page itself, or a drawing.
+function pagePicture(a, alt) {
+  if (a.preview) return `<div class="shotwrap">${pvImg(a, 'shot', alt)}</div>`;
+  return livePicture(a) || `<div class="live">${pageDrawing(a)}</div>`;
+}
+// The frame's own rules go right after the doctype: anywhere later could be inside a comment.
+function safeFrame(html) {
+  const frame = document.createElement('iframe');
+  frame.setAttribute('sandbox', '');
+  frame.setAttribute('referrerpolicy', 'no-referrer');
+  frame.tabIndex = -1;
+  frame.title = '';
+  const doctype = (/^\s*<!doctype[^>]*>/i.exec(html) || [''])[0];
+  frame.srcdoc = doctype + '<meta http-equiv="Content-Security-Policy" content="' + FRAME_RULES + '">' + html.slice(doctype.length);
+  return frame;
+}
+// The text of an answer, or null when it is too big to draw.
+async function readSome(res) {
+  if (!res.ok || !res.body) return null;
+  const reader = res.body.getReader(), parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > LIVE_BYTES) { reader.cancel(); return null; }
+    parts.push(value);
+  }
+  return new Blob(parts).text();
+}
+const liveDocs = new Map(); // slug + version -> promise of the document, or null
+async function liveDocument(slug, type) {
+  const get = (url, more) => fetch(url, { headers: csrfHeader(), credentials: 'same-origin', ...more }).then(readSome);
+  if (type === 'md') {
+    // The page as a visitor gets it. A file that is off, or whose links answer on another address,
+    // has no such page here: then its text is shown instead.
+    const page = await get('/a/' + slug + '?raw=1', { redirect: 'error' }).catch(() => null);
+    if (page !== null) return page;
+  }
+  const source = await get('/api/artifacts/' + encodeURIComponent(slug) + '/source');
+  if (source === null || type === 'html') return source;
+  return '<!doctype html><meta charset="utf-8"><pre style="font:20px/1.5 system-ui;white-space:pre-wrap;padding:32px">' + esc(source) + '</pre>';
+}
+function fitFrame(box) { if (box.clientWidth) box.style.setProperty('--fit', box.clientWidth / 1000); }
+const liveSizer = 'ResizeObserver' in window ? new ResizeObserver((entries) => { for (const e of entries) fitFrame(e.target); }) : null;
+function showLive(box) {
+  const { live: slug, type, v } = box.dataset;
+  const key = slug + ' ' + v;
+  let doc = liveDocs.get(key);
+  if (!doc) {
+    doc = liveDocument(slug, type).catch(() => null);
+    liveDocs.set(key, doc);
+    if (liveDocs.size > 60) liveDocs.delete(liveDocs.keys().next().value);
+  }
+  doc.then((html) => {
+    // A failed load keeps the drawing and is asked again the next time the file is drawn.
+    if (html === null) { liveDocs.delete(key); return; }
+    if (!box.isConnected || qs('iframe', box)) return;
+    const frame = safeFrame(html);
+    frame.addEventListener('load', () => box.classList.add('lit'));
+    fitFrame(box);
+    box.append(frame);
+    if (liveSizer) liveSizer.observe(box);
+  });
+}
+const liveSeen = 'IntersectionObserver' in window
+  ? new IntersectionObserver((entries) => { for (const e of entries) if (e.isIntersecting) { liveSeen.unobserve(e.target); showLive(e.target); } }, { rootMargin: '200px 0px' })
+  : null;
+function wireLive(root) {
+  for (const box of qsa('.live[data-live]', root)) {
+    if (qs('iframe', box)) continue;
+    liveSeen ? liveSeen.observe(box) : showLive(box);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// What a version changes, from GET /versions/:id/compare. Text nodes only: it is somebody's source.
+// ---------------------------------------------------------------------------------------------
+function versionDiffNode(c) {
+  const box = document.createElement('div');
+  box.className = 'changes';
+  const add = (tag, cls, text) => {
+    const el = document.createElement(tag);
+    el.className = cls;
+    el.textContent = text;
+    box.append(el);
+    return el;
+  };
+  const sized = (v) => (TYPES[v.type] || v.type) + (v.size === undefined ? '' : ', ' + Number(v.size).toLocaleString() + ' bytes');
+  if (c.identical) { add('p', 'changes-sum', 'This version is the same as the current one.'); return box; }
+  if (!c.hunks) {
+    add('p', 'changes-sum', (c.type === c.live.type ? 'These files cannot be compared line by line.' : 'This version is another kind of file.'));
+    add('p', 'hint', 'Current: ' + sized(c.live) + '. This version: ' + sized(c) + '.');
+    return box;
+  }
+  const count = (mark) => c.hunks.reduce((n, h) => n + h.lines.filter((l) => l[0] === mark).length, 0);
+  const gone = count('-'), back = count('+');
+  add('p', 'changes-sum', (c.cut ? 'At least ' : '') + plural(gone, 'line') + ' removed, ' + plural(back, 'line') + ' added.');
+  add('p', 'hint', 'Red lines are in the current version and would go. Green lines would come back.' + (c.cut ? ' Only the first part of the changes is shown.' : ''));
+  const lines = add('div', 'changes-lines', '');
+  lines.tabIndex = 0;
+  lines.setAttribute('role', 'region');
+  lines.setAttribute('aria-label', 'Changed lines');
+  for (const hunk of c.hunks) {
+    const head = document.createElement('b');
+    head.textContent = 'Around line ' + hunk.line;
+    lines.append(head);
+    for (const text of hunk.lines) {
+      const el = document.createElement(text[0] === '-' ? 'del' : text[0] === '+' ? 'ins' : 'span');
+      el.textContent = (text[0] === '-' ? '−' : text[0]) + ' ' + text.slice(1);
+      lines.append(el);
+    }
+  }
+  return box;
+}
+// An older version put together from the current text and the changes. The caller checks the size:
+// a line the server shortened for showing would not add up.
+function rebuildText(live, hunks) {
+  const lines = live.split('\n'), out = [];
+  let at = 0;
+  for (const { line, lines: changed } of hunks) {
+    while (at < line - 1) out.push(lines[at++]);
+    for (const text of changed) {
+      if (text[0] === ' ') out.push(lines[at++]);
+      else if (text[0] === '-') at++;
+      else out.push(text.slice(1));
+    }
+  }
+  return out.concat(lines.slice(at)).join('\n');
+}
+
+// ---------------------------------------------------------------------------------------------
+// The page. It is painted part by part: a part is rewritten only when what it says changes, and
+// what somebody has typed but not saved is carried over.
+// ---------------------------------------------------------------------------------------------
+const FILE = { slug: '', key: '', versions: null, pins: null, pinEnd: '', notes: null, keyEnd: 0, fresh: '', msg: {}, titling: false, pending: '' };
+const fileApi = (a, tail = '') => '/api/artifacts/' + encodeURIComponent(a.slug) + tail;
+const current = () => bySlug(FILE.slug);
+const offline = (a) => a.disabled || expired(a) || S.limits.mode === 'closed';
+const currentRevision = () => (FILE.versions && FILE.versions.revision);
+
 function crumbsHtml(project) {
   let html = `<a href="#library">${ic('back')}Library</a>`;
   if (project) {
@@ -73,363 +237,1039 @@ function crumbsHtml(project) {
   }
   return `<nav class="crumbs" aria-label="Breadcrumb">${html}</nav>`;
 }
-// A redraw of the file page (after Disable, a new preview, Repoint, a refresh) keeps whatever is
-// typed into the Details form and not saved yet.
-function snapForm(form) {
-  const active = document.activeElement;
-  return {
-    fields: qsa('input[data-f], select[data-f], textarea[data-f]', form).map((el) => [el.dataset.f, el.value]),
-    radios: qsa('input[type=radio]:checked', form).map((r) => [r.name, r.value]),
-    tags: form._tagEd ? form._tagEd.get() : null,
-    open: qsa('details', form).map((d) => d.open),
-    focus: active && form.contains(active) && active.dataset.f ? active.dataset.f : '',
-  };
-}
-function restoreForm(form, snap) {
-  for (const [k, val] of snap.fields) {
-    const el = qs(`[data-f="${k}"]`, form);
-    if (!el) continue;
-    if (k === 'project' && val && !qs(`option[value="${CSS.escape(val)}"]`, el)) projectOptions(el, val);
-    el.value = val;
+
+// ---- keeping what was typed ----
+// Saved controls (choices that save themselves) carry data-auto and are never kept.
+const edited = (el) => !el.dataset.auto && (el.type === 'checkbox' ? el.checked !== el.defaultChecked : el.value !== el.defaultValue);
+const typedFields = (root) => qsa('input[data-f], textarea[data-f]', root).filter(edited);
+const focusKey = (el) => el.id ? '#' + CSS.escape(el.id)
+  : el.dataset.f ? `[data-f="${el.dataset.f}"]`
+    : el.dataset.act ? `[data-act="${el.dataset.act}"]` + (el.dataset.id !== undefined ? `[data-id="${CSS.escape(el.dataset.id)}"]` : '') + (el.dataset.ed !== undefined ? `[data-ed="${el.dataset.ed}"]` : '')
+      : el.name ? `[name="${el.name}"][value="${CSS.escape(el.value)}"]`
+        : el.tagName === 'SUMMARY' ? 'summary' : '';
+function put(name, html) {
+  const el = qs(`#vFile [data-part="${name}"]`);
+  if (!el || el._html === html) return false;
+  const kept = typedFields(el).map((f) => ({ name: f.dataset.f, value: f.value, was: f.defaultValue }));
+  const active = el.contains(document.activeElement) ? document.activeElement : null;
+  const key = active ? focusKey(active) : '';
+  let caret = null;
+  try { if (active && active.selectionStart !== null) caret = [active.selectionStart, active.selectionEnd]; } catch {}
+  const open = qsa('details', el).map((d) => d.open);
+  el.innerHTML = html;
+  el._html = html;
+  qsa('details', el).forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
+  let moved = false;
+  for (const k of kept) {
+    const field = qs(`[data-f="${k.name}"]`, el);
+    if (!field) continue;
+    if (field.defaultValue !== k.was && field.defaultValue !== k.value) moved = true;
+    field.value = k.value;
   }
-  for (const [name, val] of snap.radios) { const r = qs(`input[name="${name}"][value="${CSS.escape(val)}"]`, form); if (r) r.checked = true; }
-  if (snap.tags && form._tagEd) form._tagEd.set(snap.tags);
-  qsa('details', form).forEach((d, i) => { if (snap.open[i] !== undefined) d.open = snap.open[i]; });
-  if (form._sync) form._sync();
-  if (form._dirty) form._dirty();
-  if (snap.focus) { const el = qs(`[data-f="${snap.focus}"]`, form); if (el) el.focus({ preventScroll: true }); }
-}
-async function loadVersions(a, box) {
-  const base = '/api/artifacts/' + encodeURIComponent(a.slug) + '/versions';
-  const result = await api('GET', base);
-  if (!box.isConnected) return;
-  if (!result.ok) { box.textContent = errText(result); return; }
-  const { limit, versions } = result.data;
-  box.innerHTML = `<div class="retention">
-      <label for="keepVersions">Versions to keep</label>
-      <select id="keepVersions">${Array.from({length: 10}, (_, i) => `<option${limit === i + 1 ? ' selected' : ''}>${i + 1}</option>`).join('')}</select>
-      <button type="button" class="btn sm" disabled data-save-limit>Save</button>
-    </div>
-    <p class="hint">Includes the current version. Older copies are deleted automatically.</p>
-    <div class="version-row"><b>Current · ${esc(a.type)}</b><span class="hint">${esc(fmtFull(a.updatedAt))}</span></div>`;
-  const select = qs('select', box), save = qs('[data-save-limit]', box);
-  select.onchange = () => { save.disabled = Number(select.value) === limit; };
-  save.onclick = async () => {
-    const next = Number(select.value);
-    if (next < limit && !await confirmDlg('Keep ' + plural(next, 'version') + '?', 'This permanently deletes older copies now. The current version stays.', 'Reduce limit', true)) {
-      select.value = String(limit);
-      save.disabled = true;
-      return;
+  if (moved) {
+    const note = document.createElement('p');
+    note.className = 'saved bad';
+    note.setAttribute('role', 'alert');
+    note.textContent = 'This was also changed somewhere else. What you typed is still here. Check it before you save.';
+    (el.firstElementChild || el).append(note);
+  }
+  if (key) {
+    const next = qs(key, el);
+    if (next) {
+      next.focus({ preventScroll: true });
+      if (caret) try { next.setSelectionRange(...caret); } catch {}
     }
-    select.disabled = save.disabled = true;
-    const r = await api('PATCH', base, { limit: next });
-    if (!r.ok) { select.disabled = save.disabled = false; return toast(errText(r), { error: true }); }
-    await loadVersions(a, box);
-    qs('select', box)?.focus();
-  };
-  for (const version of versions) {
-    const row = document.createElement('div');
-    const summary = version.type + ' · ' + Number(version.size).toLocaleString() + ' bytes';
-    const when = fmtFull(version.updatedAt);
-    const url = base + '/' + encodeURIComponent(version.id);
-    row.className = 'version-row';
-    row.innerHTML = `<div><b>${esc(when)}</b><div class="hint">${esc(summary)}</div></div>
-        <button type="button" class="btn sm" data-version-preview${expired(a) || a.disabled ? ' disabled' : ''}>Preview</button>
-        <button type="button" class="btn sm" data-version-restore>Restore</button>`;
-    qs('[data-version-preview]', row).onclick = async () => {
-      const r = await api('GET', url);
-      if (!row.isConnected || S.route.slug !== a.slug) return;
-      if (!r.ok) return toast(errText(r), { error: true });
-      const node = document.createElement('pre');
-      node.className = 'version-source';
-      node.textContent = r.data.excerpt ?? summary;
-      ask({ title: 'Preview · ' + when, body: r.data.excerpt == null ? 'File summary' : 'Source excerpt · ' + summary, node, noOk: true, cancelText: 'Close', focus: $('dAskCancel') });
-    };
-    qs('[data-version-restore]', row).onclick = async () => {
-      if (S.detailDirty) return toast('Save or discard your changes before restoring a version.', { error: true });
-      const visibility = a.visibility || 'public';
-      const reach = visibility === 'public' ? 'Anyone with the link can read public content.' : visibility === 'password' ? 'The current password still applies.' : 'The file stays private.';
-      const message = 'This replaces the content at /a/' + a.slug + ' with the ' + version.type + ' version. ' + reach + ' Expiry and disabled settings stay the same. Revoked keys stay revoked.';
-      if (!await confirmDlg('Restore ' + when + '?', message, 'Confirm restore', true)) return;
-      if (!row.isConnected || S.route.slug !== a.slug) return;
-      const r = await api('POST', url + '/restore', { visibility });
-      if (!r.ok) return toast(errText(r), { error: true });
-      await refresh();
-      qs('#versionHeading', $('vFile'))?.focus({ preventScroll: true });
-      toast('Restored at the same address.');
-    };
-    box.append(row);
   }
+  return true;
+}
+// Forces a part to be drawn again, to take back a choice that was not saved.
+function redraw(name) {
+  const el = qs(`#vFile [data-part="${name}"]`);
+  if (el) el._html = null;
+}
+// The little word beside a part that saves itself.
+const said = (name) => {
+  const m = FILE.msg[name];
+  return `<p class="saved${m && m.bad ? ' bad' : ''}" role="status" data-said="${name}">${m ? (m.bad ? '' : ic('check')) + esc(m.bad || m.ok) : ''}</p>`;
+};
+function say(name, message, bad) {
+  const line = qs(`#vFile [data-said="${name}"]`);
+  FILE.msg[name] = message ? { [bad ? 'bad' : 'ok']: message } : null;
+  if (line) { line.className = 'saved' + (bad ? ' bad' : ''); line.textContent = message; }
 }
 
-function renderDetail(slug) {
-  const v = $('vFile');
-  const old = qs('#detailForm', v);
-  const snap = old && old.dataset.slug === slug && S.detailDirty ? snapForm(old) : null;
-  if (!snap) S.detailDirty = false;
-  const a = bySlug(slug);
-  if (!S.loaded) { v.innerHTML = crumbsHtml(null) + (S.loadError ? loadErrorHtml() : `<div class="skel" style="height:420px;max-width:640px"></div>`); return; }
-  if (!a) {
-    v.innerHTML = crumbsHtml(null) + `<div class="empty-desk"><h1>Nothing at this address</h1><p>No file is called “${esc(slug)}”. It may have been renamed or deleted.</p><a class="btn" href="#library">${ic('back')}Back to the library</a></div>`;
-    return;
+// ---- words ----
+// When a private link copied now would stop, and the file's own end, whichever comes first.
+function linkEnd(a) {
+  const days = S.cfg && S.cfg.linkDays;
+  const key = a.visibility !== 'private' ? NaN : days ? Date.now() + days * DAY : FILE.keyEnd || NaN;
+  const file = a.expiresAt ? Date.parse(a.expiresAt) : NaN;
+  const ends = [key, file].filter(Number.isFinite);
+  return ends.length ? Math.min(...ends) : 0;
+}
+function whoSentence(a) {
+  if (a.disabled) return 'Nobody can open it while it is turned off.';
+  if (expired(a)) return 'Nobody can open it since the link ended' + (fmtDate(a.expiresAt, true) ? ' on ' + fmtDate(a.expiresAt, true) : '') + '.';
+  if (S.limits.mode === 'closed') return 'Nobody can open it while ' + closedWhat() + ' is closed.';
+  const end = linkEnd(a);
+  const until = end ? ' until ' + (end - Date.now() < 2 * DAY ? fmtFull(end) : fmtDate(end, true)) : '';
+  if (a.visibility === 'private') return 'Anyone with a link you copy now can open it' + until + ', also if it is forwarded.';
+  const tail = until || ', with no end date';
+  if (a.visibility === 'password') return 'Anyone with this address and the password can open it' + tail + '.';
+  return 'Anyone with this address can open it' + tail + '.';
+}
+const VIS_WORDS = {
+  private: 'Only a private link opens it. Copy link makes one.',
+  password: 'The address asks for a password. Send the password separately.',
+  public: 'The plain address opens it. It is never listed, and search engines are told not to index it.',
+};
+const versionWords = (revision, savedAt) => revision && revision === currentRevision() ? 'the current version'
+  : 'the version from ' + fmtFull(savedAt);
+const shortId = (revision) => revision ? `<code class="vid" title="Version number">${esc(revision.slice(0, 6))}</code>` : '';
+const bytesText = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' bytes';
+const DECISIONS = { 'looks-good': 'Looks good', 'needs-changes': 'Needs changes' };
+
+// ---- the parts ----
+function statusHtml(a) {
+  const box = (kind, text, acts) => `<div class="file-status ${kind}" role="status"><p>${esc(text)}</p><div class="acts-row">${acts}</div></div>`;
+  const download = `<button class="btn sm" type="button" data-act="download">${ic('download')}Download</button>`;
+  if (S.limits.mode === 'closed') {
+    const account = S.cfg && S.cfg.hosted && S.cfg.accountUrl ? `<a class="btn sm" href="${esc(S.cfg.accountUrl)}" target="_blank" rel="noopener">Go to your account${ic('open')}</a>` : '';
+    return box('bad', 'The link does not open while ' + closedWhat() + ' is closed. You can still download the file.', download + account);
   }
-  const url = canonicalLink(a);
-  const pub = a.visibility !== 'private' && a.visibility !== 'password';
-  const linkLabel = a.visibility === 'private' ? 'Private link' : a.visibility === 'password' ? 'Link, asks for the password' : 'Public link';
-  const copyLabel = a.visibility === 'private' ? 'Copy private link' : a.visibility === 'password' ? 'Copy password link' : 'Copy public link';
-  const linkHint = a.visibility === 'private'
-    ? 'Anyone with a copied key link can open this file for up to 30 days. Rotate the link to revoke all copies.'
-    : a.visibility === 'password' ? 'Send the password separately. The link alone shows a password page.' : 'Anyone with this address can open it. Search engines are told not to index it.';
-  const pvSrc = a.preview ? (a.preview.source === 'auto' ? 'Drawn automatically from the page.' : 'Your uploaded image.') : 'No preview image yet. PNG, JPEG or WebP, up to 2 MB.';
-  const canRegen = S.previewsAuto && AUTO_PREVIEW_TYPES.has(a.type) && !(a.preview && a.preview.source === 'upload') && !a.disabled;
-  const unavailable = a.disabled || expired(a);
+  if (a.disabled) return box('warn', 'Turned off. The link shows nothing until you turn it on. You can still download the file.', `<button class="btn sm" type="button" data-act="toggle">Turn on</button>` + download);
+  if (expired(a)) return box('warn', 'The link has ended. Remove the end date, or set a later one, to open it again. You can still download the file.', `<button class="btn sm" type="button" data-act="end" data-ed="0">Remove the end date</button>` + download);
+  if (FILE.versions && FILE.versions.revision === null) return box('bad', 'The stored file is missing. Send a new version to repair it. The link stays the same.', `<button class="btn sm" type="button" data-act="replace">${ic('upload')}Send the file again</button>`);
+  return '';
+}
+function headHtml(a) {
   const appLine = appLineOf(a);
+  const title = FILE.titling
+    ? `<form class="title-form" data-title novalidate><input type="text" data-f="title" maxlength="200" aria-label="Title" value="${esc(titleOf(a))}"><button class="btn sm" type="submit">Save</button><button class="btn btn-ghost sm" type="button" data-act="title-cancel">Cancel</button></form>`
+    : `<div class="title-row"><h1 id="dTitle" tabindex="-1">${esc(titleOf(a))}</h1><button class="btn btn-ghost sm ib" type="button" data-act="title" aria-label="Edit the title" title="Edit the title">${ic('edit')}</button></div>`;
+  return `<div>${title}<p class="file-line"><code>${stars.has(a.slug) ? '★ ' : ''}${esc(fileName(a))}</code><span>${esc(TYPES[a.type] || a.type)}${appLine ? ' · ' + esc(appLine) : ''} · updated ${timeHtml(a.updatedAt)}</span></p>${said('title')}</div>`;
+}
+function newVersionButton(a) {
+  const [act, words, icon] = a.type === 'redirect' ? ['retarget', 'Change where it goes', 'link'] : APP_TYPES.has(a.type) ? ['rebuild', 'New build', 'upload'] : ['replace', 'New version', 'upload'];
+  return `<button class="btn" type="button" data-act="${act}">${ic(icon)}${words}</button>`;
+}
+function linkHtml(a) {
+  const url = canonicalLink(a);
+  const off = offline(a);
+  const notes = Array.isArray(FILE.notes) ? FILE.notes.length : 0;
+  const kind = a.visibility === 'private' ? 'Private link' : a.visibility === 'password' ? 'Link that asks for the password' : 'Public link';
+  const here = onlyHere(url);
+  return `<div class="linkbox">
+    <div class="linkchip big"><code title="${esc(url)}" aria-label="${kind}">${linkChipText(url)}${a.visibility === 'private' ? '<span class="k">?k=…</span>' : ''}</code></div>
+    <div class="go-row">
+      <button class="btn btn-blue" type="button" data-act="copy"${off ? ' disabled' : ''}>${ic('copy')}Copy link</button>
+      <button class="btn" type="button" data-act="open"${off ? ' disabled' : ''}>${ic('open')}Open</button>
+      ${navigator.share && TOUCH && !off ? `<button class="btn" type="button" data-act="share">${ic('share')}Share</button>` : ''}
+      ${newVersionButton(a)}
+    </div>
+    <p class="who">${esc(whoSentence(a))}</p>
+    ${here ? `<p class="local">${esc(reachText(here))}</p>` : ''}
+    ${notes ? `<p class="waiting"><button class="linkbtn" type="button" data-act="notes">${plural(notes, 'review note')}</button> from your pinned links.</p>` : ''}
+  </div>`;
+}
+function freshHtml(a) {
+  if (!FILE.fresh) return '';
+  const pin = canPinNow(a) ? `<button class="btn sm" type="button" data-act="pin-new" data-id="">${ic('pin')}Keep a copy of this version for review</button>` : '';
+  return `<div class="fresh" role="status"><p>${ic('check')}<b>${esc(FILE.fresh)}</b></p><div class="acts-row">${pin}<button class="btn btn-ghost sm ib" type="button" data-act="fresh-close" aria-label="Dismiss">${ic('x')}</button></div></div>`;
+}
+function shotHtml(a) {
+  const open = !a.visibility || a.visibility === 'public';
+  const qr = open || a.visibility === 'password';
+  const embed = open && a.type !== 'redirect';
+  const dropHint = a.type === 'redirect' ? '' : TOUCH ? 'A new version keeps the link.' : 'Drop a file anywhere on this page to send a new version. The link stays the same.';
+  return `<div class="shot">${pagePicture(a, 'Picture of ' + titleOf(a))}${a.disabled ? '<span class="hatch"></span>' : ''}</div>
+    <div class="under">
+      ${dropHint ? `<p class="hint">${dropHint}</p>` : ''}
+      <div class="acts-row">
+        ${qr ? `<button class="btn btn-ghost sm" type="button" data-act="qr">${ic('qr')}QR code</button>` : ''}
+        ${embed ? `<button class="btn btn-ghost sm" type="button" data-act="embed">${ic('code')}Embed</button>` : ''}
+        <button class="btn btn-ghost sm" type="button" data-act="download">${ic('download')}Download</button>
+      </div>
+    </div>
+    ${qr && embed || a.type === 'redirect' ? '' : `<p class="hint">${qr ? 'Embeds need a public link.' : 'QR codes need a public or password link. Embeds need a public one.'}</p>`}`;
+}
+function accessHtmlOf(a) {
+  const vis = FILE.pending || a.visibility || 'public';
+  const exp = expiryParts(a.expiresAt);
+  const asking = vis === 'password';
+  const hasPassword = a.visibility === 'password';
+  return `<section class="panel" aria-labelledby="accessHead"><h2 id="accessHead">Who can open it</h2>
+    <div class="seg" role="radiogroup" aria-labelledby="accessHead">${Object.entries(VIS).map(([k, l]) => `<label><input type="radio" name="dVis" data-auto="1" value="${k}"${vis === k ? ' checked' : ''}><span>${ic(k === 'private' ? 'lock' : k === 'password' ? 'key' : 'globe')}${l}</span></label>`).join('')}</div>
+    <p class="hint vis-words">${VIS_WORDS[vis]}</p>
+    ${asking ? `<div class="field"><label for="dPassword">${hasPassword ? 'New password' : 'Password'}</label><input type="password" id="dPassword" data-f="password" autocomplete="new-password" aria-describedby="dPasswordErr"><span class="hint">${hasPassword ? 'Leave it empty to keep the current one.' : 'People need it to open the file. Nothing changes until you save it.'}</span><span class="err" id="dPasswordErr" role="alert"></span></div>
+    <button class="btn sm" type="button" data-act="set-password" hidden>${hasPassword ? 'Change password' : 'Protect with this password'}</button>` : ''}
+    <div class="field ends"><label for="dExpires">Ends</label>
+      <span class="colorrow"><input type="date" id="dExpires" data-f="expires" value="${esc(exp.day === '?' ? '' : exp.day)}" min="${isoDay(0)}" aria-describedby="dEndErr"><input type="time" data-f="expTime" value="${esc(exp.time)}" aria-label="End time (optional)" title="Time of day, optional. Empty means the end of the day."></span>
+      <span class="presets" role="group" aria-label="End date presets">${[['7', '1 week'], ['30', '30 days'], ['90', '90 days'], ['0', 'Never']].map(([d, l]) => `<button type="button" data-act="end" data-ed="${d}">${l}</button>`).join('')}</span>
+      <span class="err" id="dEndErr" role="alert"></span></div>
+    <button class="btn sm" type="button" data-act="set-end" hidden>Save end date</button>
+    ${gated(a) && !expired(a) ? `<div class="relink"><button class="btn sm" type="button" data-act="rotate">${ic('rotate')}Change link</button><span class="hint">Stops the links you have already sent.</span></div>` : ''}
+    ${said('access')}
+  </section>`;
+}
+function notesHtml() {
+  if (FILE.notes && FILE.notes.error) return `<section class="panel"><h2 id="notesHead" tabindex="-1">Review notes</h2><p class="err">${esc(FILE.notes.error)}</p><button class="btn sm" type="button" data-act="reload">Try again</button></section>`;
+  if (!FILE.notes || !FILE.notes.length) return '';
+  const rows = [...FILE.notes].reverse().map((n) => `<li>
+    <p class="row-top"><b class="${n.decision || ''}">${DECISIONS[n.decision] || 'Note'}</b><span>${timeHtml(n.createdAt)}</span></p>
+    ${n.note ? `<p class="note" dir="auto">${esc(n.note)}</p>` : ''}
+    <p class="hint">About ${esc(versionWords(n.revision, n.savedAt))} ${shortId(n.revision)} · sent ${esc(fmtFull(n.createdAt))}</p>
+    <button class="btn btn-ghost sm" type="button" data-act="note-del" data-id="${esc(n.id)}" aria-label="Delete the note sent ${esc(fmtFull(n.createdAt))}">${ic('trash')}Delete</button></li>`).join('');
+  return `<section class="panel" aria-labelledby="notesHead"><h2 id="notesHead" tabindex="-1">Review notes</h2>
+    <p class="hint">Nobody checked who sent these. Anyone with a pinned link could have written them, and none of them is an approval.</p>
+    <ul class="rows">${rows}</ul>
+    ${FILE.notes.length > 1 ? `<button class="btn btn-ghost sm" type="button" data-act="note-del-all">Delete all ${FILE.notes.length}</button>` : ''}
+  </section>`;
+}
+const canPinNow = (a) => PINNABLE.has(a.type) && Array.isArray(FILE.pins) && typeof currentRevision() === 'string' && !offline(a) && (!S.limits.mode || S.limits.mode === 'active');
+function pinsHtml() {
+  if (!Array.isArray(FILE.pins) || !FILE.pins.length) return '';
+  const rows = [...FILE.pins].reverse().map((p) => {
+    const what = versionWords(p.revision, p.savedAt).replace(/^the/, 'The');
+    return `<li><p class="row-top"><b>${esc(what)}</b>${shortId(p.revision)}</p>
+    <p class="hint">Ends ${esc(fmtFull(p.expiresAt))}. ${p.feedback ? 'The reader can send a note.' : 'The reader can only look.'}</p>
+    <div class="acts-row">
+      <button class="btn sm" type="button" data-act="pin-copy" data-id="${esc(p.id)}">${ic('copy')}Copy link</button>
+      <button class="btn btn-ghost sm" type="button" data-act="pin-date" data-id="${esc(p.id)}">Change end date</button>
+      <button class="btn btn-ghost sm" type="button" data-act="pin-answers" data-id="${esc(p.id)}">${p.feedback ? 'Stop notes' : 'Allow notes'}</button>
+      <button class="btn btn-ghost sm" type="button" data-act="pin-end" data-id="${esc(p.id)}">End it</button>
+    </div></li>`;
+  }).join('');
+  return `<section class="panel" aria-labelledby="pinsHead"><h2 id="pinsHead" tabindex="-1">Pinned copies</h2>
+    <p class="hint">Each link keeps showing one version, whatever you change later, to anyone who has it. They end for good when the file is turned off or moved to Trash, or its link or address is changed.</p>
+    <ul class="rows">${rows}</ul></section>`;
+}
+function versionsHtml(a) {
+  if (a.type === 'zip') return '';
+  const head = `<h2 id="versionHeading" tabindex="-1">Versions</h2>`;
+  if (!FILE.versions) return `<section class="panel">${head}<p class="hint" id="versions">Loading…</p></section>`;
+  if (FILE.versions.error) return `<section class="panel">${head}<p class="err" id="versions">${esc(FILE.versions.error)}</p><button class="btn sm" type="button" data-act="reload">Try again</button></section>`;
+  const { limit, versions } = FILE.versions;
+  const keep = (id, label) => canPinNow(a) ? `<button class="btn btn-ghost sm" type="button" data-act="pin-new" data-id="${esc(id)}">${ic('pin')}${label}</button>` : '';
+  const shut = a.disabled || expired(a) ? ' disabled' : '';
+  const note = (text) => text ? `<p class="note" dir="auto">${esc(text)}</p>` : '';
+  const rows = versions.map((v) => {
+    const comparable = TEXT_TYPES.has(v.type) && TEXT_TYPES.has(a.type);
+    return `<li><p class="row-top"><b>${esc(fmtFull(v.updatedAt))}</b><span>${esc(v.type !== a.type ? (TYPES[v.type] || v.type) + ', ' : '')}${bytesText(v.size)}</span></p>${note(v.releaseNotes)}
+      <div class="acts-row">
+        <button class="btn btn-ghost sm" type="button" data-version-preview data-act="v-see" data-id="${esc(v.id)}"${shut}>See it</button>
+        ${comparable ? `<button class="btn btn-ghost sm" type="button" data-act="v-compare" data-id="${esc(v.id)}"${shut}>Compare</button>` : ''}
+        <button class="btn btn-ghost sm" type="button" data-version-restore data-act="v-restore" data-id="${esc(v.id)}">Bring back</button>
+        ${PINNABLE.has(v.type) ? keep(v.id, 'Keep a copy') : ''}
+      </div></li>`;
+  }).join('');
+  return `<section class="panel" aria-labelledby="versionHeading">${head}
+    <ul class="rows" id="versions">
+      <li class="now"><p class="row-top"><b>Current version</b><span>${timeHtml(a.updatedAt)}</span></p>${note(a.app && a.app.releaseNotes)}
+        <div class="acts-row">${keep('', 'Keep a copy for review')}</div></li>
+      ${rows}
+    </ul>
+    ${versions.length ? '' : '<p class="hint">Earlier versions show up here after you send a new one.</p>'}
+    <details class="keep"><summary>${ic('chev')}Keeps the last ${plural(limit, 'version')}</summary>
+      <label class="field"><span>Versions to keep, the current one included</span><select id="keepVersions" data-auto="1">${Array.from({ length: 10 }, (_, i) => `<option${limit === i + 1 ? ' selected' : ''}>${i + 1}</option>`).join('')}</select></label></details>
+    ${said('versions')}
+  </section>`;
+}
+function detailsHtml(a) {
   const fstate = a.frame === true ? 'on' : a.frame === false ? 'off' : 'auto';
   const frameable = a.type !== 'redirect' && !APP_TYPES.has(a.type);
   const pdfMode = (a.pdf && a.pdf.mode) || 'standard';
   const pdfDl = !(a.pdf && a.pdf.download === false);
-  const exp = expiryParts(a.expiresAt);
-  const showPreviewFields = a.type !== 'redirect' || a.description || a.ogImage;
-  v.innerHTML = crumbsHtml(a.project) + `<div class="detail">
-      <div class="lift"><div class="lift-in">
-        <span class="fname">${stars.has(a.slug) ? "★ " : ""}${esc(fileName(a))}</span>
-        <h1 id="dTitle" tabindex="-1">${esc(titleOf(a))}</h1>
-        <div class="stamps">${stampsHtml(a, true)}<span class="hint">${esc(TYPES[a.type] || a.type)} · updated ${timeHtml(a.updatedAt)}</span></div>
-        <div class="pvwrap">${a.preview ? pvImg(a, 'shot', 'Preview of ' + titleOf(a)) : `<div class="pv" aria-hidden="true">${miniature(a)}</div>`}${a.disabled ? '<span class="hatch"></span>' : ''}</div>
-        <div class="pv-acts">
-          <button class="btn sm" type="button" data-act="pv-up">${ic('image')}${a.preview ? 'Replace image' : 'Upload image'}</button>
-          ${canRegen ? `<button class="btn sm" type="button" data-act="pv-regen">${ic('refresh')}<span>${a.preview ? 'Regenerate' : 'Generate'}</span></button>` : ''}
-          ${a.preview ? `<button class="btn btn-ghost sm" type="button" data-act="pv-rm">${ic('trash')}Remove</button>` : ''}
-          <span class="hint">${esc(pvSrc)}</span>
-        </div>
-        <div class="share"><div style="min-width:0">
-          <p class="kick" style="margin:0">${esc(linkLabel)}</p>
-          <div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}${a.visibility === 'private' ? '<span class="k">?k=…</span>' : ''}</code><button class="btn sm" type="button" data-act="copy" title="${copyLabel}" aria-label="${copyLabel}"${unavailable ? ' disabled' : ''}>${ic('copy')}Copy</button>${navigator.share && !unavailable ? `<button class="btn sm ib" type="button" data-act="share" aria-label="Share">${ic('share')}</button>` : ''}<button class="btn btn-ghost sm ib" type="button" data-act="open" aria-label="Open in a new tab"${unavailable ? ' disabled' : ''}>${ic('open')}</button></div>
-          <p class="hint">${esc(unavailable ? (a.disabled ? 'Disabled: the link answers “nothing here” until you enable it.' : 'Expired: the link answers 410 until you clear or extend the expiry.') : linkHint)}${!unavailable && a.expiresAt ? ' Expires in ' + timeLeft(a.expiresAt) + ', on ' + esc(fmtFull(a.expiresAt)) + '.' : ''}</p>
-          <div class="acts-row" style="margin-top:10px"><button class="btn sm" type="button" data-act="qr">${ic('qr')}QR code</button>${a.type !== 'redirect' ? `<button class="btn sm" type="button" data-act="embed">${ic('code')}Embed</button>` : ''}</div>
-        </div>
-        ${pub || a.visibility === 'password' ? `<button class="qrbtn" type="button" data-act="qr" aria-label="Show the QR code larger"><img src="/api/artifacts/${encodeURIComponent(a.slug)}/qr?scale=4&margin=2" alt=""></button>` : `<p class="hint noqr">No QR for a private link: the key would be in the picture.</p>`}
-        </div>
-      </div></div>
+  const option = (value, label, on) => `<option value="${value}"${on ? ' selected' : ''}>${label}</option>`;
+  const canRegen = S.previewsAuto && AUTO_PREVIEW_TYPES.has(a.type) && !(a.preview && a.preview.source === 'upload') && !a.disabled;
+  const projects = `<option value="">No project</option>` + allPaths().map((p) => option(esc(p), esc(pathLabel(p)), a.project === p)).join('');
+  return `<form class="panel" id="detailForm" data-slug="${esc(a.slug)}" novalidate><h2>Details</h2>
+    <div class="field"><label for="dProject">Project</label><div class="with-btn"><select data-f="project" data-auto="1" id="dProject">${projects}</select><button class="btn ib" type="button" data-act="newproj-here" aria-label="New project" title="New project">${ic('folder-plus')}</button></div></div>
+    <div class="field"><span id="dTagsLbl">Tags</span><div class="tagbox" data-tags></div></div>
+    ${APP_TYPES.has(a.type) ? `<label class="field"><span>Release notes for testers</span><textarea data-f="releaseNotes" rows="5" maxlength="4000" placeholder="What changed in this build">${esc(a.app && a.app.releaseNotes || '')}</textarea></label>` : ''}
+    <details class="more-set"><summary>${ic('chev')}${frameable ? 'Toolbar, link preview and picture' : 'Link preview and picture'}</summary>
       <div>
-        <form class="panel" id="detailForm" data-slug="${esc(a.slug)}" novalidate>
-          <div class="panel-h"><h2>Details</h2></div>
-          <div class="field"><label for="dProject">Project</label><div style="display:flex;gap:8px"><select data-f="project" id="dProject" style="flex:1"></select><button class="btn ib" type="button" data-act="newproj-here" aria-label="New project" title="New project">${ic('folder-plus')}</button></div></div>
-          <div class="field"><span id="dTagsLbl">Tags</span><div class="tagbox" data-f="tags"></div></div>
-          <fieldset><legend>Who can open it</legend>
-            <div class="seg" role="radiogroup" aria-label="Access" style="margin-top:6px">${Object.entries(VIS).map(([k, l]) => `<label><input type="radio" name="dVis" value="${k}"${(a.visibility || 'public') === k ? ' checked' : ''}><span>${ic(k === 'private' ? 'lock' : k === 'password' ? 'key' : 'globe')}${l}</span></label>`).join('')}</div>
-            <label class="field" data-pw hidden style="margin:10px 0 0"><span>Password</span><input type="password" data-f="password" autocomplete="new-password"><span class="hint" data-pwhint></span></label>
-          </fieldset>
-          <div class="field"><label for="dExpires">Expires</label><span class="colorrow"><input type="date" id="dExpires" data-f="expires" value="${esc(exp.day === '?' ? '' : exp.day)}" min="${isoDay(0)}"><input type="time" data-f="expTime" value="${esc(exp.time)}" aria-label="Expiry time (optional)" title="Time of day, optional. Empty means the end of the day."></span><span class="presets" role="group" aria-label="Expiry presets"><button type="button" data-ed="7">1 week</button><button type="button" data-ed="30">30 days</button><button type="button" data-ed="90">90 days</button><button type="button" data-ed="0">Never</button></span></div>
-          ${APP_TYPES.has(a.type) ? `<label class="field"><span>Release notes</span><textarea data-f="releaseNotes" rows="5" maxlength="4000" placeholder="What changed in this build">${esc(a.app && a.app.releaseNotes || '')}</textarea></label>` : ''}
-          ${frameable ? `<fieldset><legend>Viewer frame</legend><div class="seg" role="radiogroup" aria-label="Viewer frame" style="margin-top:6px">${[['auto', 'Server default'], ['on', 'On'], ['off', 'Off']].map(([k, l]) => `<label><input type="radio" name="dFrame" value="${k}"${fstate === k ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div><p class="hint" style="margin-top:6px">The slim bar with the title, a theme switch and a download link. Server default is ${S.frame.enabled ? (S.frame.default ? 'on' : 'off') : 'off (frames are off for the server)'}.</p></fieldset>` : ''}
-          ${a.type === 'pdf' ? `<div class="row2"><label class="field"><span>PDF view</span><select data-f="pdfMode"><option value="standard">Standard, with toolbar</option><option value="presentation">Presentation, a page at a time</option><option value="minimal">Minimal, document only</option></select></label>
-            <label class="field"><span>Download</span><select data-f="pdfDl"><option value="on">Offer the file</option><option value="off">Hide the buttons</option></select></label></div><p class="hint" style="margin:-6px 0 14px">Hiding the buttons is not protection: the file's own URL still answers with the bytes.</p>` : ''}
-          ${showPreviewFields ? `<details class="more-opts"${a.description || a.ogImage ? ' open' : ''}><summary>${ic('chev')}Link preview for chat apps</summary><div>
-            <p class="hint" style="margin-bottom:10px" data-pnote>${esc(previewNote(a))}</p>
-            <label class="field"><span>Description</span><input type="text" data-f="description" maxlength="300" value="${esc(a.description || '')}" placeholder="One line shown under the title"></label>
-            <label class="field"><span>Image URL</span><input type="url" data-f="ogImage" value="${esc(a.ogImage || '')}" placeholder="https://example.com/card.png" autocapitalize="none" spellcheck="false"></label>
-          </div></details>` : ''}
-          <p class="err" data-ferr role="alert"></p>
-          <div class="form-foot" style="margin-top:8px"><button class="btn btn-blue" type="submit">Save changes</button><span class="hint" data-fstate role="status">No changes</span></div>
-        </form>
-        <div class="panel"><div class="panel-h"><h2>Content</h2></div>
-          <dl class="kv">
-            <dt>Type</dt><dd>${esc(TYPES[a.type] || a.type)}</dd>
-            ${a.type === 'redirect' ? `<dt>Goes to</dt><dd class="mono" style="font-size:12.5px">${esc(a.target || 'not recorded yet')}</dd>` : ''}
-            ${appLine ? `<dt>Build</dt><dd>${esc(appLine)}</dd>` : ''}
-            ${a.type === 'zip' && a.files ? `<dt>Files</dt><dd>${esc(String(Array.isArray(a.files) ? a.files.length : a.files))}</dd>` : ''}
-            <dt>Created</dt><dd>${esc(fmtFull(a.createdAt))}</dd>
-            <dt>Updated</dt><dd>${esc(fmtFull(a.updatedAt))} (${esc(ago(a.updatedAt))})</dd>
-          </dl>
-          <div class="acts-row">
-            ${a.type === 'redirect' ? `<button class="btn" type="button" data-act="retarget">${ic('link')}Repoint</button>`
-              : APP_TYPES.has(a.type) ? `<button class="btn" type="button" data-act="rebuild">${ic('upload')}Upload new build</button>`
-              : a.type === 'zip' ? '' : `<button class="btn" type="button" data-act="replace">${ic('upload')}Replace content</button>`}
-            <button class="btn" type="button" data-act="download">${ic('download')}Download</button>
-            <button class="btn" type="button" data-act="dup">${ic('dup')}Duplicate</button>
-          </div>
-          ${a.type === 'zip' ? `<p class="hint" style="margin-top:10px">Keep existing links with <code>artifacts deploy ./dist --slug ${esc(a.slug)} --replace</code>.</p>` : `<p class="hint" style="margin-top:10px">Replacing keeps the link, the access and every setting above${APP_TYPES.has(a.type) ? ' except the release notes' : ''}.</p>`}
-        </div>
-        ${a.type === 'zip' ? '' : `<section class="panel" aria-labelledby="versionHeading">
-          <h2 id="versionHeading" tabindex="-1">Version history</h2><div id="versions">Loading…</div>
-        </section>`}
-        <div class="panel danger"><h2>Danger zone</h2>
-          <div class="dz"><p><b>Change the address</b>The slug is in the link. Every link already shared stops working.</p><button class="btn btn-danger" type="button" data-act="rename">${ic('edit')}Rename</button></div>
-          ${gated(a) ? `<div class="dz"><p><b>Rotate the link</b>Every key link and unlock you already handed out stops working. The file stays.</p><button class="btn btn-danger" type="button" data-act="rotate">${ic('rotate')}Rotate</button></div>` : ''}
-          <div class="dz"><p><b>${a.disabled ? 'Enable' : 'Disable'}</b>${a.disabled ? 'Bring the link back to life.' : 'The link answers “nothing here” until you enable it again.'}</p><button class="btn btn-danger" type="button" data-act="toggle">${ic('off')}${a.disabled ? 'Enable' : 'Disable'}</button></div>
-          <div class="dz"><p><b>Trash</b>Restore within 30 days.</p><button class="btn" type="button" data-act="trash">${ic('trash')}Move to Trash</button></div>
-          <div class="dz"><p><b>Delete permanently</b>Removes the file from this server. You get a few seconds to undo.</p><button class="btn btn-danger solid" type="button" data-act="delete">${ic('trash')}Delete</button></div>
-        </div>
+      ${frameable ? `<fieldset><legend>Toolbar over the page</legend><div class="seg" role="radiogroup" aria-label="Toolbar over the page">${[['auto', 'Usual'], ['on', 'On'], ['off', 'Off']].map(([k, l]) => `<label><input type="radio" name="dFrame" data-auto="1" value="${k}"${fstate === k ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div><p class="hint">The slim bar with the title, a theme switch and a download link. Usual is ${S.frame.enabled ? (S.frame.default ? 'on' : 'off') : 'off (turned off for every file)'}.</p></fieldset>` : ''}
+      ${a.type === 'pdf' ? `<div class="row2"><label class="field"><span>PDF view</span><select data-f="pdfMode" data-auto="1">${option('standard', 'With controls', pdfMode === 'standard')}${option('presentation', 'A page at a time', pdfMode === 'presentation')}${option('minimal', 'The document only', pdfMode === 'minimal')}</select></label>
+        <label class="field"><span>Download button</span><select data-f="pdfDl" data-auto="1">${option('on', 'Shown', pdfDl)}${option('off', 'Hidden', !pdfDl)}</select></label></div><p class="hint">Hiding the button is not protection: the file can still be saved.</p>` : ''}
+      ${a.type !== 'redirect' || a.description || a.ogImage ? `<p class="hint">${esc(previewNote(a))}</p>
+        <label class="field"><span>Line under the title in chat apps</span><input type="text" data-f="description" maxlength="300" value="${esc(a.description || '')}"></label>
+        <label class="field"><span>Picture address for chat apps</span><input type="url" data-f="ogImage" value="${esc(a.ogImage || '')}" placeholder="https://example.com/card.png" autocapitalize="none" spellcheck="false"></label>` : ''}
+      <div class="field"><span>Picture on this page and in your library</span><div class="acts-row">
+        <button class="btn sm" type="button" data-act="pv-up">${ic('image')}${a.preview ? 'Replace picture' : 'Upload picture'}</button>
+        ${canRegen ? `<button class="btn sm" type="button" data-act="pv-regen">${ic('refresh')}${a.preview ? 'Draw again' : 'Draw one'}</button>` : ''}
+        ${a.preview ? `<button class="btn btn-ghost sm" type="button" data-act="pv-rm">Remove</button>` : ''}
+      </div><span class="hint">PNG, JPEG or WebP, up to 2 MB.</span></div>
+      <p class="hint">Made ${esc(fmtFull(a.createdAt))}.</p>
       </div>
-    </div>`;
-  const versions = qs('#versions', v);
-  if (versions) loadVersions(a, versions);
-  wireDetail(a, v);
-  wirePreviews(v);
-  if (snap) restoreForm(qs('#detailForm', v), snap);
+    </details>
+    <p class="err" data-ferr role="alert"></p>
+    <div class="form-foot" hidden><button class="btn" type="submit">Save changes</button><span class="hint">Not saved yet</span></div>
+    ${said('details')}
+  </form>`;
+}
+function rareHtml(a) {
+  const row = (title, text, button) => `<li><p><b>${title}</b><span class="hint">${text}</span></p>${button}</li>`;
+  const btn = (act, label, cls) => `<button class="btn sm${cls || ''}" type="button" data-act="${act}">${label}</button>`;
+  return `<details class="panel rare"><summary>${ic('chev')}Turn off, change the address or delete</summary>
+    <ul class="rows">
+      ${row('Change the address', 'The link changes. The old one stops working.', btn('rename', 'Change address'))}
+      ${row(a.disabled ? 'Turn on' : 'Turn off', a.disabled ? 'The link works again.' : 'The link shows nothing until you turn it on.', btn('toggle', a.disabled ? 'Turn on' : 'Turn off'))}
+      ${row('Duplicate', 'A second file with its own link.', btn('dup', 'Duplicate'))}
+      ${row('Move to Trash', 'You can bring it back for 30 days.', btn('trash', 'Move to Trash'))}
+      ${row('Delete for good', 'No way back after a few seconds.', btn('delete', 'Delete', ' btn-danger'))}
+    </ul></details>`;
 }
 
-function wireDetail(a, v) {
-  const form = qs('#detailForm', v);
-  const f = (name) => qs(`[data-f="${name}"]`, form);
-  projectOptions(f('project'), a.project || '');
-  const tagEd = makeTagInput(f('tags'), a.tags || [], 'dTagsLbl');
-  form._tagEd = tagEd;
-  if (f('pdfMode')) { f('pdfMode').value = (a.pdf && a.pdf.mode) || 'standard'; f('pdfDl').value = a.pdf && a.pdf.download === false ? 'off' : 'on'; }
-  const pwWrap = qs('[data-pw]', form);
-  const visNow = () => (qs('input[name=dVis]:checked', form) || {}).value;
-  const syncPw = () => {
-    const v2 = visNow();
-    pwWrap.hidden = v2 !== 'password';
-    qs('[data-pwhint]', form).textContent = a.visibility === 'password' ? 'Leave empty to keep the current password.' : 'Viewers need this to open the file.';
+function paintFile(a) {
+  qs('#vFile [data-part="crumbs"]').innerHTML = crumbsHtml(a.project);
+  put('status', statusHtml(a));
+  put('head', headHtml(a));
+  put('link', linkHtml(a));
+  put('fresh', freshHtml(a));
+  if (put('shot', shotHtml(a))) wirePreviews(qs('#vFile [data-part="shot"]'));
+  put('access', accessHtmlOf(a));
+  put('notes', notesHtml());
+  put('pins', pinsHtml());
+  put('versions', versionsHtml(a));
+  if (put('details', detailsHtml(a))) wireTags(a);
+  put('rare', rareHtml(a));
+  syncSaves();
+  // Buttons that a paused or closed server refuses look off and say why.
+  if (typeof syncBlocked === 'function') syncBlocked();
+  if (S.showFeedback === a.slug && Array.isArray(FILE.notes)) { S.showFeedback = ''; focusPart('notesHead'); }
+}
+const repaint = () => { const a = current(); if (a && !$('vFile').hidden) paintFile(a); };
+function focusPart(id) {
+  const el = $(id);
+  if (!el) return;
+  el.scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' });
+  el.focus({ preventScroll: true });
+}
+// A button shows only when there is something to save, and leaving asks while there is.
+function syncSaves() {
+  const v = $('vFile');
+  const typed = new Set(typedFields(v).map((f) => f.dataset.f));
+  const show = (sel, on) => { const el = qs(sel, v); if (el) el.hidden = !on; };
+  show('[data-act="set-password"]', typed.has('password') || (FILE.pending === 'password'));
+  show('[data-act="set-end"]', typed.has('expires') || typed.has('expTime'));
+  show('#detailForm .form-foot', ['releaseNotes', 'description', 'ogImage'].some((k) => typed.has(k)));
+  S.detailDirty = typed.size > 0;
+}
+function wireTags(a) {
+  const box = qs('#vFile [data-tags]');
+  const editor = makeTagInput(box, a.tags || [], 'dTagsLbl');
+  // Tags save themselves as soon as a chip comes or goes.
+  new MutationObserver(() => {
+    const live = current();
+    if (!live || !box.isConnected) return;
+    const tags = qsa('.tagchip', box).map((c) => c.textContent.trim());
+    if (tags.join() !== (live.tags || []).join()) change(live, 'details', { tags: editor.get() });
+  }).observe(box, { childList: true });
+}
+
+// What this page knows beyond the list: versions, pinned copies and review notes.
+async function loadFile(a) {
+  const key = FILE.key;
+  const still = () => FILE.key === key && FILE.slug === a.slug;
+  // A server from before these has no such address: it answers 404 with nothing to say.
+  const missing = (r) => r.status === 404 && !r.data.code && !r.data.error;
+  const jobs = [];
+  if (a.type !== 'zip') jobs.push(api('GET', fileApi(a, '/versions')).then((r) => {
+    if (!still()) return;
+    FILE.versions = r.ok ? r.data : { error: errText(r, 'Could not read the versions') };
+    repaint();
+  }));
+  if (PINNABLE.has(a.type)) jobs.push(api('GET', fileApi(a, '/pins')).then((r) => {
+    if (!still()) return;
+    FILE.pins = r.ok ? r.data.pins : null;
+    FILE.pinEnd = r.ok ? r.data.defaultExpiry : '';
+    if (!r.ok && !missing(r)) say('versions', 'Could not read the pinned copies: ' + errText(r), true);
+    repaint();
+  }));
+  else FILE.pins = null;
+  jobs.push(api('GET', fileApi(a, '/feedback')).then((r) => {
+    if (!still()) return;
+    FILE.notes = r.ok ? r.data.responses : missing(r) || !a.feedbackCount ? [] : { error: errText(r, 'Could not read the review notes') };
+    if (r.ok) a.feedbackCount = r.data.responses.length;
+    FILE.key = fileKey(a);
+    repaint();
+  }));
+  if (a.visibility === 'private' && !(S.cfg && S.cfg.linkDays) && !offline(a)) {
+    jobs.push(mintLink(a).then((url) => { if (still()) { FILE.keyEnd = keyExpiry(url) || 0; repaint(); } }, () => {}));
+  }
+  await Promise.all(jobs);
+}
+const fileKey = (a) => [a.createdAt, a.updatedAt, a.feedbackCount || 0].join(' ');
+async function reloadFile() {
+  await loadData();
+  FILE.key = '';
+  renderAll();
+}
+
+function renderDetail(slug) {
+  const v = $('vFile');
+  const a = bySlug(slug);
+  if (!S.loaded || !a) {
+    FILE.slug = '';
+    S.detailDirty = false;
+    v.innerHTML = !S.loaded
+      ? crumbsHtml(null) + (S.loadError ? loadErrorHtml() : `<div class="skel file-skel"></div>`)
+      : crumbsHtml(null) + `<div class="empty-desk"><h1>Nothing at this address</h1><p>No file is called “${esc(slug)}”. It may have been renamed or deleted.</p><a class="btn" href="#library">${ic('back')}Back to the library</a></div>`;
+    return;
+  }
+  if (FILE.slug !== slug || !qs('.detail', v)) {
+    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinEnd: '', notes: null, keyEnd: 0, fresh: '', msg: {}, titling: false, pending: '' });
+    S.detailDirty = false;
+    const part = (...names) => names.map((n) => `<div data-part="${n}"></div>`).join('');
+    v.innerHTML = `${part('crumbs')}<div class="detail"><div class="lift"><div class="lift-in">${part('status', 'head', 'link', 'fresh', 'shot')}</div></div>
+      <div class="side">${part('access', 'notes', 'pins', 'versions', 'details', 'rare')}</div></div>`;
+  }
+  const key = fileKey(a);
+  if (FILE.key !== key) { FILE.key = key; loadFile(a); }
+  paintFile(a);
+}
+addEventListener('hashchange', () => { const r = parseRoute(); if (r.name !== 'file' || r.slug !== FILE.slug) FILE.slug = ''; });
+// Coming back to the tab: another browser, a tool or a reviewer may have been here.
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || document.body.dataset.state !== 'app' || S.route.name !== 'file' || !current()) return;
+  if (await loadData()) { FILE.key = ''; renderAll(); }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Changes
+// ---------------------------------------------------------------------------------------------
+const whyFile = (r, typed) => r.data.code === 'changed_elsewhere'
+  ? 'This file was changed somewhere else. Nothing was saved.' + (typed ? ' What you typed is still here.' : ' This is how it is now.')
+  : errText(r, 'Could not save');
+// One change to this file. The server refuses it when the file moved on since the page read it;
+// then the list is read again and the page says so.
+async function change(a, part, body, typed) {
+  say(part, 'Saving…');
+  const item = { a: { ...a } };
+  await sendChanges([item], { patch: () => body });
+  const r = item.result;
+  if (r.ok) {
+    const live = bySlug(body.slug || a.slug);
+    if (live && 'releaseNotes' in body) { live.app = { ...live.app, releaseNotes: body.releaseNotes || undefined }; delete live.releaseNotes; }
+    FILE.msg[part] = { ok: 'Saved' };
+    setTimeout(() => { if (FILE.msg[part] && FILE.msg[part].ok) { say(part, ''); } }, 4000);
+  } else {
+    FILE.msg[part] = { bad: whyFile(r, typed) };
+    if (r.data.code === 'changed_elsewhere' || r.status === 404) await loadData();
+    redraw(part);
+  }
+  deriveProjects();
+  renderAll();
+  return r;
+}
+async function setAccess(a, vis) {
+  const was = a.visibility || 'public';
+  FILE.pending = vis === 'password' && was !== 'password' ? 'password' : '';
+  if (FILE.pending || vis === was) {
+    repaint();
+    if (vis === 'password') $('dPassword')?.focus();
+    return;
+  }
+  const no = () => { redraw('access'); repaint(); };
+  if (vis === 'public' && !(await confirmDlg('Make ' + nameOf(a) + ' public?', 'Anyone with the address can open it. Private links you sent keep working.', 'Make public'))) return no();
+  if (vis === 'private' && was === 'password' && !(await confirmDlg('Stop using the password?', 'The address and password you sent stop working. Send those people a private link instead.', 'Make private'))) return no();
+  const r = await change(a, 'access', { visibility: vis });
+  if (r.ok && was === 'public' && vis === 'private') {
+    toast('Now private. The plain address no longer opens.', { action: () => { const live = current(); if (live) change(live, 'access', { visibility: 'public' }); } });
+  }
+}
+const fieldError = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+async function setPassword(a) {
+  const input = $('dPassword');
+  if (!input.value) { fieldError('dPasswordErr', 'Type a password first.'); input.focus(); return; }
+  const r = await change(a, 'access', { visibility: 'password', password: input.value }, true);
+  if (!r.ok) return;
+  const next = $('dPassword');
+  if (next) next.value = '';
+  FILE.pending = '';
+  repaint();
+  qs('#vFile [name=dVis][value=password]')?.focus();
+}
+async function setEnd(a, days) {
+  const day = qs('#vFile [data-f=expires]'), time = qs('#vFile [data-f=expTime]');
+  let iso;
+  if (days !== undefined) iso = days ? endOfDay(isoDay(days)) : null;
+  else {
+    if (!day.value && time.value) { fieldError('dEndErr', 'Choose a date for this time, or press Never.'); day.focus(); return; }
+    iso = day.value ? endOfDay(day.value, time.value) : null;
+    if (iso && Date.parse(iso) <= Date.now()) { fieldError('dEndErr', 'That has already passed. Pick a later day or time.'); day.focus(); return; }
+  }
+  // What was typed is dropped only once it is saved, or when a preset takes its place.
+  const fields = [day, time].filter(Boolean);
+  if (days !== undefined) for (const f of fields) f.value = f.defaultValue;
+  const r = await change(a, 'access', { expiresAt: iso }, true);
+  if (!r.ok) return;
+  for (const f of qsa('#vFile [data-f=expires], #vFile [data-f=expTime]')) f.value = f.defaultValue;
+  syncSaves();
+}
+async function saveTitle(a, form) {
+  const title = qs('input', form).value.trim();
+  const done = () => { FILE.titling = false; qs('#vFile [data-part=head] [data-f]')?.remove(); redraw('head'); repaint(); $('dTitle')?.focus(); };
+  if (!title || title === titleOf(a)) return done();
+  const r = await change(a, 'title', { title }, true);
+  if (r.ok) done();
+  else qs('#vFile [data-f=title]')?.focus();
+}
+function linkBox(a, url, note) {
+  const box = document.createElement('div');
+  box.innerHTML = `<div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button">${ic('copy')}Copy link</button></div><p class="cstate" role="status"></p>`;
+  qs('button', box).addEventListener('click', () => copyText(url).then((ok) => {
+    const st = qs('.cstate', box);
+    st.className = 'cstate ' + (ok ? 'ok' : 'bad');
+    st.textContent = ok ? note : 'Could not copy; select the link by hand.';
+    if (!ok) copyByHand(url);
+  }));
+  return box;
+}
+// Said before a change that ends the pinned copies, and only when there are some.
+const pinsEndText = () => Array.isArray(FILE.pins) && FILE.pins.length
+  ? ' Its ' + plural(FILE.pins.length, 'pinned copy', 'pinned copies') + ' end' + (FILE.pins.length === 1 ? 's' : '') + ' for good too.' : '';
+async function changeLink(a) {
+  const body = 'These stop working now: every link you have sent, and every browser that already opened one.' + pinsEndText()
+    + (a.visibility === 'password' ? ' The address and the password stay.' : ' The file stays, and you get a new link to send.');
+  if (!(await confirmDlg('Change the link of ' + nameOf(a) + '?', body, 'Change link', true))) return;
+  const r = await change(current() || a, 'access', { rotateToken: true });
+  if (!r.ok) return;
+  // The server answers with a key link. For a password file that link walks past the password,
+  // so the owner gets the bare address, which still asks for it.
+  const url = a.visibility === 'password' ? canonicalLink(a) : r.data.url;
+  ask({ title: 'The link is new', body: a.visibility === 'password' ? 'Old links and browsers need the password again. The address still asks for it.' : 'The old links are dead. Send this one. It is not copied yet.', node: linkBox(a, url, copyMessage(a, url)), noOk: true, cancelText: 'Done' });
+}
+async function renameSlug(a) {
+  if (S.detailDirty) return toast('Save or clear what you typed first.', { error: true });
+  const v = await ask({ title: 'Change the address of ' + nameOf(a), body: 'Every link already sent, printed or made into a QR code stops working.' + pinsEndText(),
+    input: { label: 'New address', value: a.slug, mono: true, hint: hostOf() + '/a/…' }, okText: 'Change address', danger: true,
+    validate: async (x) => {
+      const s = x.trim();
+      if (s === a.slug) return 'That is the current address.';
+      if (!SLUG_RE.test(s)) return 'Use 3 to 64 lowercase letters, digits and dashes, starting with a letter or digit.';
+      const item = { a: { ...a } };
+      await sendChanges([item], { patch: () => ({ slug: s }) });
+      const r = item.result;
+      if (r.ok) return '';
+      if (r.data.code === 'name_taken') return 'Another file has that address.';
+      if (r.data.code === 'changed_elsewhere') { await loadData(); return 'This file was changed somewhere else. Close this and look, then try again.'; }
+      return errText(r, 'Could not change the address');
+    } });
+  if (v === null) return;
+  const s = v.trim();
+  const rank = S.rank.get(a.slug);
+  forget(a.slug, s);
+  S.rank.set(s, rank);
+  FILE.slug = '';
+  await loadData();
+  go('#a/' + encodeURIComponent(s));
+  toast('The address is now /a/' + s + '.');
+}
+async function deleteFile(a) {
+  if (!(await confirmDlg('Delete ' + nameOf(a) + ' for good?', 'The link stops working for everyone and the file is removed.' + pinsEndText() + ' You can undo for a few seconds.', 'Delete file', true))) return;
+  S.detailDirty = false;
+  const back = a.project ? projHash(a.project) : '#library';
+  const row = deleteLater([a]);
+  go(back);
+  const u = row && qs('[data-u]', row);
+  if (u) setTimeout(() => u.focus(), 60);
+}
+
+// ---------------------------------------------------------------------------------------------
+// New version: the button, or a file dropped anywhere on the page. The link never changes.
+// ---------------------------------------------------------------------------------------------
+const GUARD_LABEL = 'Keep the current build if this one cannot be installed';
+const GUARD_HINT = {
+  ipa: 'Checks the signing profile, and that the server uses HTTPS. It does not check the devices, the signature or the iOS version.',
+  aab: 'Checks that an installable APK can be made from the bundle.',
+};
+function guardBox(type, on) {
+  const label = document.createElement('label');
+  label.className = 'radio-card';
+  label.innerHTML = `<input type="checkbox"${on ? ' checked' : ''}><div><b>${GUARD_LABEL}</b><span></span></div>`;
+  const set = (ext) => { label.hidden = !GUARD_HINT[ext]; qs('span', label).textContent = GUARD_HINT[ext] || ''; };
+  set(type);
+  return { el: label, set, on: () => !label.hidden && qs('input', label).checked };
+}
+// The server names a route; a person has a box to untick.
+function guardProblem(r) {
+  if (r.data.code === 'build_not_installable') return errText(r).replace('Send it to the /app route without /installable', 'Untick “' + GUARD_LABEL + '”');
+  if (r.status === 404 && !r.data.code) return 'This server cannot check builds. The current build stays. Reload the page.';
+  return '';
+}
+const acceptFor = (a) => APP_TYPES.has(a.type) ? [...APP_TYPES].map((t) => '.' + t).join(',')
+  : a.type === 'zip' ? '.zip' : a.type === 'pdf' ? '.pdf,application/pdf' : '.html,.htm,.jsx,.tsx,.md,.markdown,.bpmn';
+// Why this file cannot be the next version of that one, or ''.
+function wrongFile(a, file) {
+  const type = TYPE_BY_EXT[extOf(file.name)];
+  if (APP_TYPES.has(a.type)) return APP_TYPES.has(type) ? '' : 'Choose an app build (APK, AAB, IPA, DMG, PKG, MSIX or DEB).';
+  if (a.type === 'zip') return type === 'zip' ? '' : 'Choose a zipped site (.zip).';
+  if (a.type === 'pdf') return type !== 'pdf' ? 'Choose a PDF.' : file.size > PDF_MAX_BYTES ? 'That PDF is over the 7 MB limit.' : '';
+  return TEXT_TYPES.has(type) ? '' : 'Choose an HTML, Markdown, JSX, TSX or BPMN file.';
+}
+async function newVersion(a, dropped) {
+  if (a.type === 'redirect') return retarget(a);
+  if (S.limits.mode && S.limits.mode !== 'active') return toast(publishBlock(), { error: true });
+  const app = APP_TYPES.has(a.type), zip = a.type === 'zip', text = !app && !zip && a.type !== 'pdf';
+  // The version the page shows now. A new one made elsewhere since is refused, not overwritten.
+  let revision = currentRevision();
+  if (!app && !zip && revision === undefined) {
+    const r = await api('GET', fileApi(a, '/versions'));
+    if (!r.ok) return toast(errText(r, 'Could not read the file. Try again'), { error: true });
+    revision = r.data.revision;
+  }
+  const createdAt = a.createdAt;
+  const box = document.createElement('div');
+  box.innerHTML = `<div class="drop nv-drop">${ic('upload')}<p class="picked" hidden></p><p class="hint">${TOUCH ? 'Pick the new file' : 'Drag the new file here, or'}</p><label class="btn sm"><input type="file" class="sr" accept="${acceptFor(a)}">Choose a file</label></div>
+    ${text ? `<details class="paste"><summary>${ic('chev')}Paste the text instead</summary><label class="field"><span>New text</span><textarea rows="6" spellcheck="false"></textarea></label></details>` : ''}
+    ${app ? `<label class="field"><span>Release notes for testers (optional)</span><textarea rows="4" maxlength="4000" placeholder="What changed in this build"></textarea></label>` : ''}
+    <p class="hint kept">The link and who can open it stay as they are.${zip ? '' : ' The version there now is kept under Versions.'}</p>
+    <p class="hint progress" role="status"></p>
+    <div class="conflict" role="alert" hidden><p><b>This file was changed somewhere else.</b> Nothing was sent. What you chose is still here.</p><button class="btn sm" type="button">See the other version</button><div class="theirs"></div></div>`;
+  const input = qs('input[type=file]', box), picked = qs('.picked', box), drop = qs('.drop', box);
+  const paste = qs('.paste textarea', box), notes = app ? qs('textarea', box) : null;
+  const conflict = qs('.conflict', box), progress = qs('.progress', box);
+  const guard = app ? guardBox('', false) : null;
+  if (guard) box.insertBefore(guard.el, qs('.kept', box));
+  let file = null;
+  const take = (next) => {
+    file = next || null;
+    picked.hidden = !file;
+    picked.textContent = file ? file.name + ' · ' + bytesText(file.size) : '';
+    if (guard) guard.set(file ? extOf(file.name) : '');
+    $('dAskErr').textContent = file ? wrongFile(a, file) : '';
   };
-  syncPw();
-  form._sync = syncPw;
-  const state = qs('[data-fstate]', form);
-  const dirty = () => { S.detailDirty = true; state.textContent = 'Unsaved changes'; state.style.color = 'var(--warn)'; };
-  form._dirty = dirty;
-  form.addEventListener('input', dirty);
-  form.addEventListener('change', (e) => {
-    dirty();
-    if (e.target.name === 'dVis') syncPw();
-    if (e.target.name === 'dFrame') { const n = qs('[data-pnote]', form); if (n) { const fv = e.target.value; n.textContent = previewNote(a, fv === 'auto' ? undefined : fv === 'on'); } }
+  input.addEventListener('change', () => take(input.files[0]));
+  for (const ev of ['dragenter', 'dragover']) drop.addEventListener(ev, (e) => { if (!hasFiles(e)) return; e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files[0]); });
+  // Look first: only then is there a button to put your own over it.
+  let waiting = false;
+  qs('button', conflict).addEventListener('click', async (e) => {
+    const done = busy(e.currentTarget, 'Loading…');
+    await loadData();
+    const live = bySlug(a.slug);
+    const r = live && await api('GET', fileApi(a, '/versions'));
+    done();
+    const theirs = qs('.theirs', conflict);
+    if (!live || !r.ok) { theirs.textContent = !live ? 'The file is no longer at this address.' : errText(r); return; }
+    revision = r.data.revision;
+    theirs.innerHTML = `<p class="hint">Changed ${esc(fmtFull(live.updatedAt))}.${r.data.limit > 1 ? ' It is kept under Versions if you replace it.' : ' Only 1 version is kept, so replacing it deletes it.'}</p><div class="shot">${pagePicture(live, 'The other version')}</div>`;
+    if (!LIVE_TYPES.has(live.type) && !live.preview && TEXT_TYPES.has(live.type)) {
+      const source = await fetch(fileApi(a, '/source'), { headers: csrfHeader() }).then(readSome).catch(() => null);
+      if (source !== null) { const pre = document.createElement('pre'); pre.className = 'version-source'; pre.textContent = source.slice(0, 4000); qs('.shot', theirs).replaceWith(pre); }
+    }
+    wirePreviews(theirs);
+    waiting = false;
+    $('dAskOk').disabled = false;
+    $('dAskOk').textContent = 'Replace it with mine';
+    $('dAskErr').textContent = '';
   });
-  qsa('[data-ed]', form).forEach((b) => b.addEventListener('click', () => { const d = +b.dataset.ed; f('expires').value = d ? isoDay(d) : ''; if (!d) f('expTime').value = ''; dirty(); }));
-  guardSubmit(form, async () => {
-    const ferr = qs('[data-ferr]', form);
-    ferr.textContent = '';
-    const body = {}, local = {};
-    const proj = f('project').value;
-    if (proj !== (a.project || '')) { body.project = proj; local.project = proj || undefined; }
-    const tags = tagEd.get();
-    if (tags.join(',') !== (a.tags || []).join(',')) { body.tags = tags; local.tags = tags; }
-    const vis = visNow();
-    const pw = f('password').value;
-    if (vis !== (a.visibility || 'public') || (vis === 'password' && pw)) {
-      if (vis === 'password' && !pw && a.visibility !== 'password') { ferr.textContent = 'Set a password, or pick another option.'; f('password').focus(); return; }
-      body.visibility = vis; local.visibility = vis;
-      if (vis === 'password' && pw) body.password = pw;
-      if (vis === 'public' && gated(a) && !(await confirmDlg('Make “' + titleOf(a) + '” public?', 'Anyone with the bare address can open it. Key links you already sent keep working.', 'Make public'))) return;
+  let result = null;
+  const send = async () => {
+    const typed = paste ? paste.value : '';
+    if (!file && !typed.trim()) return text ? 'Choose a file, or paste the new text.' : 'Choose a file.';
+    const why = file ? wrongFile(a, file) : '';
+    if (why) return why;
+    const onProgress = (f) => { progress.textContent = f < 1 ? 'Uploading ' + Math.floor(f * 100) + '%' : app ? 'Reading the build…' : 'Publishing…'; };
+    let r;
+    if (app) {
+      const ext = extOf(file.name);
+      const q = new URLSearchParams({ type: ext, filename: file.name });
+      if (createdAt) q.set('createdAt', createdAt);
+      r = await upload('PUT', fileApi(a, '/app' + (guard.on() ? '/installable' : '') + '?' + q), file, 'application/octet-stream', onProgress);
+    } else if (zip) {
+      r = await upload('PUT', fileApi(a, '/zip' + (createdAt ? '?createdAt=' + encodeURIComponent(createdAt) : '')), file, 'application/zip', onProgress);
+    } else {
+      const content = !file ? typed : a.type === 'pdf' ? await readDataUrl(file) : await file.text();
+      const body = { content, type: file ? TYPE_BY_EXT[extOf(file.name)] : a.type };
+      // `null` says the stored file is missing and this repairs it.
+      if (revision !== undefined) body.expectedRevision = revision;
+      r = await sendJson('PUT', fileApi(a), body, onProgress);
     }
-    const day = f('expires').value, time = f('expTime').value;
-    const was = expiryParts(a.expiresAt);
-    if (day !== was.day || (day && time !== was.time)) {
-      const iso = day ? endOfDay(day, time) : null;
-      if (iso && Date.parse(iso) <= Date.now()) { ferr.textContent = 'That expiry has already passed. Pick a later day or time.'; f('expires').focus(); return; }
-      body.expiresAt = iso; local.expiresAt = iso || undefined;
+    progress.textContent = '';
+    if (r.ok) { result = r; if (app) await sendNotes(r, a.slug, notes.value.trim()); return ''; }
+    if (r.data.code === 'content_changed' || 'currentRevision' in r.data) {
+      waiting = true;
+      conflict.hidden = false;
+      qs('.theirs', conflict).textContent = '';
+      setTimeout(() => { $('dAskOk').disabled = true; qs('button', conflict).focus(); });
+      return 'Nothing was sent.';
     }
-    const fr = qs('input[name=dFrame]:checked', form);
-    if (fr) {
-      const cur = a.frame === true ? 'on' : a.frame === false ? 'off' : 'auto';
-      if (fr.value !== cur) { body.frame = fr.value === 'auto' ? null : fr.value === 'on'; local.frame = fr.value === 'auto' ? undefined : fr.value === 'on'; }
-    }
-    if (f('pdfMode')) {
-      const m = f('pdfMode').value, dl = f('pdfDl').value === 'on';
-      const curM = (a.pdf && a.pdf.mode) || 'standard', curDl = !(a.pdf && a.pdf.download === false);
-      if (m !== curM || dl !== curDl) { body.pdf = { mode: m, download: dl }; local.pdf = { mode: m, download: dl }; }
-    }
-    if (f('releaseNotes')) {
-      const notes = f('releaseNotes').value.trim();
-      if (notes !== (a.app && a.app.releaseNotes || '')) { body.releaseNotes = notes; local.app = { ...a.app, releaseNotes: notes || undefined }; }
-    }
-    if (f('description')) {
-      const d = f('description').value.replace(/\s+/g, ' ').trim();
-      if (d !== (a.description || '')) { body.description = d; local.description = d || undefined; }
-      const og = f('ogImage').value.trim();
-      if (og !== (a.ogImage || '')) {
-        const why = badCardImage(og);
-        if (why) { ferr.textContent = why; f('ogImage').focus(); return; }
-        body.ogImage = og; local.ogImage = og || undefined;
+    if (r.data.code === 'changed_elsewhere') return 'This address holds another file now. Nothing was sent. Close this and look.';
+    return (app && guardProblem(r)) || errText(r, 'Could not publish it');
+  };
+  setTimeout(() => take(dropped));
+  $('dAskOk').disabled = false;
+  const ok = await ask({ title: (app ? 'New build of ' : 'New version of ') + nameOf(a), node: box, okText: 'Publish new version', focus: dropped ? $('dAskOk') : input,
+    validate: async () => (waiting ? 'Look at the other version first.' : send()) });
+  $('dAskOk').disabled = false;
+  if (ok === null || !result) { if (waiting) await reloadFile(); return; }
+  await published(a.slug, app ? 'New build' + (result.data.app && result.data.app.version ? ' ' + result.data.app.version : '') + ' is live at the same link.' : 'New version is live at the same link.', result.warn);
+}
+// After the content changed: say so where it happened, and offer what comes next.
+async function published(slug, message, warn) {
+  await loadData();
+  const live = bySlug(slug);
+  if (live && S.previewsAuto) pollPreviews([slug], 0);
+  FILE.key = '';
+  if (FILE.slug === slug) { FILE.fresh = message; FILE.pins = null; }
+  renderAll();
+  toast(warn ? message + ' ' + warn : message, warn ? { error: true } : undefined);
+  qs('#vFile [data-part=link] [data-act=copy]')?.focus({ preventScroll: true });
+}
+async function retarget(a) {
+  let revision = a.revision;
+  const url = await ask({ title: 'Change where ' + nameOf(a) + ' goes', body: 'The link stays the same, so links you sent, printed or made into a QR code keep working.', input: { label: 'Goes to', value: a.target || '', url: true, type: 'url', placeholder: 'https://example.com/where-it-goes' }, okText: 'Change address',
+    validate: async (v) => {
+      const u = v.trim();
+      const why = badTarget(u);
+      if (why) return why;
+      // A PUT, not a PATCH: the target is the content, validated like a publish.
+      const r = await api('PUT', fileApi(a), { content: u, type: 'redirect', ...(revision !== undefined && { expectedRevision: revision }) });
+      if (r.ok) return '';
+      if (r.data.code === 'content_changed' || 'currentRevision' in r.data) {
+        revision = r.data.currentRevision;
+        await loadData();
+        return 'This file was changed somewhere else. It goes to ' + (bySlug(a.slug)?.target || 'another address') + ' now. Press again to use yours.';
+      }
+      return errText(r).replace(/^content /, 'target ');
+    } });
+  if (url === null) return;
+  await reloadFile();
+  toast('It now goes to ' + url.trim() + '.');
+}
+
+// Dropping on the page of a file means a new version of it, not a new file.
+let fileDrag = 0;
+const dropsOnFile = (e) => hasFiles(e) && document.body.dataset.state === 'app' && S.route.name === 'file' && current() && current().type !== 'redirect' && !qs('dialog[open]');
+function endFileDrag() {
+  fileDrag = 0;
+  document.body.classList.remove('dk-drag');
+  $('dragmask').classList.remove('on');
+  qs('#dragmask b').textContent = 'Drop to publish';
+}
+addEventListener('dragenter', (e) => {
+  if (!dropsOnFile(e)) return;
+  e.stopPropagation();
+  fileDrag++;
+  qs('#dragmask b').textContent = 'Drop to send a new version';
+  $('dragWhere').textContent = titleOf(current()) + '. The link stays the same.';
+  document.body.classList.add('dk-drag');
+  $('dragmask').classList.add('on');
+}, true);
+addEventListener('dragleave', (e) => { if (!dropsOnFile(e)) return; e.stopPropagation(); if (--fileDrag <= 0) endFileDrag(); }, true);
+addEventListener('drop', (e) => {
+  if (!dropsOnFile(e)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  endFileDrag();
+  if (e.dataTransfer.files.length > 1) return toast('Drop one file to send a new version. “New file” publishes several.', { error: true });
+  newVersion(current(), e.dataTransfer.files[0]);
+}, true);
+addEventListener('dragend', endFileDrag);
+
+// ---------------------------------------------------------------------------------------------
+// Pinned copies and review notes
+// ---------------------------------------------------------------------------------------------
+const asDay = (date) => `<label class="field"><span>Ends on</span><input type="date" min="${isoDay(0)}" value="${dayOf(date)}"></label>`;
+// The chosen day at the time of day the old end had, so picking nothing changes nothing.
+function endFrom(box, date) {
+  const day = qs('input[type=date]', box).value;
+  if (!day) return { error: 'Choose a date.' };
+  const at = day === dayOf(date) ? date : new Date(day + 'T' + pad2(date.getHours()) + ':' + pad2(date.getMinutes()) + ':00');
+  return Date.parse(at) > Date.now() ? { iso: at.toISOString() } : { error: 'Choose a later date.' };
+}
+const pinWhy = (r) => r.data.code === 'content_changed' || 'currentRevision' in r.data
+  ? 'This file was changed somewhere else. Close this and look before you keep a copy.' : errText(r, 'Could not keep a copy');
+async function pinNew(a, versionId) {
+  const revision = currentRevision(), start = new Date(FILE.pinEnd || Date.now() + 7 * DAY);
+  const box = document.createElement('div');
+  box.innerHTML = asDay(start) + `<label class="radio-card"><input type="checkbox" checked><div><b>Let the reader answer</b><span>They can send a note and say whether it looks good. No account needed.</span></div></label>`;
+  let pin = null, copied = false;
+  const ok = await ask({ title: 'Keep a copy of this version for review', body: 'You get a private link that keeps showing this version, even after you change the file. Anyone with the link can open it.' + (versionId ? ' It shows the file’s title as it is now.' : ''), node: box, okText: 'Keep the copy', focus: qs('input[type=date]', box),
+    validate: async () => {
+      const end = endFrom(box, start);
+      if (end.error) return end.error;
+      const sent = api('POST', fileApi(a, '/pins'), { expectedRevision: revision, expiresAt: end.iso, feedback: qs('input[type=checkbox]', box).checked, ...(versionId && { versionId }) });
+      // Asked for inside the press, so the browser still lets the link be copied when it arrives.
+      const wrote = copyText(sent.then((r) => { if (!r.ok) throw new Error(); return r.data.url; }));
+      const r = await sent;
+      if (!r.ok) return pinWhy(r);
+      pin = r.data;
+      copied = await wrote;
+      return '';
+    } });
+  if (ok === null || !pin) return;
+  FILE.fresh = '';
+  await loadFile(current() || a);
+  repaint();
+  ask({ title: 'Copy kept', body: (copied ? 'Its private link is copied. Send it to your reader.' : 'Send this private link to your reader.') + ' It ends on ' + fmtFull(pin.expiresAt) + '.', node: linkBox(a, pin.url, 'Private link copied.'), noOk: true, cancelText: 'Done' });
+}
+async function pinChange(a, id, what) {
+  const pin = FILE.pins.find((p) => p.id === id);
+  if (!pin) return;
+  const url = fileApi(a, '/pins/' + encodeURIComponent(id));
+  const after = async (message) => { await loadFile(a); repaint(); focusPart($('pinsHead') ? 'pinsHead' : 'versionHeading'); toast(message); };
+  if (what === 'copy') {
+    if (await copyText(pin.url)) return toast('Private link copied. It ends on ' + fmtFull(pin.expiresAt) + '.');
+    return copyByHand(pin.url, 'Private link');
+  }
+  if (what === 'date') {
+    const start = new Date(pin.expiresAt), box = document.createElement('div');
+    box.innerHTML = asDay(start);
+    const ok = await ask({ title: 'When does this copy end?', body: 'The link stays the same.', node: box, okText: 'Save date',
+      validate: async () => {
+        const end = endFrom(box, start);
+        if (end.error) return end.error;
+        const r = await api('PATCH', url, { expiresAt: end.iso });
+        return r.ok ? '' : errText(r, 'Could not change the date');
+      } });
+    return ok === null ? undefined : after('End date saved.');
+  }
+  if (what === 'answers') {
+    const r = await api('PATCH', url, { feedback: !pin.feedback });
+    return r.ok ? after(pin.feedback ? 'The reader can no longer send notes.' : 'The reader can send notes.') : toast(errText(r), { error: true });
+  }
+  if (!(await confirmDlg('End this pinned copy?', 'Its link stops working, also in tabs that have it open. This cannot be undone.', 'End it', true))) return;
+  const r = await api('DELETE', url);
+  return r.ok ? after('The pinned copy has ended.') : toast(errText(r), { error: true });
+}
+// Only the notes on screen are named, so one that arrived meanwhile is not deleted unread.
+async function deleteNotes(a, ids) {
+  const one = ids.length === 1 && FILE.notes.find((n) => n.id === ids[0]);
+  const quote = one && one.note ? '“' + ([...one.note].length > 120 ? [...one.note].slice(0, 120).join('') + '…' : one.note) + '” ' : '';
+  if (!(await confirmDlg(ids.length === 1 ? 'Delete this note?' : 'Delete these ' + ids.length + ' notes?', quote + 'You cannot undo this.', 'Delete', true))) return;
+  const r = await api('DELETE', fileApi(a, '/feedback'), { ids });
+  if (!r.ok) return toast(errText(r), { error: true });
+  await loadFile(a);
+  repaint();
+  focusPart($('notesHead') ? 'notesHead' : 'dTitle');
+  toast(ids.length === 1 ? 'Note deleted.' : 'Notes deleted.');
+}
+
+// ---------------------------------------------------------------------------------------------
+// Older versions
+// ---------------------------------------------------------------------------------------------
+const versionOf = (id) => FILE.versions && FILE.versions.versions.find((v) => v.id === id);
+async function liveSource(a) {
+  return fetch(fileApi(a, '/source'), { headers: csrfHeader() }).then(readSome).catch(() => null);
+}
+async function seeVersion(a, id, button) {
+  const version = versionOf(id);
+  const done = busy(button, 'Loading…');
+  const r = await api('GET', fileApi(a, '/versions/' + encodeURIComponent(id)));
+  let text = null;
+  if (r.ok && r.data.excerpt !== null) {
+    // The server hands out the first 4 KB. A longer version is put back together from what changed.
+    if (version.size <= 4096) text = r.data.excerpt;
+    else if (version.type === a.type) {
+      const [c, live] = await Promise.all([api('GET', fileApi(a, '/versions/' + encodeURIComponent(id) + '/compare')), liveSource(a)]);
+      if (c.ok && live !== null && c.data.hunks && !c.data.cut) {
+        const built = rebuildText(live, c.data.hunks);
+        if (new TextEncoder().encode(built).length === version.size) text = built;
       }
     }
-    if (!Object.keys(body).length) { S.detailDirty = false; state.textContent = 'No changes'; state.style.color = ''; return; }
-    const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), body);
-    if (!r.ok) { ferr.textContent = errText(r, 'Could not save'); return; }
-    Object.assign(a, local, { updatedAt: new Date().toISOString() });
-    if ('project' in body) { deriveProjects(); }
-    S.detailDirty = false;
-    renderAll();
-    const again = qs('#detailForm [data-fstate]', $('vFile'));
-    if (again) { again.textContent = 'Saved'; again.style.color = 'var(--ok)'; }
-    const sb = qs('#detailForm button[type=submit]', $('vFile'));
-    if (sb) sb.focus();
-    toast('Changes saved.');
-  });
-
-  v.onclick = async (e) => {
-    const b = e.target.closest('[data-act]');
-    if (!b) return;
-    const act = b.dataset.act;
-    if (act === 'copy') copyLink(a);
-    else if (act === 'open') openFile(a);
-    else if (act === 'share') shareFile(a);
-    else if (act === 'qr') openQr(a);
-    else if (act === 'embed') openEmbed(a);
-    else if (act === 'pv-up') pickPreview(a);
-    else if (act === 'pv-rm') removePreview(a);
-    else if (act === 'pv-regen') regenPreview(a, b);
-    else if (act === 'newproj-here') {
-      // Make it, stay here, and pick it in the Project menu; Save moves the file.
-      const made = await newProject(a.project || '', { stay: true });
-      const sel = made && qs('#detailForm [data-f=project]', $('vFile'));
-      if (sel) { projectOptions(sel, made); sel.value = made; sel.dispatchEvent(new Event('change', { bubbles: true })); sel.focus(); }
-    }
-    else if (act === 'dup') openDuplicate(a);
-    else if (act === 'download') downloadFile(a, b);
-    else if (act === 'replace') replaceContent(a);
-    else if (act === 'rebuild') replaceBuild(a);
-    else if (act === 'retarget') retarget(a);
-    else if (act === 'rename') renameSlug(a);
-    else if (act === 'rotate') {
-      if (!(await confirmDlg('Rotate the link for “' + titleOf(a) + '”?', 'Every key link you already sent, and every unlocked browser, stops working. The file stays where it is.', 'Rotate link', true))) return;
-      const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), { rotateToken: true });
-      if (!r.ok) return toast(errText(r, 'Could not rotate the link'), { error: true });
-      // The server answers with a key link. For a password file that link walks past the
-      // password, so the owner gets the bare address, which still asks for it.
-      const url = a.visibility === 'password' ? canonicalLink(a) : r.data.url;
-      const box = document.createElement('div');
-      box.innerHTML = `<div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button">${ic('copy')}Copy</button></div><p class="cstate" role="status"></p>`;
-      qs('button', box).addEventListener('click', () => copyText(url).then((ok) => { const st = qs('.cstate', box); st.className = 'cstate ' + (ok ? 'ok' : 'bad'); st.textContent = ok ? copyMessage(a, url) : 'Could not copy; select the link by hand.'; if (!ok) copyByHand(url); }));
-      ask({ title: 'Link rotated', body: a.visibility === 'password' ? 'Old key links and unlocked browsers need the password again. The address stays the same and still asks for it.' : 'Every old link is dead. Here is a fresh one to share; nothing was copied yet.', node: box, noOk: true, cancelText: 'Done' });
-    }
-    else if (act === 'toggle') {
-      const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), { disabled: !a.disabled });
-      if (!r.ok) return toast(errText(r), { error: true });
-      a.disabled = !a.disabled || undefined;
-      renderAll();
-      const again = qs('[data-act=toggle]', $('vFile'));
-      if (again) again.focus();
-      toast(a.disabled ? 'Disabled. The link answers “nothing here” until you enable it.' : 'Enabled. The link works again.', { action: async () => {
-        const back = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), { disabled: !a.disabled });
-        if (back.ok) { a.disabled = !a.disabled || undefined; renderAll(); }
-      } });
-    }
-    else if (act === 'trash') await trashFiles([a]);
-    else if (act === 'delete') {
-      if (!(await confirmDlg('Delete “' + titleOf(a) + '”?', 'The link stops working for everyone and the file is removed from this server. You can undo for a few seconds.', 'Delete file', true))) return;
-      const back = a.project ? projHash(a.project) : '#library';
-      S.detailDirty = false;
-      const row = deleteLater([a]);
-      go(back);
-      const u = row && qs('[data-u]', row);
-      if (u) setTimeout(() => u.focus(), 60);
-    }
-  };
+  }
+  done();
+  if (S.route.slug !== a.slug || qs('dialog[open]')) return;
+  if (!r.ok) return toast(errText(r, 'Could not read this version'), { error: true });
+  const node = document.createElement('div');
+  const hint = (words) => { const p = document.createElement('p'); p.className = 'hint'; p.textContent = words; node.append(p); };
+  if (r.data.excerpt === null) hint((TYPES[version.type] || version.type) + ', ' + bytesText(version.size) + '. It cannot be shown here. ' + (PINNABLE.has(version.type) ? 'Keep a copy of it to open it.' : 'Bring it back to get it.'));
+  else if (text !== null && version.type === 'html') {
+    const shot = document.createElement('div');
+    shot.className = 'live lit whole';
+    shot.setAttribute('inert', '');
+    shot.append(safeFrame(text));
+    node.append(shot);
+    if (liveSizer) liveSizer.observe(shot);
+  } else {
+    if (text === null) hint('Only the start of this version can be shown here.' + (PINNABLE.has(version.type) ? ' Keep a copy of it to open the whole thing.' : ''));
+    const pre = document.createElement('pre');
+    pre.className = 'version-source';
+    pre.textContent = text ?? r.data.excerpt;
+    node.append(pre);
+  }
+  if (version.releaseNotes) hint('Notes: ' + version.releaseNotes);
+  ask({ title: 'Version from ' + fmtFull(version.updatedAt), node, noOk: true, cancelText: 'Close', focus: $('dAskCancel') });
+}
+// Compare and Bring back are one dialog: you see what would change before anything does.
+async function bringBack(a, id, button, looking) {
+  const version = versionOf(id);
+  const url = fileApi(a, '/versions/' + encodeURIComponent(id));
+  let revision = currentRevision(), node = null, live = null;
+  const plain = (words) => { const p = document.createElement('p'); p.className = 'hint'; p.textContent = words; return p; };
+  if (a.disabled || expired(a)) node = plain('The changes cannot be shown while the file is ' + (a.disabled ? 'turned off.' : 'ended.'));
+  else if (revision === null) node = plain('The stored file is missing. Bringing this version back repairs it.');
+  else {
+    const done = busy(button, 'Comparing…');
+    const c = await api('GET', url + '/compare');
+    done();
+    // Something else opened while this loaded. Leave it alone.
+    if (S.route.slug !== a.slug || qs('dialog[open]')) return;
+    if (c.ok) { node = versionDiffNode(c.data); revision = c.data.revision; live = c.data.live; }
+    else if (c.status === 404 && !c.data.code && !c.data.error) node = plain('This server cannot compare versions.');
+    else return toast(errText(c, 'Could not compare the versions'), { error: true });
+  }
+  const kept = FILE.versions.limit > 1 ? 'The version there now is kept under Versions.' : 'Only 1 version is kept, so the current one is deleted.';
+  let done = false;
+  await ask({ title: (looking ? 'What changed since ' : 'Bring back the version from ') + fmtFull(version.updatedAt) + (looking ? '' : '?'),
+    body: 'Bringing it back keeps the same link and the same people. ' + kept, node, okText: 'Bring back', focus: looking ? $('dAskCancel') : $('dAskOk'),
+    validate: async () => {
+      const body = { visibility: a.visibility || 'public' };
+      if (APP_TYPES.has(version.type)) body.updatedAt = (live || a).updatedAt;
+      else if (revision !== undefined) body.expectedRevision = revision;
+      const r = await api('POST', url + '/restore', body);
+      if (r.ok) { done = true; return ''; }
+      if (r.data.code === 'content_changed' || r.data.code === 'changed_elsewhere' || 'currentRevision' in r.data) {
+        await reloadFile();
+        return 'Not brought back. The file was changed somewhere else after you opened this. Close this and compare again.';
+      }
+      return errText(r, 'Could not bring it back');
+    } });
+  if (done) await published(a.slug, 'The version from ' + fmtFull(version.updatedAt) + ' is back, at the same link.');
+}
+async function keepVersions(a, select) {
+  const limit = FILE.versions.limit, next = Number(select.value);
+  if (next < limit && !(await confirmDlg('Keep only ' + plural(next, 'version') + ' of ' + nameOf(a) + '?', 'Older copies are deleted now. The current version stays.', 'Delete older copies', true))) {
+    select.value = String(limit);
+    return;
+  }
+  const r = await api('PATCH', fileApi(a, '/versions'), { limit: next });
+  if (!r.ok) { select.value = String(limit); return toast(errText(r), { error: true }); }
+  say('versions', 'Saved');
+  await loadFile(a);
+  repaint();
 }
 
+// ---------------------------------------------------------------------------------------------
+// The page's events, once
+// ---------------------------------------------------------------------------------------------
+$('vFile').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-act]');
+  const a = current();
+  if (!b || !a || b.getAttribute('aria-disabled') === 'true') return;
+  const act = b.dataset.act, id = b.dataset.id;
+  if (act === 'copy') copyLink(a);
+  else if (act === 'open') openFile(a);
+  else if (act === 'share') shareFile(a);
+  else if (act === 'qr') openQr(a);
+  else if (act === 'embed') openEmbed(a);
+  else if (act === 'download') downloadFile(a, b);
+  else if (act === 'dup') openDuplicate(a);
+  else if (act === 'replace' || act === 'rebuild') newVersion(a);
+  else if (act === 'retarget') retarget(a);
+  else if (act === 'title') {
+    FILE.titling = true;
+    repaint();
+    const input = qs('#vFile [data-f=title]');
+    input.focus();
+    input.select();
+  } else if (act === 'title-cancel') {
+    FILE.titling = false;
+    qs('#vFile [data-f=title]')?.remove();
+    repaint();
+    qs('#vFile [data-act=title]').focus();
+  } else if (act === 'notes') focusPart('notesHead');
+  else if (act === 'fresh-close') { FILE.fresh = ''; repaint(); $('dTitle')?.focus(); }
+  else if (act === 'reload') reloadFile();
+  else if (act === 'set-password') setPassword(a);
+  else if (act === 'set-end') setEnd(a);
+  else if (act === 'end') setEnd(a, Number(b.dataset.ed));
+  else if (act === 'rotate') changeLink(a);
+  else if (act === 'rename') renameSlug(a);
+  else if (act === 'toggle') { await (a.disabled ? turnOn([a]) : turnOff([a])); qs('#vFile [data-act=toggle]')?.focus(); }
+  else if (act === 'trash') trashFiles([a]);
+  else if (act === 'delete') deleteFile(a);
+  else if (act === 'pv-up') pickPreview(a);
+  else if (act === 'pv-rm') removePreview(a);
+  else if (act === 'pv-regen') regenPreview(a, b);
+  else if (act === 'newproj-here') {
+    // Make it, stay here, and move the file into it.
+    const made = await newProject(a.project || '', { stay: true });
+    if (made) change(current(), 'details', { project: made });
+  } else if (act === 'pin-new') pinNew(a, id);
+  else if (act.startsWith('pin-')) pinChange(a, id, act.slice(4));
+  else if (act === 'note-del') deleteNotes(a, [id]);
+  else if (act === 'note-del-all') deleteNotes(a, FILE.notes.map((n) => n.id));
+  else if (act === 'v-see') seeVersion(a, id, b);
+  else if (act === 'v-compare') bringBack(a, id, b, true);
+  else if (act === 'v-restore') bringBack(a, id, b, false);
+});
+$('vFile').addEventListener('change', (e) => {
+  const a = current(), el = e.target;
+  if (!a) return;
+  if (el.name === 'dVis') setAccess(a, el.value);
+  else if (el.name === 'dFrame') change(a, 'details', { frame: el.value === 'auto' ? null : el.value === 'on' });
+  else if (el.dataset.f === 'project') change(a, 'details', { project: el.value });
+  else if (el.dataset.f === 'pdfMode' || el.dataset.f === 'pdfDl') change(a, 'details', { pdf: { mode: qs('#vFile [data-f=pdfMode]').value, download: qs('#vFile [data-f=pdfDl]').value === 'on' } });
+  else if (el.id === 'keepVersions') keepVersions(a, el);
+});
+$('vFile').addEventListener('input', (e) => {
+  if (!e.target.dataset.f) return;
+  // A mistake goes away while it is being fixed.
+  const field = e.target.closest('.field, form');
+  const err = field && qs('.err', field);
+  if (err) err.textContent = '';
+  syncSaves();
+});
+$('vFile').addEventListener('keydown', (e) => {
+  const f = e.target.dataset && e.target.dataset.f, a = current();
+  if (!a) return;
+  if (e.key === 'Escape' && f === 'title') { e.preventDefault(); e.stopPropagation(); qs('#vFile [data-act=title-cancel]').click(); }
+  else if (e.key === 'Enter' && f === 'password') { e.preventDefault(); setPassword(a); }
+  else if (e.key === 'Enter' && (f === 'expires' || f === 'expTime')) { e.preventDefault(); setEnd(a); }
+});
+$('vFile').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const a = current(), form = e.target;
+  if (!a || form.dataset.busy) return;
+  form.dataset.busy = '1';
+  const stop = busy(qs('button[type=submit]', form));
+  try {
+    if (form.dataset.title !== undefined) return await saveTitle(a, form);
+    const body = {}, ferr = qs('[data-ferr]', form);
+    for (const field of typedFields(form)) {
+      const k = field.dataset.f;
+      if (k === 'releaseNotes') body[k] = field.value.trim();
+      else if (k === 'description') body[k] = field.value.replace(/\s+/g, ' ').trim();
+      else if (k === 'ogImage') {
+        const why = badCardImage(field.value.trim());
+        if (why) { ferr.textContent = why; field.focus(); return; }
+        body[k] = field.value.trim();
+      }
+    }
+    if (!Object.keys(body).length) return;
+    const r = await change(a, 'details', body, true);
+    if (!r.ok) return;
+    for (const field of typedFields($('detailForm') || form)) field.value = field.defaultValue;
+    syncSaves();
+    toast('Changes saved.');
+    qs('#vFile [data-f=description], #vFile [data-f=releaseNotes]')?.focus();
+  } finally {
+    delete form.dataset.busy;
+    stop();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// QR, embed and duplicate
+// ---------------------------------------------------------------------------------------------
 function openQr(a) {
   const canonical = canonicalLink(a);
   const box = document.createElement('div');
-  box.style.cssText = 'display:grid;justify-items:center;gap:12px';
-  box.innerHTML = `<img src="/api/artifacts/${encodeURIComponent(a.slug)}/qr?scale=8" alt="QR code for ${esc(canonical)}" style="width:232px;height:232px;background:#fff;border-radius:10px;padding:8px;box-shadow:inset 0 0 0 1.5px var(--hair)">
-      <code class="mono" style="font-size:12px;color:var(--muted);overflow-wrap:anywhere;text-align:center">${esc(canonical)}</code>
+  box.className = 'qr-box';
+  const here = onlyHere(canonical);
+  box.innerHTML = `<img src="/api/artifacts/${encodeURIComponent(a.slug)}/qr?scale=8" alt="QR code for ${esc(canonical)}">
+      <code>${esc(canonical)}</code>
+      ${here ? `<p class="local">${esc(reachText(here))}</p>` : ''}
       <div class="acts-row"><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr?format=png&scale=12" download="${esc(a.slug)}.png">${ic('download')}PNG</a><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr" download="${esc(a.slug)}.svg">${ic('download')}SVG</a></div>`;
   qs('img', box).addEventListener('error', () => { box.innerHTML = '<p class="hint">The QR code could not be loaded. The file may have been deleted; reload the page.</p>'; });
-  // The code points at the permanent link, so the three kinds of access read differently.
-  const warn = a.visibility === 'private' ? ' This file is private, so the permanent link answers 404 and the code cannot open it. Make it public or password-protected first.'
-    : a.visibility === 'password' ? ' It is password-protected, so a scan lands on the password page.' : '';
-  ask({ title: 'QR code for “' + titleOf(a) + '”', body: 'Points at the permanent link, so it keeps working after an update.' + warn, node: box, noOk: true, cancelText: 'Close' });
+  const warn = a.visibility === 'password' ? ' Whoever scans it is asked for the password.' : '';
+  ask({ title: 'QR code for “' + titleOf(a) + '”', body: 'It points at the address, so it keeps working after a new version.' + warn, node: box, noOk: true, cancelText: 'Close' });
 }
 function openEmbed(a) {
   // ?raw=1 rather than the bare link: a browser that sends no Sec-Fetch-Dest would otherwise
@@ -438,7 +1278,8 @@ function openEmbed(a) {
   const label = String(titleOf(a)).replace(/["'<>&]/g, ' ').replace(/\s+/g, ' ').trim() || a.slug;
   const snippet = '<iframe src="' + src + '" title="' + label + '" width="100%" height="600" style="border:0" loading="lazy"></iframe>';
   const box = document.createElement('div');
-  box.innerHTML = `<label class="field"><span>Embed code</span><textarea rows="4" readonly spellcheck="false"></textarea></label><div class="acts-row"><button class="btn sm" type="button" data-c>${ic('copy')}Copy snippet</button><a class="btn btn-ghost sm" target="_blank" rel="noopener" data-o>${ic('open')}Open what it loads</a></div><p class="cstate" role="status"></p>`;
+  const here = onlyHere(src);
+  box.innerHTML = `<label class="field"><span>Embed code</span><textarea rows="4" readonly spellcheck="false"></textarea></label>${here ? `<p class="local">${esc(reachText(here))}</p>` : ''}<div class="acts-row"><button class="btn sm" type="button" data-c>${ic('copy')}Copy code</button><a class="btn btn-ghost sm" target="_blank" rel="noopener" data-o>${ic('open')}Open what it loads</a></div><p class="cstate" role="status"></p>`;
   const ta = qs('textarea', box);
   ta.value = snippet;
   ta.addEventListener('focus', () => ta.select());
@@ -447,12 +1288,10 @@ function openEmbed(a) {
   qs('[data-c]', box).addEventListener('click', () => copyText(snippet).then((ok) => {
     const st = qs('.cstate', box);
     st.className = 'cstate ' + (ok ? 'ok' : 'bad');
-    st.textContent = ok ? 'Snippet copied.' : 'Could not copy. The snippet is selected: copy it by hand.';
+    st.textContent = ok ? 'Code copied.' : 'Could not copy. The code is selected: copy it by hand.';
     if (!ok) ta.focus();
   }));
-  const warn = a.visibility === 'private' ? ' This file is private, so another site’s frame gets a 404. A key link does not help: the unlock cookie is same-site and browsers drop it inside someone else’s page. Make it public to embed it.'
-    : a.visibility === 'password' ? ' It is password-protected, so another site’s frame shows nothing: the password page refuses to be framed, on purpose.' : '';
-  ask({ title: 'Embed “' + titleOf(a) + '”', body: 'Paste this where the page should appear. It loads without the viewer toolbar and keeps working after an update.' + warn, node: box, noOk: true, cancelText: 'Close' });
+  ask({ title: 'Embed “' + titleOf(a) + '”', body: 'Paste this where the page should appear. It loads without the toolbar and keeps working after a new version.', node: box, noOk: true, cancelText: 'Close' });
 }
 
 // A copy keeps its type and content (copied on the server); the rest can be changed here.
@@ -467,31 +1306,36 @@ function duplicateName(a) {
   }
 }
 async function openDuplicate(a) {
-  const { title, slug } = duplicateName(a);
+  const made = duplicateName(a);
+  // A title the server made from the file name stays one it keeps up to date, unless changed here.
+  const auto = a.app && a.app.autoTitle && a.app.autoTitle === a.title;
+  const title = auto ? titleOf(a) : made.title;
   const box = document.createElement('div');
-  box.innerHTML = `<div class="row2"><label class="field"><span>Title</span><input type="text" data-k="title" maxlength="200"></label><label class="field"><span>Slug</span><input type="text" data-k="slug" autocapitalize="none" spellcheck="false"></label></div>
+  box.innerHTML = `<div class="row2"><label class="field"><span>Title</span><input type="text" data-k="title" maxlength="200"></label><label class="field"><span>Address</span><input type="text" data-k="slug" autocapitalize="none" spellcheck="false"></label></div>
       <label class="field"><span>Project</span><select data-k="project"></select></label>
-      <fieldset><legend>Who can open it</legend><div class="seg" role="radiogroup" aria-label="Access" style="margin-top:6px">${Object.entries(VIS).map(([k, l]) => `<label><input type="radio" name="dupVis" value="${k}"${(a.visibility || 'public') === k ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>
-      <label class="field" data-pw style="margin-top:10px"${a.visibility === 'password' ? '' : ' hidden'}><span>Password</span><input type="password" data-k="password" autocomplete="new-password"><span class="hint">Passwords are never copied; set one for the copy.</span></label></fieldset>
+      <fieldset><legend>Who can open it</legend><div class="seg" role="radiogroup" aria-label="Who can open it">${Object.entries(VIS).map(([k, l]) => `<label><input type="radio" name="dupVis" value="${k}"${(a.visibility || 'public') === k ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>
+      <label class="field" data-pw${a.visibility === 'password' ? '' : ' hidden'}><span>Password</span><input type="password" data-k="password" autocomplete="new-password"><span class="hint">Passwords are never copied. Set one for the copy.</span></label></fieldset>
       <div class="field"><span id="dupTagsLbl">Tags</span><div class="tagbox" data-k="tags"></div></div>
-      ${a.type !== 'redirect' && !APP_TYPES.has(a.type) ? `<label class="field"><span>Viewer frame</span><select data-k="frame"><option value="keep">Same as the original</option><option value="default">Server default</option><option value="on">On</option><option value="off">Off</option></select></label>` : ''}`;
+      ${a.type !== 'redirect' && !APP_TYPES.has(a.type) ? `<label class="field"><span>Toolbar over the page</span><select data-k="frame"><option value="keep">Same as the original</option><option value="default">Usual</option><option value="on">On</option><option value="off">Off</option></select></label>` : ''}`;
   const dupTags = makeTagInput(qs('[data-k=tags]', box), a.tags || [], 'dupTagsLbl');
   qs('[data-k=title]', box).value = title;
-  qs('[data-k=slug]', box).value = slug;
+  qs('[data-k=slug]', box).value = made.slug;
   projectOptions(qs('[data-k=project]', box), a.project || '');
   qsa('input[name=dupVis]', box).forEach((r) => r.addEventListener('change', () => { qs('[data-pw]', box).hidden = r.value !== 'password' || !r.checked; }));
   let result = null;
   const ok = await ask({ title: 'Duplicate “' + titleOf(a) + '”', body: 'The copy gets its own link. Its content and settings come with it.', node: box, okText: 'Create copy', focus: qs('[data-k=title]', box),
     validate: async () => {
       const vis = qs('input[name=dupVis]:checked', box).value;
-      const body = { title: qs('[data-k=title]', box).value.trim(), project: qs('[data-k=project]', box).value, visibility: vis, tags: dupTags.get() };
+      const typed = qs('[data-k=title]', box).value.trim();
+      const body = { project: qs('[data-k=project]', box).value, visibility: vis, tags: dupTags.get() };
+      if (!auto || typed !== title) body.title = typed;
       const fr = qs('[data-k=frame]', box);
       if (fr && fr.value !== 'keep') body.frame = fr.value === 'default' ? null : fr.value === 'on';
       const s = qs('[data-k=slug]', box).value.trim();
-      if (s) { if (!SLUG_RE.test(s)) return 'Slugs are 3 to 64 lowercase letters, digits and dashes.'; body.slug = s; }
+      if (s) { if (!SLUG_RE.test(s)) return 'Use 3 to 64 lowercase letters, digits and dashes for the address.'; body.slug = s; }
       if (vis === 'password') { const pw = qs('[data-k=password]', box).value; if (!pw) return 'Set a password for the copy.'; body.password = pw; }
       const r = await api('POST', '/api/artifacts/' + encodeURIComponent(a.slug) + '/duplicate', body);
-      if (!r.ok) return errText(r, 'Could not copy');
+      if (!r.ok) return r.data.code === 'name_taken' ? 'Another file has that address.' : errText(r, 'Could not copy');
       result = r.data;
       return '';
     } });
@@ -508,103 +1352,72 @@ async function openDuplicate(a) {
   $('tickets').appendChild(t);
   const copy = bySlug(result.slug);
   if (copy) fillTicket(t, copy, result.url);
-  $('doneFoot').innerHTML = `<a class="btn" href="#a/${encodeURIComponent(result.slug)}" data-close>Open the copy</a><button class="btn btn-blue" type="button" data-close>Done</button>`;
+  $('doneFoot').innerHTML = `<a class="btn" href="#a/${encodeURIComponent(result.slug)}" data-close>Open the copy</a><button class="btn" type="button" data-close>Done</button>`;
   openDlg($('dDone'), $('dDoneT'));
 }
 
-async function replaceContent(a) {
-  const box = document.createElement('div');
-  const name = 'rc' + Math.random().toString(36).slice(2, 6);
-  const isPdf = a.type === 'pdf';
-  box.innerHTML = `${isPdf ? '' : `<div class="seg" role="radiogroup" aria-label="Source" style="margin-bottom:12px"><label><input type="radio" name="${name}" value="file" checked><span>Upload</span></label><label><input type="radio" name="${name}" value="paste"><span>Paste</span></label></div>`}
-      <div data-src="file"><label class="field"><span>New file</span><input type="file" accept="${isPdf ? '.pdf,application/pdf' : '.html,.htm,.jsx,.tsx,.md,.markdown,.bpmn'}"></label></div>
-      <div data-src="paste" hidden><label class="field"><span>New ${esc(TYPES[a.type])} source</span><textarea rows="7" spellcheck="false"></textarea></label></div>
-      <p class="hint">${isPdf ? 'Up to 7 MB.' : 'A file of another text type converts this one: its old source is removed.'} The link, access, project and tags stay.</p>`;
-  qsa(`input[name=${name}]`, box).forEach((r) => r.addEventListener('change', () => qsa('[data-src]', box).forEach((d) => { d.hidden = d.dataset.src !== r.value; })));
-  const ok = await ask({ title: 'Replace “' + titleOf(a) + '”', node: box, okText: 'Replace',
-    validate: async () => {
-      const src = (qs(`input[name=${name}]:checked`, box) || { value: 'file' }).value;
-      let content, type = a.type;
-      if (src === 'file') {
-        const file = qs('input[type=file]', box).files[0];
-        if (!file) return 'Choose a file.';
-        const t = TYPE_BY_EXT[extOf(file.name)];
-        if (isPdf) { if (t !== 'pdf') return 'Choose a .pdf file.'; if (file.size > PDF_MAX_BYTES) return 'Over the 7 MB PDF limit.'; content = await readDataUrl(file); }
-        else { if (!TEXT_TYPES.has(t)) return 'Choose an HTML, Markdown, JSX, TSX or BPMN file.'; type = t; content = await file.text(); }
-      } else {
-        content = qs('textarea', box).value;
-        if (!content.trim()) return 'Paste the new source.';
-      }
-      const r = await api('PUT', '/api/artifacts/' + encodeURIComponent(a.slug), { content, type });
-      return r.ok ? '' : errText(r, 'Could not replace it');
-    } });
-  if (ok === null) return;
-  await refresh();
-  toast('Replaced. Same link, new content.');
+// ---------------------------------------------------------------------------------------------
+// The quick look from the library: the page first, its source second.
+// ---------------------------------------------------------------------------------------------
+const inspector = $('inspect');
+let sourceRequest;
+async function inspectFile(slug) {
+  const a = bySlug(slug), index = S.shown.indexOf(slug);
+  if (!a || index < 0) return;
+  remember(slug);
+  sourceRequest?.abort();
+  inspector.dataset.slug = slug;
+  $('inspectTitle').textContent = titleOf(a);
+  $('inspectIndex').textContent = (index + 1) + ' / ' + S.shown.length;
+  $('inspectPrev').disabled = $('inspectNext').disabled = S.shown.length < 2;
+  $('inspectDetails').href = '#a/' + encodeURIComponent(slug);
+  $('inspectLinks').innerHTML = fileActions(a);
+  const body = $('inspectBody');
+  const readable = ['html', 'md', 'jsx', 'tsx', 'bpmn'].includes(a.type) && !a.disabled && !expired(a);
+  body.innerHTML = `<p>${esc(pathLabel(a.project))} · ${esc(subLine(a))}</p><p class="hint">${accessHtml(a)} · ${timeHtml(a.updatedAt)}</p>
+    ${readable ? `<div class="seg" role="radiogroup" aria-label="Show"><label><input type="radio" name="inspectShow" value="page" checked><span>Page</span></label><label><input type="radio" name="inspectShow" value="source"><span>Source</span></label></div>` : ''}
+    <div data-show="page" class="shot">${pagePicture(a, titleOf(a))}</div><pre data-show="source" hidden></pre>`;
+  wirePreviews(body);
+  openDlg(inspector, $('inspectTitle'));
 }
-function replaceBuild(a) {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = [...APP_TYPES].map((t) => '.' + t).join(',');
-  input.addEventListener('change', async () => {
-    const file = input.files[0];
-    if (!file) return;
-    const type = extOf(file.name);
-    if (!APP_TYPES.has(type)) return toast('Choose an app build.', { error: true });
-    const box = document.createElement('div');
-    box.innerHTML = '<label class="field"><span>Release notes (optional)</span><textarea rows="5" maxlength="4000" placeholder="What changed in this build"></textarea></label>';
-    const notes = qs('textarea', box);
-    const releaseNotes = await ask({ title: 'Upload ' + file.name + '?', body: 'The link stays the same. The notes replace the ones on the current build.', node: box, read: () => notes.value.trim(), okText: 'Upload', focus: notes });
-    if (releaseNotes === null) return;
-    toast('Uploading ' + file.name + '…');
-    let last = 0;
-    const r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(a.slug) + '/app?type=' + type, file, 'application/octet-stream', (f) => {
-      const pct = Math.floor(f * 100);
-      if (pct - last >= 10) { last = pct; $('toastMsg').textContent = pct < 100 ? 'Uploading ' + file.name + ' · ' + pct + '%' : 'Reading the build…'; }
-    });
-    if (!r.ok) return toast(errText(r, 'Upload failed'), { error: true });
-    await sendNotes(r, a.slug, releaseNotes);
-    await refresh();
-    if (r.warn) return toast('The new build is live. ' + r.warn, { error: true });
-    toast('New build' + (r.data.app && r.data.app.version ? ' ' + r.data.app.version : '') + ' is live at the same link.');
-  });
-  input.click();
+$('inspectBody').addEventListener('change', async (e) => {
+  if (e.target.name !== 'inspectShow') return;
+  const body = $('inspectBody'), source = e.target.value === 'source', pre = qs('pre[data-show=source]', body);
+  qs('[data-show=page]', body).hidden = source;
+  pre.hidden = !source;
+  if (!source || pre.textContent) return;
+  pre.textContent = 'Loading…';
+  const request = sourceRequest = new AbortController();
+  try {
+    const res = await fetch('/api/artifacts/' + encodeURIComponent(inspector.dataset.slug) + '/source', { headers: csrfHeader(), signal: request.signal });
+    if (!res.ok) throw new Error();
+    const reader = res.body.getReader();
+    const { value } = await reader.read();
+    await reader.cancel();
+    pre.textContent = new TextDecoder().decode(value?.subarray(0, 4096));
+  } catch { pre.textContent = 'The source could not be read. Close this and try again.'; }
+});
+function stepPreview(by) {
+  const n = S.shown.length;
+  if (n) inspectFile(S.shown[(S.shown.indexOf(inspector.dataset.slug) + by + n) % n]);
 }
-async function retarget(a) {
-  const url = await ask({ title: 'Repoint “' + titleOf(a) + '”', body: 'Where this slug sends visitors. The slug stays, so shared, printed and QR links keep working.', input: { label: 'Goes to', value: a.target || '', url: true, type: 'url', placeholder: 'https://example.com/where-it-goes' }, okText: 'Repoint',
-    validate: async (v) => {
-      const u = v.trim();
-      const why = badTarget(u);
-      if (why) return why;
-      // A PUT, not a PATCH: the target is the content, validated like a publish.
-      const r = await api('PUT', '/api/artifacts/' + encodeURIComponent(a.slug), { content: u, type: 'redirect' });
-      if (!r.ok) return errText(r).replace(/^content /, 'target ');
-      a.target = r.data.target || u;
-      return '';
-    } });
-  if (url === null) return;
-  renderAll();
-  toast('Repointed to ' + a.target + '.');
-}
-async function renameSlug(a) {
-  const v = await ask({ title: 'Change the address of “' + titleOf(a) + '”', body: 'Every link already shared, printed or turned into a QR code stops working.', input: { label: 'New slug', value: a.slug, mono: true, hint: S.baseUrl.replace(/^https?:\/\//, '') + '/a/<slug>' }, okText: 'Change address', danger: true,
-    validate: async (x) => {
-      const s = x.trim();
-      if (s === a.slug) return 'That is the current slug.';
-      if (!SLUG_RE.test(s)) return 'Slugs are 3 to 64 lowercase letters, digits and dashes, starting with a letter or digit.';
-      const r = await api('PATCH', '/api/artifacts/' + encodeURIComponent(a.slug), { slug: s });
-      return r.ok ? '' : errText(r, 'Could not rename');
-    } });
-  if (v === null) return;
-  const s = v.trim();
-  const rank = S.rank.get(a.slug);
-  forget(a.slug, s);
-  S.rank.set(s, rank);
-  a.slug = s;
-  // Unsaved edits in Details follow the file to its new address.
-  const form = qs('#detailForm', $('vFile'));
-  if (form) form.dataset.slug = s;
-  await loadData();
-  go('#a/' + encodeURIComponent(s));
-  toast('The address is now /a/' + s + '.');
-}
+$('inspectPrev').onclick = () => stepPreview(-1);
+$('inspectNext').onclick = () => stepPreview(1);
+inspector.addEventListener('closed', () => { sourceRequest?.abort(); $('inspectBody').replaceChildren(); $('inspectLinks').replaceChildren(); });
+inspector.addEventListener('keydown', (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.target.matches('input')) return;
+  if (e.key === ' ' && e.target === $('inspectTitle')) inspector.close();
+  else if (['ArrowLeft', 'ArrowUp'].includes(e.key)) stepPreview(-1);
+  else if (['ArrowRight', 'ArrowDown'].includes(e.key)) stepPreview(1);
+  else return;
+  e.preventDefault();
+});
+$('items').addEventListener('keydown', (e) => {
+  if (e.key !== ' ' || !e.target.matches('.ttl, tr[data-s] .t a')) return;
+  e.preventDefault();
+  inspectFile(e.target.closest('[data-s]').dataset.s);
+});
+$('items').addEventListener('click', (e) => {
+  const button = e.target.closest('[data-inspect]');
+  if (button) inspectFile(button.dataset.inspect);
+});
