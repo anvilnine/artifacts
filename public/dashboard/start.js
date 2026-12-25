@@ -537,7 +537,7 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
     <div class="result-name"><p class="result-title" dir="auto">${esc(titleOf(a))}</p><p class="result-file">${esc(fileName(a))}${replaced ? ' · new version, same link' : ''}</p></div>
     <div class="result-acts">
       <button class="btn btn-blue" type="button" data-tcopy>${ic('copy')}Copy link</button>
-      <a class="btn" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">${ic('open')}Open it</a>
+      <a class="btn" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">${ic('open')}Open</a>
       ${navigator.share && TOUCH ? `<button class="btn" type="button" data-tshare>${ic('share')}Share</button>` : ''}
     </div>
     <p class="result-who">${esc(whoLine(a, url))}</p>
@@ -611,7 +611,7 @@ function nextSteps() {
   if (!START.forced && (info.hidden || S.items.length >= 5 || done.every(Boolean))) return '';
   const rows = [
     ['Open your link in a private window to see what others see', '<button class="btn sm" type="button" data-step="try">Copy link</button>'],
-    ['Drop a new version. The link stays the same', '<button class="btn sm" type="button" data-step="version">Open the file</button>'],
+    ['Drop a new version. The link stays the same', '<button class="btn sm" type="button" data-step="version">Open</button>'],
     ['Publish from your AI agent or terminal', '<a class="btn sm" href="#connect">Connect</a>'],
   ];
   return `<section class="next-strip" aria-labelledby="nextT">

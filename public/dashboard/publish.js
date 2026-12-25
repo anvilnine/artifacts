@@ -101,7 +101,7 @@ function offerTypes() {
   for (const o of qsa('#type option')) if (!offers(o.value)) o.remove();
   if (!offers('redirect')) qs('input[name=src][value=link]').closest('label').remove();
   const mb = (uploadBytes || 0) / 1048576;
-  $('typeHint').textContent = types.map((t) => TYPES[t] || t).join(', ') + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (offers('pdf') && mb > 7 ? ', 7 MB for a PDF.' : '.') : '');
+  $('typeHint').textContent = [...new Set(types.map((t) => (t === 'tsx' || t === 'jsx' ? 'React' : TYPES[t] || t)))].join(', ') + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (offers('pdf') && mb > 7 ? ', 7 MB for a PDF.' : '.') : '');
 }
 function setPicked(files) {
   NEW.files = [...files];

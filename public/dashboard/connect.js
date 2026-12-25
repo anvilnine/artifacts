@@ -497,7 +497,7 @@ function renderWait() {
   } else {
     const a = w.file;
     say('It works', '“' + titleOf(a) + '” arrived just now.');
-    const b = el('button', 'btn btn-blue', 'Open it');
+    const b = el('button', 'btn btn-blue', 'Open');
     b.type = 'button';
     b.addEventListener('click', () => openFile(a));
     const link = el('a', 'btn btn-ghost', 'See its page');

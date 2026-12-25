@@ -1094,8 +1094,8 @@ function trashedView(a) {
       const problem = await ownerDownload('trash', a.type === 'zip' ? a.slug + '.zip' : a.type === 'redirect' ? a.slug + '.txt' : fileName(a), a.slug);
       toast(problem ? 'Could not download ' + nameOf(a) + ': ' + problem : 'Download started.', { error: !!problem });
     } },
-    { key: 'purge', label: 'Delete permanently…', icon: 'trash', danger: true, stay: true, run: async () => {
-      if (await askFirst({ title: 'Delete ' + nameOf(a) + ' permanently?', body: 'You cannot undo this.', ok: 'Delete permanently' })) after(purgeTrashed(a));
+    { key: 'purge', label: 'Delete for good…', icon: 'trash', danger: true, stay: true, run: async () => {
+      if (await askFirst({ title: 'Delete ' + nameOf(a) + ' for good?', body: 'You cannot undo this.', ok: 'Delete for good' })) after(purgeTrashed(a));
     } },
   ]) }] };
 }
