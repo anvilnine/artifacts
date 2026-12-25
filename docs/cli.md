@@ -19,7 +19,7 @@ The command shows a code and opens your server's `/connect` page. Sign in, type 
 - **Claude Code**, **Codex** and **OpenCode** are set up for you. **T3 Code** and **Cursor** get the lines to add by hand. Start a new session afterwards.
 - It works on macOS and Linux. On Windows, make a key on the **Connect** page.
 - Over SSH it prints the address and the code. Open the address on any device.
-- The address must be the `BASE_URL` of the server: https, or plain http for localhost only.
+- The address must be the `BASE_URL` of the server: https, or plain http for localhost only. `localhost:3000` without `http://` works too.
 - An entry called `dropkiln` that something else made is reported and left alone.
 - Run it again to repair a missing entry. It keeps the same key.
 - It needs an installed command, because your agents start it. `npx` is refused. The install needs Node 22, Git and a global npm folder you may write to.
@@ -45,7 +45,43 @@ This removes the entries it added and the key on the server. Only the server its
 
 The other commands on this page use this connection too, so `artifacts publish page.html` works right after. A key from `--key` or `ARTIFACTS_API_KEY` comes first. With more than one connection, add `--url`. Deleting files and managing keys need a key with more rights, set as below.
 
-If your server has a certificate from your own authority, the agents have to know it too, for example through `NODE_EXTRA_CA_CERTS`. If they do not, `connect` says that its test failed and undoes everything.
+If your server has a certificate from your own authority, `connect` may not work: your agents do not get `NODE_EXTRA_CA_CERTS`. If Node does not trust your authority by itself, `connect` says that this is the reason and undoes everything. Set `NODE_EXTRA_CA_CERTS` and use a key, set as in [Configuration](#configuration).
+
+## When something does not work
+
+```bash
+artifacts doctor https://artifacts.example.com
+```
+
+It checks from your computer and prints one line for each check, with what to do for each fault. Leave the address out when you are connected to one server.
+
+It looks at:
+
+- the address and its certificate, and whether the server answers
+- whether the server knows itself by the address you use (`BASE_URL`)
+- the saved connection or your key, and whether it may publish
+- whether agents can use the server (the address `/mcp`)
+- whether uploads are open, which types it takes, and whether there is room
+- where links open, when that is another address
+- the `dropkiln` entries that `connect` added. It starts each one as the agent would, asks for its tools and stops it
+- other programs named `artifacts` in `PATH`, and your Node version
+
+It stops after 30 seconds and says what it was waiting for.
+
+- It changes nothing. To learn whether a key of your own may publish, it asks to change a file that does not exist. The server notes when a key was last used, as for any request.
+- It never prints a key. A saved key goes only to the server it was made for. `ARTIFACTS_API_KEY` goes only to `ARTIFACTS_URL`. No key goes over plain http, except to localhost.
+- A server may say anything. What it says never becomes part of a command or an instruction. An address it names stands on a line of its own that starts "The server says".
+- The exit code is `0` when nothing needs doing and `1` when something does. A line marked `note` is worth reading and does not change it. With such a line the last line says "Nothing wrong found", not "Every check passed".
+- `--json` prints `{ok, address, checks: [{check, name, status, detail, fix}]}`. `status` is `ok`, `note`, `skip`, `says` or `fail`.
+
+It does not check:
+
+- how large an upload a proxy in front of the server lets through
+- whether the server can write to its data folder
+- whether a link opens, beyond whether the name of its address exists
+- how much room is left for your own `publish` key. A connected key is told whether a limit is reached
+- entries in T3 Code and Cursor, which you add by hand
+- on Windows, the saved connection, the entries and `PATH`
 
 ## Configuration
 
@@ -342,7 +378,9 @@ In shared mode, open one member's link or enter its password to visit the rest
 by their bare URLs. Only the exact project path shares access. [Revocation and
 cookie scope](api.md#visibility) apply to existing projects too.
 
-Each artifact is `private` (the **default** — viewed through a capability `?k=` link, no password), `public` (bare link is access), or `password` (a shared password you hand out). Publish/visibility/deploy print the shareable `url` — a tokened capability link for `private`/`password`, the bare link for `public`. Set it at creation with `publish --visibility public` / `--visibility password --password <pw>`, or change it later with `artifacts visibility <slug> <level> [--password pw]`. `artifacts rotate <slug>` bumps the artifact's epoch, invalidating every link you have already shared, and prints a fresh one. See [visibility](api.md#visibility) for how the gate, capability link, and unlock cookie work.
+Each artifact is `private` (the **default**, viewed through a capability `?k=` link, no password), `public` (bare link is access), or `password` (a shared password you hand out). Publish/visibility/deploy print the `url` to share: a tokened capability link for `private`, the plain link for `public` and `password`. The link of a password file asks for the password, so send the password separately. Set the level at creation with `publish --visibility public` / `--visibility password --password <pw>`, or change it later with `artifacts visibility <slug> <level> [--password pw]`. `artifacts rotate <slug>` bumps the artifact's epoch, invalidating every link and unlocked browser, and prints the link to hand out now. See [visibility](api.md#visibility) for how the gate, capability link, and unlock cookie work.
+
+For a password file, `--without-password` on `publish`, `deploy`, `update`, `rename`, `visibility` or `rotate` prints a link that opens the file without the password. Give it only to someone who may skip the password. A script that used the printed link of a password file needs this option. With `--json` the link is `url_without_password` and `url` stays plain. On `publish`, `deploy` and `rotate`, `--ttl` sets how long it works.
 
 ## Examples
 

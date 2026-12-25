@@ -320,16 +320,15 @@ const bySlug = (slug) => S.items.find((a) => a.slug === slug);
 const canonicalLink = (a) => (S.artifactUrl || S.baseUrl) + '/a/' + a.slug + (a.type === 'zip' ? '/' : '');
 const hostOf = () => { try { return new URL(S.baseUrl).host; } catch { return location.host; } };
 
-// A link that opens only on the machine that serves it. Asked of the text being shared, not of
-// this page's address; an owner working on that machine is not told what they know.
+// Can somebody else open this address? This is the one answer every Copy, Share, QR code, embed and
+// "Ask for an answer" goes by. Asked of the text being shared, wherever the owner is working.
 function localAddress(hostname) {
   const host = hostname.replace(/\.$/, '');
   return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || host === '[::]'
     || host === '0.0.0.0' || /^127(?:\.\d+){3}$/.test(host) || /^\[::ffff:7f[0-9a-f]{2}:/.test(host);
 }
-// The host of the first such address in `text`, or ''.
+// The host of the first address in `text` that only its own computer can open, or ''.
 function onlyHere(text) {
-  if (localAddress(location.hostname)) return '';
   for (const [link] of String(text).matchAll(/(?:https?:)?\/\/[^\s"'<>]+|(?<![\w.-])(?:localhost|127(?:\.\d+){3}):\d+(?=\/)/gi)) {
     try {
       const url = new URL(/^https?:/i.test(link) ? link : 'http://' + link.replace(/^\/\//, ''));
@@ -344,6 +343,28 @@ function reachText(host) {
   const content = S.artifactUrl && S.artifactUrl !== S.baseUrl && S.artifactUrl.endsWith('//' + host);
   return says + ' Set ' + (content ? 'CONTENT_URL' : 'BASE_URL') + ' to a reachable address and restart the server.';
 }
+// A link that nobody else can open is offered for what it is good for.
+const copyWords = (url) => (onlyHere(url) ? 'Copy for testing' : 'Copy link');
+// The same answer for the addresses this server hands out, before any one link is made.
+const localServer = () => onlyHere((S.artifactUrl || S.baseUrl) + '/');
+const reachHelp = () => (S.cfg && S.cfg.hosted ? '' : ' <a href="https://github.com/anvilnine/artifacts/blob/main/docs/deploy.md#links-point-to-localhost" target="_blank" rel="noopener noreferrer">How to set it</a>');
+const reachNote = (here) => `<p class="local">${esc(reachText(here))}${reachHelp()}</p>`;
+
+// ---------------------------------------------------------------------------------------------
+// How long a private link lasts. A file with an end date gets links that last until that date, up
+// to the server's own maximum. A file without one gets links of the server's usual length.
+// ---------------------------------------------------------------------------------------------
+function linkDaysFor(a) {
+  const end = a.visibility === 'private' ? Date.parse(a.expiresAt) : NaN;
+  return end > Date.now() ? Math.ceil((end - Date.now()) / DAY) : 0;
+}
+// When the key of a private link copied now stops. NaN when it has no end.
+function keyEndsAt(a) {
+  const days = linkDaysFor(a) || (S.cfg && S.cfg.linkDays);
+  const max = (S.cfg && S.cfg.linkMaxDays) || Infinity;
+  return days ? Date.now() + Math.min(days, max) * DAY : NaN;
+}
+const endsOn = (at) => fmtDate(at, true);
 
 // A capability link's key is a signed JSON payload; its exp is the honest "works until".
 function keyExpiry(url) {
@@ -566,40 +587,45 @@ function copyByHand(url, what) {
 // What every Copy says, by kind of link. The message is the truth about what was copied.
 function copyMessage(a, url) {
   const here = onlyHere(url);
-  if (here) return 'Link copied. ' + reachText(here);
+  if (here) return 'Copied for testing. ' + reachText(here);
   // A closed account answers every link as if it were not there, so nothing is promised.
   if (S.limits.mode === 'closed') return 'Link copied, but it does not open while ' + closedWhat() + ' is closed.';
   if (a.visibility === 'private') {
-    // The key outlives the file when the file expires first: say the earlier of the two.
+    // Two ends that are easy to mix up: the file's own, and this copy of its link.
     const exp = keyExpiry(url);
     const fileEnd = typeof a.expiresAt === 'string' ? Date.parse(a.expiresAt) : NaN;
-    // Two ends that are easy to mix up: the file's own expiry, and this copy of its link.
-    if (fileEnd && (!exp || fileEnd < exp)) return 'Private link copied. The file expires on ' + fmtDate(fileEnd, true) + ', and the link stops with it.';
-    return 'Private link copied.' + (exp ? ' This link stops working on ' + fmtDate(exp, true) + '. The file stays.' : '');
+    if (fileEnd && (!exp || fileEnd <= exp)) return 'Private link copied. It ends with the file, on ' + endsOn(fileEnd) + '.';
+    if (fileEnd) return 'Private link copied. This link ends on ' + endsOn(exp) + '. The file ends later, on ' + endsOn(fileEnd) + '.';
+    return 'Private link copied.' + (exp ? ' This link ends on ' + endsOn(exp) + '. The file has no end date.' : '');
   }
   if (a.visibility === 'password') return 'Link copied. It asks for the password, so send that separately.';
   return 'Public link copied.';
 }
 async function mintLink(a, open) {
-  const r = await api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/link' + (open ? '?open=1' : ''));
+  const days = open ? 0 : linkDaysFor(a);
+  const query = open ? '?open=1' : days ? '?ttl=' + days : '';
+  const r = await api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/link' + query);
   if (!r.ok || !r.data.url) throw new Error(errText(r, 'Could not mint a link'));
-  return r.data.url;
+  // The server noted when this one ends; the library says it without waiting for the next list.
+  if (!open) linkHandedOut(a, keyExpiry(r.data.url));
+  // Opening a password file on another address needs the key, which the server names apart.
+  return (open && r.data.url_without_password) || r.data.url;
 }
 const closedWhat = () => (S.cfg && S.cfg.hosted ? 'your account' : 'this server');
 // The share link for a card. Password files share the bare address: a ?k= link would walk
 // straight past the password. Private files need a minted key link.
 function copyLink(a) {
   if (a.disabled) return toast('“' + titleOf(a) + '” is turned off. Turn it on before sharing it.', { error: true });
-  if (expired(a)) return toast('“' + titleOf(a) + '” has ended. Remove its end date or set a later one before sharing it.', { error: true });
+  if (expired(a)) return toast('“' + titleOf(a) + '” has ended. Set a later end date, or remove it, before sharing it.', { error: true });
   if (a.visibility !== 'private') {
     const url = canonicalLink(a);
-    copyText(url).then((ok) => ok ? toast(copyMessage(a, url)) : copyByHand(url));
+    copyText(url).then((ok) => { if (!ok) return copyByHand(url); toast(copyMessage(a, url)); offerSender(); });
     return;
   }
   let minted = null;
   const p = mintLink(a).then((u) => (minted = u));
   copyText(p).then((ok) => {
-    if (ok && minted) return toast(copyMessage(a, minted));
+    if (ok && minted) { toast(copyMessage(a, minted)); return offerSender(); }
     if (minted) return copyByHand(minted, 'Private link');
     p.catch((err) => {
       const why = err.message.replace(/\.?$/, '.');
@@ -613,7 +639,7 @@ function shareFile(a) {
   if (a.disabled || expired(a)) return toast('“' + titleOf(a) + '” is ' + (a.disabled ? 'turned off' : 'ended') + ' and cannot be shared.', { error: true });
   const send = (url) => navigator.share({ title: titleOf(a), url });
   const failed = (err) => { if (err.name !== 'AbortError') toast('Could not share this file. Copy its link instead.', { error: true }); };
-  const share = () => (a.visibility === 'private' ? mintLink(a).then(send) : send(canonicalLink(a))).catch(failed);
+  const share = () => (a.visibility === 'private' ? mintLink(a).then(send) : send(canonicalLink(a))).then(offerSender).catch(failed);
   const here = onlyHere(canonicalLink(a));
   if (!here) return void share();
   confirmDlg('Share this link?', reachText(here), 'Share anyway').then((ok) => { if (ok) share(); });
@@ -627,7 +653,7 @@ const needsKey = (a) => {
 // rather than the door. The tab is reserved during the click, before anything is awaited.
 async function openFile(a, raw) {
   if (S.limits?.mode === 'closed') return toast('Links do not open while ' + closedWhat() + ' is closed. Download the file instead.', { error: true });
-  if (a.disabled || expired(a)) return toast('You cannot open a file that has ended or is turned off.', { error: true });
+  if (a.disabled || expired(a)) return toast('A file that is turned off or has ended cannot be opened.', { error: true });
   const tab = window.open('about:blank', '_blank');
   if (!tab) return toast('Your browser blocked the popup. Allow popups and retry.', { error: true });
   tab.opener = null;

@@ -8,16 +8,16 @@
       <button class="choice" type="button" data-decision="looks-good" aria-pressed="false">Looks good</button>
       <button class="choice" type="button" data-decision="needs-changes" aria-pressed="false">Needs changes</button>
     </div>
-    <label for="answerNote">Note</label>
+    <label for="answerNote">In your words</label>
     <textarea id="answerNote" name="note" rows="3" dir="auto" aria-describedby="answerError answerCount answerHint"></textarea>
     <p class="field-error" id="answerError" role="alert"></p>
     <p class="count" id="answerCount" hidden></p>
     <label for="answerName">Your name (optional)</label>
     <input id="answerName" type="text" maxlength="60" autocomplete="name" dir="auto">
-    <p class="hint" id="answerHint">A name is added only if you type one. Anyone who can edit this file can read your answer. You cannot change it after sending, so leave out passwords and other secrets.</p>
+    <p class="hint" id="answerHint">This is informal, not an approval. A name is added only if you type one. Anyone who can edit this file can read your answer. You cannot change it after sending, so leave out passwords and other secrets.</p>
     <button class="main-btn" id="answerSend" type="submit">Send answer</button>
     <p class="send-state" id="answerState" role="status"></p>
-    <button class="line-btn" id="answerCopy" type="button" hidden>Copy your note</button>
+    <button class="line-btn" id="answerCopy" type="button" hidden>Copy your answer</button>
   </form>
   <div class="sent" id="answerSent" hidden>
     {{KILN}}
@@ -185,9 +185,9 @@
       copy.textContent = 'Copied';
     } catch {
       note.select();
-      copy.textContent = document.execCommand('copy') ? 'Copied' : 'Select the note and copy it';
+      copy.textContent = document.execCommand('copy') ? 'Copied' : 'Select your words and copy them';
     }
-    setTimeout(() => { copy.textContent = 'Copy your note'; }, 2000);
+    setTimeout(() => { copy.textContent = 'Copy your answer'; }, 2000);
   });
 
   form.addEventListener('submit', async e => {
@@ -196,8 +196,8 @@
     calm();
     const mine = { note: note.value, decision: decision(), name: name.value.trim() };
     const length = mine.note.trim().length;
-    if (!length && !mine.decision) return fail('Write a note, or choose Looks good or Needs changes.');
-    if (length > LIMIT) return fail('The note is ' + (length - LIMIT) + ' characters too long.');
+    if (!length && !mine.decision) return fail('Write something, or choose Looks good or Needs changes.');
+    if (length > LIMIT) return fail('Your answer is ' + (length - LIMIT) + ' characters too long.');
     sending = true;
     send.setAttribute('aria-disabled', 'true');
     send.textContent = 'Sending…';
@@ -234,15 +234,15 @@
       else if (r.status === 404) {
         refuse('Not sent. This link has ended.', true);
         dispatchEvent(new Event('focus')); // The access check closes the copy and hands the note back.
-      } else if (body.code === 'reload_needed') refuse('Not sent. Reload this page, then send again. Your note is kept.', true);
+      } else if (body.code === 'reload_needed') refuse('Not sent. Reload this page, then send again. Your answer is kept.', true);
       else if (r.status === 429) refuse('Not sent. Too many answers at once. Wait a minute, then send again.');
-      else if (r.status === 409) refuse('Not sent. There is no room for more answers here. Copy your note and send it to the person who shared this link.', true);
-      else if (r.status === 403) refuse('Not sent. This link is not taking answers now. Copy your note and send it to the person who shared this link.', true);
+      else if (r.status === 409) refuse('Not sent. There is no room for more answers here. Copy your answer and send it to the person who shared this link.', true);
+      else if (r.status === 403) refuse('Not sent. This link is not taking answers now. Copy your answer and send it to the person who shared this link.', true);
       else throw new Error('unknown result');
     } catch {
       refuse(navigator.onLine === false
-        ? 'Not sent. You are offline. Your note is kept here. Send it when you are back.'
-        : 'We could not confirm that it arrived. Your note is still here. Send it again: it will not be stored twice.');
+        ? 'Not sent. You are offline. Your answer is kept here. Send it when you are back.'
+        : 'We could not confirm that it arrived. Your answer is still here. Send it again: it will not be stored twice.');
     } finally {
       sending = false;
       send.removeAttribute('aria-disabled');

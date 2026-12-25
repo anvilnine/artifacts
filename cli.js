@@ -34,6 +34,7 @@ Usage:
   artifacts --version
   artifacts connect <address> [--only agent] [--expires 30d] [--no-browser] [--dry-run]
   artifacts disconnect <address> [--local-only] [--dry-run]
+  artifacts doctor [address] [--json]
   artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable]
   artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
   artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
@@ -68,6 +69,13 @@ Maintenance (runs on the server host against its own storage, not over HTTP):
 
 connect lets Claude Code, Codex and OpenCode on this computer publish to your server. You allow it
 once in the browser and never handle a key. disconnect undoes all of it.
+
+doctor checks from this computer why publishing does not work, and says what to do. It changes
+nothing and exits 1 when something needs doing.
+
+The link of a password file asks for the password. --without-password on publish, deploy, update,
+rename, visibility or rotate prints a link that opens the file without it. Give that link only to
+someone who may skip the password.
 
 --json on deploy, publish, update and delete prints one result or error. With or
 without it, exit 3 means the server confirmed a missing artifact. --upsert creates only on that response.
@@ -104,7 +112,8 @@ async function sendAppBuild(method, apiPath, file, bytes, type, settings) {
   })), method === 'PUT' ? args[0] : settings.slug || undefined);
   const app = out.app || {};
   const version = app.version ? ` ${app.version}${app.build && app.build !== app.version ? ` (${app.build})` : ''}` : '';
-  if (!opts.json) console.log(out.url);
+  const link = await linkToPrint(out);
+  if (!opts.json) console.log(link);
   if (!opts.json) console.error(`${app.name || out.slug}${version} · ${out.type}`);
   if (!opts.json && opts['require-installable']) {
     console.error(out.installCheck === 'not_checked'
@@ -161,6 +170,7 @@ const parser = {
     preview: { type: 'string' },
     notes: { type: 'string' },
     'require-installable': { type: 'boolean' },
+    'without-password': { type: 'boolean' },
     clear: { type: 'boolean' },
     only: { type: 'string' },
     'no-browser': { type: 'boolean' },
@@ -183,8 +193,8 @@ try {
 const [command, ...args] = positionals;
 // The commands that tell a missing file apart, with exit code 3.
 const JSON_COMMANDS = ['publish', 'deploy', 'update', 'delete'];
-if (opts.json && !JSON_COMMANDS.includes(command)) {
-  fail('--json requires publish, deploy, update or delete');
+if (opts.json && !JSON_COMMANDS.includes(command) && command !== 'doctor') {
+  fail('--json requires publish, deploy, update, delete or doctor');
 }
 
 if (opts.help) {
@@ -206,6 +216,11 @@ if (['connect', 'disconnect', 'mcp-stdio'].includes(command)) {
   const { runConnect } = await import('./lib/connect-cli.js');
   process.exit(await runConnect(command, args, opts));
 }
+// It picks the key itself, so that no key reaches an address it does not belong to.
+if (command === 'doctor') {
+  const { runDoctor } = await import('./lib/doctor.js');
+  process.exit(await runDoctor(args, opts));
+}
 // Otherwise `delete x --dry-run` would delete.
 const connectOnly = ['only', 'no-browser', 'dry-run', 'local-only'].find((name) => opts[name] !== undefined);
 if (connectOnly) fail(`--${connectOnly} requires connect or disconnect`);
@@ -216,6 +231,9 @@ if (opts.upsert && command !== 'deploy') fail('--upsert requires deploy');
 if (opts.replace && opts.upsert) fail('choose either --replace or --upsert');
 if (opts.replace && command !== 'deploy') fail('--replace requires deploy');
 if (opts['require-installable'] && !['publish', 'update'].includes(command)) fail('--require-installable requires publish or update');
+if (opts['without-password'] && !['publish', 'deploy', 'update', 'rename', 'visibility', 'rotate'].includes(command)) {
+  fail('--without-password requires publish, deploy, update, rename, visibility, or rotate');
+}
 if (opts.ttl !== undefined) {
   if (!['publish', 'deploy', 'rotate'].includes(command)) fail('--ttl requires publish, deploy, or rotate');
   if (!opts.ttl) fail('--ttl requires a number of days or never');
@@ -428,6 +446,19 @@ function parseBool(value, name) {
   fail(`${name} must be true or false`);
 }
 
+// The link to print. With --without-password, a password file's key link is asked for, added to
+// `out` for --json, and printed in place of the plain address.
+async function linkToPrint(out) {
+  if (!opts['without-password']) return out.url;
+  const ttl = opts.ttl ? `?ttl=${encodeURIComponent(opts.ttl)}` : '';
+  const link = await apiJson('GET', `/api/artifacts/${encodeURIComponent(out.slug)}/link${ttl}`);
+  if (!link.url_without_password) return out.url;
+  out.url_without_password = link.url_without_password;
+  out.url_without_password_note = link.url_without_password_note;
+  if (!opts.json) console.error(link.url_without_password_note);
+  return link.url_without_password;
+}
+
 // Delay JSON output until any notes and preview image have also succeeded.
 let result;
 try {
@@ -477,7 +508,8 @@ switch (command) {
       ...(opts.password !== undefined && { password: opts.password }),
     }), opts.slug || undefined);
     result = out;
-    if (!opts.json) console.log(out.url);
+    const link = await linkToPrint(out);
+    if (!opts.json) console.log(link);
     if (!opts.json && out.revision) console.error('revision:', out.revision);
     if (!opts.json) for (const warning of out.warnings ?? []) console.error(warning);
     if (opts.preview) await uploadPreviewImage(out.slug, opts.preview);
@@ -494,7 +526,7 @@ switch (command) {
       fail('--visibility must be public, private, or password');
     }
     if (opts.replace) {
-      const extra = Object.keys(opts).find((k) => !['url', 'key', 'slug', 'replace', 'ttl', 'json'].includes(k));
+      const extra = Object.keys(opts).find((k) => !['url', 'key', 'slug', 'replace', 'ttl', 'json', 'without-password'].includes(k));
       if (extra) fail(`--replace keeps existing settings. Omit --${extra}`);
     }
     const target = args[0];
@@ -532,10 +564,11 @@ switch (command) {
     if (!out.visibility && !opts.json) console.log(out.url);
     if (!out.visibility) fail('The server did not say who can open the site. Update the server.', 200);
     result = out;
+    const link = await linkToPrint(out);
     if (opts.json) break;
     // A file count appended to a captured ?k= URL becomes part of the token.
     if (out.visibility === 'public') console.log(`${out.url} (${out.files} files)`);
-    else console.log(out.url);
+    else console.log(link);
     break;
   }
 
@@ -579,7 +612,8 @@ switch (command) {
       ...(opts.password !== undefined && { password: opts.password }),
     }), args[0]);
     result = out;
-    if (!opts.json) console.log(out.url);
+    const link = await linkToPrint(out);
+    if (!opts.json) console.log(link);
     if (!opts.json && out.revision) console.error('revision:', out.revision);
     if (!opts.json) for (const warning of out.warnings ?? []) console.error(warning);
     if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
@@ -632,7 +666,7 @@ switch (command) {
   case 'rename': {
     need(2, '<slug> <new-slug>');
     const out = await apiJson('PATCH', `/api/artifacts/${args[0]}`, { slug: args[1] });
-    console.log(out.url);
+    console.log(await linkToPrint(out));
     break;
   }
 
@@ -680,14 +714,15 @@ switch (command) {
       visibility: args[1],
       ...(opts.password !== undefined && { password: opts.password }),
     });
-    console.log(out.url); // tokened link for private/password, bare for public
+    console.log(await linkToPrint(out)); // tokened link for private, plain for password and public
     break;
   }
 
   case 'rotate': {
     need(1, '<slug> [--ttl days|never]');
     const out = await apiJson('PATCH', `/api/artifacts/${args[0]}`, { rotateToken: true, ttl: opts.ttl });
-    console.log(out.url); // fresh link; every previously shared link now 404s
+    console.log(await linkToPrint(out)); // every previously shared key link now 404s
+    if (out.note) console.error(out.note);
     break;
   }
 

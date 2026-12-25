@@ -11,19 +11,27 @@
 
 ### Added
 
+- **Answers you cannot miss.** New answers from clients show in the sidebar, the tab title and the greeting, a "Looks good" arrives once with the flame, and a sent link that is about to end is named with a button that copies a new one.
 - **The command palette.** Cmd+K or Ctrl+K now searches with filters and plain sentences, previews the file you point at, and offers its actions: share, rename, move, tag, access, end date, versions and Trash, for one file or several. It manages projects and keys, restores from Trash, makes short links, publishes what you paste or drop, and walks through connecting a tool. On a phone it is a sheet from the bottom. [What it can do](docs/command-palette.md).
+- **Every server explains itself.** `/llms.txt` tells an agent how to connect and what the server accepts, and `/openapi.json` describes the routes a key can call. Both answer without a key and show only the address, the formats and the upload limits. `AGENT_DOCS=off` turns both off. `node scripts/agent-docs.mjs <folder>` writes the same answers as files, for something that answers in the server's place. `robots.txt` lets a reader fetch those two. See [what a server says about itself](docs/api.md#what-a-server-says-about-itself).
+- **`artifacts doctor [address]`** says why publishing does not work from this computer, one line for each check with what to do: address and certificate, the server, `BASE_URL`, the key or saved connection, agent access, uploads and room, where links open, the agent entries (each one started as the agent would), another `artifacts` in `PATH` and Node. It changes nothing, stops after 30 seconds, `--json` prints the same as an object, and it exits `1` when something needs doing. What a server says never becomes part of a command or an instruction. See [When something does not work](docs/cli.md#when-something-does-not-work).
 - **`artifacts connect <address>`** sets up Claude Code, Codex and OpenCode on macOS and Linux. You allow it once in the browser and never copy a key. `artifacts disconnect <address>` removes the entries and the key. See [Connect your agents](docs/cli.md#connect-your-agents).
 - **A file's page is about its link.** Title you can edit in place, the link with Copy link, one sentence on who can open it and until when, and the page itself. Rare actions sit closed at the bottom.
 - **The real page, not a drawing.** HTML and Markdown files show themselves on their page, on cards and after a publish, in a sandboxed frame that runs no scripts and loads nothing.
 - **New version** from a button or by dropping a file on the file's page, zipped sites too. If the file changed elsewhere, what you chose is kept and you can look at the other version first.
 - Compare any earlier version line by line, see it, or bring it back.
-- **Keep a copy for review** in one step, and read or delete the review notes readers send, on the file's page.
+- **Ask for an answer** in one press, beside Copy link and in the result of a publish: a pinned copy of this version, its link already copied, saying which version, who can open it and until when. Read or delete the answers on the file's page.
+- **Undo brings everything back.** Within ten minutes of a move to Trash, Undo restores the file, the links you sent and the pinned copies. Turning a file on again within ten minutes restores its pinned copies. A later restore keeps private links dead, says so first and offers a new one.
+- Pinned copies can have a name, such as who it is for. Only you see it, and every question about a copy uses it.
+- A private file with an end date gets links that last until that date. **File ends** and **Links you copy today end** are two things with two names.
+- An address that only its own computer can open says **Copy for testing** on every screen.
+- A pasted web address keeps who can open it and offers a short link. A dropped file with the name of a live one shows that file and asks which you mean. A paste never replaces an unfinished form on its own.
 - App builds: the dashboard can keep the current build when a new one cannot be installed.
 - Changes on a file's page save themselves. A change made somewhere else is reported instead of overwritten.
 - The New file form keeps what you typed, says each mistake under its field and keeps Publish in view. Publishing a zipped site over the same name offers to update it.
 - `GET /api/artifacts/:slug/page` gives the signed-in owner the finished page of a Markdown file.
 - `node scripts/preview.mjs` starts a throwaway server with made-up files, for working on the design. It can also take screenshots of every screen.
-- **Download everything.** `GET /api/export` sends one zip with the original of every file: projects and zipped sites as folders, Trash in its own folder, review notes and pinned copies beside their file, and `files.json` that lists what each path is. It works with every storage backend and on a `closed` server. One runs at a time, and a download you leave or lose does not block the next one. See [Getting your files back](docs/api.md#getting-your-files-back).
+- **Download everything.** `GET /api/export` sends one zip with the original of every file: projects and zipped sites as folders, Trash in its own folder, clients' answers and pinned copies beside their file, and `files.json` that lists what each path is. It works with every storage backend and on a `closed` server. One runs at a time, and a download you leave or lose does not block the next one. See [Getting your files back](docs/api.md#getting-your-files-back).
 - `GET /api/trash/:slug/source` downloads a file that is in Trash.
 - `?download=1` on `/a/:slug/source` sends the source as an attachment.
 - `GET /api/usage` says how the used room divides: current files, earlier versions, previews, pinned copies with their feedback, and Trash. It still answers when the files cannot be counted.
@@ -34,15 +42,16 @@
 - The list of keys marks a key **Made by artifacts connect**, and **Connect** has a link to enter a code from your terminal.
 - **Approve a terminal in the browser.** `artifacts connect` asks your server for a key, you enter its code at `/connect` and approve, and the terminal collects a `publish` key once. No key to copy. See [Connect a terminal](docs/auth.md#connect-a-terminal).
 - **A first run that says what to do.** An empty library is one sheet: choose a file, paste text, or publish a sample page about private links. It lists only the formats your server takes.
-- **The result shows your page.** After a publish you see it small, with Copy link, Open it, who can open it, until when, and a way to change that.
-- **Getting started.** Three next steps sit above your first files. Hide them with one press, or bring them back from Help.
+- **The result shows your page.** After a publish you see it small, with Copy link, Ask for an answer, Open, who can open it, until when, and a way to change that.
+- **Getting started.** Next steps sit above your first files, name the file they are about, and let you put your name on what clients see. Hide them with one press, or bring them back from Help.
 - **Welcome back.** On a later day the library says what is new since your last visit and which links end this week.
 - **Help and feedback** in the sidebar, the account menu and search: the guides, keyboard shortcuts and a short form. Unexpected errors offer "Report this".
 - A hosted copy opens like a door the first time you arrive.
 - **Settings in sections.** You, Room left, What people see, Your name and logo, Your files and About, each with its own address. On a phone they open one at a time from a list.
 - **Room left** shows files and storage as two bars, what uses the storage and the largest files.
 - **Upload your logo** from your computer or phone, and see the shared page, password page and broken link as a client does.
-- **Download everything** has a button. Turned off and expired files and files in Trash have a Download button too.
+- **Download everything** has a button. Turned off and ended files and files in Trash have a Download button too.
+- At your first share, one line says how a client sees who sent it, with a way to add your name and logo.
 - Notices on every screen say when the account or server is closed, paused or nearly full.
 - **Sign out here** ends one browser's sign-in and leaves the others.
 - Try the server on your own computer with one command. The [local demo](examples/local-demo/README.md) has three sample files, a private link and a pinned draft. It leaves an existing install alone, and a second command removes everything it made.
@@ -63,6 +72,9 @@
 
 ### Changed
 
+- **The link of a password file now asks for the password.** Publish, update, rotate, rename, duplicate and every other answer of the API, MCP and the CLI give the plain address as `url`. Before, they gave a `?k=` link that opened the file without the password. Scripts that used that link must ask for it by name: call `GET /api/artifacts/:slug/link` and read `url_without_password`, pass `--without-password` to the CLI, or call `get_artifact_card` with `withoutPassword: true`. Private and public files do not change. See [visibility](docs/api.md#visibility).
+- A bad address for a file, and a zip with no `index.html` at the top, say what to do in plain words. The status and the code do not change.
+- React and BPMN pages load their viewers from Dropkiln. Dropkiln compiles JSX and TSX on publish and reports outside imports the reader still needs.
 - **The work comes first on a shared page.** The toolbar is one slim row with your name and the title. Download for a page or a document moved into its menu.
 - **A pinned copy says what it is** in plain words, with the day its version is from. It looks calm, and Download there never gives the live file.
 - **Answering takes seconds.** The answer sheet sits beside the work on a computer and under it on a phone, keeps a note through errors and reloads, and hands it back if the link ends.
@@ -77,7 +89,7 @@
 - **The list has rows of one height** that fit from a tablet up, and a list of its own on a phone.
 - **One View control:** Cards, Small or List. On a phone, sort, view and filters sit behind one button.
 - **The list stays current** when you come back to the tab and while you look. A file that arrived waits behind "1 new file", and files new since your last visit are marked.
-- **Move to Trash is immediate,** with Undo. Restore no longer asks. Delete permanently names the file first. Links to private files stay off after a restore.
+- **Move to Trash is immediate,** with Undo. Restore no longer asks. **Delete for good** names the file first. Links to private files stay off after a restore, unless it is the Undo of the move.
 - **A change to many files says what happened.** It offers Undo where the change can be undone, or names each file that did not change, how it is now and why.
 - Search puts the exact name first, in the library and in Search or run.
 - "Disabled" is now "Turned off", and "Expiring soon" is now "Ends soon".
@@ -118,6 +130,8 @@
 
 ### Fixed
 
+- `artifacts connect` and `disconnect` accept `localhost:3000` without `http://`. `connect` names a private certificate authority as the reason when that is why it cannot finish. `disconnect --local-only` finishes also when an agent is not installed any more.
+- A PDF can no longer pass `UPLOAD_MAX_MB`. Such a server took a PDF up to about half again as large as the limit.
 - The CLI no longer prints control characters from a server's answer, and replaces your key with `[key]` when a server or proxy repeats it. This includes `--json`. Files you write or pipe stay as they are.
 - A `read` or `publish` key can no longer fetch the preview image of a turned off or expired file. It gets the answer `/source` gives it. The signed-in owner and a `full` key still see it.
 - **Videos and sound can jump back and forth behind Cloudflare or another cache.** The cache dropped the part of the request that lets a player jump. In Chrome a video could not go back, and Safari did not play it. Files you already published work too, with no new upload.

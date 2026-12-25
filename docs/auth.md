@@ -79,8 +79,8 @@ With the key set:
 | Scope | Grants |
 |---|---|
 | `read` | list artifacts, read config, mint a share link, fetch an artifact's QR code, MCP `list_artifacts` |
-| `publish` | create / replace / patch artifacts, pin the current file, read [reviewer feedback](api.md#reviewer-feedback), MCP publishing tools (implies `read`) |
-| `full` | delete, write config, pin an earlier version, list or manage [pins](api.md#private-pins), delete feedback, MCP `delete_artifact` (implies `publish`) |
+| `publish` | create / replace / patch artifacts, pin the current file, read [answers](api.md#answers), MCP publishing tools (implies `read`) |
+| `full` | delete, write config, pin an earlier version, list or manage [pins](api.md#private-pins), delete answers, MCP `delete_artifact` (implies `publish`) |
 
 A key carries one or more scopes; its effective level is the highest. Minting, listing, and revoking keys is **not** a scope, and neither is turning [usage reports](deploy.md#usage-reports) on or off. Both require the admin session or the bootstrap key. A managed key, even a `full` one, cannot manage keys.
 
@@ -150,7 +150,7 @@ All answers are JSON. Errors have a `code` from [the list](api.md#errors).
 | `POST` | `/api/auth/connect/lookup` | signed-in page | see what a code asks for |
 | `POST` | `/api/auth/connect/decide` | signed-in page | allow or deny |
 | `POST` | `/api/auth/connect/exchange` | terminal | collect the key, once. Until then the `code` is `authorization_pending`, `slow_down`, `access_denied`, `expired_token` or `invalid_grant` |
-| `GET` | `/api/auth/connect/self` | connected key | its id, name, address, scope and end date |
+| `GET` | `/api/auth/connect/self` | connected key | its id, name, address, scope and end date, whether uploads are open, and whether a limit of room is reached (`full`: `false`, `files` or `storage`) |
 | `DELETE` | `/api/auth/connect/self` | connected key | remove itself, at once |
 
 Limits: 5 requests per address and 60 per server in five minutes, 5 wrong codes per session and 10 per address in five minutes, and 60 collection tries per address in a minute. After that the answer is `429` with `Retry-After`.
@@ -285,8 +285,8 @@ without script. Bearer callers send no token.
 
 Separate from admin/keys, each artifact can be `public`, `private` (the **default**), or `password`. See [Visibility](api.md#visibility). A valid dashboard session opens private and password views on the same host, including raw, framed, source, ZIP and install routes. The cookie remains host-only, `HttpOnly`, `Path=/`, `SameSite=Strict` and `Secure` on HTTPS. A separate artifact hostname still needs its own unlock. A bearer key alone grants no access to gated `/a/` views.
 
-- **`private`** is viewed through a **capability link**: the artifact's write returns a `?k=<token>` URL. Opening it sets a signed, HttpOnly unlock cookie scoped to `Path=/a/<slug>` and `302`s to a clean URL. No password is involved, so there is no admin-credential prompt on the artifact origin to phish. The token is an HMAC grant (`typ:'cap'`, bound to the slug and a per-artifact epoch) — no per-artifact secret is stored.
-- **`password`** validates the artifact's own shared password at `POST /a/:slug/unlock`, which sets the same kind of unlock cookie. Rate-limited to 10 failures per hour per client IP + slug.
+- **`private`** is viewed through a **capability link**: the artifact's write returns a `?k=<token>` URL. Opening it sets a signed, HttpOnly unlock cookie scoped to `Path=/a/<slug>` and `302`s to a clean URL. No password is involved, so there is no admin-credential prompt on the artifact origin to phish. The token is an HMAC grant (`typ:'cap'`, bound to the slug and a per-artifact epoch), so no per-artifact secret is stored.
+- **`password`** validates the artifact's own shared password at `POST /a/:slug/unlock`, which sets the same kind of unlock cookie. Rate-limited to 10 failures per hour per client IP + slug. Writes return the plain address, which asks for the password. A link that skips the password is given only on request, as `url_without_password` from [`GET /api/artifacts/:slug/link`](api.md#visibility).
 
 Both the capability token and the unlock cookie bind the artifact's epoch, so `PATCH {"rotateToken": true}` (bump the epoch) revokes every issued link **and** every live cookie for that slug on the next request. Links default to 30 days. Unlock cookies last at most seven days and never outlive the link. See [link lifetimes and shared projects](api.md#visibility).
 

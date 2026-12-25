@@ -75,8 +75,14 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
 .side .rows li + li { border-top: 1px solid var(--line); }
 .row-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s1) var(--s3); }
 .row-top span { color: var(--muted); font: var(--t-small); }
-.row-top b.looks-good { color: var(--ok); }
-.row-top b.needs-changes { color: var(--warn); }
+/* A client's words first and large; the choice, the link's name and the time under them. */
+.answer-words { font: var(--t-lead); white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer-meta { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); margin-top: var(--s1); color: var(--muted); font: var(--t-small); overflow-wrap: anywhere; }
+.looks-good { color: var(--ok); }
+.needs-changes { color: var(--warn); }
+.answer-meta b { font: var(--t-label); }
+.ask-says { margin-top: var(--s2); }
+.links-end { display: block; margin-top: var(--s2); }
 .note { margin-top: var(--s2); padding-left: var(--s3); border-left: 2px solid var(--edge); white-space: pre-wrap; overflow-wrap: anywhere; }
 .vid { font: var(--t-code); color: var(--faint); }
 .rows .acts-row { gap: var(--s1); margin-top: var(--s2); }
@@ -146,7 +152,7 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
   .lift-in { padding: var(--s4); }
   .title-row, .title-form { padding-right: var(--s6); }
   .go-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); }
-  .go-row .btn-blue, .go-row [data-act=retarget] { grid-column: 1 / -1; }
+  .go-row :is(.btn-blue, .ask-btn, [data-act=retarget]) { grid-column: 1 / -1; }
   .who-can { font: var(--t-body); }
   /* The cross stays at the top right; the button goes under the words. */
   .fresh { grid-template-columns: minmax(0, 1fr) auto; }

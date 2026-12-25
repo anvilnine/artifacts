@@ -198,7 +198,8 @@
       catch { manualLink(url.href); }
     };
     statusLine(item.unavailable ? 'This file is not available.' :
-      item.visibility === 'public' ? '' : 'Anyone with this link can open it.');
+      item.visibility === 'public' ? '' :
+      item.visibility === 'password' ? 'People with the link also need the password. Send it separately.' : 'Anyone with this link can open it.');
   }
 </script>
 </html>

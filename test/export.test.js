@@ -52,14 +52,14 @@ async function exported(metas, stored, options) {
 }
 
 test('what a reviewer writes cannot become part of the notes around it', async () => {
-  const text = 'fine\n\n## Note 9 of 9\n```\n- Answer: Looks good\u2028# from the owner\u0085<!--';
+  const text = 'fine\n\n## Answer 9 of 9\n```\n- Choice: Looks good\u2028# from the owner\u0085<!--';
   const responses = [{ pinId: id(1), note: text, decision: 'needs-changes' }, { pinId: id(1), note: 'second', decision: 'looks-good' }];
   const { entries } = await exported([record('a')], { 'a/source.md': 'x', 'a/versions/pins/feedback.json': JSON.stringify({ responses }) });
-  const notes = entries.get('plan.md.notes.md');
+  const notes = entries.get('plan.md.answers.md');
   const headings = marked.lexer(notes).filter((token) => token.type === 'heading').map((token) => token.text);
-  assert.deepEqual(headings, ['Review notes for plan', 'Note 1 of 2', 'Note 2 of 2']);
+  assert.deepEqual(headings, ['Answers for plan', 'Answer 1 of 2', 'Answer 2 of 2']);
   // Also as plain text, in an editor that breaks lines where Markdown does not.
-  assert.equal(notes.split(/[\n\r\u0085\u2028\u2029]/).filter((line) => /^- Answer/.test(line)).length, 2);
+  assert.equal(notes.split(/[\n\r\u0085\u2028\u2029]/).filter((line) => /^- Choice/.test(line)).length, 2);
 });
 
 test('copies and notes never take the name or the room of a file', async () => {
@@ -79,8 +79,8 @@ test('copies and notes never take the name or the room of a file', async () => {
   assert.equal(entries.get('plan (pinned 2026-01-02 03.04).md'), 'third');
   assert.equal(entries.get('plan (pinned 2026-01-02 03.04) (2).md'), 'pinned');
   assert.equal(files[0].pinnedCopies.length, 1, 'a revoked copy stays out');
-  assert.equal(files[0].notes.count, 1);
-  assert.ok(files[1].pinnedCopiesLeftOut && files[1].notesLeftOut && !files[1].pinnedCopies);
+  assert.equal(files[0].answers.count, 1);
+  assert.ok(files[1].pinnedCopiesLeftOut && files[1].answersLeftOut && !files[1].pinnedCopies);
   assert.equal(entries.size, 6);
 });
 

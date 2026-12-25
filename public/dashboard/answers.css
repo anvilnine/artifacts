@@ -1,0 +1,52 @@
+/* Unread answers and links about to end: the mark in the sidebar and on the phone's bar, the
+   moment a client says yes, and the client's words beside a new version. Values from base.css. */
+#navAnswers .n { padding: 0 var(--s2); border-radius: var(--r-pill); background: var(--flame); color: var(--hole); }
+.compact .nav #navAnswers { position: relative; }
+.compact .nav #navAnswers .n { display: block; position: absolute; top: var(--s-row); right: var(--s-row); margin: 0; font: var(--t-micro); }
+.bnav [data-projects] { position: relative; }
+.bnav [data-projects].has-answers::after { content: ''; position: absolute; top: var(--s2); left: calc(50% + var(--s2)); width: var(--s2); height: var(--s2); border-radius: var(--r-pill); background: var(--flame); }
+
+.notes.unread { color: var(--flame-t); }
+.notes.unread::before { content: ''; width: var(--s2); height: var(--s2); border-radius: var(--r-pill); background: var(--flame); }
+.notes.unread .word { display: inline; }
+.notes.yes::before { display: none; }
+.notes.unread:not(.yes) svg.i { display: none; }
+/* The answer is the news: on a narrow card it takes the room of the date. */
+.card .can:has(.notes.unread) :is(time, [aria-hidden]:not(svg), .new) { display: none; }
+.card .can:has(.notes.unread) .w { flex: 0 1 auto; min-width: 0; }
+
+.welcome a.answered { color: var(--flame-t); font: var(--t-strong); }
+.welcome p .btn { margin-left: var(--s1); vertical-align: middle; }
+.soon-pick { margin-bottom: var(--s4); }
+.soon-pick[hidden] { display: none; }
+
+.cheer { position: fixed; z-index: 75; right: var(--s6); bottom: var(--s6); display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--s2) var(--s3); width: var(--side); max-width: calc(100% - var(--s7)); padding: var(--s4); border-radius: var(--r-panel); background: var(--raised); box-shadow: inset 0 0 0 2px var(--flame), var(--lift-dialog); animation: cheer-in var(--moment-land) var(--ease) 1; }
+.cheer .flame { width: var(--ctl-touch); height: var(--ctl-touch); filter: var(--glow-near); transform-origin: 50% 90%; animation: flicker var(--moment-flare) var(--ease) 1; }
+.cheer p { font: var(--t-lead); overflow-wrap: anywhere; }
+.cheer a.btn { grid-column: 2 / -1; justify-self: start; }
+.cheer .ib { grid-column: 3; grid-row: 1; align-self: start; }
+@keyframes cheer-in { from { opacity: 0; transform: translateY(var(--s8)) scale(.96); } 70% { transform: translateY(calc(var(--s1) * -1)); } }
+@media (max-width: 760px) {
+  .cheer { left: var(--s3); right: var(--s3); width: auto; max-width: none; bottom: calc(var(--bnav) + var(--s5) + env(safe-area-inset-bottom)); }
+}
+
+@media (max-width: 760px) {
+  /* One thing to a line: a sentence with a button in the middle of it wraps badly. */
+  .welcome { align-items: flex-start; }
+  .welcome p { display: grid; justify-items: start; gap: var(--s2); }
+  .welcome p > [aria-hidden] { display: none; }
+  /* The words of a warning need the room its icon takes. */
+  .flag.warn svg.i { display: none; }
+  /* The lock still says who can open it. */
+  .card .can:has(.notes.unread) .w { display: none; }
+}
+
+.nv-words { display: grid; align-content: start; gap: var(--s2); min-width: 0; max-height: 40vh; overflow: auto; padding: var(--s3); border-radius: var(--r-panel); background: var(--warn-bg); }
+.nv-words h3 { font: var(--t-strong); }
+.nv-words blockquote { margin: 0; font: var(--t-lead); white-space: pre-wrap; overflow-wrap: anywhere; }
+.nv-mine { min-width: 0; }
+.nv-split { display: grid; gap: var(--s4); }
+@media (min-width: 761px) {
+  #dAsk:has(.nv-split) .dlg { width: calc(var(--dlg) + var(--dlg-narrow) / 2); }
+  .nv-split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}

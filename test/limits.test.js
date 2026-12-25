@@ -175,6 +175,14 @@ test('formats, file count, body size and zip size are held over HTTP and MCP', a
   });
 });
 
+// The request may be twice the upload limit, so a PDF has to be measured after it is decoded.
+test('a PDF over the upload limit is refused, though its request fits', async (t) => {
+  const server = await startServer({ UPLOAD_MAX_MB: '1' });
+  t.after(() => server.stop());
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(1.2 * MB, 32), Buffer.from('\n%%EOF\n')]);
+  assert.equal((await server.api('POST', '/api/artifacts', { type: 'pdf', content: pdf.toString('base64') })).status, 413);
+});
+
 test('a closed server still gives the owner every file', async (t) => {
   const data = await tmpDir();
   const first = await startServer({ DATA_DIR: data });

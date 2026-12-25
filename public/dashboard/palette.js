@@ -284,7 +284,7 @@ function drawSide() {
   sideStop?.abort();
   side.replaceChildren();
   if (!on) return;
-  const facts = [['Project', pathLabel(about.project)], ['Access', whoText(about)], ['Type', typeWord(about)], ['Changed', ago(about.updatedAt)], ['Ends', about.expiresAt ? fmtDate(about.expiresAt, true) : ''], ['Tags', (about.tags || []).join(', ')]].filter(([, x]) => x);
+  const facts = [['Project', pathLabel(about.project)], ['Access', whoText(about)], ['Type', typeWord(about)], ['Changed', ago(about.updatedAt)], ['File ends', about.expiresAt ? fmtDate(about.expiresAt, true) : ''], ['Tags', (about.tags || []).join(', ')]].filter(([, x]) => x);
   side.innerHTML = `<div class="pal-sheet"><div class="pal-shot pv"></div></div><h3>${esc(titleOf(about))}</h3><p class="pal-file mono">${esc(fileName(about))}</p>
     <dl>${facts.map(([k, x]) => `<div><dt>${k}</dt><dd>${esc(x)}</dd></div>`).join('')}</dl>
     <div class="pal-side-acts"><button class="btn sm" type="button" data-side="open">Open</button><button class="btn sm" type="button" data-side="act">Actions</button><button class="btn btn-ghost sm" type="button" data-side="close">Close preview</button></div>`;
@@ -507,7 +507,7 @@ const typeIcon = (a) => (DRAWINGS[a.type] || ['page'])[0];
 const homes = () => [S.baseUrl, S.artifactUrl, location.origin].filter(Boolean);
 function fileRow(a) {
   const place = a.project ? pathLabel(a.project) : '';
-  const soon = !a.disabled && expiring(a) ? 'Ends in ' + timeLeft(a.expiresAt) : '';
+  const soon = !a.disabled && expiring(a) ? 'File ends in ' + timeLeft(a.expiresAt) : '';
   return {
     key: 'file:' + a.slug, kind: 'file', file: a, label: titleOf(a), sub: [titleOf(a) === a.slug ? '' : fileName(a), place, soon].filter(Boolean).join(' · '),
     icon: typeIcon(a), meta: [typeWord(a), whoText(a), ago(a.updatedAt)], run: () => visit('#a/' + encodeURIComponent(a.slug)), actions: () => fileView(a),
@@ -611,7 +611,7 @@ function rootRows(text, words) {
   const exact = (a) => foldText(a.slug) === fold || foldText(a.title) === fold;
   // "copy link plan" asks for the link by name, so those files come before anything else.
   const wanted = !found.named.some(exact) && /^copy link (.+)/.exec(fold);
-  if (wanted) sections.push({ title: 'Copy link', items: searchArtifacts(S.items, wanted[1]).slice(0, 8).map((a) => ({ ...fileRow(a), key: 'copy:' + a.slug, icon: 'copy', verb: 'Copy link', run: () => copyLink(a) })) });
+  if (wanted) sections.push({ title: 'Copy link', items: searchArtifacts(S.items, wanted[1]).slice(0, 8).map((a) => ({ ...fileRow(a), key: 'copy:' + a.slug, icon: 'copy', verb: copyWords(canonicalLink(a)), run: () => copyLink(a) })) });
   const files = [];
   const group = (title, items) => files.push({ title, items: items.slice(0, MAX_ROWS + 1).map(fileRow) });
   if (found.understood.length) { group(found.filters.length > query.explicit.length ? 'Files with these words' : 'Files', found.named); group('Files that fit', found.understood); }
@@ -687,9 +687,9 @@ function addressRows(address) {
 }
 
 // ---- one file ----
-// Pinned copies and review notes live on the page of a file; these rows go there.
+// Pinned copies and answers live on the page of a file; these rows go there.
 const canPin = (a) => PINNABLE.has(a.type) && !shut(a) && (!S.limits.mode || S.limits.mode === 'active');
-// The file page moves to its notes once they are read. Already on it, they are there to go to.
+// The file page moves to its answers once they are read. Already on it, they are there to go to.
 function readNotes(a) {
   const hash = '#a/' + encodeURIComponent(a.slug);
   // After the palette has closed and given focus back.
@@ -716,11 +716,12 @@ function fileView(a, message) {
       const group = (title, items) => ({ title, items: matching(words, items.filter(Boolean)) });
       return [
         group('Share', [
-          !off && { key: 'copy', label: 'Copy link', icon: 'copy', run: () => copyLink(f) },
+          !off && { key: 'copy', label: copyWords(canonicalLink(f)), icon: 'copy', run: () => copyLink(f) },
           !off && link('as', 'Copy as', 'code', () => copyView(f), { words: 'markdown html iframe embed qr code direct download link' }),
           !off && !!navigator.share && { key: 'share', label: 'Share…', icon: 'share', run: () => shareFile(f) },
-          canPin(f) && { key: 'pin-copy', label: 'Keep a copy for review', icon: 'pin', words: 'pinned copy give version reviewer client', run: () => keepCopy(f) },
-          !!f.feedbackCount && { key: 'notes', label: 'Read ' + count(f.feedbackCount, 'review note'), icon: 'note', words: 'feedback answers', run: () => readNotes(f) },
+          canAsk(f) && { key: 'ask', label: 'Ask for an answer', icon: 'note', words: 'pinned copy give version reviewer client review', run: () => askForAnswer(f) },
+          canPin(f) && { key: 'pin-copy', label: 'Pin this version', icon: 'pin', words: 'pinned copy keep a copy for review', run: () => keepCopy(f) },
+          !!f.feedbackCount && { key: 'notes', label: 'Read ' + count(f.feedbackCount, 'answer'), icon: 'note', words: 'feedback answers review notes', run: () => readNotes(f) },
         ]),
         group('Open', [
           { key: 'details', label: 'Open details', icon: 'files', run: () => visit('#a/' + encodeURIComponent(slug)) },
@@ -761,7 +762,7 @@ function manyView(files) {
         link('access', 'Who can open them', 'globe', () => accessView(now), { words: 'visibility public private password access' }),
         link('expiry', 'Set end date', 'hourglass', () => endView(now), { words: 'ends expires expiry' }),
         { key: 'download', label: 'Download', icon: 'download', run: async () => { for (const a of now) { await downloadFile(a); await new Promise((done) => setTimeout(done, 400)); } } },
-        { key: 'copy', label: 'Copy links', icon: 'copy', run: () => copyLinks(now) },
+        { key: 'copy', label: localServer() ? 'Copy for testing' : 'Copy links', icon: 'copy', run: () => copyLinks(now) },
         now.some((a) => !a.disabled) && { key: 'off', label: 'Turn off…', icon: 'off', stay: true, words: 'disable', run: () => turnFilesOff(now) },
         now.some((a) => a.disabled) && { key: 'on', label: 'Turn on…', icon: 'check', stay: true, words: 'enable', run: () => turnFilesOn(now) },
         { key: 'trash', label: 'Move to Trash…', icon: 'trash', danger: true, stay: true, words: 'delete remove', run: () => trashThem(now) },
@@ -870,6 +871,10 @@ function accessView(files) {
 }
 function endView(files) {
   const lapsed = files.filter(expired);
+  // A private file without an end has links of a set length, so its choice is not called "Never".
+  const never = files.every((a) => a.visibility === 'private') ? neverWords('private') : 'Never';
+  // A link copied before keeps the end it was made with.
+  const earlier = files.some((a) => a.visibility === 'private') ? ' Links you copied earlier keep their own end.' : '';
   const before = new Map(files.map((a) => [a.slug, a.expiresAt || null]));
   const set = async (expiresAt) => {
     const until = expiresAt ? 'until ' + fmtFull(expiresAt) : 'with no end date';
@@ -877,18 +882,19 @@ function endView(files) {
     await finish(changeMany(fresh(files), {
       patch: () => ({ expiresAt }),
       doing: 'Saving the end date',
-      message: (done) => fileNames(done) + (expiresAt ? (done.length === 1 ? ' ends ' : ' end ') + fmtFull(expiresAt) + '.' : (done.length === 1 ? ' has' : ' have') + ' no end date now.'),
+      message: (done) => fileNames(done) + (expiresAt ? (done.length === 1 ? ' ends ' : ' end ') + fmtFull(expiresAt) + '.' : (done.length === 1 ? ' has' : ' have') + ' no end date now.') + earlier,
       undo: lapsed.length ? undefined : (done) => changeMany(done, { patch: (a) => ({ expiresAt: before.get(a.slug) }), message: 'End date put back.' }),
     }));
   };
-  const current = files.length === 1 && files[0].expiresAt ? (lapsed.length ? 'Ended ' : 'Now ends ') + fmtFull(files[0].expiresAt) : '';
+  const one = files.length === 1 ? files[0] : null;
+  const current = one ? [one.expiresAt ? (lapsed.length ? 'File ended ' : 'File ends ') + fmtFull(one.expiresAt) + '.' : '', linksEndWords(one)].filter(Boolean).join(' ') : '';
   return {
-    name: 'choose', title: 'When does ' + namesOf(files) + ' end?', placeholder: 'Search choices', note: current, about: files.length === 1 ? files[0].slug : null,
+    name: 'choose', title: 'When does ' + (files.length === 1 ? 'the file ' : '') + namesOf(files) + ' end?', placeholder: 'Search choices', note: current, about: files.length === 1 ? files[0].slug : null,
     rows: (text, words) => [{ title: '', items: matching(words, [
       ...[[1, 'Tomorrow'], [7, 'In 7 days'], [30, 'In 30 days'], [90, 'In 90 days']].map(([d, label]) => ({ key: 'd' + d, label, meta: fmtDate(endOfDay(isoDay(d))), icon: 'clock', stay: true, run: () => set(endOfDay(isoDay(d))) })),
       link('date', 'Choose a date', 'edit', () => form({
         title: 'End date for ' + namesOf(files), ok: 'Set end date', focus: 'day',
-        fields: [{ name: 'day', label: 'Ends on', type: 'date', min: isoDay(0) }, { name: 'time', label: 'At (optional)', type: 'time' }],
+        fields: [{ name: 'day', label: 'File ends', type: 'date', min: isoDay(0) }, { name: 'time', label: 'At (optional)', type: 'time' }],
         submit: async ({ day, time }) => {
           if (!day) return 'Choose a date.';
           const at = endOfDay(day, time);
@@ -896,17 +902,17 @@ function endView(files) {
           await set(at);
         },
       })),
-      { key: 'never', label: 'No end date', icon: 'x', current: files.every((a) => !a.expiresAt), stay: true, run: () => set(null) },
+      { key: 'never', label: never, icon: 'x', current: files.every((a) => !a.expiresAt), stay: true, run: () => set(null) },
     ]) }],
   };
 }
-// Turning off and Trash end pinned copies for good. changes.js asks about those itself, so this
-// asks only when there are none.
+// Turning off and Trash end pinned copies. changes.js asks about those itself, so this asks only
+// when there are none.
 async function askUnlessPinned(files, question) {
   const still = guard();
   const { pins } = await withPins(files);
   if (!still()) return false;
-  return !!pins || askFirst(question);
+  return !!pins.length || askFirst(question);
 }
 async function turnFilesOff(files) {
   const on = files.filter((a) => !a.disabled), one = on.length === 1;
@@ -924,7 +930,7 @@ async function newLink(a) {
   const { pins } = await withPins([a]);
   if (!still()) return;
   const body = 'These stop working now: every link you have sent, and every browser that already opened one.'
-    + (pins ? ' Its ' + count(pins, 'pinned copy', 'pinned copies') + (pins === 1 ? ' ends' : ' end') + ' for good too.' : '')
+    + (pins.length ? ' This also ends ' + pinsCalled(pins) + ' for good.' : '')
     + (a.visibility === 'password' ? ' The address and the password stay.' : ' The file stays, and you get a new link to send.');
   if (!await askFirst({ title: 'Change the link of ' + nameOf(a) + '?', body, ok: 'Change link' })) return;
   const after = guard(), item = { a: { ...(bySlug(a.slug) || a) } };
@@ -937,14 +943,14 @@ async function newLink(a) {
   renderAll();
   const now = bySlug(a.slug) || a;
   delete now.rotateToken;
-  const said = 'The link is new and the old ones are dead. Copy link gives you the new one.';
+  const said = 'The link is new and the old ones are dead. ' + copyWords(canonicalLink(now)) + ' gives you the new one.';
   if (after()) replace(fileView(now, said));
   else toast(said);
 }
 async function trashThem(files) {
   const one = files.length === 1;
   const body = (one ? 'Its link stops' : 'Their links stop') + ' working now. Trash keeps ' + (one ? 'it' : 'them') + ' for 30 days.'
-    + (files.some((a) => a.visibility === 'private') ? ' Private links you sent stay off, also after a restore.' : '')
+    + (files.some((a) => a.visibility === 'private') ? ' Undo within 10 minutes keeps the private links you sent. After that they stay dead.' : '')
     + (files.some((a) => S.detailDirty && S.route.slug === a.slug) ? ' Your unsaved changes on its page are lost.' : '');
   if (!await askUnlessPinned(files, { title: 'Move ' + namesOf(files) + ' to Trash?', body, ok: 'Move to Trash', files })) return;
   asked.delete('trash');
@@ -965,7 +971,7 @@ function copy(text, message) {
   let value = '';
   const ready = typeof text === 'string' ? (value = text) : text.then((t) => (value = t));
   copyText(ready).then((ok) => {
-    if (ok) return toast(message);
+    if (ok) { const here = onlyHere(value); return toast(here ? 'Copied for testing. ' + reachText(here) : message); }
     if (value) return copyByHand(value, 'Text to copy');
     text.catch((err) => toast(sentence(err.message) + ' Nothing was copied. Try again.', { error: true }));
   });
@@ -976,7 +982,7 @@ function copyView(a) {
   const here = onlyHere(canonicalLink(a));
   return {
     name: 'copy', title: 'Copy ' + nameOf(a), placeholder: 'Search formats', about: a.slug,
-    note: [a.visibility === 'private' ? 'A private link carries a key, and stops working after a while.' : '', here && reachText(here)].filter(Boolean).join(' '),
+    note: [linksEndWords(a), here && reachText(here)].filter(Boolean).join(' '),
     rows: (text, words) => [{ title: '', items: matching(words, [
       { key: 'link', label: 'Link', icon: 'link', run: () => copyLink(a) },
       { key: 'markdown', label: 'Markdown', sub: '[title](link)', icon: 'markdown', run: as('markdown', 'Markdown link copied.') },
@@ -1088,8 +1094,10 @@ function trashedView(a) {
     if (still()) pop();
   };
   return { name: 'actions', title: nameOf(a), label: 'Actions for ' + titleOf(a), placeholder: 'Search actions', note: 'In Trash. Deleted for good on ' + fmtDate(a.purgeAt, true) + '.', rows: (text, words) => [{ title: '', items: matching(words, [
-    { key: 'restore', label: 'Restore…', icon: 'rotate', stay: true, run: async () => {
-      if (await askFirst({ title: 'Restore ' + nameOf(a) + '?', body: 'It returns to the same address, for the same people as before.' + (a.visibility === 'private' ? ' Private links you sent stay off.' : ''), ok: 'Restore' })) after(restoreFiles([a]));
+    { key: 'restore', label: undoMinutes(a) ? 'Undo the move…' : 'Restore…', icon: 'rotate', stay: true, run: async () => {
+      const keep = undoMinutes(a) > 0;
+      const links = keep ? ' The links you sent and its pinned copies work again.' : a.visibility === 'private' ? ' Private links you sent before stay dead. You can copy a new one.' : '';
+      if (await askFirst({ title: 'Restore ' + nameOf(a) + '?', body: 'It returns to the same address, for the same people as before.' + links, ok: keep ? 'Undo' : 'Restore' })) after(restoreFiles([a], keep));
     } },
     { key: 'download', label: 'Download', icon: 'download', stay: true, run: async () => {
       const problem = await ownerDownload('trash', a.type === 'zip' ? a.slug + '.zip' : a.type === 'redirect' ? a.slug + '.txt' : fileName(a), a.slug);
