@@ -1560,8 +1560,10 @@ try {
   assert.equal((await fetch(raw + revision, { redirect: 'manual' })).status, 200);
   await call('PUT', item, { type: 'md', content: page('newer') });
   assert.equal((await call('POST', url + '/restore', { expectedRevision: seen.revision })).status, 409);
+  // A turned off file's old versions are still the owner's, and still only the owner's.
   await call('PATCH', item, { disabled: true });
-  assert.equal((await call('GET', url + '/compare')).status, 404);
+  assert.equal((await call('GET', url + '/compare')).status, 200);
+  assert.equal((await call('GET', url + '/compare', undefined, process.env.PUBLISH)).status, 403);
 } finally {
   assert.equal((await call('DELETE', item)).status, 200);
 }
