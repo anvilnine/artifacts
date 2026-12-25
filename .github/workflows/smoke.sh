@@ -1626,12 +1626,13 @@ curl -sf -X POST "$BASE/api/artifacts/zip?slug=ci-own-old&visibility=public&titl
   -H "Content-Type: application/zip" --data-binary @"$OWN/site.zip" > /dev/null
 # Pins a published file and leaves a note on the pinned copy, as a reviewer would.
 noted() { # noted <slug> <body of the publish>
-  local rev pin cookie
+  local rev pin cookie token
   rev=$(curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$2" | sed -n 's/.*"revision":"\([^"]*\)".*/\1/p')
   pin=$(curl -sf -X POST "$BASE/api/artifacts/$1/pins" -H "$AUTH" -H "$JSON" \
     -d "{\"expectedRevision\":\"$rev\",\"feedback\":true}" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
   cookie=$(curl -s -D - -o /dev/null "$pin" | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p')
-  curl -sf -X POST "${pin%%\?*}/feedback" -H "Cookie: $cookie" -H "$JSON" -d "{\"note\":\"note on $1\"}" > /dev/null \
+  token=$(curl -s "${pin%%\?*}" -H "Cookie: $cookie" | sed -n 's/.*data-token="\([^"]*\)".*/\1/p')
+  curl -sf -X POST "${pin%%\?*}/feedback" -H "Cookie: $cookie" -H "X-Answer-Token: $token" -H "$JSON" -d "{\"note\":\"note on $1\"}" > /dev/null \
     || fail "no note could be left on $1"
 }
 noted ci-own-trash '{"slug":"ci-own-trash","type":"html","content":"in the trash","title":"Own: notes","visibility":"private"}'
