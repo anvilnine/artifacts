@@ -762,7 +762,8 @@ function fileMenu(anchor, a, byKeys) {
   openMenu(anchor, [
     { head: labelOf(a) },
     // No link is offered for a file nobody can open. Download stays.
-    ...(shut(a) ? [] : [{ label: copyWords(canonicalLink(a)), icon: 'copy', act: () => copyLink(a) }]),
+    ...(shut(a) ? [] : [{ label: liveWords(a), sub: canAsk(a) ? LIVE_SAYS : '', icon: 'copy', act: () => copyLink(a) }]),
+    ...(shut(a) || !canAsk(a) ? [] : [{ label: REVIEW_WORDS, sub: reviewLine(a), icon: 'note', act: () => { anchor.focus(); askForAnswer(a); }, later: (say) => lookReviewEnds(a, say) }]),
     { label: nextWords, icon: nextIcon, act: () => { anchor.focus(); newVersion(a); } },
     ...(shut(a) ? [] : [...(navigator.share ? [{ label: 'Share', icon: 'share', act: () => shareFile(a) }] : []),
       { label: 'Open in new tab', icon: 'open', act: () => openFile(a) }]),
@@ -864,7 +865,7 @@ function fileMenuButton(a) {
 }
 const pickHtml = (a) => `<label class="pick" title="Select"><input type="checkbox" tabindex="-1" data-pick="${esc(a.slug)}"${S.sel.has(a.slug) ? ' checked' : ''} aria-label="Select ${esc(labelOf(a))}"></label>`;
 function actionsHtml(a, cls) {
-  return `<button class="${cls}" type="button" tabindex="-1" data-copy="${esc(a.slug)}" aria-label="${copyWords(canonicalLink(a))} to ${esc(labelOf(a))}" title="${copyWords(canonicalLink(a))}"${shut(a) ? ' disabled' : ''}>${ic('copy')}</button><button class="${cls}" type="button" tabindex="-1" data-open="${esc(a.slug)}" aria-label="Open ${esc(labelOf(a))} in a new tab" title="Open in new tab"${shut(a) ? ' disabled' : ''}>${ic('open')}</button>`;
+  return `<button class="${cls}" type="button" tabindex="-1" data-copy="${esc(a.slug)}" aria-label="${liveWords(a)} to ${esc(labelOf(a))}" title="${liveWords(a)}"${shut(a) ? ' disabled' : ''}>${ic('copy')}</button><button class="${cls}" type="button" tabindex="-1" data-open="${esc(a.slug)}" aria-label="Open ${esc(labelOf(a))} in a new tab" title="Open in new tab"${shut(a) ? ' disabled' : ''}>${ic('open')}</button>`;
 }
 // The project's own name, on any list that mixes projects: eight clients can each have a "Monthly report".
 const projectOf = (a) => (a.project && !(S.route.name === 'project' && a.project === S.route.path) ? leafOf(a.project) : '');
@@ -992,7 +993,7 @@ const VIEW_EMPTY = {
   recent: ['Nothing opened here yet', 'Files you open in this browser show up here.'],
   starred: ['No starred files', 'Choose Star in a file’s menu to keep it here.'],
   unfiled: ['Every file is in a project', 'A file with no project shows here.'],
-  answers: ['No answers yet', 'Ask for an answer on a file and send the link. What your client says shows here.'],
+  answers: ['No answers yet', 'Copy a review link on a file and send it. What your client says shows here.'],
   expiring: ['Nothing ends soon', 'Files that end within 30 days, and sent links that end this week, show here.'],
   disabled: ['Nothing is turned off', 'A file you turn off shows here, so you can turn it on again.'],
   room: ['No files here', 'Trash keeps a file for 30 days, and it takes no place under the file limit.'],

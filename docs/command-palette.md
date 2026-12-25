@@ -48,7 +48,7 @@ You can write a sentence instead, such as `PDFs shared last week` or `private bu
 
 ## Actions
 
-- **One file:** copy the link, or copy it as Markdown, HTML, an embed, a QR code or a direct download link. Ask for an answer, pin this version and read the answers. Open, download, rename, move, tag or star it. Change who can open it, set when the file ends, change its link or turn it off. Compare and bring back earlier versions, or move it to Trash.
+- **One file:** copy the link, or copy it as Markdown, HTML, an embed, a QR code or a direct download link. Copy a review link, pin this version and read the answers. Open, download, rename, move, tag or star it. Change who can open it, set when the file ends, change its link or turn it off. Compare and bring back earlier versions, or move it to Trash.
 - **Several files:** move, tag, download, copy links, change who can open them, set when they end, turn off or on, or move to Trash. The end of private files has the choice **Each link: 30 days** (the server's own length) where other files have **Never**.
 - **A project:** open, rename, move, pin its tab, make a project inside it, or delete it while it is empty.
 - **Keys:** find a key by name, see what it may do and when it was used, then turn it off or remove it.

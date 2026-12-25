@@ -83,10 +83,10 @@ function cheer() {
     box.addEventListener('keydown', (e) => { if (e.key === 'Escape') endCheer(); });
     document.body.append(box);
   }
-  box.innerHTML = `${flameSvg}<p dir="auto">${esc(words)}</p>
+  box.innerHTML = `${flameSvg}<p dir="auto">${esc(words)}<span class="hint">Get a signature if you need one.</span></p>
     <button class="btn btn-ghost sm ib" type="button" aria-label="Dismiss">${ic('x')}</button>
     <a class="btn sm" href="${one ? '#a/' + encodeURIComponent(one[0]) : '#answers'}">${one ? 'See the answer' : 'See the answers'}</a>`;
-  announce(words);
+  announce(words + ' Get a signature if you need one.');
 }
 function endCheer() {
   const box = qs('.cheer');

@@ -84,6 +84,8 @@ async function loadConfig() {
   if (!brandDirty()) writeBrand(cfg.branding);
   renderYou();
   renderNow();
+  // The keys can arrive first, and what is said about one depends on where this copy runs.
+  if (S.route.name === 'connect') renderKeys();
   renderBanners();
   syncBlocked();
   if (S.limits.limited) loadUsage();
@@ -179,13 +181,12 @@ function renderYou() {
   $('youName').textContent = S.user;
   $('youAv').textContent = (S.user || 'a').slice(0, 1);
   $('youHost').textContent = 'Signed in on ' + hostOf();
-  const chosen = store.get('dk-theme', null);
-  const theme = chosen === 'light' || chosen === 'dark' ? chosen : 'auto';
+  const theme = chosenTheme() || 'auto';
   qsa('input[name=theme]').forEach((r) => { r.checked = r.value === theme; });
 }
 qsa('input[name=theme]').forEach((r) => r.addEventListener('change', () => {
   if (r.value !== 'auto') return setTheme(r.value);
-  try { localStorage.removeItem('dk-theme'); } catch {}
+  store.set('dk-theme', 'auto');
   document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   syncTheme();
 }));
@@ -545,7 +546,7 @@ function renderAbout() {
   const out = (href, label) => `<a class="btn" href="${esc(href)}" target="_blank" rel="noopener">${label}${ic('open')}</a>`;
   const acts = [
     typeof openHelp === 'function' ? `<button class="btn" type="button" data-help>${ic('help')}Help and feedback</button>` : '',
-    cfg.helpUrl ? out(cfg.helpUrl, 'Help') : '',
+    cfg.helpUrl ? out(cfg.helpUrl, helpPageWords()) : '',
     cfg.hosted ? '' : out(PROJECT_URL + '#readme', 'Documentation'),
     !cfg.hosted && typeof openHelp !== 'function' ? out(PROJECT_URL + '/issues/new/choose', 'Report a problem') : '',
   ].join('');

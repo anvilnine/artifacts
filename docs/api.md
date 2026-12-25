@@ -357,7 +357,7 @@ in between, what was held is dropped.
 
 ## Private pins
 
-Press **Ask for an answer** on a file in the dashboard, use the routes below or the `pin_artifact`
+Press **Copy review link** on a file in the dashboard, use the routes below or the `pin_artifact`
 [MCP tool](mcp.md). The signed link opens a pinned copy that says which day's version it is and until
 when it is open.
 
@@ -696,7 +696,7 @@ visit times. Both times are UTC. `previousVisitAt` stays the same for the rest o
 and is `null` until a second visit counts. `PUT /api/start` takes `{"hidden":true}` or
 `{"hidden":false}` and returns the same shape. It saves a change to the visibility of the
 steps as soon as the owner makes it. It also takes `{"seen":"door"}`, `{"seen":"first"}` or
-`{"seen":"tried"}`, which the dashboard sends so that a first-run moment plays only once. `seen`
+`{"seen":"tried"}`, `{"seen":"sender"}` or `{"seen":"message"}`, which the dashboard sends so that a moment plays only once. `seen`
 lists the marks saved so far.
 
 ```json

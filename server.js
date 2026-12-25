@@ -890,8 +890,8 @@ function frameDownload(meta, pdfUrl = pdfFileUrl(meta.slug)) {
 }
 
 // The date as the server can say it; the page says it again in the reader's own time zone.
-const pinDay = (at) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-const pinCutoff = (at) => `${new Date(at).toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short', timeZone: 'UTC' })} UTC`;
+const pinDay = (at) => new Date(at).toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const pinCutoff = (at) => `${new Date(at).toLocaleString('en-US', { month: 'long', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })} UTC`;
 
 // The line that says what a reader of a pinned copy is looking at, and the page it leaves behind
 // when the link ends.
@@ -925,7 +925,7 @@ function buildFrameHtml(meta, rawUrl, revision, { pin, pdfUrl, answerToken } = {
   return fillShell(FRAME_SHELL, {
     DRAFT_NOTICE: !pin && revision ? draftNotice('') : '',
     FIXED: pin ? `\n${pinRow(pin, !!answerToken)}` : '',
-    ANSWER: answerToken ? fillShell(PIN_FEEDBACK, { TOKEN: escapeHtml(answerToken), KILN: KILN_SVG, KILN_CSS }) : '',
+    ANSWER: answerToken ? fillShell(PIN_FEEDBACK, { TOKEN: escapeHtml(answerToken), TITLE: escapeHtml(meta.title || meta.slug), KILN: KILN_SVG, KILN_CSS }) : '',
     ...frameBrandSlots(branding),
     CONTROLS_CSS,
     TITLE: escapeHtml(meta.title || meta.slug),
@@ -5229,6 +5229,10 @@ app.post('/api/auth/ticket', express.urlencoded({ extended: false, limit: '4kb' 
     const { sub } = verifyLoginTicket(req.body?.ticket, { publicKey: ticketKey, audience: BASE_URL, subject: process.env.LOGIN_TICKET_SUBJECT, now: Date.now(), startedAt: ticketsSince, seen: usedTickets });
     await issueSession(res, sub);
     logAuth('ticket', { ip: clientIp(req), outcome: 'ok' });
+    // The one thing that may come along: the look the owner had where they signed in, `dark`,
+    // `light` or nothing for the device's. The dashboard page reads this once (public/index.html).
+    const look = req.body.theme;
+    res.cookie('artifacts_door_theme', look === 'dark' || look === 'light' ? look : 'device', { path: '/', sameSite: 'strict', secure: BASE_URL.startsWith('https'), maxAge: 60_000 });
     res.set('Cache-Control', 'no-store').redirect(303, '/');
   } catch (err) {
     if (!(err instanceof ApiError)) return next(err);

@@ -351,6 +351,7 @@ export async function seed(base, state) {
   const pin = (slug, name, more) => pinOf(call, slug, { name, feedback: true, ...more });
   await answer((await pin('client-proposal', 'Rosa, spring')).url, { decision: 'needs-changes', name: 'Rosa', note: 'The second page reads well. Please move the dates to the top and make the total easier to find.' });
   await answer((await pin('event-programme', 'Ada')).url, { decision: 'looks-good', name: 'Ada' });
+  await answer((await pin('client-proposal', 'Kim, spring')).url, { decision: 'looks-good', name: 'Kim' });
   endedLink = (await pin('client-proposal', 'Ben, first draft', { expiresAt: new Date(Date.now() + 1500).toISOString() })).url;
   await new Promise((r) => setTimeout(r, 1600));
 }
@@ -449,6 +450,16 @@ const DASHBOARD = [
   ['dialog-new-options', on('#library', click('[data-new]'), click('#moreOpts > summary'))],
   ['menu-account', on('#library', click('#whoBtn, #whoBtn2'))],
   ['dialog-commands', commands],
+  ['dialog-commands-file', async (p) => {
+    await commands(p);
+    await p.fill('#commandQuery', 'Launch checklist');
+    await p.locator('#commandList [role=option]', { hasText: 'Launch checklist' }).first().waitFor();
+    if (p.phone) await p.locator('#commandList [role=option]', { hasText: 'Launch checklist' }).first().click();
+    else await p.keyboard.press('Tab');
+    await p.locator('#commandList [role=option]', { hasText: 'Copy review link' }).waitFor();
+  }, ['one', 'many']],
+  // A review link opens without the password, so a password file asks first.
+  ['dialog-review-password', on('#a/brand-book', click('#vFile [data-act=ask]'), wait('#dAsk[open]')), ['many']],
   ['dialog-commands-api-key', async (p) => {
     await commands(p);
     await p.fill('#commandQuery', 'New key');
@@ -513,6 +524,16 @@ const DASHBOARD = [
   }, publish, wait('#dAsk .live-file')), ['one', 'many']],
 ];
 
+// A pinned link to a file of its own, opened on the answer sheet.
+const clientSheet = async (p) => {
+  const api = caller(p.base);
+  const slug = 'harbor-poster';
+  await api('POST', '/api/artifacts', { slug, type: 'html', title: 'Harbor poster', visibility: 'public', content: page('Harbor Nights', 'Open air cinema, every Friday.', ['Gates open at six']) });
+  p.done = () => api('DELETE', `/api/artifacts/${slug}`);
+  await p.goto((await pinOf(api, slug, { name: 'Sam, spring', feedback: true })).url);
+  await click('#answerOpen')(p);
+};
+
 // Scenes that leave something behind on the server. They run after all the others, one at a time.
 // "First" is said to an owner with an empty library, so the page is told that it has one.
 const CHANGES = [
@@ -524,6 +545,16 @@ const CHANGES = [
     await answer((await pinOf(api, slug, { name: 'Sam, autumn', feedback: true })).url, { decision: 'needs-changes', name: 'Sam', note: 'Add the prices, please.' });
     p.done = () => api('DELETE', `/api/artifacts/${slug}`);
     await on(`#a/${slug}`, click('#vFile [data-act=revise]'), click('#dAsk .paste summary'), (q) => q.fill('#dAsk textarea', page('Autumn menu', 'Made up, second round.', ['Soup', 'Pie', 'Cake'])), click('#dAskOk'), wait('#freshResult'))(p);
+  }],
+  ['first-link-message', on('#a/launch-checklist', call(() => { START.info.seen = []; offerFirst(bySlug('launch-checklist'), 'https://files.example.com/a/launch-checklist'); }), wait('.first-message'))],
+  // What a client sees: the sheet as it opens, and what they can keep after sending.
+  ['answer-sheet', (p) => clientSheet(p)],
+  ['answer-sent', async (p) => {
+    await clientSheet(p);
+    await click('[data-decision=needs-changes]')(p);
+    await p.fill('#answerNote', 'Please make it seven.');
+    await click('#answerSend')(p);
+    await wait('#receiptCopy')(p);
   }],
   ['connect-approve', async (p) => {
     // One request serves every size: looking it up does not use it up.

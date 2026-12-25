@@ -54,13 +54,13 @@
   const time = document.getElementById('pinDate');
   const saved = new Date(time.dateTime);
   if (!Number.isNaN(saved.getTime())) {
-    time.textContent = saved.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-    time.title = 'Saved ' + saved.toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short' });
+    time.textContent = saved.toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' });
+    time.title = 'Saved ' + saved.toLocaleString('en-US', { month: 'long', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   }
   const until = document.getElementById('pinEnd');
   const cutoff = new Date(until.dateTime);
   if (!Number.isNaN(cutoff.getTime())) {
-    until.textContent = cutoff.toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
+    until.textContent = cutoff.toLocaleString('en-US', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' });
   }
 
   let checking = false, ended = false;

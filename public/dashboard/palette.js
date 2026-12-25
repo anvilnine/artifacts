@@ -175,7 +175,7 @@ function draw(keep) {
   if (sections.waiting) waitTimer = setTimeout(() => { if (top() === v && dialog.open) draw(selected?.key); }, 100);
 }
 function drawRow(r, i) {
-  const row = node(`<div role="option" id="command-${i}" aria-selected="false"><span class="pal-ic">${ic(r.icon)}</span><span class="pal-tx"><span class="pal-name" dir="auto">${esc(r.label)}</span>${r.sub ? `<span class="pal-sub${r.which ? ' which' : ''}">${esc(r.sub)}</span>` : ''}</span></div>`);
+  const row = node(`<div role="option" id="command-${i}" aria-selected="false"><span class="pal-ic">${ic(r.icon)}</span><span class="pal-tx"><span class="pal-name" dir="auto">${esc(r.label)}</span>${r.sub ? `<span class="pal-sub${r.which ? ' which' : r.wraps ? ' wraps' : ''}">${esc(r.sub)}</span>` : ''}</span></div>`);
   if (r.meta) row.append(node(`<span class="pal-meta">${[r.meta].flat().map((m) => `<span>${esc(m)}</span>`).join('')}</span>`));
   row.classList.toggle('risky', !!r.danger);
   row.classList.toggle('current', !!r.current);
@@ -614,7 +614,7 @@ function rootRows(text, words) {
   const exact = (a) => foldText(a.slug) === fold || foldText(a.title) === fold;
   // "copy link plan" asks for the link by name, so those files come before anything else.
   const wanted = !found.named.some(exact) && /^copy link (.+)/.exec(fold);
-  if (wanted) sections.push({ title: 'Copy link', items: searchArtifacts(S.items, wanted[1]).slice(0, 8).map((a) => ({ ...fileRow(a), key: 'copy:' + a.slug, icon: 'copy', verb: copyWords(canonicalLink(a)), run: () => copyLink(a) })) });
+  if (wanted) sections.push({ title: 'Copy link', items: searchArtifacts(S.items, wanted[1]).slice(0, 8).map((a) => ({ ...fileRow(a), key: 'copy:' + a.slug, icon: 'copy', verb: liveWords(a), run: () => copyLink(a) })) });
   const files = [];
   const group = (title, items) => files.push({ title, items: items.slice(0, MAX_ROWS + 1).map(fileRow) });
   if (found.understood.length) { group(found.filters.length > query.explicit.length ? 'Files with these words' : 'Files', found.named); group('Files that fit', found.understood); }
@@ -710,7 +710,7 @@ function keepCopy(a) {
 }
 function fileView(a, message) {
   const slug = a.slug;
-  return {
+  const view = {
     name: 'actions', title: labelOf(a), about: slug, label: 'Actions for ' + labelOf(a), placeholder: 'Search actions', note: message,
     rows(text, words) {
       const f = bySlug(slug);
@@ -719,10 +719,10 @@ function fileView(a, message) {
       const group = (title, items) => ({ title, items: matching(words, items.filter(Boolean)) });
       return [
         group('Share', [
-          !off && { key: 'copy', label: copyWords(canonicalLink(f)), icon: 'copy', run: () => copyLink(f) },
+          !off && { key: 'copy', label: liveWords(f), sub: canAsk(f) ? LIVE_SAYS : '', wraps: true, icon: 'copy', run: () => copyLink(f) },
           !off && link('as', 'Copy as', 'code', () => copyView(f), { words: 'markdown html iframe embed qr code direct download link' }),
           !off && !!navigator.share && { key: 'share', label: 'Share…', icon: 'share', run: () => shareFile(f) },
-          canAsk(f) && { key: 'ask', label: 'Ask for an answer', icon: 'note', words: 'pinned copy give version reviewer client review', run: () => askForAnswer(f) },
+          canAsk(f) && { key: 'ask', label: REVIEW_WORDS, sub: reviewLine(f), wraps: true, icon: 'note', words: 'ask for an answer pinned copy give version reviewer client review', run: () => askForAnswer(f) },
           canPin(f) && { key: 'pin-copy', label: 'Pin this version', icon: 'pin', words: 'pinned copy keep a copy for review', run: () => keepCopy(f) },
           !!f.feedbackCount && { key: 'notes', label: 'Read ' + count(f.feedbackCount, 'answer'), icon: 'note', words: 'feedback answers review notes', run: () => readNotes(f) },
         ]),
@@ -753,6 +753,9 @@ function fileView(a, message) {
       ];
     },
   };
+  // The review link's date comes with the file's links, and the row is drawn again when it differs.
+  if (canAsk(a)) lookReviewEnds(a, () => { if (dialog.open && top() === view) draw(selected?.key); });
+  return view;
 }
 function manyView(files) {
   return {
@@ -950,7 +953,7 @@ async function newLink(a) {
   renderAll();
   const now = bySlug(a.slug) || a;
   delete now.rotateToken;
-  const said = 'The link is new and the old ones are dead. ' + copyWords(canonicalLink(now)) + ' gives you the new one.';
+  const said = 'The link is new and the old ones are dead. ' + liveWords(now) + ' gives you the new one.';
   if (after()) replace(fileView(now, said));
   else toast(said);
 }
@@ -991,7 +994,7 @@ function copyView(a) {
     name: 'copy', title: 'Copy ' + nameOf(a), placeholder: 'Search formats', about: a.slug,
     note: [linksEndWords(a), here && reachText(here)].filter(Boolean).join(' '),
     rows: (text, words) => [{ title: '', items: matching(words, [
-      { key: 'link', label: 'Link', icon: 'link', run: () => copyLink(a) },
+      { key: 'link', label: canAsk(a) ? 'Live link' : 'Link', sub: canAsk(a) ? LIVE_SAYS : '', icon: 'link', run: () => copyLink(a) },
       { key: 'markdown', label: 'Markdown', sub: '[title](link)', icon: 'markdown', run: as('markdown', 'Markdown link copied.') },
       { key: 'html', label: 'HTML', sub: '<a href="link">title</a>', icon: 'code', run: as('html', 'HTML link copied.') },
       { key: 'iframe', label: 'Embed', sub: '<iframe src="link">', icon: 'image', meta: open ? '' : 'Needs a public file', words: 'iframe', run: () => copy(copyAs('iframe', { title, embed: canonicalLink(a) + '?raw=1' }), open ? 'Embed code copied.' : 'Copied. Other sites cannot show this file until it is public.') },
@@ -1121,7 +1124,7 @@ function trashedView(a) {
 // ---- keys ----
 function keysView() {
   return {
-    name: 'keys', title: 'Keys', placeholder: 'Search keys', load: keyList, empty: 'No keys yet. A key lets one tool publish here without your password.',
+    name: 'keys', title: 'Keys', placeholder: 'Search keys', load: keyList, empty: 'No keys yet. ' + keySays(),
     rows(text, words) {
       return [{ title: '', items: (this.data?.rows || []).filter((k) => !CON.removing.has(k.id)).map(keyRow).filter((r) => has(words, r.label, r.sub)) },
         { title: '', items: matching(words, [{ key: 'new-key', label: 'New key', icon: 'plus', stay: true, words: 'create token', run: openCommandKey }]) }];
