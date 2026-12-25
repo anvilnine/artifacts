@@ -115,6 +115,46 @@ artifacts keys revoke "${KEY_ID:?Set KEY_ID to the ID to revoke}"
 | `PATCH` | `/api/keys/:id` | `{ disabled: true\|false }` |
 | `DELETE` | `/api/keys/:id` | revoke |
 
+### Connect a terminal
+
+`artifacts connect https://artifacts.example.com` gets a key without anyone copying one:
+
+1. The terminal shows a code and a computer name made of two random words.
+2. Open `/connect` on your dashboard, signed in, and enter the code.
+3. Check that the page shows the same name and code, then select **Allow publishing**.
+4. The terminal collects the key. It is an ordinary managed key, listed under **Connect** by that computer name, and you can turn it off or remove it there.
+
+Only approve a code from a command you ran yourself just now. If someone sends you a code or a link, stop.
+
+The key can read your private files and what reviewers wrote, publish and replace files, rename them, change who can open a file, end links, take files offline and sort files into projects. It cannot delete files, change settings or manage keys. That is the `publish` scope, and a connected key never gets another one. It has no end date unless the command asked for one, and then the page shows the exact date. It works only at the `BASE_URL` it was approved for: after you change `BASE_URL`, run the command again.
+
+A request lasts five minutes, and a review on the page 90 seconds. A code works once. Signing out (here or everywhere) or changing the password ends an approval that no terminal has collected yet. Keys that were already collected keep working until you remove them. An older backup of `auth.json` brings removed keys back, so check the list under **Connect** after you restore one.
+
+What the server needs:
+
+- **https**, or `localhost`, `127.0.0.1` or `[::1]` in `BASE_URL`, which also works with Docker on your computer. The server checks `BASE_URL` and not where a call comes from. If others can reach its port, one of them can ask for a key too, and it travels over plain http once you allow it. For a server that only your computer uses, publish the port as `127.0.0.1:3000:3000`.
+- **The address in `BASE_URL`.** A proxy in front must pass on the `Host` header.
+- **One running process.** Waiting requests are kept in memory, so a restart loses them and the command has to be run again. The server cannot tell that you run several replicas. If a request lands on another replica, that replica does not know the code and no key is made.
+- **`SERVICE_MODE=active`**, or not set. A paused or closed server refuses new connections. A connected key can still look at itself and remove itself.
+- **A current browser.** The page needs the `Sec-Fetch-*` headers, which browsers send since 2023 or earlier.
+
+A page you published on the dashboard's own address cannot read `/connect`, put it in a frame or approve anything. [`CONTENT_URL`](deploy.md#a-separate-address-for-artifacts) is still the rule for content you do not trust.
+
+All answers are JSON. Errors have a `code` from [the list](api.md#errors).
+
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| `POST` | `/api/auth/connect/start` | terminal | ask for a key, get a `user_code` and a secret `device_code` |
+| `POST` | `/api/auth/connect/lookup` | signed-in page | see what a code asks for |
+| `POST` | `/api/auth/connect/decide` | signed-in page | allow or deny |
+| `POST` | `/api/auth/connect/exchange` | terminal | collect the key, once. Until then the `code` is `authorization_pending`, `slow_down`, `access_denied`, `expired_token` or `invalid_grant` |
+| `GET` | `/api/auth/connect/self` | connected key | its id, name, address, scope and end date |
+| `DELETE` | `/api/auth/connect/self` | connected key | remove itself, at once |
+
+Limits: 5 requests per address and 60 per server in five minutes, 5 wrong codes per session and 10 per address in five minutes, and 60 collection tries per address in a minute. After that the answer is `429` with `Retry-After`.
+
+### Redirect counts and broken keys
+
 `redirects` is how many stored [redirect artifacts](formats.md#redirects) that key has published,
 which is the number to look at if a key leaks and you want to know whether it started hosting
 phishing hops. Stored, not serving: a disabled or expired redirect still counts, because the

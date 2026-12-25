@@ -20,7 +20,6 @@ import {
   SESSION_COOKIE,
   hashPassword,
   verifyPassword,
-  hashKey,
   signSession,
   verifySession,
   readCookies,
@@ -57,6 +56,7 @@ import { readZipEntry } from './lib/zip-entry.js';
 import { libraryEntries } from './lib/export.js';
 import { zipOut } from './lib/zip-out.js';
 import { createConfigStore } from './lib/config.js';
+import { createConnectRoutes } from './lib/connect-routes.js';
 import { createFeedback, httpUrl } from './lib/feedback.js';
 import { START_MARKS, createStartStore } from './lib/getting-started.js';
 import { fileName, guessArtifactTitle } from './lib/artifact-title.js';
@@ -210,6 +210,7 @@ const [config, {
   auth,
   DECOY_ADMIN,
   update,
+  createKey,
   ensureSessionSecret,
   issueSession,
   sessionPrincipal,
@@ -219,6 +220,7 @@ const [config, {
   requireApiKey,
   requireAuth,
   requireSession,
+  requireConnectedKey,
   requireAdmin,
   capLifetime,
   signCapToken,
@@ -4455,6 +4457,7 @@ app.post('/api/auth/logout', async (req, res, next) => {
     // exactly what logout did before this route rotated anything.
     res.clearCookie(SESSION_COOKIE, { path: '/' });
     res.set('Clear-Site-Data', '"cache"');
+    connect.forgetSession(liveSession(req));
     // "Sign out here" ends this browser's sign-in only. Other devices stay signed in.
     if (req.body?.here === true) return res.json({ ok: true });
 
@@ -4508,6 +4511,19 @@ app.post('/api/auth/password', requireSession, async (req, res, next) => {
   }
 });
 
+// `artifacts connect`: /connect and /api/auth/connect/*. See lib/connect-routes.js.
+const connect = createConnectRoutes({
+  store: { auth, update, createKey, liveSession, sessionPrincipal, sessionCsrf, requireConnectedKey },
+  baseUrl: BASE_URL,
+  mode: () => limits.mode,
+  elsewhere: ticketKey ? { url: LOGIN_TICKET_URL } : null,
+  branding: () => config.current.branding,
+  clientIp,
+  log: logAuth,
+  headers: APP_HEADERS,
+});
+app.use(connect.router);
+
 // Managed API keys — admin session or bootstrap admin bearer only.
 app.get('/api/keys', requireAdmin, async (req, res, next) => {
   try {
@@ -4531,22 +4547,7 @@ app.get('/api/keys', requireAdmin, async (req, res, next) => {
 app.post('/api/keys', requireAdmin, async (req, res, next) => {
   try {
     const { name, scopes, expiresAt } = req.body || {};
-    const parsed = parseKeyInput(name, scopes, expiresAt);
-    const token = 'ah_' + crypto.randomBytes(24).toString('hex');
-    const record = {
-      id: nanoid(),
-      name: parsed.name,
-      hash: hashKey(token),
-      prefix: token.slice(0, 11), // 'ah_' + first 8 hex chars, for display
-      scopes: parsed.scopes,
-      createdAt: new Date().toISOString(),
-      expiresAt: parsed.expiresAt,
-      lastUsedAt: null,
-      disabled: false,
-    };
-    await update((a) => {
-      a.keys.push(record);
-    });
+    const { token, record } = await createKey(parseKeyInput(name, scopes, expiresAt));
     // The full token is shown once, here, and never stored in the clear. `redirects: 0` is
     // there so this row has the same shape as a row from GET /api/keys, which the dashboard
     // and the CLI both drop straight into their list without a second fetch.
