@@ -473,6 +473,8 @@ async function artifactUnlocked(req, meta) {
 // publishable here and stay invisible to the type-change cleanup there.
 const TYPES = Object.keys(SOURCE_EXT);
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
+// The dashboard says the same for this fault.
+const SLUG_MESSAGE = 'Use 3 to 64 lowercase letters, digits and dashes, starting with a letter or digit.';
 const TAG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const MAX_TAGS = 10;
 // A project is one grouping label per artifact, optionally a path of up to four segments
@@ -1050,7 +1052,7 @@ function extractSiteFiles(zip) {
   }
 
   if (!files.some((f) => f.relPath === 'index.html')) {
-    throw new ApiError(400, 'zip must contain index.html at its root');
+    throw new ApiError(400, 'This zip has no index.html at the top. Zip the files, not the folder around them.');
   }
 
   // Decompress here, before anything is written, and count the bytes that come out rather than
@@ -1073,7 +1075,7 @@ const ZIP_TOO_BIG = `zip uncompressed size exceeds ${ZIP_MAX_UNCOMPRESSED / (102
 async function saveZipArtifact(buffer, input, replace) {
   const wanted = wantedSlug(input.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) {
-    throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
+    throw new ApiError(400, SLUG_MESSAGE);
   }
   const finalSlug = wanted || nanoid();
   if (replace) await settleHere(finalSlug);
@@ -1191,7 +1193,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
 async function saveAppArtifact(buffer, input, { replace = false, mustInstall = false } = {}) {
   const wanted = wantedSlug(input.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) {
-    throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
+    throw new ApiError(400, SLUG_MESSAGE);
   }
   const expect = typeof input.type === 'string' && input.type ? input.type : undefined;
   const { type, app } = inspectAppBuild(buffer, { expect });
@@ -1423,7 +1425,7 @@ function wantedSlug(value) {
 async function saveArtifact(input, opts = {}) {
   const wanted = wantedSlug(input.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) {
-    throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
+    throw new ApiError(400, SLUG_MESSAGE);
   }
   const finalSlug = wanted || nanoid();
   if (opts?.replace) await settleHere(finalSlug);
@@ -1646,7 +1648,7 @@ async function duplicateArtifact(sourceSlug, body = {}, { keyId = null } = {}) {
   // means "pick one", where the same value on a publish is a 400.
   const targetSlug = wantedSlug(body.slug) || nanoid();
   if (!SLUG_RE.test(targetSlug)) {
-    throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
+    throw new ApiError(400, SLUG_MESSAGE);
   }
   // Both names: the target because the 409 below is a read-then-write, and the source because
   // copySlug walks its directory while a PATCH there may be renaming a scratch file into place.
@@ -1925,7 +1927,7 @@ async function patchArtifact(slug, patch, expected, createdAt, { card = false } 
   const newSlug = wantedSlug(patch?.slug);
   const renaming = newSlug !== undefined && newSlug !== slug;
   if (renaming && !SLUG_RE.test(newSlug)) {
-    throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
+    throw new ApiError(400, SLUG_MESSAGE);
   }
   await (renaming ? settleMark(slug) : settleHere(slug));
   return withMetaChains(renaming ? [slug, newSlug] : [slug], () => applyPatch(slug, patch, newSlug, expected, createdAt, card));
