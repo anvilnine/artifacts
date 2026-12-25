@@ -137,6 +137,7 @@
 
 ### Fixed
 
+- **One press is one file, and you see whose file you copy.** An upload that gets no answer is never called nothing: "Check the library" says whether it is there, and a second try makes no second file. Files with the same title show their project on every screen, a React page called `App` takes its file name, and Trash can be emptied in one step.
 - With SQLite, a copy of `artifacts.db` alone could be empty, also after a clean stop. A clean stop of this version puts everything into that file.
 - When storage did not answer while somebody opened a link, the whole server stopped. That request answers `500` now, and the server stays up.
 - **Slow, broken or full, the dashboard now says so.** It draws at once on a slow line and never takes a lost answer for being signed out or for an empty library. A React page that cannot be shown is not called live, and answers carry `shows: false` with the reason. "Make room" frees a place at the file limit. A failed change says what did not happen, a replaced zipped site warns that the old one is not kept, a closed server hands out no links, and a client whose viewer does not load can try again or take the file.

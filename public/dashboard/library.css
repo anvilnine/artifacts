@@ -205,7 +205,7 @@
 .tbl .c-pick .pick { margin: 0 auto; }
 .tbl .c-pick > svg.i { vertical-align: middle; color: var(--faint); }
 .tbl .c-who { width: max(160px, 10rem); }
-.tbl .c-proj { width: max(240px, 15rem); color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+.tbl .c-proj { width: max(240px, 15rem); color: var(--muted); overflow-wrap: anywhere; }
 .tbl .c-upd { width: max(calc(var(--s8) * 2), 6rem); font: var(--t-code); color: var(--muted); white-space: nowrap; }
 .tbl th.c-upd { font: var(--t-micro); }
 .tbl .act { width: calc(var(--ctl-s) * 3 + var(--s5)); }
@@ -300,6 +300,8 @@ body.has-bulk main { padding-bottom: calc(var(--bulk-h, 56px) + var(--s8) + var(
 
 /* ---- phone: designed, not squeezed ---- */
 @media (max-width: 760px) {
+  /* A narrow card has two lines for "File ends in 20 d", not half of them. */
+  .card .flag { white-space: normal; }
   #vLibrary .page-head { margin-bottom: var(--s3); flex-wrap: nowrap; }
   #projMenuBtn { width: var(--ctl); padding: 0; }
   #projMenuBtn span { display: none; }

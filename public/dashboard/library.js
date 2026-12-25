@@ -304,7 +304,7 @@ function trashRowHtml(a, i, rows) {
   // Against the other files here and in the library.
   const which = whichOf(a, [...(rows || []), ...S.items]);
   const back = undoMinutes(a) ? 'Undo' : 'Restore';
-  return `<li class="trash-row" data-at="${esc(trashKey(a))}"><div class="tr-what"><b dir="auto">${esc(titleOf(a))}</b>${which ? `<p class="which" dir="auto">${esc(which)}</p>` : ''}<p class="hint"><code>${esc(fileName(a))}</code><span>Deleted for good on ${esc(fmtDate(a.purgeAt, true))}</span></p>${says ? `<p class="hint tr-says">${esc(says)}</p>` : ''}</div>
+  return `<li class="trash-row" data-at="${esc(trashKey(a))}"><div class="tr-what"><b dir="auto">${esc(titleOf(a))}</b>${which ? `<p class="which" dir="auto">${esc(which)}</p>` : ''}<p class="hint"><code>${esc(fileName(a))}</code><span>Will be deleted for good on ${esc(fmtDate(a.purgeAt, true))}</span></p>${says ? `<p class="hint tr-says">${esc(says)}</p>` : ''}</div>
     <div class="tr-acts"><button class="btn" type="button" data-download aria-label="Download ${esc(nameOf(a))}">${ic('download')}<span>Download</span></button><button class="btn" type="button" data-restore aria-label="${back} ${esc(nameOf(a))}">${ic('rotate')}<span>${back}</span></button><button class="btn btn-danger" type="button" data-purge aria-label="Delete ${esc(nameOf(a))} for good">${ic('trash')}<span>Delete for good</span></button></div></li>`;
 }
 async function purgeTrashed(a) {
@@ -315,6 +315,7 @@ async function purgeTrashed(a) {
 async function loadTrash() {
   const request = ++trashRequest;
   const box = $('trashList');
+  $('emptyTrash').hidden = !qs('.trash-row', box);
   if (!qs('.trash-row', box)) box.innerHTML = '<p class="sr" role="status">Reading Trash…</p><div aria-hidden="true"><span class="skel-line"></span><span class="skel-line"></span><span class="skel-line"></span></div>';
   const r = await api('GET', '/api/trash');
   if (request !== trashRequest || S.route.name !== 'trash') return;
@@ -326,6 +327,7 @@ async function loadTrash() {
   }
   S.trashCount = r.data.length;
   syncViews();
+  $('emptyTrash').hidden = !r.data.length;
   // Drawn again each minute while an Undo counts down, and once more when its time is over.
   clearTimeout(trashTick);
   if (r.data.some(undoMinutes)) trashTick = setTimeout(() => { if (S.route.name === 'trash' && !trashBusy.size) loadTrash(); }, 20000);
@@ -340,6 +342,30 @@ async function loadTrash() {
     : `<div class="empty-desk"><h2>Trash is empty</h2><p>A file you move here stays for 30 days, so you can have it back.</p><a class="btn" href="#library">${ic('back')}Back to the library</a></div>`;
   if (focused && which) qs(`.trash-row[data-at="${CSS.escape(focused)}"] [${which}]`, box)?.focus();
 }
+// Every file in Trash, one after another, through the route that takes one.
+$('emptyTrash').addEventListener('click', async (e) => {
+  const button = e.currentTarget;
+  if (button.getAttribute('aria-disabled')) return;
+  const files = trashRows.filter((a) => !trashBusy.has(a.slug));
+  if (!files.length || !await confirmDlg('Delete ' + plural(files.length, 'file') + ' for good?', 'This empties Trash. You cannot undo it.', 'Empty Trash', true)) return;
+  const done = busy(button, 'Deleting…');
+  let failed = 0, why = null;
+  for (const a of files) {
+    trashBusy.add(a.slug);
+    const r = await api('DELETE', '/api/trash/' + encodeURIComponent(a.slug) + '?trashedAt=' + encodeURIComponent(a.trashedAt));
+    trashBusy.delete(a.slug);
+    if (r.ok) forget(a.slug);
+    else { failed++; why = r; }
+    // Without an answer the rest would not arrive either.
+    if (r.status === 0 || r.status === 401) break;
+  }
+  done();
+  await loadTrash();
+  if (S.limits.limited) loadUsage();
+  if (failed) toast(why.status === 0 ? NO_CONNECTION : 'Could not delete every file. ' + whyNot(why), { error: true });
+  else toast('Deleted ' + plural(files.length, 'file') + ' for good.');
+  if (S.route.name === 'trash') (qs('#trashList a, #trashList button') || qs('#vTrash h1'))?.focus();
+});
 $('trashList').addEventListener('click', async (e) => {
   if (e.target.closest('[data-retrash]')) return loadTrash();
   const button = e.target.closest('button');
@@ -566,7 +592,7 @@ function renderTabs() {
     const library = href === '#library';
     const view = views.get(href.slice(1));
     const name = library ? 'All files' : view?.label || pathLabel(path);
-    const count = !S.loaded ? undefined : library ? S.items.length : view ? S.items.filter(view.has).length : S.projects.get(path)?.descendants;
+    const count = !S.loaded ? undefined : library ? S.items.length : view ? S.items.filter((a) => view.has(a) && (href !== '#expiring' || !SOON.week || endsThisWeek(a))).length : S.projects.get(path)?.descendants;
     const drop = href === '#unfiled' ? '' : S.projects.has(path) ? path : undefined;
     html += `<span class="tab"${drop !== undefined ? ` data-drop="${esc(drop)}"` : ''}>
         <a href="${esc(href)}" title="${esc(name)}"${href === locKey(r) ? ' aria-current="page"' : ''}><span class="nm">${esc(name)}</span>${count === undefined ? '' : `<b>${count}</b>`}</a>
@@ -1219,7 +1245,7 @@ async function lookAgain(asked) {
   FRESH.busy = false;
   if (res && res.status === 401) return sessionLost();
   if (!Array.isArray(rows)) {
-    return offline((res ? 'The server did not answer.' : 'No connection.') + ' These are the files as of ' + new Date(FRESH.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '.');
+    return offline((res ? 'The server did not answer.' : 'No connection.') + ' These are the files as of ' + new Date(FRESH.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.');
   }
   FRESH.at = Date.now();
   offline('');
@@ -1483,8 +1509,14 @@ $('bTrash').addEventListener('click', () => trashFiles(selected()));
 $('bMore').addEventListener('click', () => {
   const phone = matchMedia('(max-width: 760px)').matches;
   const off = selected().every((a) => a.disabled);
+  const rest = (S.shown || []).filter((s) => !S.sel.has(s));
   openMenu($('bMore'), [
     { head: plural(selected().length, 'file') },
+    ...(rest.length ? [{ label: 'Select all ' + S.shown.length + ' shown', icon: 'check', act: () => {
+      const before = S.sel.size;
+      rest.forEach((s) => { S.sel.add(s); markPicked(s); });
+      selectionChanged(before);
+    } }] : []),
     ...(phone ? [
       { label: 'Tag', icon: 'tag', act: bulkTag },
       { label: 'Who can open', icon: 'lock', act: () => askAccess(selected()) },

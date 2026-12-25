@@ -284,6 +284,12 @@ function expiryParts(v) {
   return { day: dayOf(d), time: time === '23:59' ? '' : time };
 }
 const fmtFull = (v) => { const t = typeof v === 'number' ? v : ts(v); return t ? dateTime.format(t) : ''; };
+// Two versions from one minute must not read the same, so those are named to the second.
+const dateTimeSeconds = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+const versionTime = (at, all) => {
+  const minute = (v) => Math.floor(ts(v) / 60000);
+  return all.filter((v) => minute(v.updatedAt) === minute(at)).length > 1 ? dateTimeSeconds.format(ts(at)) : fmtFull(at);
+};
 function slugify(name) {
   let s = String(name).replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').replace(/-{2,}/g, '-');
   if (s.length < 3) s = (s ? s + '-' : 'file-') + Math.random().toString(36).slice(2, 6);
@@ -772,6 +778,8 @@ document.addEventListener('click', (e) => {
 const phone = matchMedia('(max-width: 760px)');
 let backLeaving = false, heldAt = '';
 const layerOpen = () => !!(qs('dialog[open]') || !$('menu').hidden);
+// A reload with something open leaves the held entry behind. It goes, or the next Back would miss.
+if (history.state?.dkOver) { heldAt = location.href; releaseBack(); }
 function holdBack() {
   if (history.state?.dkOver) return;
   history.pushState({ dkOver: true }, '');
@@ -1005,7 +1013,8 @@ $('menu').addEventListener('keydown', (e) => {
   const i = items.indexOf(document.activeElement);
   if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
   else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
-  else if (e.key === 'Escape') { e.preventDefault(); closeMenu(); }
+  // Escape closes the menu and no more: what was selected behind it stays.
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(); }
   else if (e.key === 'Tab') closeMenu(true);
 });
 document.addEventListener('mousedown', (e) => {

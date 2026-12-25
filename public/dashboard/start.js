@@ -394,7 +394,7 @@ function problemOf(r, spec) {
   }
   if (r.data.code === 'no_room_storage') {
     const need = /needs (.+?) and (.+?) of (.+?) is free/.exec(text);
-    return { text: `Not enough room${need ? `: this file needs ${need[1]} and ${need[2]} is free` : ''}. Empty Trash or delete old versions.`, actions: [{ label: 'Open Trash', hash: '#trash' }, ...account] };
+    return { text: `Not enough room${need ? `: this file needs ${need[1]} and ${need[2]} is free` : ''}. Empty Trash or keep fewer versions.`, actions: [{ label: 'Open Trash', hash: '#trash' }, ...account] };
   }
   if (r.status === 403 && /paused/.test(text)) return { text: hosted() ? 'Uploads are paused.' : sentence(text), actions: hosted() && S.cfg.accountUrl ? [{ label: 'Go to your account', href: S.cfg.accountUrl }] : [] };
   if (r.status >= 500) return { text: `Something went wrong while publishing ${spec.name}. Nothing was changed.`, actions: [retry, { label: 'Report this', report: true }] };
@@ -776,7 +776,7 @@ function welcomeBack() {
   // What arrived while the owner was away, not what they publish during this visit.
   const arrived = ts(START.info && START.info.lastVisitAt);
   const fresh = returned ? S.items.filter((a) => ts(a.createdAt) > since && ts(a.createdAt) <= arrived).length : 0;
-  const links = S.items.filter(linkEnding).sort((a, b) => ts(a.linkEndsAt) - ts(b.linkEndsAt));
+  const links = S.limits.mode === 'closed' ? [] : S.items.filter(linkEnding).sort((a, b) => ts(a.linkEndsAt) - ts(b.linkEndsAt));
   const files = S.items.filter((a) => fileEndsThisWeek(a) && !linkEnding(a)).length;
   if (!answers && !links.length && !files && !fresh) return '';
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(since).setHours(0, 0, 0, 0)) / DAY);
@@ -808,9 +808,9 @@ function nextSteps() {
     : ['Open ' + name + ' in a private window to see what others see', `<button class="btn sm" type="button" data-step="try">${copyWords(url)}</button>`];
   const rows = [
     tried,
-    ['Drop a ' + (app ? 'new build' : 'new version') + ' of ' + name + '. The link stays the same', '<button class="btn sm" type="button" data-step="version">Open</button>'],
+    [(TOUCH ? 'Choose a ' : 'Drop a ') + (app ? 'new build' : 'new version') + ' of ' + name + '. The link stays the same', `<button class="btn sm" type="button" data-step="version">${TOUCH ? 'Choose file' : 'Open'}</button>`],
     ['Publish from your AI agent or terminal', '<a class="btn sm" href="#connect">Connect</a>'],
-    ['Put your name on what clients see', `<form class="step-name" data-name-form novalidate><input type="text" id="stepName" maxlength="40" autocomplete="organization" aria-label="Your name or business name" placeholder="Your name or business" value="${esc(START.name || '')}"><button class="btn sm" type="submit">Save</button><span class="err" id="stepNameErr" role="alert"></span></form>`],
+    ['Put your name on what clients see', `<form class="step-name" data-name-form novalidate><input type="text" id="stepName" maxlength="40" autocomplete="organization" aria-label="Your name or business name" placeholder="Name or business" value="${esc(START.name || '')}"><button class="btn sm" type="submit">Save</button><span class="err" id="stepNameErr" role="alert"></span></form>`],
   ];
   return `<section class="next-strip" aria-labelledby="nextT">
     <div class="next-head"><h2 id="nextT" tabindex="-1">Next, if you like</h2><button class="btn btn-ghost sm" type="button" data-next-hide>Hide</button></div>

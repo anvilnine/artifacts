@@ -104,7 +104,22 @@ function showUnreachable(answered) {
   $('lockSub').textContent = answered ? 'The server answered with an error. Nothing was changed.' : NO_CONNECTION;
   $('lockOwn').hidden = $('lockForm').hidden = $('lockLink').hidden = $('lockFoot').hidden = true;
   $('lockRetry').hidden = false;
+  tryByItself();
 }
+// The server may be back: look every 5 seconds while somebody can see the page, for 5 minutes.
+let unreachableTimer, unreachableTries = 0;
+function tryByItself() {
+  clearTimeout(unreachableTimer);
+  if (unreachableTries >= 60) return;
+  unreachableTimer = setTimeout(async () => {
+    if ($('lockRetry').hidden || document.body.dataset.state !== 'lock' || document.hidden) return;
+    unreachableTries++;
+    const up = await fetch('/api/auth/session', { cache: 'no-store', signal: AbortSignal.timeout(4000) }).then((r) => r.ok, () => false);
+    if (up) return checkSession();
+    tryByItself();
+  }, 5000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('lockRetry').hidden && document.body.dataset.state === 'lock') { unreachableTries = 0; tryByItself(); } });
 let checking = false;
 async function checkSession() {
   if (checking) return;

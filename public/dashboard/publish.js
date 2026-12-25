@@ -147,7 +147,7 @@ function setPicked(files) {
     const size = f.size > 1048576 ? (f.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1024)) + ' KB';
     return `<li${why ? ' class="out"' : ''}><span class="nm">${esc(f.name)}</span><span class="sz">${size}</span><button class="btn btn-ghost sm ib" type="button" data-drop-file="${i}" aria-label="Remove ${esc(f.name)}">${ic('x')}</button>${why ? `<span class="why">${esc(why)}</span>` : ''}</li>`;
   }).join('');
-  $('pickHint').textContent = NEW.files.length ? 'Drop or choose again to change.' : 'Drag files here, or';
+  $('pickHint').textContent = TOUCH ? (NEW.files.length ? 'Choose again to change.' : 'One file or several.') : NEW.files.length ? 'Drop or choose again to change.' : 'Drag files here, or';
   syncNewFields();
 }
 $('picked').addEventListener('click', (e) => {
@@ -258,7 +258,7 @@ $('type').addEventListener('change', () => {
     setSrc('link');
     $('target').focus();
   }
-  else if (t === 'pdf' || APP_TYPES.has(t)) { setSrc('file'); $('fileIn').accept = '.' + t; $('pickHint').textContent = 'Choose the .' + t + ' file, or drag it here.'; }
+  else if (t === 'pdf' || APP_TYPES.has(t)) { setSrc('file'); $('fileIn').accept = '.' + t; $('pickHint').textContent = 'Choose the .' + t + ' file' + (TOUCH ? '.' : ', or drag it here.'); }
 });
 qsa('[data-preset-for]').forEach((box) => box.addEventListener('click', (e) => {
   const b = e.target.closest('[data-d]');
@@ -424,7 +424,6 @@ function guessTitle(type, text) {
   if (type === 'md') m = /^\s*#\s+(.+)$/m.exec(text);
   else if (type === 'html') m = /<title[^>]*>([^<]+)<\/title>/i.exec(text) || /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(text);
   else if (type === 'bpmn') m = /<(?:\w+:)?process\b[^>]*\bname="([^"]+)"/i.exec(text);
-  else if (type === 'jsx' || type === 'tsx') { const c = /export\s+default\s+function\s+([A-Z]\w*)/.exec(text); return c ? c[1].replace(/([a-z])([A-Z])/g, '$1 $2') : ''; }
   return m ? m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 200) : '';
 }
 function fileSpec(file, fields) {
@@ -437,8 +436,9 @@ function fileSpec(file, fields) {
   if (type === 'zip' || APP_TYPES.has(type)) delete f.frame;
   // nameTitle: the title is only the file name, so a heading inside the file may replace it.
   const nameTitle = !f.title;
-  // A desktop package gets its title from the server, which then moves it on with each version.
-  if (Object.hasOwn(DESKTOP_TYPES, type)) f.filename = file.name;
+  // The server names a desktop package, and moves that on with each version. It also names a React
+  // page, the same way for every client.
+  if (Object.hasOwn(DESKTOP_TYPES, type) || (!f.title && (type === 'jsx' || type === 'tsx'))) f.filename = file.name;
   else if (!f.title) f.title = prettyName(file.name);
   return { name: file.name, kind: type === 'zip' ? 'zip' : APP_TYPES.has(type) ? 'app' : 'inline', type, file, fields: f, slug: slugify(file.name), autoSlug: true, nameTitle };
 }

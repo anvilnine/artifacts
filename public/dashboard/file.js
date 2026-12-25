@@ -481,7 +481,7 @@ function versionsHtml(a) {
   const note = (text) => text ? `<p class="note" dir="auto">${esc(text)}</p>` : '';
   const rows = versions.map((v) => {
     const comparable = TEXT_TYPES.has(v.type) && TEXT_TYPES.has(a.type);
-    return `<li><p class="row-top"><b>${esc(fmtFull(v.updatedAt))}</b><span>${esc(v.type !== a.type ? (TYPES[v.type] || v.type) + ', ' : '')}${bytesText(v.size)}</span></p>${note(v.releaseNotes)}
+    return `<li><p class="row-top"><b>${esc(versionTime(v.updatedAt, versions))}</b><span>${esc(v.type !== a.type ? (TYPES[v.type] || v.type) + ', ' : '')}${bytesText(v.size)}</span></p>${note(v.releaseNotes)}
       <div class="acts-row">
         <button class="btn btn-ghost sm" type="button" data-version-preview data-act="v-see" data-id="${esc(v.id)}">See it</button>
         ${comparable ? `<button class="btn btn-ghost sm" type="button" data-act="v-compare" data-id="${esc(v.id)}">Compare</button>` : ''}
@@ -543,7 +543,7 @@ function rareHtml(a) {
       ${row(a.disabled ? 'Turn on' : 'Turn off', a.disabled ? 'The link works again.' : 'Its link shows nothing until you turn it on.', btn('toggle', a.disabled ? 'Turn on' : 'Turn off'))}
       ${row('Duplicate', 'A second file with its own link.', btn('dup', 'Duplicate'))}
       ${row('Move to Trash', 'You can bring it back for 30 days.', btn('trash', 'Move to Trash'))}
-      ${row('Delete for good', 'No way back after a few seconds.', btn('delete', 'Delete', ' btn-danger'))}
+      ${row('Delete for good', 'No way back after a few seconds.', btn('delete', 'Delete for good', ' btn-danger'))}
     </ul></details>`;
 }
 
@@ -1154,7 +1154,7 @@ const ASK_SAYS = '“Ask for an answer” sends this version. Your client can sa
 const canAsk = (a) => PINNABLE.has(a.type) && !linkShut(a) && a.shows !== false && (!S.limits.mode || S.limits.mode === 'active');
 
 // ---- when a pinned link ends: the end of a day, said with the reader's own clock and zone ----
-const cutoffFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
+const cutoffFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 // `keep` is the end a link has now, which stays when its day is left alone. `latest` is the server's maximum.
 function cutoffOf(day, { keep, latest } = {}) {
   if (!day) return { error: 'Choose a date.' };

@@ -519,7 +519,7 @@ function projectRow(path) {
   const n = S.projects.get(path)?.descendants;
   return { key: 'project:' + path, kind: 'project', label: pathLabel(path), icon: folderIcon(path), meta: (isShared(path) ? 'Shared, ' : '') + (n ? count(n, 'file') : 'Empty'), run: () => visit(projHash(path)), actions: () => projectView(path) };
 }
-const trashRow = (a, i, rows) => { const which = whichOf(a, [...(rows || []), ...S.items]); return { key: 'trash:' + a.slug, kind: 'trash', label: titleOf(a), which: !!which, sub: [which, which.endsWith(fileName(a)) ? '' : fileName(a)].filter(Boolean).join(' · '), icon: 'trash', meta: 'Deleted for good ' + fmtDate(a.purgeAt), stay: true, deeper: true, run: () => push(trashedView(a)), actions: () => trashedView(a) }; };
+const trashRow = (a, i, rows) => { const which = whichOf(a, [...(rows || []), ...S.items]); return { key: 'trash:' + a.slug, kind: 'trash', label: titleOf(a), which: !!which, sub: [which, which.endsWith(fileName(a)) ? '' : fileName(a)].filter(Boolean).join(' · '), icon: 'trash', meta: 'Will be deleted ' + fmtDate(a.purgeAt), stay: true, deeper: true, run: () => push(trashedView(a)), actions: () => trashedView(a) }; };
 const keyState = (k) => (k.broken ? 'Broken' : k.disabled ? 'Turned off' : k.expiresAt && Date.parse(k.expiresAt) <= Date.now() ? 'Ended' : '');
 function keyRow(k) {
   return { key: 'key:' + k.id, kind: 'key', label: k.name, sub: [k.prefix && k.prefix + '…', keyWords(k)].filter(Boolean).join(' · '), icon: 'key', meta: [keyState(k), usedWords(k.lastUsedAt)].filter(Boolean), stay: true, deeper: true, run: () => push(keyView(k)), actions: () => keyView(k) };
@@ -540,6 +540,7 @@ function commands() {
     { key: 'cmd:new-key', label: 'New key', icon: 'key', stay: true, deeper: true, run: openCommandKey, words: 'create token api key' },
     link('cmd:keys', 'Manage keys', 'key', keysView, { words: 'api tokens turn off remove' }),
     link('cmd:trash', 'Find in Trash', 'trash', trashView, { words: 'deleted restore recover undelete' }),
+    { key: 'cmd:signout', label: 'Sign out', icon: 'logout', run: () => signOutHere(), words: 'log out leave' },
     { key: 'cmd:help', label: 'Help and feedback', icon: 'help', run: () => openHelp(), words: 'support bug idea question guides shortcuts getting started' },
     { key: 'cmd:theme', label: isDark() ? 'Switch to light theme' : 'Switch to dark theme', icon: isDark() ? 'sun' : 'moon', run: toggleTheme, words: 'appearance colours dark light' },
     cfg.hosted && cfg.accountUrl && { key: 'cmd:plan', label: 'Plan and billing', icon: 'open', run: () => window.open(cfg.accountUrl, '_blank', 'noopener'), words: 'account upgrade subscription invoice' },
@@ -556,7 +557,7 @@ function pages() {
     to('trash', 'Trash', 'trash'),
     to('connect', 'Connect', 'plug'),
     to('settings', 'Settings', 'sliders', 'preferences password'),
-    { ...to('settings/room', 'Room left', 'gauge', 'storage space limit usage quota'), meta: room ? roomLine(room) : '' },
+    { ...to('settings/room', 'Room left', 'gauge', 'storage space limit usage quota make room'), meta: room ? roomLine(room) : '' },
     to('settings/sharing', 'What people see', 'eye', 'toolbar markdown viewer'),
     to('settings/brand', 'Your name and logo', 'image', 'brand accent colour favicon'),
     to('settings/files', 'Your files', 'download', 'download everything export zip backup'),
@@ -1021,7 +1022,7 @@ function versionsView(a) {
     rows(text, words) {
       const revision = this.data?.revision;
       const items = (this.data?.versions || []).map((v) => ({
-        key: v.id, label: fmtFull(v.updatedAt), sub: [TYPES[v.type] || v.type, Number(v.size).toLocaleString() + ' bytes', v.releaseNotes].filter(Boolean).join(' · '),
+        key: v.id, label: versionTime(v.updatedAt, this.data.versions), sub: [TYPES[v.type] || v.type, Number(v.size).toLocaleString() + ' bytes', v.releaseNotes].filter(Boolean).join(' · '),
         icon: 'history', meta: ago(v.updatedAt), stay: true, deeper: true, verb: 'Compare', run: () => push(compareView(a, v, revision)),
       }));
       return [{ title: '', items: matching(words, items) }];
@@ -1095,7 +1096,7 @@ function trashedView(a) {
     if (S.route.name === 'trash') await loadTrash();
     if (still()) pop();
   };
-  return { name: 'actions', title: nameOf(a), label: 'Actions for ' + titleOf(a), placeholder: 'Search actions', note: 'In Trash. Deleted for good on ' + fmtDate(a.purgeAt, true) + '.', rows: (text, words) => [{ title: '', items: matching(words, [
+  return { name: 'actions', title: nameOf(a), label: 'Actions for ' + titleOf(a), placeholder: 'Search actions', note: 'In Trash. Will be deleted for good on ' + fmtDate(a.purgeAt, true) + '.', rows: (text, words) => [{ title: '', items: matching(words, [
     { key: 'restore', label: undoMinutes(a) ? 'Undo the move…' : 'Restore…', icon: 'rotate', stay: true, run: async () => {
       const keep = undoMinutes(a) > 0;
       const links = keep ? ' The links you sent and its pinned copies work again.' : a.visibility === 'private' ? ' Private links you sent before stay dead. You can copy a new one.' : '';

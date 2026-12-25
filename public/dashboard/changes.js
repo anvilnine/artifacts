@@ -286,8 +286,8 @@ function changeMany(list, op) {
 // ---------------------------------------------------------------------------------------------
 const PINNABLE = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf']);
 const pinDayFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
-const pinTimeFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const pinSecondFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const pinTimeFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+const pinSecondFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', second: '2-digit' });
 function pinLabel(pin, all = []) {
   if (pin.name) return pin.name;
   const made = (p, format) => 'Version of ' + pinDayFmt.format(new Date(p.savedAt)) + ', link made ' + format.format(new Date(p.createdAt));
