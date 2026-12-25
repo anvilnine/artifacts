@@ -115,7 +115,12 @@ function copyMessageFor(a) {
   let text = '';
   message.then((t) => { text = t; }, () => {});
   copyText(message).then((ok) => {
-    if (ok && text) return toast('Message copied.' + (a.visibility === 'password' ? ' Send the password separately.' : ' Paste it to your client.'));
+    if (ok && text) {
+      const here = onlyHere(text);
+      if (here) return toast('Message copied for testing. ' + reachText(here));
+      offerSender();
+      return toast('Message copied.' + (a.visibility === 'password' ? ' Send the password separately.' : ' Paste it to your client.'));
+    }
     if (text) return copyByHand(text, 'Message');
     message.catch((err) => toast(err.message.replace(/\.?$/, '.') + ' Try again.', { error: true }));
   });

@@ -1,7 +1,7 @@
 <div class="pinrow{{ASK_CLASS}}" id="pinrow">
   <p class="pinline">
     <strong>Pinned copy</strong>
-    <span>The version from <time id="pinDate" datetime="{{SAVED_ISO}}">{{SAVED_DATE}}</time>, kept as it was.</span>
+    <span>The version from <time id="pinDate" datetime="{{SAVED_ISO}}">{{SAVED_DATE}}</time>, kept as it was. Open until <time id="pinEnd" datetime="{{ENDS_ISO}}">{{ENDS_AT}}</time>.</span>
     <span class="answered" id="answered" hidden>Your answer was sent.</span>
   </p>{{ASK_BUTTON}}
 </div>
@@ -50,12 +50,17 @@
 </style>
 <script>
 (() => {
-  // The date in the reader's own time zone, before the page is first drawn.
+  // The dates in the reader's own time zone, before the page is first drawn.
   const time = document.getElementById('pinDate');
   const saved = new Date(time.dateTime);
   if (!Number.isNaN(saved.getTime())) {
     time.textContent = saved.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
     time.title = 'Saved ' + saved.toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short' });
+  }
+  const until = document.getElementById('pinEnd');
+  const cutoff = new Date(until.dateTime);
+  if (!Number.isNaN(cutoff.getTime())) {
+    until.textContent = cutoff.toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
   }
 
   let checking = false, ended = false;

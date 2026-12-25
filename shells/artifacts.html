@@ -158,9 +158,9 @@
   }
   function expiryText(end) {
     const date = end.toLocaleDateString();
-    if (end <= Date.now()) return 'Expired ' + date;
+    if (end <= Date.now()) return 'Ended ' + date;
     const days = Math.round((new Date(end).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
-    return 'Expires ' + (days ? 'in ' + days + (days === 1 ? ' day' : ' days') : 'today') + ' (' + date + ')';
+    return 'Ends ' + (days ? 'in ' + days + (days === 1 ? ' day' : ' days') : 'today') + ' (' + date + ')';
   }
   function display(result) {
     if (result.isError) return statusLine('Dropkiln could not complete this request.');

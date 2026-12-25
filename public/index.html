@@ -248,7 +248,7 @@
 
       <!-- FILE DETAIL -->
       <section class="view" id="vTrash" hidden>
-        <div class="page-head"><div><h1 tabindex="-1">Trash</h1><p>Links stop working in Trash. Restore a file within 30 days to keep its address.</p></div></div>
+        <div class="page-head"><div><h1 tabindex="-1">Trash</h1><p>Links stop working in Trash. Undo within 10 minutes keeps the links you sent. Restore within 30 days to keep the address.</p></div></div>
         <div id="trashList" class="panel" aria-live="polite"></div>
       </section>
       <section class="view" id="vFile" hidden></section>
@@ -401,7 +401,7 @@
                   <h3 class="set-h">When links stop working</h3>
                   <dl class="ends">
                     <div><dt><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>A copied private link</dt><dd id="linkWords"></dd></div>
-                    <div><dt><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg>A file with an expiry date</dt><dd>The file stops working for everyone, whichever link they have. You set the date on the file's page.</dd></div>
+                    <div><dt><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg>A file with an end date</dt><dd>The file stops working for everyone, whichever link they have. You set the date on the file's page.</dd></div>
                   </dl>
                 </div>
                 <div class="panel">
@@ -498,7 +498,8 @@
                 <p class="hint" id="exportLead">One zip file with the original of every file.</p>
                 <ul class="inzip">
                   <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Projects and zipped sites are folders.</li>
-                  <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Turned off and expired files are included. Trash has its own folder.</li>
+                  <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Turned off and ended files are included. Trash has its own folder.</li>
+                  <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>It includes each file’s pinned copies and clients’ answers, next to the file.</li>
                   <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><code>files.json</code> lists what each file is.</span></li>
                   <li class="no"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg>Earlier versions, preview pictures, passwords and settings are not in it.</li>
                 </ul>
@@ -562,11 +563,12 @@
       <div class="drop" id="newDrop"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>
         <p class="picked" id="picked" hidden></p><p class="hint" id="pickHint">Drag files here, or</p>
         <label class="btn"><input type="file" id="fileIn" class="sr" multiple aria-describedby="fileErr" accept=".html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa,.dmg,.pkg,.msix,.deb">Choose files</label>
-        <p class="hint" id="typeHint">HTML, Markdown, JSX, TSX, BPMN, PDF (7 MB), a zipped site (50 MB), or an app build (APK, AAB, IPA, DMG, PKG, MSIX, DEB).</p></div>
+        <p class="hint" id="typeHint">HTML, Markdown, React, BPMN, PDF (7 MB), a zipped site (50 MB), or an app build (APK, AAB, IPA, DMG, PKG, MSIX, DEB).</p></div>
       <p class="err" id="fileErr" role="alert"></p>
     </div>
     <div id="srcPaste" hidden>
       <div class="field"><label for="content">Content <span class="detected" id="detected"></span></label><textarea id="content" rows="7" placeholder="&lt;h1&gt;Hello&lt;/h1&gt;, # Markdown, or a React component with a default export" spellcheck="false" aria-describedby="contentErr"></textarea><span class="err" id="contentErr" role="alert"></span></div>
+      <p class="link-offer" id="linkOffer" hidden><span>This is a web address.</span> <button class="btn sm" type="button" id="linkOfferButton">Make a short link to this address</button></p>
       <label class="field"><span>Type</span>
         <select id="type">
           <option value="html">HTML</option>
@@ -607,7 +609,7 @@
         <div class="field"><label for="project">Project</label><select id="project"></select>
           <input type="text" id="projectNew" hidden placeholder="e.g. Acme/Website" autocomplete="off" spellcheck="false" aria-label="New project path" aria-describedby="projectNewHint projectErr"><span class="hint" id="projectNewHint" hidden>Made when you publish. A / nests it, up to four deep.</span><span class="err" id="projectErr" role="alert"></span></div>
         <div class="field"><span id="tagsLbl">Tags</span><div class="tagbox" id="tags"></div></div>
-        <div class="field"><label for="expires">Ends</label><span class="colorrow"><input type="date" id="expires" aria-describedby="expiresErr"><input type="time" id="expiresTime" aria-label="End time (optional)" title="Time of day, optional. Empty means the end of the day."></span><span class="presets" data-preset-for="expires" role="group" aria-label="End date presets"><button type="button" data-d="7">1 week</button><button type="button" data-d="30">30 days</button><button type="button" data-d="0">Never</button></span><span class="err" id="expiresErr" role="alert"></span></div>
+        <div class="field"><label for="expires">File ends</label><span class="colorrow"><input type="date" id="expires" aria-describedby="expiresErr"><input type="time" id="expiresTime" aria-label="End time (optional)" title="Time of day, optional. Empty means the end of the day."></span><span class="presets" data-preset-for="expires" role="group" aria-label="End date presets"><button type="button" data-d="7">1 week</button><button type="button" data-d="30">30 days</button><button type="button" data-d="0">Never</button></span><span class="hint" id="expiresSays"></span><span class="err" id="expiresErr" role="alert"></span></div>
         <label class="field" id="frameField"><span>Toolbar over the page</span><select id="frame"><option value="default">Usual</option><option value="on">On</option><option value="off">Off</option></select></label>
         <label class="field"><span>Line under the title in chat apps</span><input type="text" id="description" maxlength="300"></label>
         <div class="field"><label for="ogImage">Picture address for chat apps</label><input type="url" id="ogImage" placeholder="https://example.com/card.png" autocapitalize="none" spellcheck="false" aria-describedby="ogImageErr"><span class="err" id="ogImageErr" role="alert"></span></div>
