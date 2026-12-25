@@ -203,6 +203,7 @@ function renderAll() {
   else if (r.name === 'settings') { showSettings(r.section); title = 'Settings'; }
   document.title = title + ' · ' + PRODUCT;
   syncBulk();
+  renderStart();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -308,6 +309,7 @@ function commands() {
     ['New file', 'plus', () => openNew()],
     ['New project', 'folder-plus', () => newProject(currentProject())],
     ['New API key', 'key', openCommandKey, 'create tokens keys'],
+    ['Help and feedback', 'help', () => openHelp(), 'support bug idea question guides shortcuts getting started'],
   ];
   const active = isDesk(S.route) && S.tabs.get(locKey(S.route));
   if (active && S.route.name !== 'library') actions.push(['Tab menu', 'pin', () => tabActions($('tabMenu'), locKey(S.route))]);
@@ -422,6 +424,7 @@ function accountMenu(anchor) {
     { label: isDark() ? 'Light theme' : 'Dark theme', icon: isDark() ? 'sun' : 'moon', act: toggleTheme },
     ...(ELSEWHERE ? [] : [{ label: 'Change password', icon: 'key', act: () => { location.hash = '#settings/account'; } }]),
     { label: 'Connect the CLI or an agent', icon: 'plug', act: () => { location.hash = '#connect'; } },
+    { label: 'Help and feedback', icon: 'help', act: () => { anchor.focus(); openHelp(); } },
     { sep: true },
     { label: 'Sign out everywhere', icon: 'logout', danger: true, act: signOut },
   ], 'Account');

@@ -10,6 +10,12 @@
 - `GET /api/usage` says how the used room divides: current files, earlier versions, previews and Trash.
 - The owner dashboard can read server and help settings, remember visits and getting-started steps, and send feedback to a configured address.
 - GitHub issue templates for bug reports and ideas.
+- **A first run that says what to do.** An empty library is one sheet: choose a file, paste text, or publish a sample page about private links. It lists only the formats your server takes.
+- **The result shows your page.** After a publish you see it small, with Copy link, Open it, who can open it, until when, and a way to change that.
+- **Getting started.** Three next steps sit above your first files. Hide them with one press, or bring them back from Help.
+- **Welcome back.** On a later day the library says what is new since your last visit and which links end this week.
+- **Help and feedback** in the sidebar, the account menu and search: the guides, keyboard shortcuts and a short form. Unexpected errors offer "Report this".
+- A hosted copy opens like a door the first time you arrive.
 
 ### Changed
 
@@ -30,6 +36,10 @@
 ### Fixed
 
 - On a full library the dashboard sent an upload twice and marked a free address as invalid.
+- The dashboard showed no date for how long a private link works.
+- Every upload shows real progress, not only zips and app builds.
+- Closing the dialog during an upload no longer loses the result.
+- A refused file says why and which formats work. A full library says what frees room.
 - New uploads without a title use the page title, heading or file name. Empty and oversized uploads explain what to change.
 - The CLI reports common errors in plain text and supports `--help` and `--version`. The quick start shows where to create an account and publish the first file.
 
