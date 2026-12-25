@@ -888,7 +888,7 @@ async function setAccess(a, vis) {
     if (back.ok && words) toast(words(back.data));
   } });
   if (r.ok && was === 'public' && vis === 'private') {
-    accessUndo = toast('Now private. Links you sent before do not open any more. Copy a new one.', undo({ visibility: 'public' }));
+    accessUndo = toast('Now private. Links you sent before do not open any more. Copy a new one.', undo({ visibility: 'public' }, () => 'Public again. Anyone with the address can open it.'));
   } else if (r.ok && was === 'private' && vis === 'public') {
     accessUndo = toast('Now public. Anyone with the address can open it.', undo({ visibility: 'private', undo: true },
       (data) => data.linksRestored ? 'Private again. The links you sent work again.' : 'Private again. Links you sent before do not open. Copy a new one.'));
