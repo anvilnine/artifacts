@@ -68,7 +68,8 @@ console.log(`ok: the compose type select offers all ${types.length} publishable 
 console.log('ok: dashboard shell served');
 
 // The stylesheets and scripts: served under a name that carries their content, and kept for good.
-const assets = [...html.matchAll(/(?:href|src)="(\/dashboard\/[^"]+)"/g)].map((m) => m[1]);
+// data-script and data-style name what the page fetches later.
+const assets = [...html.matchAll(/(?:href|src|data-script|data-style)="(\/dashboard\/[^"]+)"/g)].map((m) => m[1]);
 if (assets.length === 0) fail('dashboard names no file under /dashboard/');
 const sources = [];
 for (const url of assets) {

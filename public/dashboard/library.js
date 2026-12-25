@@ -276,6 +276,11 @@ function trashRowHtml(a) {
   return `<li class="trash-row" data-at="${esc(trashKey(a))}"><div class="tr-what"><b>${esc(titleOf(a))}</b><p class="hint"><code>${esc(fileName(a))}</code><span>Deleted for good on ${esc(fmtDate(a.purgeAt, true))}</span></p></div>
     <div class="tr-acts"><button class="btn" type="button" data-download aria-label="Download ${esc(nameOf(a))}">${ic('download')}<span>Download</span></button><button class="btn" type="button" data-restore aria-label="Restore ${esc(nameOf(a))}">${ic('rotate')}<span>Restore</span></button><button class="btn btn-danger" type="button" data-purge aria-label="Delete permanently ${esc(nameOf(a))}">${ic('trash')}<span>Delete permanently</span></button></div></li>`;
 }
+async function purgeTrashed(a) {
+  const r = await api('DELETE', '/api/trash/' + encodeURIComponent(a.slug) + '?trashedAt=' + encodeURIComponent(a.trashedAt));
+  if (r.ok) { forget(a.slug); toast('Deleted ' + nameOf(a) + ' permanently.'); }
+  else toast('Could not delete ' + nameOf(a) + '. ' + whyNot(r), { error: true });
+}
 async function loadTrash() {
   const request = ++trashRequest;
   const box = $('trashList');
@@ -316,9 +321,7 @@ $('trashList').addEventListener('click', async (e) => {
   const mine = () => qs(`.trash-row[data-at="${CSS.escape(trashKey(a))}"]`, $('trashList'));
   for (const b of qsa('button', mine() || row)) b.setAttribute('aria-disabled', 'true');
   if (purge) {
-    const r = await api('DELETE', '/api/trash/' + encodeURIComponent(a.slug) + '?trashedAt=' + encodeURIComponent(a.trashedAt));
-    if (r.ok) { forget(a.slug); toast('Deleted ' + nameOf(a) + ' permanently.'); }
-    else toast('Could not delete ' + nameOf(a) + '. ' + whyNot(r), { error: true });
+    await purgeTrashed(a);
     await loadTrash();
   } else {
     await restoreFiles([a]);
@@ -481,18 +484,19 @@ function moveTab(key, target) {
   order.splice(index, 0, key);
   applyTabOrder(order, key);
 }
+function togglePin(key) {
+  const tab = S.tabs.get(key), order = [...S.tabs.keys()];
+  tab.pinned = !tab.pinned;
+  const rest = order.splice(1);
+  order.push(...rest.sort((a,b) => Number(!!S.tabs.get(b).pinned) - Number(!!S.tabs.get(a).pinned)));
+  applyTabOrder(order, key);
+}
 function tabActions(anchor, key) {
   const tab = S.tabs.get(key);
   if (!tab || key === '#library') return;
   const order = [...S.tabs.keys()];
   const index = order.indexOf(key);
-  function togglePin() {
-    tab.pinned = !tab.pinned;
-    const rest = order.splice(1);
-    order.push(...rest.sort((a,b) => Number(!!S.tabs.get(b).pinned) - Number(!!S.tabs.get(a).pinned)));
-    applyTabOrder(order, key);
-  }
-  const items = [{ head: views.get(key.slice(1))?.label || pathLabel(tab.path) }, { label: tab.pinned ? 'Unpin tab' : 'Pin tab', icon: 'pin', act: togglePin }];
+  const items = [{ head: views.get(key.slice(1))?.label || pathLabel(tab.path) }, { label: tab.pinned ? 'Unpin tab' : 'Pin tab', icon: 'pin', act: () => togglePin(key) }];
   for (const offset of [-1, 1]) {
     const next = order[index + offset];
     if (canMoveTab(key, next)) {
@@ -1213,8 +1217,8 @@ const selected = () => { const vis = new Set(S.shown || []); return S.items.filt
 const sharedProject = (list) => { const ps = [...new Set(list.map((a) => a.project || ''))]; return ps.length === 1 ? ps[0] : null; };
 const cleanTag = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/^-+/, '').slice(0, 32);
 $('bClear').addEventListener('click', () => { clearSelection(); announce('Selection cleared.'); $('search').focus(); });
-$('bCopy').addEventListener('click', () => {
-  const picked = selected(), list = picked.filter((a) => !a.disabled && !expired(a));
+function copyLinks(picked) {
+  const list = picked.filter((a) => !a.disabled && !expired(a));
   if (!list.length) return toast('Turned off and ended files have no working link to copy.', { error: true });
   const lines = (urls) => urls.length === 1 ? urls[0] : list.map((a, i) => titleOf(a) + (a.app && a.app.version ? ' ' + a.app.version + (a.app.build && a.app.build !== a.app.version ? ' (' + a.app.build + ')' : '') : '') + '\n' + urls[i]).join('\n\n');
   let text = '';
@@ -1231,7 +1235,8 @@ $('bCopy').addEventListener('click', () => {
     if (text) return copyByHand(text, 'Links');
     p.catch((err) => toast(err.message + '. No links were copied. Try again.', { error: true }));
   });
-});
+}
+$('bCopy').addEventListener('click', () => copyLinks(selected()));
 async function bulkMove() {
   const list = selected();
   const to = await pickProject('Move ' + fileNames(list), sharedProject(list));
@@ -1396,6 +1401,29 @@ async function moveProject(from, newParent) {
   if (err) return toast(err, { error: true });
   if (await renameProject(from, to)) toast('Moved ' + leafOf(from) + ' into ' + (newParent ? pathLabel(newParent) : 'the top level') + '.');
 }
+// Only an empty project goes. It asks first, and sends the deletes still waiting on their Undo.
+async function deleteProject(p) {
+  const info = S.projects.get(p);
+  if (!info) return;
+  if (info.descendants) return ask({ title: pathLabel(p) + ' is not empty', body: 'It holds ' + plural(info.descendants, 'file') + '. Move or delete them first; a project is only deleted once nothing is inside.', noOk: true, cancelText: 'OK' });
+  // Files deleted a moment ago are still on the server until their Undo runs out. Say so,
+  // and send those deletes first, or the server would count them and refuse.
+  const pend = [...S.pendingDeletes.values()].filter((a) => under(a.project, p)).length;
+  const body = (childrenOf(p).length ? 'Its empty sub-projects go with it.' : 'It is empty, so no file is touched.') + (pend ? ' The ' + plural(pend, 'file') + ' you just deleted from it go for good now, with no Undo.' : '');
+  if (!(await confirmDlg('Delete ' + pathLabel(p) + '?', body, 'Delete project', true))) return;
+  await flushDeletes((a) => under(a.project, p));
+  if (S.projectsApi) {
+    const r = await api('DELETE', '/api/projects?path=' + encodeURIComponent(p));
+    // 404: it went with its last file (a folder that only a file kept alive).
+    if (!r.ok && r.status !== 404) return toast(errText(r), { error: true });
+  }
+  for (const q of [...S.localFolders]) if (under(q, p)) S.localFolders.delete(q);
+  await loadData();
+  for (const [key, tab] of S.tabs) if (under(tab.path, p)) S.tabs.delete(key);
+  toast('Deleted ' + leafOf(p) + '.');
+  if (S.route.name === 'project' && under(S.route.path, p)) location.hash = parentOf(p) ? projHash(parentOf(p)) : '#library';
+  else renderAll();
+}
 function projectMenu(anchor, p) {
   const info = S.projects.get(p);
   if (!info) return;
@@ -1415,26 +1443,7 @@ function projectMenu(anchor, p) {
       if (dest !== null) moveProject(p, dest);
     } },
     { sep: true },
-    { label: 'Delete', icon: 'trash', danger: true, act: async () => {
-      if (info.descendants) return ask({ title: pathLabel(p) + ' is not empty', body: 'It holds ' + plural(info.descendants, 'file') + '. Move or delete them first; a project is only deleted once nothing is inside.', noOk: true, cancelText: 'OK' });
-      // Files deleted a moment ago are still on the server until their Undo runs out. Say so,
-      // and send those deletes first, or the server would count them and refuse.
-      const pend = [...S.pendingDeletes.values()].filter((a) => under(a.project, p)).length;
-      const body = (childrenOf(p).length ? 'Its empty sub-projects go with it.' : 'It is empty, so no file is touched.') + (pend ? ' The ' + plural(pend, 'file') + ' you just deleted from it go for good now, with no Undo.' : '');
-      if (!(await confirmDlg('Delete ' + pathLabel(p) + '?', body, 'Delete project', true))) return;
-      await flushDeletes((a) => under(a.project, p));
-      if (S.projectsApi) {
-        const r = await api('DELETE', '/api/projects?path=' + encodeURIComponent(p));
-        // 404: it went with its last file (a folder that only a file kept alive).
-        if (!r.ok && r.status !== 404) return toast(errText(r), { error: true });
-      }
-      for (const q of [...S.localFolders]) if (under(q, p)) S.localFolders.delete(q);
-      await loadData();
-      for (const [key, tab] of S.tabs) if (under(tab.path, p)) S.tabs.delete(key);
-      toast('Deleted ' + leafOf(p) + '.');
-      if (S.route.name === 'project' && under(S.route.path, p)) location.hash = parentOf(p) ? projHash(parentOf(p)) : '#library';
-      else renderAll();
-    } },
+    { label: 'Delete', icon: 'trash', danger: true, act: () => deleteProject(p) },
   ], 'Project actions');
 }
 function maxDepthBelow(p) {
