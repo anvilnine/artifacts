@@ -305,7 +305,7 @@ function togglePeek() {
   peek = !peek;
   drawSide();
   drawFoot();
-  say(peek ? 'Preview of ' + titleOf(selected.file) + '. ' + typeWord(selected.file) + ', ' + whoText(selected.file) + '. Space closes it.' : 'Preview closed');
+  say(peek ? 'Preview of ' + labelOf(selected.file) + '. ' + typeWord(selected.file) + ', ' + whoText(selected.file) + '. Space closes it.' : 'Preview closed');
 }
 
 const undoButton = () => qsa('[data-u]', $('undoStack')).pop();
@@ -780,7 +780,7 @@ function manyView(files) {
   };
 }
 function previewView(a) {
-  return { name: 'preview', title: titleOf(a), about: a.slug, body(into) {
+  return { name: 'preview', title: labelOf(a), about: a.slug, body(into) {
     into.innerHTML = '<div class="pal-sheet"><div class="pal-shot pv"></div></div>';
     const stop = new AbortController();
     this.onleave = () => stop.abort();

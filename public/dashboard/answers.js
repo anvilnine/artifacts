@@ -58,11 +58,13 @@ function cheer() {
   if (!news.length) return;
   for (const a of news) {
     CHEER.said.add(a.slug + ' ' + a.answers.at);
-    CHEER.files.set(a.slug, titleOf(a));
+    // The file as its card names it, and the client by the name they typed.
+    CHEER.files.set(a.slug, { file: labelOf(a), by: a.answers.by });
     api('POST', fileApi(a, '/feedback/seen'), { cheered: a.answers.at });
   }
   const one = CHEER.files.size === 1 ? [...CHEER.files][0] : null;
-  const words = one ? 'Your client said yes to ' + one[1] + '.' : 'Your clients said yes to ' + CHEER.files.size + ' files.';
+  const who = one && one[1].by ? '\u2068' + one[1].by + '\u2069' : 'Your client';
+  const words = one ? who + ' said yes to ' + one[1].file + '.' : 'Your clients said yes to ' + CHEER.files.size + ' files.';
   let box = qs('.cheer');
   if (!box) {
     box = document.createElement('aside');

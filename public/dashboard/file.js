@@ -1335,7 +1335,7 @@ async function linkDialog(a, pin, { title, copied, had } = {}) {
     qs('[data-another]', box).addEventListener('click', () => { another = true; $('dAsk').close(); });
   }
   const input = qs('input[data-name]', box);
-  const body = '“' + titleOf(a) + '”, the version of ' + fmtFull(pin.savedAt) + '. Anyone with this link sees that version'
+  const body = nameOf(a) + ', the version of ' + fmtFull(pin.savedAt) + '. Anyone with this link sees that version'
     + (pin.feedback ? ' and can answer. No account needed.' : '.') + (a.visibility === 'password' ? ' This link opens without the password.' : '') + ' ' + cutoffOf(dayOf(new Date(pin.expiresAt)), { keep: pin.expiresAt }).says;
   const closed = ask({ title: title || (here ? 'Test link ready' : 'Send this to your client'), body, node: box, noOk: true, cancelText: 'Done', focus: qs('button', link) });
   // Inside the dialog, which is open by now.
@@ -1739,7 +1739,7 @@ function openQr(a) {
       <div class="acts-row"><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr?format=png&scale=12" download="${esc(a.slug)}.png">${ic('download')}PNG</a><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr" download="${esc(a.slug)}.svg">${ic('download')}SVG</a></div>`;
   qs('img', box).addEventListener('error', () => { box.innerHTML = '<p class="hint">The QR code could not be loaded. The file may have been deleted; reload the page.</p>'; });
   const warn = a.visibility === 'password' ? ' Whoever scans it is asked for the password.' : '';
-  ask({ title: 'QR code for “' + titleOf(a) + '”', body: 'It points at the address, so it keeps working after a new version.' + warn, node: box, noOk: true, cancelText: 'Close' });
+  ask({ title: 'QR code for ' + nameOf(a), body: 'It points at the address, so it keeps working after a new version.' + warn, node: box, noOk: true, cancelText: 'Close' });
 }
 function openEmbed(a) {
   // ?raw=1 rather than the bare link: a browser that sends no Sec-Fetch-Dest would otherwise
@@ -1761,7 +1761,7 @@ function openEmbed(a) {
     st.textContent = ok ? 'Code copied.' : 'Could not copy. The code is selected: copy it by hand.';
     if (!ok) ta.focus();
   }));
-  ask({ title: 'Embed “' + titleOf(a) + '”', body: 'Paste this where the page should appear. It loads without the toolbar and keeps working after a new version.', node: box, noOk: true, cancelText: 'Close' });
+  ask({ title: 'Embed ' + nameOf(a), body: 'Paste this where the page should appear. It loads without the toolbar and keeps working after a new version.', node: box, noOk: true, cancelText: 'Close' });
 }
 
 // A copy keeps its type and content (copied on the server); the rest can be changed here.
@@ -1797,7 +1797,7 @@ async function openDuplicate(a) {
   box.addEventListener('change', tell);
   tell();
   let result = null;
-  const ok = await ask({ title: 'Duplicate “' + titleOf(a) + '”', body: 'The copy gets its own link. Its content and settings come with it.', node: box, okText: 'Create copy', focus: qs('[data-k=title]', box),
+  const ok = await ask({ title: 'Duplicate ' + nameOf(a), body: 'The copy gets its own link. Its content and settings come with it.', node: box, okText: 'Create copy', focus: qs('[data-k=title]', box),
     validate: async () => {
       const vis = qs('input[name=dupVis]:checked', box).value;
       const typed = qs('[data-k=title]', box).value.trim();

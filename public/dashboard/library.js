@@ -671,7 +671,10 @@ function notesLink(a) {
   if (!all) return '';
   const yes = unread === 1 && a.answers.yes === 1;
   const words = !unread ? plural(all, 'answer') : yes ? 'Looks good' : plural(unread, 'new answer');
-  return `<a tabindex="-1" class="notes${unread ? ' unread' : ''}${yes ? ' yes' : ''}" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${esc((yes ? 'New answer: looks good' : words) + ' on ' + nameOf(a))}">${ic(yes ? 'check' : 'note')}${unread ? '' : all}<span class="word">${unread ? words : all === 1 ? 'answer' : 'answers'}</span></a>`;
+  // Who answered, as they typed it. The Answers view shows it, and a screen reader hears it anywhere.
+  const by = unread === 1 && a.answers.by ? '\u2068' + a.answers.by + '\u2069' : '';
+  const who = by && S.route.name === 'answers' ? `<span class="by">${esc(by)}:</span>` : '';
+  return `<a tabindex="-1" class="notes${unread ? ' unread' : ''}${yes ? ' yes' : ''}" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${esc((yes ? 'New answer: looks good' : words) + (by ? ', from ' + by : '') + ' on ' + nameOf(a))}">${ic(yes ? 'check' : 'note')}${unread ? '' : all}${who}<span class="word">${unread ? words : all === 1 ? 'answer' : 'answers'}</span></a>`;
 }
 // The file page moves focus to its list of answers.
 addEventListener('click', (e) => { const link = e.target.closest?.('[data-notes]'); if (link) S.showFeedback = link.dataset.notes; });
@@ -738,7 +741,7 @@ async function downloadFile(a, button) {
   const name = a.type === 'zip' ? a.slug + '.zip' : a.type === 'redirect' ? a.slug + '.txt' : fileName(a);
   const problem = await ownerDownload('file', name, a.slug);
   done();
-  if (problem) toast('Could not download ' + titleOf(a) + ': ' + problem, { error: true });
+  if (problem) toast('Could not download ' + nameOf(a) + ': ' + problem, { error: true });
   else toast('Download started: ' + name);
 }
 function toggleSelect(slug) {

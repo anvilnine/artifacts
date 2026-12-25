@@ -643,8 +643,8 @@ const closedWhat = () => (S.cfg && S.cfg.hosted ? 'your account' : 'this server'
 const closedWords = () => 'Links do not open while ' + closedWhat() + ' is closed. You can still download your files.';
 function copyLink(a) {
   if (S.limits.mode === 'closed') return toast(closedWords(), { error: true });
-  if (a.disabled) return toast('“' + titleOf(a) + '” is turned off. Turn it on before sharing it.', { error: true });
-  if (expired(a)) return toast('“' + titleOf(a) + '” has ended. Set a later end date, or remove it, before sharing it.', { error: true });
+  if (a.disabled) return toast(nameOf(a) + ' is turned off. Turn it on before sharing it.', { error: true });
+  if (expired(a)) return toast(nameOf(a) + ' has ended. Set a later end date, or remove it, before sharing it.', { error: true });
   if (a.visibility !== 'private') {
     const url = canonicalLink(a);
     copyText(url).then((ok) => { if (!ok) return copyByHand(url); toast(copyMessage(a, url)); offerSender(); });
@@ -664,7 +664,7 @@ function copyLink(a) {
 // The phone's own share sheet. Closing it is not a failure.
 function shareFile(a) {
   if (S.limits.mode === 'closed') return toast('Shared links do not open while ' + closedWhat() + ' is closed.', { error: true });
-  if (a.disabled || expired(a)) return toast('“' + titleOf(a) + '” is ' + (a.disabled ? 'turned off' : 'ended') + ' and cannot be shared.', { error: true });
+  if (a.disabled || expired(a)) return toast(nameOf(a) + ' is ' + (a.disabled ? 'turned off' : 'ended') + ' and cannot be shared.', { error: true });
   const send = (url) => navigator.share({ title: titleOf(a), url });
   const failed = (err) => { if (err.name !== 'AbortError') toast('Could not share this file. Copy its link instead.', { error: true }); };
   const share = () => (a.visibility === 'private' ? mintLink(a).then(send) : send(canonicalLink(a))).then(offerSender).catch(failed);

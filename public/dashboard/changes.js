@@ -204,7 +204,7 @@ function reportRow(item) {
   const next = item.unknown || item.hint === '' ? '' : item.retry ? 'You can try this one again.'
     : item.current ? 'Look at it before you change it again. <a href="#a/' + encodeURIComponent(item.a.slug) + '" data-close>Open file</a>'
       : item.state === 'In Trash' || item.state === 'Still in Trash' ? '<a href="#trash" data-close>Open Trash</a>' : '';
-  return `<li><b dir="auto">${esc(titleOf(a))}</b><code>${esc(fileName(a))}</code><p><span class="batch-state">${esc(item.state)}.</span> ${esc(item.why || '')}</p>${next ? `<p class="hint">${next}</p>` : ''}</li>`;
+  return `<li><b dir="auto">${esc(labelOf(a))}</b><code>${esc(fileName(a))}</code><p><span class="batch-state">${esc(item.state)}.</span> ${esc(item.why || '')}</p>${next ? `<p class="hint">${next}</p>` : ''}</li>`;
 }
 function reportChanges(left, changed, undoable, op) {
   const d = $('dBatch'), again = $('batchRetry'), undo = $('batchUndo');

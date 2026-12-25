@@ -545,7 +545,7 @@ async function finishRun() {
   if (broken.length) return readyToast(broken.length === 1 ? '“' + broken[0].spec.name + '” was published, but it cannot be shown yet.' : broken.length + ' pages cannot be shown yet.', 'Show', () => openDlg($('dDone'), $('dDoneT')));
   if (done.length) {
     const a = bySlug(done[0].slug) || { slug: done[0].slug }, url = shareUrlFor(a, done[0].url);
-    readyToast('“' + titleOf(a) + '” is ready.', copyWords(url), (button) => { const ready = lasting(a, url); ready.then(noteCopied); copyInto(button, ready, copyWords(url)); });
+    readyToast('“' + labelOf(a) + '” is ready.', copyWords(url), (button) => { const ready = lasting(a, url); ready.then(noteCopied); copyInto(button, ready, copyWords(url)); });
   }
 }
 const nounOf = (type) => (['html', 'md', 'jsx', 'tsx'].includes(type) ? 'page' : type === 'zip' ? 'site' : type === 'redirect' ? 'short link' : 'file');

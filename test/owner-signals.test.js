@@ -124,3 +124,13 @@ test('a record from an older version has nothing unread until a new answer', () 
   tallyAnswers(meta, [...old, { createdAt: '2030-01-03T00:00:00.000Z', decision: 'looks-good' }], old);
   assert.deepEqual([meta.answers.unread, meta.answers.yes], [1, 1]);
 });
+
+test('a client is named only when everyone being reported typed the same name', () => {
+  const at = (n) => `2030-01-0${n}T00:00:00.000Z`;
+  const yes = (n, name) => ({ createdAt: at(n), decision: 'looks-good', ...(name && { name }) });
+  const meta = { answers: {} };
+  tallyAnswers(meta, [yes(1, 'Blue')]);
+  assert.equal(meta.answers.by, 'Blue');
+  tallyAnswers(meta, [yes(1, 'Blue'), yes(2, 'Amber')]);
+  assert.equal(meta.answers.by, undefined, 'one of the two would be named for both');
+});
