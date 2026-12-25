@@ -88,7 +88,7 @@ A key carries one or more scopes; its effective level is the highest. Minting, l
 
 **Dashboard:** Press **Cmd+K** (**Ctrl+K** on Windows or Linux), type `token`, and select **New API key** to create a key without leaving the current view. You can also open **Connect** in the sidebar.
 
-Name the key, pick one scope and an expiry (30 days, 90 days, a year, never or a date), then select **Create key**. Copy the full token or the two `export` lines before you close the form. The dashboard shows the token only once. You can disable or revoke keys in **Connect**.
+In **Connect**, pick your tool, name the key and select **Make a key**. A key can add and change files unless you choose another scope, and it has no end date unless you set one. The dashboard shows it only once, inside the command to paste. You can turn off or remove keys in **Connect**.
 
 [Watch the 16-second recording of API key creation](command-palette.webp)
 

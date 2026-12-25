@@ -288,6 +288,7 @@ async function sendNotes(r, slug, releaseNotes) {
   const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), { releaseNotes });
   if (!p.ok) r.warn = [r.warn, 'The release notes were not saved (' + errText(p) + '). Add them on the file’s page.'].filter(Boolean).join(' ');
 }
+const sendJson = (method, url, body, onProgress) => upload(method, url, JSON.stringify(body), 'application/json', onProgress);
 async function sendSpec(spec, slug, onProgress) {
   if (spec.kind === 'zip' || spec.kind === 'app') return sendRaw(spec, slug, onProgress);
   let content = spec.content;
@@ -295,7 +296,7 @@ async function sendSpec(spec, slug, onProgress) {
   spec.content = content;
   const body = { content, type: spec.type, ...spec.fields };
   if (slug) body.slug = slug;
-  return api('POST', '/api/artifacts', body);
+  return sendJson('POST', '/api/artifacts', body, onProgress);
 }
 // Same name as a file already on the desk: offer to update it in place (same link) or copy.
 // An update takes the new content plus whatever the person chose in the form (access, project,
@@ -331,7 +332,7 @@ async function replaceInstead(spec, slug, onProgress) {
     if (spec.content === undefined) spec.content = spec.type === 'pdf' ? await readDataUrl(spec.file) : await spec.file.text();
     const body = { content: spec.content, type: spec.type, ...meta };
     if (vis) { body.visibility = vis; if (vis === 'password') body.password = f.password; }
-    r = await api('PUT', '/api/artifacts/' + encodeURIComponent(slug), body);
+    r = await sendJson('PUT', '/api/artifacts/' + encodeURIComponent(slug), body, onProgress);
   }
   if (r.ok && spec.kind === 'app' && vis === 'password') {
     const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), { visibility: 'password', password: f.password });
@@ -361,133 +362,5 @@ async function publishSpec(spec, onProgress, single) {
   return r;
 }
 
-// One run of publishes, one dialog of tickets, whatever the way in: New, drop or paste.
-async function runPublishes(specs, fromForm = false) {
-  // A drop or a paste lands here without passing a button.
-  const blocked = publishBlock();
-  if (blocked) return toast(blocked, { error: true });
-  PUBLISHED_NOW.clear();
-  $('dDoneT').textContent = specs.length === 1 ? 'Publishing…' : 'Publishing ' + specs.length + ' files…';
-  $('tickets').innerHTML = '';
-  $('doneNext').innerHTML = '';
-  $('doneFoot').innerHTML = `<button class="btn btn-blue" type="button" data-close>Done</button>`;
-  const tickets = specs.map((spec) => {
-    const t = document.createElement('div');
-    t.className = 'ticket';
-    t.innerHTML = `<p class="fname">${esc(spec.name)}</p><div class="tt">Publishing…</div><div class="prog" aria-hidden="true"><i></i></div>`;
-    $('tickets').appendChild(t);
-    return t;
-  });
-  openDlg($('dDone'), $('dDoneT'));
-  const done = [];
-  for (let i = 0; i < specs.length; i++) {
-    const spec = specs[i], t = tickets[i];
-    const bar = qs('.prog i', t);
-    // An uploaded page with a heading or <title> is named after it, as a paste is.
-    if (spec.nameTitle && spec.kind === 'inline' && TEXT_TYPES.has(spec.type)) {
-      try { spec.content = await spec.file.text(); const g = guessTitle(spec.type, spec.content); if (g) spec.fields.title = g; } catch {}
-    }
-    const r = await publishSpec(spec, (f) => {
-      bar.style.width = Math.round(f * 100) + '%';
-      qs('.tt', t).textContent = f < 1 ? 'Uploading ' + Math.floor(f * 100) + '%' : (spec.kind === 'app' ? 'Reading the build…' : 'Publishing…');
-    }, specs.length === 1);
-    if (!r.ok && specs.length === 1 && fromForm) return r;
-    if (r.ok && r.data.slug) PUBLISHED_NOW.add(r.data.slug);
-    if (r.ok && r.data.slug) done.push({ t, spec, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn });
-    else { t.classList.add('err'); qs('.tt', t).textContent = r.cancelled ? 'Not published.' : errText(r, 'Publish failed'); qs('.prog', t).remove(); }
-  }
-  if (done.length) {
-    await loadData();
-    for (const d of done) { S.rank.set(d.slug, -(++S.rankSeq)); S.landed.add(d.slug); }
-    renderAll();
-  }
-  for (const d of done) {
-    fillTicket(d.t, bySlug(d.slug) || { slug: d.slug, type: d.spec.type, title: d.spec.fields.title, visibility: d.spec.fields.visibility }, d.url, d.replaced);
-    if (d.warn) { const w = document.createElement('p'); w.className = 'err'; w.setAttribute('role', 'alert'); w.textContent = d.warn; d.t.insertBefore(w, qs('.cstate', d.t)); }
-  }
-  const drawn = done.filter((d) => AUTO_PREVIEW_TYPES.has(d.spec.type)).map((d) => d.slug);
-  if (S.previewsAuto && drawn.length) pollPreviews(drawn, 0);
-  const failed = specs.length - done.length;
-  $('dDoneT').textContent = !done.length ? 'Nothing was published' : failed ? done.length + ' published, ' + failed + ' failed' : done.length === 1 ? (done[0].replaced ? 'Updated, same link' : 'It’s on your desk') : done.length + ' files on your desk';
-  announce($('dDoneT').textContent);
-  if (done.length === 1) {
-    const a = bySlug(done[0].slug);
-    $('doneNext').innerHTML = `<p class="kick">What happens next</p><ul class="next">
-        <li>${ic('check')}<span><b>Share the link.</b> Nothing was copied for you; press Copy when you are ready.</span></li>
-        <li>${ic('rotate')}<span><b>Updating keeps the link.</b> Drop a new version with the same name, or use Replace on the file’s page.</span></li>
-        <li>${ic('clock')}<span><b>Change who can open it</b>, set an expiry or move it on the file’s page.</span></li></ul>`;
-    if (a) $('doneFoot').innerHTML = `<a class="btn" href="#a/${encodeURIComponent(a.slug)}" data-close>Open file page</a><button class="btn btn-blue" type="button" data-close>Done</button>`;
-  }
-}
-function shareUrlFor(a, minted) {
-  if (a.visibility === 'private' && minted) return minted;
-  return canonicalLink(a);
-}
-function accessLine(a, url) {
-  if (a.visibility === 'private') {
-    const exp = keyExpiry(url);
-    const end = Math.min(exp || Infinity, a.expiresAt ? Date.parse(a.expiresAt) : Infinity);
-    return ic('lock') + ' <span>Private link. The key in it works until <b>' + esc(Number.isFinite(end) ? fmtFull(end) : 'it lapses') + '</b>; rotate the link to cut off every copy sooner.</span>';
-  }
-  if (a.visibility === 'password') return ic('key') + ' <span>Asks for the password. Send the password separately: the link alone is not enough.</span>';
-  return ic('globe') + ' <span>Public. Anyone with this address can open it.</span>';
-}
-function fillTicket(t, a, mintedUrl, replaced) {
-  const url = shareUrlFor(a, mintedUrl);
-  t.classList.remove('err');
-  t.innerHTML = `<p class="fname">${esc(fileName(a))}</p><div class="tt">${esc(titleOf(a))}${replaced ? ' <span class="badge ok">new version</span>' : ''}</div>
-      <div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button" data-tcopy>${ic('copy')}Copy</button>${navigator.share ? `<button class="btn sm" type="button" data-tshare>${ic('share')}Share</button>` : ''}<a class="btn btn-ghost sm ib" href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer" aria-label="Open in a new tab">${ic('open')}</a></div>
-      <p class="hint" style="display:flex;gap:6px;align-items:flex-start">${accessLine(a, url)}</p>
-      <p class="cstate" role="status"></p>
-      <div class="pv-offer">${ic('image')}<span class="hint">${a.preview ? 'Has a preview image.' : S.previewsAuto && AUTO_PREVIEW_TYPES.has(a.type) ? 'A preview is being drawn for the desk. You can pick your own image instead.' : 'Add a preview image so this is easy to spot on the desk.'}</span><button class="btn sm" type="button" data-tpv>${a.preview ? 'Replace image' : 'Choose image'}</button></div>`;
-  qs('[data-tcopy]', t).addEventListener('click', () => {
-    const st = qs('.cstate', t);
-    copyText(url).then((ok) => {
-      st.className = 'cstate ' + (ok ? 'ok' : 'bad');
-      st.textContent = ok ? copyMessage(a, url) : 'Could not copy. Select the link and copy it by hand.';
-      if (!ok) copyByHand(url);
-    });
-  });
-  openWithKey(qs('a[target]', t), a);
-  const sh = qs('[data-tshare]', t);
-  if (sh) sh.addEventListener('click', () => navigator.share({ title: titleOf(a), url }).catch(() => {}));
-  qs('[data-tpv]', t).addEventListener('click', () => pickPreview(a, () => {
-    const o = qs('.pv-offer .hint', t);
-    if (o) o.textContent = 'Preview image set.';
-  }));
-}
-
-// Drop anywhere on the page: the files publish into the project on screen, private by default.
+// Dropping, pasting, the run of publishes and its result are in start.js.
 const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-let dragDepth = 0;
-addEventListener('dragenter', (e) => {
-  if (!hasFiles(e) || document.body.dataset.state !== 'app' || document.querySelector('dialog[open]')) return;
-  dragDepth++;
-  $('dragWhere').textContent = currentProject() ? 'Into ' + pathLabel(currentProject()) + ', private' : 'Private until you share it';
-  $('dragmask').classList.add('on');
-});
-addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; $('dragmask').classList.remove('on'); } });
-addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
-addEventListener('drop', (e) => {
-  if (!hasFiles(e)) return;
-  e.preventDefault();
-  dragDepth = 0;
-  $('dragmask').classList.remove('on');
-  if (document.body.dataset.state !== 'app' || document.querySelector('dialog[open]')) return;
-  const files = [...e.dataTransfer.files];
-  if (!files.length) return;
-  const fields = { project: currentProject(), visibility: 'private' };
-  const specs = [];
-  const bad = [];
-  for (const f of files) { const s = fileSpec(f, fields); if (s.error) bad.push(s.error); else specs.push(s); }
-  if (bad.length && !specs.length) return toast(bad[0], { error: true });
-  if (bad.length) toast(bad.join(' '), { error: true });
-  runPublishes(specs);
-});
-addEventListener('paste', (e) => {
-  if (document.body.dataset.state !== 'app' || e.target.closest('input,textarea,[contenteditable]') || document.querySelector('dialog[open]')) return;
-  const files = [...(e.clipboardData.files || [])].filter((f) => TYPE_BY_EXT[extOf(f.name)]);
-  if (files.length) { e.preventDefault(); openNew({ files }); return; }
-  const text = e.clipboardData.getData('text');
-  if (text && text.trim()) { e.preventDefault(); openNew({ text }); }
-});

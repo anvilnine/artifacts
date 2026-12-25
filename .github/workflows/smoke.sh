@@ -1887,7 +1887,8 @@ case "$(printf '%s' "$mcp_card" | mcp_text)" in
   "$BASE/a/ci-vis-default?k="*) ;;
   *) fail "MCP card lost the share link for a private artifact" ;;
 esac
-printf '%s' "$mcp_card" | grepq '"structuredContent":' || fail "MCP card returned no metadata"
+printf '%s' "$mcp_card" | grepq -F "\"structuredContent\":{\"url\":\"$BASE/a/ci-vis-default?k=" \
+  || fail "MCP card metadata lost the share link, and some clients show the model nothing else"
 if printf '%s' "$mcp_card" | grepq -E '"(password|tokenEpoch|visibilityId|keyId)":'; then
   fail "MCP card exposed internal metadata"
 fi

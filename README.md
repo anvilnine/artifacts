@@ -144,7 +144,7 @@ printf '<h1>Hello</h1>\n' > hello.html
 
 Click **Choose a file** in the dashboard, select `hello.html`, and click **Publish**. Open the link shown after the upload. The default address works on this computer. To share links with other people, set `BASE_URL` to an address they can reach. See [Deploying](docs/deploy.md).
 
-To publish from your terminal or an agent, create a key in the dashboard. See [CLI](docs/cli.md) and [MCP](docs/mcp.md) for the commands.
+To publish from your terminal or an agent, open **Connect** in the dashboard. Pick your tool, make a key, and paste what it shows. The same commands are in [CLI](docs/cli.md) and [MCP](docs/mcp.md).
 
 ## Documentation
 

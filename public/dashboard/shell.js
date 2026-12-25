@@ -228,6 +228,7 @@ function renderAll() {
   document.title = title + ' · ' + PRODUCT;
   syncBulk();
   afterRender();
+  renderStart();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -333,6 +334,7 @@ function commands() {
     ['New file', 'plus', () => openNew()],
     ['New project', 'folder-plus', () => newProject(currentProject())],
     ['New API key', 'key', openCommandKey, 'create tokens keys'],
+    ['Help and feedback', 'help', () => openHelp(), 'support bug idea question guides shortcuts getting started'],
   ];
   const active = isDesk(S.route) && S.tabs.get(locKey(S.route));
   if (active && S.route.name !== 'library') actions.push(['Tab menu', 'pin', () => tabActions($('tabMenu'), locKey(S.route))]);
@@ -441,7 +443,6 @@ async function signOut() {
   showLock(r.ok ? '' : 'Signed out here, but the other devices could not be signed out. Sign in and try again.');
 }
 $('logout').addEventListener('click', signOut);
-$('navHelp').addEventListener('click', (e) => { e.preventDefault(); helpAction()(); });
 async function signOutHere(button) {
   const done = busy(button, 'Signing out…');
   const r = await api('POST', '/api/auth/logout', { here: true });
@@ -458,7 +459,7 @@ function accountMenu(anchor) {
   openMenu(anchor, [
     { head: S.user + ' · ' + hostOf() },
     { label: isDark() ? 'Light theme' : 'Dark theme', icon: isDark() ? 'sun' : 'moon', act: toggleTheme },
-    { label: 'Help and feedback', icon: 'help', act: helpAction() },
+    { label: 'Help and feedback', icon: 'help', act: () => { anchor.focus(); helpAction()(); } },
     { label: 'Settings', icon: 'sliders', act: () => { location.hash = '#settings'; } },
     ...(cfg.hosted && cfg.accountUrl ? [{ label: 'Plan and billing', icon: 'open', act: () => window.open(cfg.accountUrl, '_blank', 'noopener') }] : []),
     { sep: true },

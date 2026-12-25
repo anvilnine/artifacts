@@ -432,7 +432,7 @@ function renderBanners() {
 }
 
 // Buttons that cannot work look off and say why. They stay focusable, so the reason can be found.
-const NEW_ACTIONS = '[data-new], #vFile [data-act=dup]';
+const NEW_ACTIONS = '[data-new], [data-publishes], #vFile [data-act=dup]';
 const REPLACE_ACTIONS = '#vFile [data-act=replace], #vFile [data-act=rebuild], #vFile [data-act=pv-up], #vFile [data-act=pv-regen], [data-version-restore]';
 const offReason = (el) => {
   if (el.matches(NEW_ACTIONS)) return publishBlock();
@@ -742,8 +742,8 @@ function renderContrast() {
   // The server keeps a stored accent that predates the rule: the viewer pages may still paint it
   // (when it passed the old 3:1 rule), but this dashboard uses its built-in accent instead.
   const legacy = !okL && legacyAccent(raw);
-  box.innerHTML = `<span class="${okL ? '' : 'fail'}"><i style="background:#FAF9FA;color:${hex(c)}">Aa</i>Light pages ${L.toFixed(1)}:1 ${okL ? 'readable' : 'needs 4.5'}</span>`
-    + `<span><i style="background:#201F37;color:${hex(dv)}">Aa</i>Dark pages ${ratio(dv, DARK_PAPER).toFixed(1)}:1</span>`
+  box.innerHTML = `<span class="${okL ? '' : 'fail'}"><i style="background:var(--page-paper);color:${hex(c)}">Aa</i>Light pages ${L.toFixed(1)}:1 ${okL ? 'readable' : 'needs 4.5'}</span>`
+    + `<span><i style="background:var(--page-paper-dark);color:${hex(dv)}">Aa</i>Dark pages ${ratio(dv, DARK_PAPER).toFixed(1)}:1</span>`
     + (legacy ? '<span class="fail">Saved before the 4.5:1 rule. A new colour has to pass it.</span>' : '');
 }
 

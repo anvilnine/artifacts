@@ -13,9 +13,6 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIR = path.join(ROOT, 'public/dashboard');
-// Not moved to the system yet. Take a name out once its screen is.
-const SKIP = ['connect.css'];
-
 const SPACE = [0, 2, 4, 8, 12, 16, 20, 24, 32, 48];
 // Small sizes: icons, controls and rows. From 100px up a size is layout, not a control.
 const SIZES = [...SPACE, 1, 18, 28, 36, 44, 56, 64, 72];
@@ -47,14 +44,15 @@ function judge(prop, written, art) {
   }
   if (/radius/.test(prop) && value.replace(/var\([^()]*\)/g, '').match(/\d*\.?\d+(px|r?em)/)) out.push('radius not from --r-*');
   if (prop === 'font' && !/^(var\(--t-[a-z]+\)( !important)?|inherit)$/.test(value)) out.push('type not from --t-*');
-  if (prop === 'font-size' && !/^(var\(--[\w-]+\)( !important)?|inherit)$/.test(value)) out.push('type size not from a token');
+  if (prop === 'font-size' && !/^(var\(--[\w-]+\)( !important)?|inherit|0)$/.test(value)) out.push('type size not from a token');
   // Two weights on one line is the range an @font-face file covers.
   if (prop === 'font-weight' && !value.includes(' ') && !WEIGHTS.includes(value)) out.push('weight outside 400 to 800');
   if (prop === 'line-height' && !LINE_HEIGHTS.includes(value) && !value.startsWith('var(')) out.push('line height outside the scale');
   if (prop === 'box-shadow' || prop === 'filter') {
-    // A soft shadow is elevation, and elevation has three levels.
-    const soft = layers(value).some((l) => !l.includes('var(--lift-') && /^\s*(inset\s+)?-?[\d.]+(px)?\s+-?[\d.]+(px)?\s+[1-9][\d.]*px/.test(l));
-    if (soft || /drop-shadow\(/.test(value)) out.push('shadow not from --lift-*');
+    // A soft shadow is elevation (--lift-*) or the fire's glow (--glow-*). A hard one, with no
+    // blur, is the lifted sheet's offset.
+    const soft = layers(value).some((l) => /^\s*(inset\s+|drop-shadow\(\s*)?-?[\d.]+(px)?\s+-?[\d.]+(px)?\s+[1-9][\d.]*px/.test(l));
+    if (soft) out.push('shadow not from --lift-* or --glow-*');
   }
   return out;
 }
@@ -117,7 +115,7 @@ function main(args) {
   const named = args.filter((a) => a !== '--inline');
   const files = named.length
     ? named.map((f) => path.resolve(f))
-    : readdirSync(DIR).filter((f) => f.endsWith('.css') && !SKIP.includes(f)).sort().map((f) => path.join(DIR, f));
+    : readdirSync(DIR).filter((f) => f.endsWith('.css')).sort().map((f) => path.join(DIR, f));
   const results = files.map((f) => [f, checkCss(readFileSync(f, 'utf8'), { tokens: path.basename(f) === 'base.css' })]);
   if (inline) {
     const pages = [path.join(ROOT, 'public/index.html'), ...readdirSync(DIR).filter((f) => f.endsWith('.js')).map((f) => path.join(DIR, f))];
@@ -128,7 +126,6 @@ function main(args) {
     for (const f of found) console.log(`${path.relative(ROOT, file)}:${f.line}  ${f.why}  (${f.prop}: ${f.value.slice(0, 80)})`);
     count += found.length;
   }
-  if (!named.length) console.log(`Not checked: ${SKIP.join(', ')}. Name one to check it.`);
   console.log(count ? `${count} values outside the system` : 'Every value is from the system.');
   if (count) process.exitCode = 1;
 }

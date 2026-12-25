@@ -25,7 +25,7 @@
   --qr-bg: #FFFFFF; --qr-ink: #0C0B15;
   /* The light colours of the pages visitors see (lib/page-style.js), for drawings of them. */
   --page-wall: #E7E9F8; --page-paper: #FAF9FA; --page-raised: #FFFFFF; --page-ink: #0C0B15; --page-muted: #4B4766; --page-faint: #625E80;
-  --page-line: #C9C6DF; --page-edge: #847FA9; --page-rule: #E3E1EE; --page-fold: #D7D5E7;
+  --page-line: #C9C6DF; --page-edge: #847FA9; --page-rule: #E3E1EE; --page-fold: #D7D5E7; --page-paper-dark: #201F37;
   --srgb: 40, 34, 90; --rim: transparent; --shadow: #C3C0DF; --scrim: rgba(20, 18, 40, .38);
   --st-private: #4B4766;
   --acc: var(--dk-accent, #2E16DF);
@@ -64,6 +64,11 @@
   --ease: cubic-bezier(.2, .85, .25, 1); --spring: cubic-bezier(.3, 1.6, .45, 1);
   --fast: 120ms; --move: 200ms; --slow: 320ms;
   --moment-land: 550ms; --moment-flare: 1400ms; --moment-wait: 1200ms;
+  /* The first run: a page coming out of the kiln, the first one ever, and the pauses between. */
+  --moment-page: 450ms; --moment-first: 900ms; --moment-beat: 250ms; --moment-patience: 600ms;
+  /* The kiln door and fire keep their colours in both themes. The fire is the one warm glow. */
+  --kiln-night: #0C0B15; --kiln-rim: #FF8A19; --kiln-glow: #FFD134;
+  --glow-box: 0 0 48px -8px var(--flame); --glow-near: drop-shadow(0 0 24px var(--flame)); --glow-far: drop-shadow(0 0 32px var(--flame));
   /* Layout. */
   --rail: 248px; --rail-compact: 72px; --main-max: 1600px; --topbar: 56px; --bnav: 64px;
   --dlg: 560px; --dlg-narrow: 440px; --cmd: 640px; --card-min: 240px; --lock: 400px; --side: 400px; --list: 400px;

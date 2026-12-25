@@ -1,4 +1,4 @@
-/* The library: tools, tabs, cards, folders, the table, empty desk, first run, selection bar, drag, trash. */
+/* The library: tools, tabs, cards, folders, the table, empty desk, selection bar, drag, trash. */
 .file-more { float: right; position: relative; z-index: 2; }
 .sheet > .file-more { position: absolute; top: var(--s1); right: var(--s3); }
 @media (pointer: coarse) { .sheet > .file-more { top: calc(var(--s1) * -1); right: var(--s1); } }
@@ -216,16 +216,6 @@ body.has-bulk main { padding-bottom: calc(var(--bulk-h, 56px) + var(--s8) + var(
 .dragmask b { display: block; font: var(--t-page); font-stretch: 88%; letter-spacing: -.02em; }
 .dragmask span { display: block; margin-top: var(--s2); color: var(--muted); font: var(--t-strong); overflow-wrap: anywhere; }
 
-/* first run */
-.empty { max-width: calc(var(--s8) * 20); margin: var(--s3) auto 0; }
-.empty .lift { max-width: var(--cmd); margin: 0 auto var(--s8); }
-.empty .h1 { font: var(--t-hero); margin: var(--s3) 0; }
-.empty .lead { color: var(--muted); margin: 0 0 var(--s4); font: var(--t-lead); }
-.paths { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s4); }
-.paths .panel { margin: 0; }
-.paths h2 { margin: var(--s1) 0 var(--s2); }
-.paths p { color: var(--muted); }
-
 @media (min-width: 761px) and (max-width: 900px) {
   .tbl .c-upd { display: none; }
 }
@@ -267,8 +257,6 @@ body.has-bulk main { padding-bottom: calc(var(--bulk-h, 56px) + var(--s8) + var(
   .bulk #bCopy { grid-column: 1 / -1; }
   .bulk #bClear { position: absolute; top: var(--s2); right: var(--s2); width: var(--ctl-touch); }
   body.has-bulk main { padding-bottom: calc(var(--bnav) + var(--s8) + var(--bulk-h, 160px) + env(safe-area-inset-bottom)); }
-  .paths { grid-template-columns: minmax(0, 1fr); }
-  .empty .lift { margin-bottom: var(--s6); }
 }
 @media (max-width: 480px) {
   .foot { display: grid; grid-template-columns: repeat(3, 1fr); justify-items: center; margin-inline: calc(var(--s2) * -1); }

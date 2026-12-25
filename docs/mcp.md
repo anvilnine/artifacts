@@ -2,6 +2,8 @@
 
 Let Claude Code, Codex, or any MCP client publish artifacts with one tool call. ([← back to README](../README.md))
 
+The quickest way is the dashboard's **Connect** page: pick your tool, make a key, and paste what it shows, with your address and key already in it. The commands below are the same ones by hand.
+
 The server exposes a streamable HTTP endpoint at `/mcp`, bearer-authenticated. Registry listing: [`io.github.anvilnine/artifacts`](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.anvilnine/artifacts).
 
 Authenticate with a scoped [managed API key](auth.md) (or the bootstrap `ARTIFACTS_API_KEY`). The key's scope gates the tools: `read` allows `list_artifacts`; `publish` allows the mutation tools; `delete_artifact` needs `full`. Mint a `publish` key for a client that should publish but never delete. A tool called beyond the key's scope comes back as a normal tool result flagged `isError`, naming the scope it wanted. A client that only watches for JSON-RPC errors will miss it.
@@ -79,15 +81,15 @@ No MCP tool for zip sites, because the payload is a binary archive. Use the [CLI
 
 ## T3 Code
 
-1. In Dropkiln, open **Connect** and create a **Publish** key. Select **T3 Code** to copy your server URL.
-2. In T3 Code, open **Settings > Tools** and add an HTTP MCP server named `Dropkiln`. Use the URL you copied, such as `https://artifacts.example.com/mcp`.
+1. In Dropkiln, open **Connect**, select **T3 Code** and make a key. The page shows the name, URL and header to copy.
+2. In T3 Code, open **Settings > Tools** and add an HTTP MCP server named `dropkiln`, with a URL such as `https://artifacts.example.com/mcp`.
 3. Add an `Authorization` header. Enter `Bearer ` followed by your key and mark the value **Secret**.
-4. Start a new session and ask your agent to publish a private draft.
+4. Start a new thread and ask your agent to publish a private draft.
 
 Supported [T3 Code sessions](https://t3.codes/docs/html-renders) with Codex or Claude Code
 show a card with **Open**, **Copy link** and **Details**. Details opens the dashboard
 where you can sign in to manage access and versions. Anyone holding a private link can
-open the artifact. Other clients still receive the URL as text.
+open the artifact. Other clients still receive the URL, as text and as `url` in the result.
 
 Ask for a revision in the same thread. Use `update_artifact` with the same slug and
 explicit original type. Existing access and expiry stay unchanged when omitted.
@@ -104,20 +106,28 @@ expires or you revoke access.
 ## Claude Code
 
 ```bash
-claude mcp add --transport http artifacts https://artifacts.example.com/mcp \
+claude mcp add --transport http dropkiln https://artifacts.example.com/mcp \
   --header "Authorization: Bearer ${ARTIFACTS_API_KEY}" --scope user
 ```
+
+To replace an old key, run `claude mcp remove dropkiln --scope user` first.
 
 ## Codex CLI (`~/.codex/config.toml`)
 
 ```toml
-[mcp_servers.artifacts]
+[mcp_servers.dropkiln]
 url = "https://artifacts.example.com/mcp"
 bearer_token_env_var = "ARTIFACTS_API_KEY"
 ```
+
+## Claude.ai and Cursor
+
+- **Claude.ai** (web and desktop): add a custom connector with the `/mcp` URL, choose no sign-in, and add the `authorization` request header `Bearer <key>`. The server has to be public and on HTTPS. See [Claude's guide](https://claude.com/docs/connectors/custom/remote-mcp).
+- **Cursor**: put the server under `mcpServers` in `~/.cursor/mcp.json`, with `url` and `headers`. See [Cursor's guide](https://cursor.com/docs/mcp).
+- **ChatGPT** on the web cannot send a key, so it cannot connect yet ([OpenAI's guide](https://developers.openai.com/plugins/build/auth)).
 
 ## Any other agent (scripts, …)
 
 No MCP needed. One curl call does it (see the [REST API](api.md)). Suggested snippet for a global CLAUDE.md / AGENTS.md:
 
-> To publish an HTML/JSX/Markdown page, a BPMN process map or a redirect, use the `artifacts` MCP `publish_artifact` tool, or `POST https://artifacts.example.com/api/artifacts` with `Authorization: Bearer $ARTIFACTS_API_KEY` and JSON `{content, type, slug?}`. Artifacts default to **private**, so the returned `url` is a capability link (`?k=…`) that is immediately viewable; hand out the whole URL. Add `"visibility":"public"` for a bare, shareable link. All artifacts are non-indexed.
+> To publish an HTML/JSX/Markdown page, a BPMN process map or a redirect, use the `dropkiln` MCP `publish_artifact` tool, or `POST https://artifacts.example.com/api/artifacts` with `Authorization: Bearer $ARTIFACTS_API_KEY` and JSON `{content, type, slug?}`. Artifacts default to **private**, so the returned `url` is a capability link (`?k=…`) that is immediately viewable; hand out the whole URL. Add `"visibility":"public"` for a bare, shareable link. All artifacts are non-indexed.
