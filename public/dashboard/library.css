@@ -17,6 +17,9 @@
   .viewseg em { display: none; }
 }
 
+.lib-notice { display: flex; align-items: flex-start; gap: var(--s2); margin-bottom: var(--s3); padding: var(--s2) var(--s3); border-radius: var(--r-ctl); background: var(--warn-bg); color: var(--ink); font: var(--t-small); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent); overflow-wrap: anywhere; }
+.lib-notice svg.i { width: var(--i-s); height: var(--i-s); margin-top: var(--s-row); color: var(--warn); }
+
 /* ---- folder tabs ---- */
 .tab-strip { display: flex; gap: var(--s2); align-items: center; position: relative; z-index: 1; margin-bottom: calc(var(--s-row) * -1); }
 .tab-strip .btn { flex: none; }

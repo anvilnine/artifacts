@@ -159,6 +159,8 @@ async function checkChanges(items, op) {
       const inTrash = binned.has(a.slug);
       item.done = answered && (inTrash ? !!op.trash : !!op.remove);
       item.state = inTrash ? 'In Trash' : 'No longer at this address';
+      // The state says it all, unless the request itself failed for another reason.
+      if (result?.status === 404 || result?.data?.code === 'changed_elsewhere' || result?.data?.code === 'artifact_in_trash') item.why = inTrash ? 'It was moved there somewhere else.' : 'It was renamed or deleted somewhere else.';
       if (!inTrash && op.remove) forget(a.slug);
     } else {
       const matches = matchesChange(current, op);
@@ -202,7 +204,7 @@ function reportChanges(left, changed, undoable, op) {
   const retry = left.filter((item) => item.retry).length;
   $('batchTitle').textContent = reportTitle(left, op);
   $('batchSum').textContent = op.rename ? 'Rename the project again to move what is left.'
-    : [changed ? plural(changed, 'file') + ' changed.' : 'Nothing changed.', unknown ? 'The server did not answer, so it is not known how these are.' : ''].filter(Boolean).join(' ');
+    : [changed ? plural(changed, 'file') + ' changed, ' + left.length + ' did not.' : 'Nothing changed.', unknown ? 'The server did not answer, so it is not known how these are.' : ''].filter(Boolean).join(' ');
   $('batchList').innerHTML = left.map((item) => reportRow(op.rename ? { ...item, hint: '' } : item)).join('');
   $('batchList').scrollTop = 0;
   undo.hidden = !undoable;
