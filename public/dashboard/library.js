@@ -644,8 +644,7 @@ function renameTitle(a) {
       return toast('This file was changed somewhere else. Press Enter to save your title over it.', { error: true });
     }
     a.title = title;
-    if (r.data.updatedAt) a.updatedAt = r.data.updatedAt;
-    else await readStamps([{ a, saved: a }]);
+    a.updatedAt = r.data.updatedAt;
     if (isDesk(S.route)) {
       renderLibrary();
       fileElements.get(a.slug)?.querySelector('.ttl, .t a')?.focus();
@@ -797,11 +796,29 @@ function headText(r) {
   }
   return plural(views.has(r.name) ? S.items.filter(views.get(r.name).has).length : S.items.length, 'file');
 }
+// Links that point at this computer only, seen from another address: said once, above the files.
+// A hosted copy has nothing its owner could set.
+const onThisComputer = (host) => /^(localhost|.+\.localhost|\[::1?\]|0\.0\.0\.0|127(\.\d+){3})$/.test(host.replace(/\.$/, ''));
+function libraryNotice() {
+  if (!S.cfg || S.cfg.hosted || onThisComputer(location.hostname)) return '';
+  const base = S.artifactUrl || S.baseUrl;
+  const name = S.artifactUrl && S.artifactUrl !== S.baseUrl ? 'CONTENT_URL' : 'BASE_URL';
+  let url = null;
+  try { url = new URL(base); } catch {}
+  if (url && /^https?:$/.test(url.protocol) && !onThisComputer(url.hostname)) return '';
+  const what = url && /^https?:$/.test(url.protocol)
+    ? `Shared links point to <code>${esc(url.host)}</code>, so they do not open on other devices. Set <code>${name}</code> to an address others can reach, then restart the server.`
+    : `Shared links start with <code>${esc(base)}</code>, which is not a complete address. Set <code>${name}=${esc(location.origin)}</code> or the like, then restart the server.`;
+  return `${ic('off')}<span>${what} <a href="https://github.com/anvilnine/artifacts/blob/main/docs/deploy.md#links-point-to-localhost" target="_blank" rel="noopener noreferrer">How to set it</a></span>`;
+}
 function renderHead() {
   const r = S.route;
   $('libTitle').textContent = r.name === 'project' ? leafOf(r.path) : views.get(r.name)?.label || 'Library';
   // No count before the list has arrived, or when it never did.
   $('libSub').textContent = headText(r);
+  const notice = libraryNotice();
+  if ($('libNotice').innerHTML !== notice) $('libNotice').innerHTML = notice;
+  $('libNotice').hidden = !notice;
 }
 function renderLibrary() {
   const r = S.route;
@@ -812,6 +829,7 @@ function renderLibrary() {
   fileElements.clear();
   deskFiles = [];
   renderHead();
+  syncArrivals();
   const searchScope = r.name === 'project' ? leafOf(r.path) + ' and below' : views.get(r.name)?.label || 'all files';
   $('search').placeholder = 'Search ' + searchScope;
   $('search').setAttribute('aria-label', 'Search ' + searchScope);
@@ -1340,8 +1358,8 @@ async function renameProject(from, to, opts) {
     let merge = false;
     if (S.projects.has(to)) { if (!(await offer())) return false; merge = true; }
     let r = await api('POST', '/api/projects/rename', merge ? { from, to, merge } : { from, to });
-    // By code, never by the words. A server without codes answers 409 for this only.
-    if (r.status === 409 && !merge && (r.data.code === 'name_taken' || !r.data.code)) {
+    // By code, never by the words.
+    if (!merge && r.data.code === 'name_taken') {
       if (!(await offer())) return false;
       r = await api('POST', '/api/projects/rename', { from, to, merge: true });
     }
@@ -1383,24 +1401,24 @@ function projectMenu(anchor, p) {
     { label: 'Open', icon: 'folder', act: () => { location.hash = projHash(p); } },
     ...(depthOf(p) < 4 ? [{ label: 'New sub-project', icon: 'folder-plus', act: () => newProject(p) }] : []),
     { label: 'Rename', icon: 'edit', act: async () => {
-      const name = await ask({ title: 'Rename ' + leafOf(p), body: 'Everything inside keeps its place. Links to the files do not change.', input: { label: 'Name', value: leafOf(p), maxlength: 64 }, okText: 'Rename',
+      const name = await ask({ title: 'Rename ' + pathLabel(p), body: 'Everything inside keeps its place. Links to the files do not change.', input: { label: 'Name', value: leafOf(p), maxlength: 64 }, okText: 'Rename',
         validate: (v) => { const to = normPath((parentOf(p) ? parentOf(p) + '/' : '') + v.replace(/\//g, ' ')); return pathError(to) || (!S.projectsApi && to !== p && S.projects.has(to) ? pathLabel(to) + ' already exists.' : ''); } });
       if (name === null) return;
       const to = normPath((parentOf(p) ? parentOf(p) + '/' : '') + name.replace(/\//g, ' '));
       if (await renameProject(p, to)) toast('Renamed to ' + leafOf(to) + '.');
     } },
     { label: 'Move to…', icon: 'move', act: async () => {
-      const dest = await pickProject('Move ' + leafOf(p), parentOf(p), { rootLabel: 'Top level', okText: 'Move', disable: (q) => under(q, p) || depthOf(q) + 1 + maxDepthBelow(p) > 4 });
+      const dest = await pickProject('Move ' + pathLabel(p), parentOf(p), { rootLabel: 'Top level', okText: 'Move', disable: (q) => under(q, p) || depthOf(q) + 1 + maxDepthBelow(p) > 4 });
       if (dest !== null) moveProject(p, dest);
     } },
     { sep: true },
     { label: 'Delete', icon: 'trash', danger: true, act: async () => {
-      if (info.descendants) return ask({ title: leafOf(p) + ' is not empty', body: 'It holds ' + plural(info.descendants, 'file') + '. Move or delete them first; a project is only deleted once nothing is inside.', noOk: true, cancelText: 'OK' });
+      if (info.descendants) return ask({ title: pathLabel(p) + ' is not empty', body: 'It holds ' + plural(info.descendants, 'file') + '. Move or delete them first; a project is only deleted once nothing is inside.', noOk: true, cancelText: 'OK' });
       // Files deleted a moment ago are still on the server until their Undo runs out. Say so,
       // and send those deletes first, or the server would count them and refuse.
       const pend = [...S.pendingDeletes.values()].filter((a) => under(a.project, p)).length;
       const body = (childrenOf(p).length ? 'Its empty sub-projects go with it.' : 'It is empty, so no file is touched.') + (pend ? ' The ' + plural(pend, 'file') + ' you just deleted from it go for good now, with no Undo.' : '');
-      if (!(await confirmDlg('Delete ' + leafOf(p) + '?', body, 'Delete project', true))) return;
+      if (!(await confirmDlg('Delete ' + pathLabel(p) + '?', body, 'Delete project', true))) return;
       await flushDeletes((a) => under(a.project, p));
       if (S.projectsApi) {
         const r = await api('DELETE', '/api/projects?path=' + encodeURIComponent(p));
