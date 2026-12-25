@@ -109,6 +109,7 @@ import {
   wantsHtmlPage,
   NEEDS_KEY_COPY, NOT_FOUND_COPY,
   EXPIRED_COPY,
+  TROUBLE_COPY,
   TICKET_COPY,
   NOT_FOUND_TEXT,
   EXPIRED_TEXT,
@@ -1027,6 +1028,8 @@ function deadLink(req, res) {
 function expired(res) {
   return sendStatusCard(res, 410, EXPIRED_COPY);
 }
+
+const sendTrouble = (res, status) => sendStatusCard(res, status, TROUBLE_COPY, { 'Cache-Control': 'no-store' });
 
 function sendStatusCard(res, status, copy, headers = {}) {
   return res.status(status).set({
@@ -6000,6 +6003,9 @@ app.use((err, req, res, next) => {
   const publishing = ['POST', 'PUT'].includes(req.method) && PUBLISH_PATH.test(req.path);
   if (publishing && hasScope(identify(req)?.scopes ?? [], 'publish')) usage.failed(err);
   const answer = clientFacingError(err);
+  // A person who followed a link reads this, so no data and no words about storage.
+  const visitor = req.method === 'GET' && req.path.startsWith('/a/') && wantsHtmlPage(req.headers.accept);
+  if (visitor && answer?.status === 503) return sendTrouble(res.set('Retry-After', String(answer.retryAfter)), 503);
   if (answer) {
     let message = answer.message;
     if (publishing && !req.smallBody && err.type === 'entity.too.large') {
@@ -6013,6 +6019,7 @@ app.use((err, req, res, next) => {
     return refuse(res, { ...answer, message });
   }
   console.error(err);
+  if (visitor) return sendTrouble(res, 500);
   refuse(res, { status: 500, message: 'internal server error' });
 });
 

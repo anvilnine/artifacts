@@ -25,5 +25,10 @@ test('a visitor cannot stop the server, and neither can a read that fails', asyn
     await writeFile(`${path.join(srv.dataDir, 'artifacts', 'one', 'meta.json')}.fail`, '');
     assert.equal((await fetch(srv.base + page, { method })).status, 500, page);
   }
+  // A person gets a page, and nothing about it is kept.
+  await writeFile(`${path.join(srv.dataDir, 'artifacts', 'one', 'meta.json')}.fail`, '');
+  const page = await fetch(`${srv.base}/a/one`, { headers: { accept: 'text/html' } });
+  assert.deepEqual([page.status, page.headers.get('cache-control'), page.headers.get('content-type')], [500, 'no-store', 'text/html; charset=utf-8']);
+  assert.match(await page.text(), /This page is taking a break/);
   assert.equal((await fetch(`${srv.base}/a/one?raw=1`)).status, 200);
 });

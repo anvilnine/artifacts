@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { fillShell } from '../lib/shells.js';
 import { notFoundBrandSlots } from '../lib/branding.js';
-import { wantsHtmlPage, NOT_FOUND_COPY, EXPIRED_COPY } from '../lib/status-page.js';
+import { wantsHtmlPage, NOT_FOUND_COPY, EXPIRED_COPY, TROUBLE_COPY } from '../lib/status-page.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SHELL = readFileSync(join(here, '..', 'shells', 'not-found.html'), 'utf8');
@@ -29,13 +29,13 @@ test('curl, fetch and a sub-resource read keep the plain body', () => {
 });
 
 test('neither card ships an unfilled slot', () => {
-  for (const copy of [NOT_FOUND_COPY, EXPIRED_COPY]) {
+  for (const copy of [NOT_FOUND_COPY, EXPIRED_COPY, TROUBLE_COPY]) {
     assert.doesNotMatch(render(copy), /\{\{[A-Z_]+\}\}/);
   }
 });
 
 test('both cards tell a crawler to stay away', () => {
-  for (const copy of [NOT_FOUND_COPY, EXPIRED_COPY]) {
+  for (const copy of [NOT_FOUND_COPY, EXPIRED_COPY, TROUBLE_COPY]) {
     assert.match(render(copy), /name="robots" content="noindex, nofollow"/);
   }
 });
