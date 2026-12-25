@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please report vulnerabilities privately via [GitHub Security Advisories](https://github.com/anvilnine/artifacts/security/advisories/new) — do not open a public issue. You should get a response within a few days.
+Please report vulnerabilities privately via [GitHub Security Advisories](https://github.com/anvilnine/artifacts/security/advisories/new). Do not open a public issue. You get a reply within 30 days.
 
 ## Security model (what is and isn't a bug)
 

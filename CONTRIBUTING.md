@@ -1,6 +1,30 @@
 # Contributing
 
-Thanks for your interest! This is a small, dependency-light project — contributions that keep it that way are the most welcome.
+Thanks for your interest! This is a small project with few dependencies. Contributions that keep it
+that way are the most welcome.
+
+## Before you start
+
+- **A fix** goes straight to a pull request. A fix makes something work the way the docs or the
+  screen already say it does.
+- **A feature, or a new package** of any kind, needs an [issue](https://github.com/anvilnine/artifacts/issues/new/choose)
+  first, so you do not build something we cannot take. The small footprint is a feature.
+- **AI help** is fine if you can explain the change yourself: what it does, why, and how you checked
+  it.
+- **No contributor agreement** to sign. Your contribution is under the [MIT license](LICENSE) of this
+  repository.
+
+## When we answer
+
+You get a reply to an issue or a pull request within 30 days. A reply is not yet a review
+or a merge. Never report a security problem in public: [SECURITY.md](SECURITY.md) says where it goes
+and how soon we answer.
+
+## Adding things
+
+- [A storage backend](docs/adding-a-storage-backend.md)
+- [A file format](docs/adding-a-file-format.md)
+- [A setup recipe for an agent](docs/adding-a-setup-recipe.md)
 
 ## Dev setup
 
@@ -31,6 +55,9 @@ npm run check -- unit
 ```
 
 CI runs the same smoke suite against every storage backend and the Docker image.
+
+A self-hosted server has to work with no Cloud account and no outside service. A unit test,
+`test/offline.test.js`, refuses every outside connection and fails if the server tries one.
 
 Add a test only when it would catch a bug a reviewer could miss: auth and access, escaping, size
 limits, data loss, or a regression you just fixed. HTTP-visible behaviour goes in `smoke.sh`; a case
@@ -157,7 +184,6 @@ lookup and remove the badge until these are fixed:
 
 ## Pull requests
 
-- Keep PRs focused — one change per PR.
+- Keep PRs focused: one change per PR.
 - Match the existing style (plain ESM, no framework, no build tooling).
-- New runtime dependencies need a good reason; the small footprint is a feature.
 - Explain the "why" in the PR description, especially for security-touching changes (anything under `/a/:slug` serving, zip extraction, or auth).
