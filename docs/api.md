@@ -17,6 +17,7 @@ PATCH  /api/artifacts/:slug/versions {limit: 1..10}   → {limit, versions}   [f
 GET    /api/artifacts/:slug/versions/:id              → {id, type, updatedAt, size, excerpt}   [full]
 POST   /api/artifacts/:slug/versions/:id/restore {visibility?} → {slug, type}   [full]
 GET    /api/trash                         [full]
+GET    /api/trash/:slug/source            original of a file in Trash; a zip site comes back as a new zip   [full]
 POST   /api/artifacts/:slug/trash         [full]
 POST   /api/trash/:slug/restore           [full]
 DELETE /api/trash/:slug?trashedAt=<ISO>   [full]
@@ -35,12 +36,13 @@ PUT    /api/projects/access  {path, access: shared|separate} → {path, access} 
 DELETE /api/projects?path=<path>                                             → {deleted}   [publish]
 GET    /api/config                                                           → {frame: {enabled, default}, md: {font, width, size, theme}, branding: {productName, logoUrl, faviconUrl, accentColor, footerText}, baseUrl, previews: {auto}}   [read]
 PUT    /api/config           {frame?: {enabled?, default?}, md?: {font?, width?, size?, theme?}, branding?: {productName?, logoUrl?, faviconUrl?, accentColor?, footerText?}} → updated config   [full]
-GET    /api/usage            counts of what this server holds, and the report setting   → {report, reporting: {available, enabled, url, lastSentAt, lastError}}   [full]
+GET    /api/usage            counts, the report setting and the room used   → {report, reporting: {available, enabled, url, lastSentAt, lastError}, limits}   [full]
 PUT    /api/usage            {enabled: boolean} turns the daily report on or off      → same as GET   [full]
 GET    /a/:slug              rendered artifact, framed when active (public unless private/password)
 GET    /a/:slug?k=<token>    capability-link exchange: sets the unlock cookie, 302s to a clean URL (private/password)
 GET    /a/:slug?raw=1        bare artifact without the frame
 GET    /api/artifacts/:slug/source  original source with read scope; a zip site comes back as a new zip of its files
+GET    /api/export           one zip with the original of every file, and files.json   [full]
 GET    /a/:slug/source       original uploaded source, text/plain (for a redirect, the stored target; for a pdf, the file as an attachment)
 GET    /a/:slug/file.pdf     a pdf artifact's file, application/pdf (?download=1 for an attachment; a falsy value renders inline)
 GET    /a/:slug/<Name>-<version>.<ext>  an app build's file as an attachment; also at /a/:slug/app.<ext> (?t=<install token> on private/password builds)
@@ -52,6 +54,16 @@ The `[read|publish|full]` tag on each route is the minimum key scope required (`
 
 Semantics:
 
+- A refusal is `{"error": "..."}`. Three of them, and a busy export, also carry a `code`, for a client that has to tell two answers with one status apart:
+
+  | `code` | Status | Meaning |
+  |---|---|---|
+  | `name_taken` | 409 | Another file, or one in Trash, has this address. |
+  | `no_room_files` | 409 | The server holds as many files as it may. Move one to Trash. |
+  | `no_room_storage` | 413 | The upload does not fit. Delete files from Trash or keep fewer earlier versions. |
+  | `export_running` | 429 | A download of everything is already running. `Retry-After` says when to try again. |
+
+- `limits` in `GET /api/usage` is `null` unless `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` is set. Otherwise it is `{bytes, parts: {current, versions, previews, trash}, files, limitBytes, limitFiles}`. The four parts add up to `bytes`. A file in Trash counts under `trash` with its versions and preview.
 - Body limits by caller: a key with `publish` scope or better, and an admin session, get 10 MB of JSON (50 MB on the zip route, `APP_MAX_MB` on the app routes, 200 MB by default). Everyone else gets 256 kB, because no route here takes a bigger body below `publish` scope. The credential routes (`/api/auth/*`, `/a/:slug/unlock`) get 16 kB whoever is calling.
 - Over whichever body limit applied is a `413` with `{"error":"body too large: the limit on this request is 256 kb"}`, naming the limit the request actually hit rather than every limit there is. A body the JSON parser refuses is a `400` with `{"error":"invalid JSON body: expected a JSON object"}`, which includes a bare `null`, `"x"`, `5` or `true`: the parser is in strict mode, so only an object or an array counts as a body. A body the parser refuses before it gets that far answers its own `4xx` carrying the parser's own message, and the full set is `invalid JSON body: expected a JSON object` (400), `unsupported charset "X"` (415), `unsupported content encoding "X"` (415), `content encoding unsupported` (415), `request aborted` (400) and `request size did not match content length` (400). Each one repeats only what the request itself carried. Everything else is a `500` with `{"error":"internal server error"}` and nothing else, apart from the one `503` in the write-queue bullet below, so a 5xx still never means your request was malformed.
 - Large bodies from a caller below `publish` scope are capped: 20 a minute per client IP, counting any request that carries a body and declares 256 kB or more in `Content-Length`, whatever its method or route. A chunked body declares no length and never counts; the 256 kB parser below is what bounds it. Over the budget is a `429` with `Retry-After` and `{"error":"too many large publishes, try again later"}`. The check runs above the body parser, so a refused request is never buffered. A key that may publish and an admin session never count against it, and an ordinary write is a few kB and never touches it. See [rate limiting and the edge](deploy.md#rate-limiting-and-the-edge).
@@ -82,6 +94,32 @@ Semantics:
   - `DELETE /api/projects?path=<path>` removes an empty project and every created path under it. A `409` names how many artifacts are still at or under it; move or delete those first.
   - Created paths live in one reserved key next to `config.json` (`DATA_DIR/artifacts/projects.json` on the local backend). Nothing is written until the first project is created, and a hand-edited entry this build refuses is skipped.
   - Known limit: project writes are ordered within one process only. Two replicas creating, deleting or renaming projects at the same moment each read, change and write `projects.json`, and the last write wins, so an empty folder one of them created can disappear. Artifacts are not affected (their `project` lives on each artifact). `config.json` behaves the same way.
+
+## Getting your files back
+
+The signed-in owner and a key with `full` scope can download the original of every file, whatever its state. This also works when `SERVICE_MODE` is `closed`. What a visitor can open does not change, and a `read` or `publish` key can read no more than before.
+
+| File | Route |
+|---|---|
+| Live, turned off or expired | `GET /api/artifacts/:slug/source` |
+| In Trash | `GET /api/trash/:slug/source` |
+| Everything at once | `GET /api/export` |
+
+```bash
+curl -f -H "Authorization: Bearer $ARTIFACTS_API_KEY" -o library.zip https://artifacts.example.com/api/export
+```
+
+A dashboard session needs its `X-Artifacts-Csrf` header, as on other API routes.
+
+The zip holds the current version of each file, not earlier versions, preview images or settings.
+
+- A file is named after its title. A zipped site is a folder. A project is a folder.
+- Files in Trash are under `Trash/`.
+- A name that Windows or macOS would refuse, or that two files share, is changed. A second `report.pdf` becomes `report (2).pdf`.
+- `files.json` lists each file: `path`, `title`, `slug`, `type`, `project`, `tags`, `state` (`live`, `turned_off`, `expired` or `trash`), `visibility`, dates and `size`. It holds no passwords or link keys.
+- A renamed file inside a site is under `renamed`. A file that could not be read is under `notIncluded`.
+
+The zip is made while it is sent. If something fails on the way, the connection drops, so half a download never looks complete. One download of everything runs at a time.
 
 ## Preview images
 
@@ -281,7 +319,7 @@ Each artifact has one of three access levels, set with the `visibility` field on
 
 The write response is `{ slug, url, visibility }`, plus `target` when the artifact is a redirect — `url` is the tokened capability link for `private`/`password`, the bare link for `public`. Mint a fresh link later without mutating the artifact via `GET /api/artifacts/:slug/link` → `{ url }`. An artifact whose `expiresAt` has passed answers `410` there instead of minting a link nobody can open.
 
-**Revocation.** `PATCH /api/artifacts/:slug {"rotateToken": true}` bumps a per-artifact epoch, invalidating every issued capability token **and** every live unlock cookie for that slug immediately; it returns a fresh `url`. Changing visibility revokes grants issued under the previous visibility. A valid dashboard session also opens private and password views on the same host. It cannot open disabled, deleted or expired content.
+**Revocation.** `PATCH /api/artifacts/:slug {"rotateToken": true}` bumps a per-artifact epoch, invalidating every issued capability token **and** every live unlock cookie for that slug immediately; it returns a fresh `url`. Changing visibility revokes grants issued under the previous visibility. A valid dashboard session also opens private and password views on the same host. It cannot open disabled, deleted or expired content. The owner can still [download those files](#getting-your-files-back).
 
 **Link lifetime.** Pass `ttl` as a positive whole number of days or `"never"` to set the lifetime of the returned link. Send it in JSON for inline uploads and rotation (`{"rotateToken":true,"ttl":90}`). Use the query string for ZIP and app uploads and `GET /api/artifacts/:slug/link?ttl=90`. This last route leaves existing links intact. Invalid values return `400` before any rotation. The default is `CAP_TOKEN_TTL_DAYS` (30). The server limits every new link, including `never`, to `CAP_TOKEN_MAX_TTL_DAYS` (365). Set the maximum to `never` to allow unlimited links. Artifact expiry still applies.
 

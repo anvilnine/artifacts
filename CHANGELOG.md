@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Download everything.** `GET /api/export` sends one zip with the original of every file: projects and zipped sites as folders, Trash in its own folder, and `files.json` that lists what each path is. It works with every storage backend and on a `closed` server. See [Getting your files back](docs/api.md#getting-your-files-back).
+- `GET /api/trash/:slug/source` downloads a file that is in Trash.
+- `GET /api/usage` says how the used room divides: current files, earlier versions, previews and Trash.
+
+### Changed
+
+- The signed-in owner and a `full` key can now download a file that is turned off or expired, with `GET /api/artifacts/:slug/source`. Visitors and `read` or `publish` keys see no change.
+- A full library and a taken address are now different errors. The answer has a `code`: `no_room_files`, `no_room_storage` or `name_taken`. The status codes are the same as before.
+
+### Fixed
+
+- On a full library the dashboard sent an upload twice and marked a free address as invalid.
+
 ## 1.9.2
 
 This version fixes security and data-loss problems found in 1.9.0. Update if you use `CONTENT_URL`, keep zip sites on local storage or set a storage limit. Older versions have some of these problems too.

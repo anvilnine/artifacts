@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
-import { Readable } from 'node:stream';
+import { pipeline, Readable } from 'node:stream';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -49,6 +49,7 @@ import { buildUniversalApk } from './lib/universal-apk.js';
 import { prepareBpmn } from './lib/bpmn.js';
 import { createZipSites, siteRoot } from './lib/zip-site.js';
 import { readZipEntry } from './lib/zip-entry.js';
+import { libraryEntries } from './lib/export.js';
 import { zipOut } from './lib/zip-out.js';
 import { createConfigStore } from './lib/config.js';
 import { ApiError, clientFacingError } from './lib/errors.js';
@@ -388,7 +389,10 @@ function installTokenValid(req, meta) {
 // at writeHead so it wins over the no-cache every branch below sets on its own. Called only
 // once the gate has passed: a locked artifact's 404 has to match a missing slug's header for header.
 function keepOutOfSharedCaches(res, meta) {
-  if (meta.visibility !== 'private' && meta.visibility !== 'password') return;
+  if (meta.visibility === 'private' || meta.visibility === 'password') keepPrivate(res);
+}
+
+function keepPrivate(res) {
   const writeHead = res.writeHead;
   res.writeHead = function (...args) {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -925,7 +929,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
   const existing = replace ? await readMeta(finalSlug) : await recordAt(finalSlug);
   if (replace && existing?.slug !== finalSlug) throw new ApiError(404, `slug "${finalSlug}" not found`);
   if (replace && existing.type !== 'zip') throw new ApiError(400, 'only a zip site can be replaced with a zip');
-  if (!replace && existing) throw new ApiError(409, `slug "${finalSlug}" already exists`);
+  if (!replace && existing) throw nameTaken(finalSlug);
 
   const { title, description, ogImage, expiresAt, tags, project, visibility, password } = input;
   const expiry = expiresAt !== undefined ? parseExpiresAt(expiresAt) : undefined;
@@ -1022,7 +1026,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
 
   const existing = replace ? await readMeta(finalSlug) : await recordAt(finalSlug);
   if (replace && existing) assertOwnRecord(finalSlug, existing);
-  if (existing && !replace) throw new ApiError(409, `slug "${finalSlug}" already exists`);
+  if (existing && !replace) throw nameTaken(finalSlug);
   if (replace && !existing) throw new ApiError(404, `slug "${finalSlug}" not found`);
   // A new build replaces a build. Turning a page or a site into an install page through this
   // door would delete its content as a side effect of an upload, so that stays a delete and a
@@ -1132,6 +1136,9 @@ function parseExpiresAt(value) {
 // cannot make. The five call sites below keep the short local name.
 const isExpired = artifactExpired;
 
+// Its own code, because a full library answers 409 too.
+const nameTaken = (slug) => new ApiError(409, `slug "${slug}" already exists`, 'name_taken');
+
 // Writes to one slug run one at a time, and one chained write gets WRITE_CEILING_MS to come
 // back before the caller is told to retry. That is the whole-handler ceiling, not the per-call
 // storage deadline the s3 backend uses; why they are two numbers is in lib/write-queue.js.
@@ -1215,7 +1222,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   const existing = replace ? await readMeta(finalSlug) : await recordAt(finalSlug);
   if (replace && existing) assertOwnRecord(finalSlug, existing);
   if (existing && !replace) {
-    throw new ApiError(409, `slug "${finalSlug}" already exists`);
+    throw nameTaken(finalSlug);
   }
   if (replace && !existing) {
     throw new ApiError(404, `slug "${finalSlug}" not found`);
@@ -1385,7 +1392,7 @@ async function duplicateArtifact(sourceSlug, body = {}, { keyId = null } = {}) {
 
 async function copyArtifact(source, sourceSlug, targetSlug, body, keyId) {
   if (await recordAt(targetSlug)) {
-    throw new ApiError(409, `slug "${targetSlug}" already exists`);
+    throw nameTaken(targetSlug);
   }
 
   const title = body.title !== undefined ? (body.title || targetSlug) : (source.title || targetSlug);
@@ -1736,7 +1743,7 @@ async function applyPatch(slug, patch, newSlug) {
   // between, since patchArtifact holds the chain for both slugs across all of this.
   const renaming = newSlug !== undefined && newSlug !== slug;
   if (renaming && (await recordAt(newSlug))) {
-    throw new ApiError(409, `slug "${newSlug}" already exists`);
+    throw nameTaken(newSlug);
   }
   // A rename is the other way a redirect ends up pointing at itself: hop-a points at /a/hop-b,
   // hop-b is deleted, and renaming hop-a to hop-b closes the loop without any target changing.
@@ -2359,13 +2366,23 @@ app.get('/api/artifacts/:slug/source', requireAuth('read'), zipSites.track, (req
 async function serveSource(req, res, next, authenticated) {
   const { slug } = req.params;
   const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
-  if (!meta || meta.disabled || meta.slug !== slug) return notFound(res);
+  // The signed-in owner and a full key get a file back when it is turned off or expired. Nobody
+  // else does: not a visitor, and not a key with a smaller scope.
+  const owner = authenticated && hasScope(req.principal.scopes, 'full');
+  if (!meta || (meta.disabled && !owner) || meta.slug !== slug) return notFound(res);
   // Unlock before expiry so a locked artifact yields the canonical 404, never a 410 that
   // would leak existence.
   if (!authenticated && !(await artifactUnlocked(req, meta))) return notFound(res);
   keepOutOfSharedCaches(res, meta);
-  if (isExpired(meta)) return expiredFor(req, res);
+  if (isExpired(meta) && !owner) return expiredFor(req, res);
+  if (meta.disabled || isExpired(meta)) keepPrivate(res);
   if (meta.type === 'zip') return authenticated ? sendSiteZip(req, res, meta) : next(); // zip sites serve /source as a site path
+  return sendOriginal(req, res, meta);
+}
+
+// What was published, for any type but a zip site. The caller has decided who may read it.
+async function sendOriginal(req, res, meta) {
+  const { slug } = meta;
   res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
   // A redirect's "source" is its target, and the docs say so, so it answers with the same value
   // the 301 uses rather than the stored bytes. Streaming the body here let /source name one
@@ -2649,6 +2666,82 @@ function trashAction(action) {
     }
   };
 }
+
+app.get('/api/trash/:slug/source', requireAuth('full'), async (req, res, next) => {
+  try {
+    const { slug } = req.params;
+    const meta = SLUG_RE.test(slug) ? await readStoredMeta(slug) : null;
+    if (meta?.trashedAt === undefined || meta.slug !== slug) throw new ApiError(404, 'artifact not found');
+    keepPrivate(res);
+    await (meta.type === 'zip' ? sendSiteZip(req, res, meta) : sendOriginal(req, res, meta));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Every record for a download of everything, and the ones that cannot be read, so none goes missing
+// without a word.
+async function exportRecords() {
+  const metas = [];
+  const skipped = [];
+  for (const { slug, buffer } of await storage.listMetas()) {
+    let meta = null;
+    try {
+      meta = JSON.parse(buffer.toString('utf8'));
+    } catch {
+      // reported below
+    }
+    if (meta?.slug === slug && SLUG_RE.test(slug)) metas.push(meta);
+    else skipped.push({ slug, reason: meta ? 'its record names another file' : 'its record is damaged' });
+  }
+  return { metas, skipped };
+}
+
+// One at a time: it reads the whole library. A reader that stops taking bytes is cut off, or it
+// would hold the only place for good.
+let exporting = false;
+const EXPORT_IDLE_MS = 5 * 60 * 1000;
+
+app.get('/api/export', requireAuth('full'), async (req, res, next) => {
+  try {
+    const date = new Date();
+    res.set({
+      'Content-Disposition': `attachment; filename="library-${date.toISOString().slice(0, 10)}.zip"`,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    if (req.method === 'HEAD') return res.type('application/zip').end();
+    if (exporting) {
+      res.removeHeader('Content-Disposition');
+      res.set('Retry-After', '60');
+      throw new ApiError(429, 'a download of everything is already running on this server. Try again when it has finished.', 'export_running');
+    }
+    exporting = true;
+    let records;
+    try {
+      records = await exportRecords();
+    } catch (err) {
+      exporting = false;
+      res.removeHeader('Content-Disposition');
+      throw err;
+    }
+    res.type('application/zip').setTimeout(EXPORT_IDLE_MS, () => res.destroy());
+    const entries = libraryEntries({
+      storage,
+      ...records,
+      // Trash included, and never a site halfway through a replace.
+      readMeta: async (slug) => zipSites.visible(slug, await readStoredMeta(slug)),
+    });
+    // pipeline and not pipe: it stops the reading when the caller goes away, and it cuts the
+    // connection on an error, so half a download never looks complete.
+    pipeline(Readable.from(zipOut(entries, { date: date.getTime() })), res, (err) => {
+      exporting = false;
+      if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('Could not finish a download of everything', err);
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 app.post('/api/artifacts/:slug/trash', requireAuth('full'), trashAction('trash'));
 app.post('/api/trash/:slug/restore', requireAuth('full'), trashAction('restore'));
@@ -4020,7 +4113,7 @@ app.use((err, req, res, next) => {
   if (answer) {
     // A storage call that ran out of time names how long to wait; nothing else here does.
     if (answer.retryAfter) res.set('Retry-After', String(answer.retryAfter));
-    return res.status(answer.status).json({ error: answer.message });
+    return res.status(answer.status).json({ error: answer.message, ...(answer.code && { code: answer.code }) });
   }
   console.error(err);
   res.status(500).json({ error: 'internal server error' });

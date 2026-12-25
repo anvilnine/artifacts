@@ -7,6 +7,7 @@ import AdmZip from 'adm-zip';
 import { createLimits } from '../lib/limits.js';
 import { startServer } from './helpers/server.js';
 import { fixture } from './helpers/app-builds.js';
+import { tmpDir } from './helpers/tmp.js';
 
 const KB = 1024;
 const MB = 1024 * KB;
@@ -53,8 +54,13 @@ test('old versions, previews and Trash count toward storage, and Trash does not 
   });
   held.add('gone', 300 * KB, { trashedAt: '2026-01-01T00:00:00.000Z' });
   const limits = createLimits({ env: { STORAGE_LIMIT_MB: '1', MAX_LIVE_FILES: '2' }, ...held });
-  const { bytes, files } = await limits.usage();
+  const { bytes, files, parts } = await limits.usage();
   assert.equal(files, 1);
+  assert.equal(Object.values(parts).reduce((total, n) => total + n, 0), bytes);
+  // Each kind of thing lands in its own part, or the owner deletes the wrong one.
+  for (const [part, min] of [['current', 200], ['versions', 300], ['previews', 100], ['trash', 300]]) {
+    assert.ok(parts[part] >= min * KB && parts[part] < (min + 20) * KB, `${part} ${parts[part]}`);
+  }
   // Six stored objects, each with the 4 KB it can take on disk, and the two records themselves.
   assert.ok(bytes > 900 * KB + 6 * 4096 && bytes < 900 * KB + 6 * 4096 + KB, String(bytes));
   await assert.rejects(limits.write({ bytes: 200 * KB, isNew: true }, async () => {}), refused(413));
@@ -120,7 +126,11 @@ test('formats, file count, body size and zip size are held over HTTP and MCP', a
   assert.equal((await server.api('POST', '/api/artifacts/zip?slug=site', site({ 'index.html': 'a' }), { 'Content-Type': 'application/zip' })).status, 201);
 
   await t.test('at the file limit a new file is refused by every door and a replace still works', async () => {
-    assert.equal((await publish({ slug: 'third' })).status, 409);
+    // A full library and a taken name share a status. The code is what keeps a client from retrying under another name.
+    const full = await publish({ slug: 'third' });
+    assert.equal(full.status, 409);
+    assert.equal((await full.json()).code, 'no_room_files');
+    assert.equal((await (await publish({ slug: 'first' })).json()).code, 'name_taken');
     assert.equal((await server.api('POST', '/api/artifacts/first/duplicate', {})).status, 409);
     assert.match(await mcp('publish_artifact', { type: 'md', content: '# hi' }), /"isError":true/);
     assert.equal((await server.api('PUT', '/api/artifacts/first', { type: 'md', content: '# two' })).status, 200);
@@ -133,13 +143,35 @@ test('formats, file count, body size and zip size are held over HTTP and MCP', a
   });
 });
 
+test('a closed server still gives the owner every file', async (t) => {
+  const data = await tmpDir();
+  const first = await startServer({ DATA_DIR: data });
+  let running = true;
+  t.after(() => running && first.stop());
+  for (const [slug, change] of [['turned-off', { disabled: true }], ['ran-out', { expiresAt: '2020-01-01' }]]) {
+    assert.equal((await first.api('POST', '/api/artifacts', { slug, type: 'md', content: `# ${slug}`, visibility: 'public' })).status, 201);
+    assert.equal((await first.api('PATCH', `/api/artifacts/${slug}`, change)).status, 200);
+  }
+  await first.stop();
+  running = false;
+  const closed = await startServer({ DATA_DIR: data, SERVICE_MODE: 'closed' });
+  t.after(() => closed.stop());
+  for (const slug of ['turned-off', 'ran-out']) {
+    assert.equal(await (await closed.api('GET', `/api/artifacts/${slug}/source`)).text(), `# ${slug}`);
+    assert.equal((await fetch(`${closed.base}/a/${slug}/source`)).status, 404);
+  }
+  assert.equal((await closed.api('GET', '/api/export')).status, 200);
+});
+
 test('no write goes over the storage limit by what it adds around its content', async (t) => {
   const server = await startServer({ STORAGE_LIMIT_MB: '1', DEFAULT_VISIBILITY: 'public' });
   t.after(() => server.stop());
   const json = async (...args) => (await server.api(...args)).json();
   const free = async () => { const { limits } = await json('GET', '/api/usage'); return limits.limitBytes - limits.bytes; };
   const zip = (names) => server.api('POST', '/api/artifacts/zip?slug=site', site(Object.fromEntries(names.map((name) => [name, '']))), { 'Content-Type': 'application/zip' });
-  assert.equal((await zip(['index.html', ...Array.from({ length: 255 }, (_, n) => `${n}.css`)])).status, 413, 'empty files');
+  const tooMany = await zip(['index.html', ...Array.from({ length: 255 }, (_, n) => `${n}.css`)]);
+  assert.equal(tooMany.status, 413, 'empty files');
+  assert.equal((await tooMany.json()).code, 'no_room_storage');
 
   for (const slug of ['small', 'draft']) await server.api('POST', '/api/artifacts', { slug, type: 'md', content: 'x' });
   // The first filler shows what a file takes beyond its text. The second leaves exactly 8,200 bytes.

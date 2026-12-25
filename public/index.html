@@ -4013,7 +4013,7 @@
     if (!failure || !$('dDone').open || document.body.dataset.state !== 'app') return;
     $('dDone').close();
     $('newErr').textContent = errText(failure, 'Publish failed');
-    const conflict = failure.status === 409 && !!slug;
+    const conflict = failure.status === 409 && failure.data.code !== 'no_room_files' && !!slug;
     if (conflict) $('slug').setAttribute('aria-invalid', 'true');
     openDlg($('dNew'), conflict ? $('slug') : $('newErr'));
   });
@@ -4128,7 +4128,8 @@
     // A name already on the desk is known here, so ask before sending rather than after a 409.
     const taken = spec.autoSlug && (!!bySlug(slug) || PUBLISHED_NOW.has(slug));
     let r = taken ? { ok: false, status: 409, data: {} } : await sendSpec(spec, slug, onProgress);
-    if (r.status === 409 && spec.autoSlug) {
+    // A full library answers 409 too, and another name would not help.
+    if (r.status === 409 && r.data.code !== 'no_room_files' && spec.autoSlug) {
       if (single) {
         const rep = await replaceInstead(spec, slug, onProgress);
         if (rep && rep.cancelled) return { ok: false, status: 0, data: { error: 'Not published: you cancelled.' }, cancelled: true };

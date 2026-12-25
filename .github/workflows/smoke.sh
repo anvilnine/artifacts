@@ -1239,6 +1239,73 @@ curl -sf -X DELETE "$trash_item" -H "$AUTH" > /dev/null
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$trash_row/restore" -H "$AUTH")
 expect_code 404 "$code" "permanent deletion leaves nothing to restore"
 
+# --- the owner gets every file back, whatever its state. A visitor and a read key do not. ---
+ROOT_DIR=$(cd "$(dirname "$0")/../.." && pwd)
+OWN="$(mktemp -d)"
+mkdir -p "$OWN/site/css"
+echo '<h1>own site</h1>' > "$OWN/site/index.html"
+echo 'p{}' > "$OWN/site/css/a.css"
+(cd "$OWN/site" && zip -qr ../site.zip .)
+curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
+  -d '{"slug":"ci-own-off","type":"md","content":"# turned off","title":"Own: notes","project":"Own/Work","visibility":"public"}' > /dev/null
+curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
+  -d '{"slug":"ci-own-trash","type":"html","content":"in the trash","title":"Own: notes","visibility":"private"}' > /dev/null
+curl -sf -X POST "$BASE/api/artifacts/zip?slug=ci-own-old&visibility=public&title=Own+site" -H "$AUTH" \
+  -H "Content-Type: application/zip" --data-binary @"$OWN/site.zip" > /dev/null
+curl -sf -X PATCH "$BASE/api/artifacts/ci-own-off" -H "$AUTH" -H "$JSON" -d '{"disabled":true}' > /dev/null
+curl -sf -X PATCH "$BASE/api/artifacts/ci-own-old" -H "$AUTH" -H "$JSON" -d '{"expiresAt":"2020-01-01"}' > /dev/null
+curl -sf -X POST "$BASE/api/artifacts/ci-own-trash/trash" -H "$AUTH" > /dev/null
+resp=$(curl -sf -X POST "$BASE/api/keys" -H "$AUTH" -H "$JSON" -d '{"name":"ci-own-read","scopes":["read"]}')
+ownkey=$(printf '%s' "$resp" | sed -n 's/.*"key":"\([^"]*\)".*/\1/p')
+ownkeyid=$(printf '%s' "$resp" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+
+[ "$(curl -sf "$BASE/api/artifacts/ci-own-off/source" -H "$AUTH")" = '# turned off' ] || fail "owner cannot download a turned off file"
+curl -sf "$BASE/api/artifacts/ci-own-old/source" -H "$AUTH" -o "$OWN/old.zip" || fail "owner cannot download an expired site"
+[ "$(cd "$ROOT_DIR" && node -e 'console.log(new (require("adm-zip"))(process.argv[1]).getEntries().map(e => e.entryName).sort().join(" "))' "$OWN/old.zip")" = 'css/a.css index.html' ] \
+  || fail "the expired site did not come back whole"
+[ "$(curl -sf "$BASE/api/trash/ci-own-trash/source" -H "$AUTH")" = 'in the trash' ] || fail "owner cannot download a file in Trash"
+for route in a/ci-own-off/source a/ci-own-off; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/$route")
+  expect_code 404 "$code" "a visitor still cannot read /$route"
+done
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-own-old/")
+expect_code 410 "$code" "a visitor still sees an expired site as expired"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-own-off/source" -H "Authorization: Bearer $ownkey")
+expect_code 404 "$code" "read key cannot download a turned off file"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-own-old/source" -H "Authorization: Bearer $ownkey")
+expect_code 410 "$code" "read key cannot download an expired file"
+for route in api/trash/ci-own-trash/source api/export; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/$route" -H "Authorization: Bearer $ownkey")
+  expect_code 403 "$code" "read key cannot read /$route"
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/$route")
+  expect_code 401 "$code" "a visitor cannot read /$route"
+done
+
+curl -sf "$BASE/api/export" -H "$AUTH" -o "$OWN/all.zip" || fail "download everything failed"
+(cd "$ROOT_DIR" && node -e '
+  const zip = new (require("adm-zip"))(process.argv[1]);
+  const names = zip.getEntries().map((e) => e.entryName);
+  const list = JSON.parse(zip.readAsText("files.json")).files;
+  const fail = (why) => { console.error(why); process.exit(1); };
+  for (const f of list) {
+    const held = f.type === "zip" ? names.filter((n) => n.startsWith(f.path)) : names.filter((n) => n === f.path);
+    const size = held.reduce((total, n) => total + zip.readFile(n).length, 0);
+    if (!held.length || size !== f.size) fail(`${f.slug}: files.json does not match the zip`);
+  }
+  if (names.length !== list.reduce((n, f) => n + (f.type === "zip" ? names.filter((x) => x.startsWith(f.path)).length : 1), 1)) fail("the zip holds a file files.json does not name");
+  const row = (slug) => list.find((f) => f.slug === slug) || fail(`${slug} is missing`);
+  const off = row("ci-own-off"), old = row("ci-own-old"), bin = row("ci-own-trash");
+  if (off.state !== "turned_off" || off.path !== "Own/Work/Own- notes.md" || zip.readAsText(off.path) !== "# turned off") fail("turned off file: " + JSON.stringify(off));
+  if (old.state !== "expired" || old.path !== "Own site/" || !names.includes("Own site/css/a.css")) fail("expired site: " + JSON.stringify(old));
+  if (bin.state !== "trash" || bin.path !== "Trash/Own- notes.html" || zip.readAsText(bin.path) !== "in the trash") fail("trashed file: " + JSON.stringify(bin));
+' "$OWN/all.zip") || fail "the export does not hold what files.json says"
+echo "ok: the owner downloads turned off, expired and trashed files, one by one and all at once"
+curl -sf -X DELETE "$BASE/api/keys/$ownkeyid" -H "$AUTH" > /dev/null
+for slug in ci-own-off ci-own-old ci-own-trash; do curl -sf -X DELETE "$BASE/api/artifacts/$slug" -H "$AUTH" > /dev/null; done
+curl -sf -X DELETE "$BASE/api/projects?path=Own/Work" -H "$AUTH" > /dev/null || true
+curl -sf -X DELETE "$BASE/api/projects?path=Own" -H "$AUTH" > /dev/null || true
+rm -rf "$OWN"
+
 # --- admin session: the cookie the dashboard runs on. Placed before the login burst below,
 # which spends the per-IP failure budget for the next 15 minutes. ---
 ADMIN_USER=${ARTIFACTS_ADMIN_USERNAME:-}
