@@ -146,6 +146,12 @@
 .ctags .more { color: var(--muted); }
 .can { display: flex; align-items: center; gap: var(--s1); margin-top: var(--s1); min-height: var(--s5); min-width: 0; color: var(--muted); font: var(--t-small); white-space: nowrap; }
 .can svg.i { width: var(--i-s); height: var(--i-s); }
+/* The dot sits in the gap before its part. At the start of a wrapped line it falls outside and is cut off. */
+.part { display: flex; align-items: center; gap: var(--s1); position: relative; min-width: 0; }
+.sep::before { content: '·' / ''; position: absolute; right: 100%; width: var(--s3); text-align: center; }
+/* Cut on the left only, so a focus ring is left whole. */
+.can { column-gap: var(--s3); clip-path: inset(-4px -4px -4px 0); }
+.card .fname { column-gap: var(--s3); }
 .can .w { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .can time { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .new { display: inline-flex; flex: none; align-items: center; gap: var(--s1); margin-right: var(--s1); color: var(--flame-t); font: var(--t-micro); }
@@ -339,7 +345,8 @@ body.has-bulk main { padding-bottom: calc(var(--bulk-h, 56px) + var(--s8) + var(
   .tbl tr.sel td, .tbl tr.sel td:first-child { background: none; box-shadow: none; }
   .tbl td { height: auto; min-width: 0; padding: 0; border: 0; }
   .tbl td.c-pick, .tbl td.act { width: var(--ctl-touch); }
-  .tbl .line { display: flex; flex-wrap: wrap; }
+  .tbl .line { display: flex; flex-wrap: wrap; column-gap: var(--s3); }
+  .tbl .line .part { overflow: visible; }
   .tbl .line .soft { flex: none; }
   .tr-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
   .tr-acts [data-purge] { grid-column: 1 / -1; }
