@@ -292,6 +292,23 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
 .form-foot { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
 .form-foot .hint { flex: 1; }
 .acts-row { display: flex; gap: var(--s2); flex-wrap: wrap; }
+/* Two ways on, neither of them preselected. */
+.two-ways { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s4); }
+.two-ways .btn { flex: 1 1 180px; height: var(--ctl-touch); }
+/* The live file a dropped one would update: its picture and what is known about it. */
+.live-file { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s3) var(--s4); }
+.live-file .shot { flex: 1 1 140px; width: auto; }
+.live-file dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s1) var(--s3); flex: 2 1 200px; margin: 0; font: var(--t-small); }
+.live-file dt { color: var(--muted); }
+.live-file dd { margin: 0; overflow-wrap: anywhere; }
+.live-file + .hint, .live-file ~ .hint { flex-basis: 100%; }
+.link-offer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s3); margin: calc(var(--s2) * -1) 0 var(--s4); padding: var(--s2) var(--s2) var(--s2) var(--s3); border-radius: var(--r-ctl); background: var(--tint); font: var(--t-body); }
+/* A date and what it means, in the reader's own clock. */
+.cutoff { margin: calc(var(--s3) * -1) 0 var(--s4); }
+/* Said once, calmly: how a client sees who sent it. In a dialog it is part of the sheet. */
+.sender-line:not(.toast) { display: flex; align-items: center; gap: var(--s3); margin-top: var(--s4); padding: var(--s2) var(--s2) var(--s2) var(--s4); border-radius: var(--r-panel); background: var(--well); font: var(--t-small); }
+.sender-line .msg { flex: 1; min-width: 0; }
+.sender-line a { color: var(--acc-t); font: var(--t-label); white-space: nowrap; }
 .tagbox { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); width: 100%; min-height: var(--ctl); padding: var(--s-row) var(--s1); border: 1.5px solid var(--edge); border-radius: var(--r-ctl); background: var(--paper); cursor: text; }
 .tagbox:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .tagchip { display: inline-flex; align-items: center; gap: var(--s-row); height: var(--ctl-in); padding: 0 0 0 var(--s2); border-radius: var(--r-ctl); background: var(--fold); color: var(--ink); font: var(--t-code); }

@@ -1680,7 +1680,7 @@ node -e '
   const read = (name) => fs.readFileSync(`${dir}/${name}`);
   const list = JSON.parse(read("files.json")).files;
   const fail = (why) => { console.error(why); process.exit(1); };
-  const beside = list.flatMap((f) => [...(f.notes ? [f.notes.path] : []), ...(f.pinnedCopies || []).map((c) => c.path)]);
+  const beside = list.flatMap((f) => [...(f.answers ? [f.answers.path] : []), ...(f.pinnedCopies || []).map((c) => c.path)]);
   for (const f of list) {
     const held = f.type === "zip" ? names.filter((n) => n.startsWith(f.path)) : names.filter((n) => n === f.path);
     const size = held.reduce((total, n) => total + read(n).length, 0);
@@ -1695,7 +1695,7 @@ node -e '
   const noted = row("ci-own-noted");
   const [copy] = noted.pinnedCopies || [];
   if (!copy || String(read(copy.path)) !== "pinned text") fail("pinned copy: " + JSON.stringify(noted));
-  for (const f of [noted, bin]) if (!f.notes || !String(read(f.notes.path)).includes(`    note on ${f.slug}`)) fail("notes: " + JSON.stringify(f));
+  for (const f of [noted, bin]) if (!f.answers || !String(read(f.answers.path)).includes(`    note on ${f.slug}`)) fail("answers: " + JSON.stringify(f));
   if (bin.pinnedCopies) fail("a file in Trash kept a pinned copy");
 ' "$OWN/all" "$OWN/all.names" || fail "the export does not hold what files.json says"
 echo "ok: the owner downloads turned off, expired and trashed files, pinned copies and notes, one by one and all at once"
@@ -1843,6 +1843,18 @@ else
   SKIPPED="$SKIPPED session"
   echo "SKIP: session cases need ARTIFACTS_ADMIN_USERNAME and ARTIFACTS_ADMIN_PASSWORD exported in this shell"
 fi
+
+# --- What a server says about itself, to anyone and without a key ---
+for page in llms.txt openapi.json; do
+  self_headers=$(mktemp)
+  body=$(curl -sf -D "$self_headers" "$BASE/$page") || fail "/$page did not answer without a key"
+  grepq -i '^X-Robots-Tag: noindex' "$self_headers" || fail "/$page may be indexed"
+  grepq -i '^X-Content-Type-Options: nosniff' "$self_headers" || fail "/$page can be sniffed"
+  if printf '%s' "$body" | grepq -F "$KEY"; then fail "/$page holds the API key"; fi
+  rm -f "$self_headers"
+done
+curl -sf "$BASE/robots.txt" | grepq '^Allow: /llms.txt' || fail "an agent that obeys robots.txt cannot read /llms.txt"
+echo "ok: /llms.txt and /openapi.json answer a stranger"
 
 # --- DoS liveness: a burst of unauthenticated login POSTs must not stall /healthz ---
 # Fire 40 concurrent logins (each triggers scrypt) in the background, then time a healthz.

@@ -74,7 +74,7 @@ async function sendChanges(items, op) {
       const body = op.patch?.(a);
       const r = (item.result = op.remove ? await api('DELETE', changeUrl(a), undefined, { keepalive: true })
         : op.trash ? await api('POST', changeUrl(a, true), {})
-          : op.restore ? await api('POST', '/api/trash/' + encodeURIComponent(a.slug) + '/restore?trashedAt=' + encodeURIComponent(a.trashedAt))
+          : op.restore ? await api('POST', '/api/trash/' + encodeURIComponent(a.slug) + '/restore?trashedAt=' + encodeURIComponent(a.trashedAt) + (op.keep ? '&undo=1' : ''))
             : await api('PATCH', changeUrl(a), body));
       if (op.doing) changeStatus(op.doing, ++sent, items.length);
       if (!r.ok) continue;
@@ -85,11 +85,12 @@ async function sendChanges(items, op) {
         if ('disabled' in local) local.disabled = local.disabled || undefined;
         // The server's stamp, never one of our own.
         local.updatedAt = r.data.updatedAt;
-        item.saved = { ...a, ...local };
+        item.saved = { ...a, ...local, pinsHeld: r.data.pinsHeld, pinsRestored: r.data.pinsRestored };
         const live = bySlug(a.slug);
         if (live) Object.assign(live, local);
       } else {
-        item.saved = op.trash ? { ...a, trashedAt: r.data.trashedAt } : a;
+        item.saved = op.trash ? { ...a, trashedAt: r.data.trashedAt, pinsHeld: r.data.pinsHeld }
+          : op.restore ? { ...a, linksRestored: r.data.linksRestored, pinsRestored: r.data.pinsRestored } : a;
         if (op.remove) forget(a.slug);
       }
     }
@@ -269,27 +270,60 @@ function changeMany(list, op) {
   });
 }
 // ---------------------------------------------------------------------------------------------
-// Pinned copies end for good when a file is turned off or goes to Trash, and Undo cannot bring them
-// back. So that is asked about first, and only when there is one.
+// What a pinned copy is called: its name, or the day of its version and when its link was made, so
+// that two never read the same.
 // ---------------------------------------------------------------------------------------------
 const PINNABLE = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf']);
+const pinDayFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+const pinTimeFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const pinSecondFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+function pinLabel(pin, all = []) {
+  if (pin.name) return pin.name;
+  const made = (p, format) => 'Version of ' + pinDayFmt.format(new Date(p.savedAt)) + ', link made ' + format.format(new Date(p.createdAt));
+  const unnamed = all.filter((p) => !p.name);
+  const short = made(pin, pinTimeFmt);
+  if (!unnamed.some((p) => p.id !== pin.id && made(p, pinTimeFmt) === short)) return short;
+  const long = made(pin, pinSecondFmt);
+  const twins = unnamed.filter((p) => made(p, pinSecondFmt) === long);
+  return twins.length > 1 ? long + ' (' + (twins.findIndex((p) => p.id === pin.id) + 1) + ')' : long;
+}
+// The same, inside a sentence. A name is quoted, and questions add when its link was made.
+function pinCalled(pin, all, when) {
+  if (!pin.name) return 'the link for the version of ' + pinDayFmt.format(new Date(pin.savedAt)) + ' made ' + pinTimeFmt.format(new Date(pin.createdAt));
+  return '“' + pin.name + '”' + (when ? ' (made ' + pinTimeFmt.format(new Date(pin.createdAt)) + ')' : '');
+}
+function pinsCalled(pins, all = pins) {
+  // A copy without a name goes by when its link was made, to the second where the minute is not enough.
+  const madeAt = (p) => (all.some((o) => o.id !== p.id && !o.name && pinTimeFmt.format(new Date(o.createdAt)) === pinTimeFmt.format(new Date(p.createdAt))) ? pinSecondFmt : pinTimeFmt).format(new Date(p.createdAt));
+  const names = pins.slice(0, 3).map((p) => (p.name ? '“' + p.name + '”' : (pins.length === 1 ? 'made ' : 'the one made ') + madeAt(p)));
+  const rest = pins.length - names.length;
+  if (rest) names.push(rest + ' more');
+  const last = names.pop();
+  return (pins.length === 1 ? 'the pinned copy ' : 'the pinned copies ') + (names.length ? names.join(', ') + ' and ' + last : last);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Turning a file off or moving it to Trash ends its pinned copies, and an Undo within ten minutes
+// brings them back. So that is asked about first, and only when there is a copy.
+// ---------------------------------------------------------------------------------------------
 async function withPins(list) {
   const asked = list.filter((a) => PINNABLE.has(a.type) && !a.disabled && !expired(a));
-  let next = 0, files = 0, pins = 0;
+  let next = 0, files = 0;
+  const pins = [];
   const worker = async () => {
     while (next < asked.length) {
       const r = await api('GET', '/api/artifacts/' + encodeURIComponent(asked[next++].slug) + '/pins');
-      if (r.ok && r.data.pins?.length) { files++; pins += r.data.pins.length; }
+      if (r.ok && r.data.pins?.length) { files++; pins.push(...r.data.pins); }
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
   return { files, pins };
 }
-async function pinsMayEnd(list, title, okText) {
+async function pinsMayEnd(list, title, okText, after) {
   const { files, pins } = await withPins(list);
   if (!files) return true;
-  const who = list.length === 1 ? 'It has ' + plural(pins, 'pinned copy', 'pinned copies') : files === 1 ? 'One of these files has ' + plural(pins, 'pinned copy', 'pinned copies') : files + ' of these files have pinned copies';
-  return confirmDlg(title, who + '. ' + (pins === 1 ? 'It ends' : 'They end') + ' for good, and Undo does not bring ' + (pins === 1 ? 'it' : 'them') + ' back.', okText, true);
+  const who = list.length === 1 ? 'This ends ' + pinsCalled(pins) + '.' : 'This ends ' + pinsCalled(pins) + ' of ' + (files === 1 ? 'one of these files.' : files + ' of these files.');
+  return confirmDlg(title, who + ' ' + after + ' and ' + (pins.length === 1 ? 'it comes' : 'they come') + ' back.', okText, true);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -298,29 +332,40 @@ async function pinsMayEnd(list, title, okText) {
 const hadPrivate = (list) => list.some((a) => a.visibility === 'private');
 
 async function trashFiles(list) {
-  if (!list.length || !(await pinsMayEnd(list, 'Move ' + fileNames(list) + ' to Trash?', 'Move to Trash'))) return false;
+  if (!list.length || !(await pinsMayEnd(list, 'Move ' + fileNames(list) + ' to Trash?', 'Move to Trash', 'Undo it within 10 minutes'))) return false;
   const restorePlace = keepPlace(list.map((a) => a.slug));
   const leaving = S.route.name === 'file' && list.some((a) => a.slug === S.route.slug) ? list[0] : null;
   const ok = await changeMany(list, {
     trash: true,
     doing: 'Moving ' + plural(list.length, 'file') + ' to Trash',
-    message: (done) => 'Moved ' + fileNames(done) + ' to Trash.' + (hadPrivate(done) ? ' Private links you sent stay off.' : ''),
-    undo: (done) => restoreFiles(done),
+    message: (done) => 'Moved ' + fileNames(done) + ' to Trash.' + (hadPrivate(done) || done.some((a) => a.pinsHeld) ? ' Undo within 10 minutes keeps the links you sent.' : ''),
+    undo: (done) => restoreFiles(done, true),
   });
   for (const a of list) if (!bySlug(a.slug)) S.sel.delete(a.slug);
   if (ok && leaving) { S.detailDirty = false; go(leaving.project ? projHash(leaving.project) : '#library'); }
   restorePlace();
   return ok;
 }
-// Back from Trash, without asking: nothing is lost by it.
-async function restoreFiles(list) {
+// Back from Trash, without asking: nothing is lost by it. `keep` is the Undo of a move: within ten
+// minutes it brings back the links that were sent and the pinned copies too.
+async function restoreFiles(list, keep) {
   const ok = await changeMany(list, {
     restore: true,
+    keep,
     doing: 'Restoring ' + plural(list.length, 'file'),
-    message: (done) => 'Restored ' + fileNames(done) + '.' + (hadPrivate(done) ? ' Copy a new link: the private ones sent before stay off.' : ''),
+    message: (done) => restoredWords(done),
   });
   if (S.route.name === 'trash') await loadTrash();
   return ok;
+}
+// Says what came back. When private links are dead, a new one is one press away.
+function restoredWords(done) {
+  const dead = done.filter((a) => a.visibility === 'private' && !a.linksRestored);
+  if (!dead.length) return 'Restored ' + fileNames(done) + '.' + (done.some((a) => a.linksRestored && a.visibility === 'private') ? ' The links you sent work again.' : '');
+  const words = 'Restored ' + fileNames(done) + '. Private links you sent before stay dead.';
+  if (done.length > 1) return words + ' Copy new ones from each file.';
+  readyToast(words, 'Copy new link', () => { const live = bySlug(done[0].slug); if (live) copyLink(live); });
+  return '';
 }
 
 async function moveFiles(slugs, to) {
@@ -365,7 +410,7 @@ async function changeAccess(list, visibility, password) {
 async function askAccess(list) {
   const v = await ask({
     title: 'Who can open ' + fileNames(list) + '?', okText: 'Change access', choices: [
-      { value: 'private', label: 'Private', desc: 'Only people you send a private link to. Each link works for 30 days unless the server says otherwise.' },
+      { value: 'private', label: 'Private', desc: 'Anyone with the private link, also if it is forwarded. ' + (S.cfg && S.cfg.linkDays ? 'Each link lasts ' + plural(Math.round(S.cfg.linkDays), 'day') + '.' : 'Links have no end.') },
       { value: 'password', label: 'Password', desc: 'Anyone with the address and one shared password.' },
       { value: 'public', label: 'Public', desc: 'Anyone with the address. Never listed or indexed.' },
     ],
@@ -383,11 +428,12 @@ async function askAccess(list) {
 async function turnOff(list) {
   const on = list.filter((a) => !a.disabled);
   if (!on.length) return toast(list.length === 1 ? 'It is turned off already.' : 'They are all turned off already.');
-  if (!(await pinsMayEnd(on, 'Turn off ' + fileNames(on) + '?', 'Turn off'))) return false;
+  if (!(await pinsMayEnd(on, 'Turn off ' + fileNames(on) + '?', 'Turn off', 'Turn it on again within 10 minutes'))) return false;
   return changeMany(on, {
     patch: () => ({ disabled: true }),
     doing: 'Turning off ' + plural(on.length, 'file'),
-    message: (done) => 'Turned off ' + fileNames(done) + '. ' + (done.length === 1 ? 'Its link shows' : 'Their links show') + ' nothing until you turn ' + (done.length === 1 ? 'it' : 'them') + ' on.',
+    message: (done) => 'Turned off ' + fileNames(done) + '. ' + (done.length === 1 ? 'Its link shows' : 'Their links show') + ' nothing until you turn ' + (done.length === 1 ? 'it' : 'them') + ' on.'
+      + (done.some((a) => a.pinsHeld) ? ' Within 10 minutes the pinned copies come back too.' : ''),
     undo: (done) => turnOn(done),
   });
 }
@@ -395,7 +441,7 @@ function turnOn(list) {
   return changeMany(list, {
     patch: () => ({ disabled: false }),
     doing: 'Turning on ' + plural(list.length, 'file'),
-    message: (done) => 'Turned on ' + fileNames(done) + '.',
+    message: (done) => 'Turned on ' + fileNames(done) + '.' + (done.some((a) => a.pinsRestored) ? ' The pinned copies work again.' : ''),
   });
 }
 

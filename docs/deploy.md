@@ -245,6 +245,7 @@ What to know before turning it on:
 | `HOSTED` | no | unset | Set to `1` if a service runs this server for the owner. |
 | `ACCOUNT_URL` | no | unset | The owner's plan and billing link. Use a full HTTP or HTTPS address. |
 | `HELP_URL` | no | unset | A link to help for the owner. Use a full HTTP or HTTPS address. |
+| `AGENT_DOCS` | no | `on` | `/llms.txt` and `/openapi.json` tell anyone how to use this server: its address, formats and upload limits. Set to `off` to serve neither. See [what a server says about itself](api.md#what-a-server-says-about-itself). |
 | `FEEDBACK_URL` | no | unset | Where to send feedback submitted by the owner. Use a full HTTP or HTTPS address without a username or password. With no address, the dashboard can direct feedback to GitHub. |
 | `BASE_URL` | recommended | `http://localhost:3000` | Public origin in returned URLs, with `http://` or `https://` in front; an `https://` value marks the session cookie `Secure` |
 | `CONTENT_URL` | no | unset | Serve artifacts from an address of their own, such as `https://files.example.net`. See [A separate address for artifacts](#a-separate-address-for-artifacts) |
@@ -395,6 +396,10 @@ file asks for its password.
 Signing out does not close files or pins you already opened in that browser. They can stay open there for up to
 7 days. Rotate a file's link to end that sooner.
 
+### The agent pages as files
+
+Something that answers for a server while it sleeps needs `/llms.txt`, `/openapi.json` and `/robots.txt` as files. From a checkout or the Docker image, run `BASE_URL=https://desk.example.org node scripts/agent-docs.mjs <folder>`, with the same settings as the server (`ALLOWED_TYPES`, `UPLOAD_MAX_MB`, `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB`, `APP_MAX_MB`, `AGENT_DOCS`). The files are what that server answers, byte for byte, when `BASE_URL` is not localhost. It starts no server and opens no storage. The address stands in the files only as you gave it, so one run with a stand-in address serves many servers if each request puts its own address in its place. Give `scheme://host` or `scheme://host:port` in lower case, without a path or a default port. Write the files again after an upgrade or a change of those settings.
+
 ### Limits
 
 Every setting here is optional. Leave them all unset to keep the built-in limits.
@@ -406,7 +411,7 @@ Every setting here is optional. Leave them all unset to keep the built-in limits
 | `UPLOAD_MAX_MB` | Largest file. It can only lower the built-in limits: 10 MB for JSON, 50 MB for a zip, `APP_MAX_MB` for an app build. |
 | `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB` | Lower the zip limits of 2,000 files and 100 MB unpacked. |
 | `ALLOWED_TYPES` | Formats this server accepts, separated by commas: `html`, `jsx`, `tsx`, `md`, `pdf`, `bpmn`, `redirect`, `zip`, `apk`, `aab`, `ipa`, `dmg`, `pkg`, `msix`, `deb`. |
-| `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). A new pin, restoring an earlier version and reviewer feedback count as uploads. Pins you already shared follow the links. Signing in, editing details, renaming, deleting, revoking a pin and restoring from Trash work in all three. The owner can [download every file](api.md#getting-your-files-back) in all three. |
+| `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). A new pin, restoring an earlier version and a reader's answer count as uploads. Pins you already shared follow the links. Signing in, editing details, renaming, deleting, revoking a pin and restoring from Trash work in all three. The owner can [download every file](api.md#getting-your-files-back) in all three. |
 
 A refused upload answers 403 for a format or a paused server, 409 at the file limit and 413 when it is
 too big or does not fit. A full server answers with the `code` `no_room_files` or `no_room_storage`. A
@@ -439,7 +444,7 @@ clean-up removes such site folders once they are an hour old.
 | Live files, zip sites and builds | yes | yes | yes |
 | Disabled or expired files | yes | yes | yes |
 | Files in Trash | yes | yes | yes |
-| Reviewer feedback | yes | yes | yes |
+| Answers from readers | yes | yes | yes |
 | Earlier versions | restore one, then download it | first 4,096 bytes of a text file and the changed lines that [a comparison](api.md#comparing-a-version) shows, nothing of a PDF or build | same as `no_uploads` |
 | Pinned copies | open the pin link | open the pin link | no |
 

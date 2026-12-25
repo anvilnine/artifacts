@@ -8,11 +8,31 @@
 // defaults it opened with. Updating a file that already exists applies only those.
 const NEW = { files: [], typeTouched: false, touched: new Set(), tags: makeTagInput($('tags'), [], 'tagsLbl') };
 const VIS_HELP = {
-  private: () => 'Anyone with the link can open it, including people it gets forwarded to. A copied link works for '
-    + plural(Math.round((S.cfg && S.cfg.linkDays) || 30), 'day') + '. To limit who opens it, use a password.',
+  private: () => 'Anyone with the link can open it, including people it gets forwarded to. ' + linkLength() + ' To limit who opens it, use a password.',
   password: () => 'Anyone with the address and the password. Send the password separately.',
   public: () => 'Anyone with the address. Never listed, and search engines are told not to index it.',
 };
+// How long a private link from this server lasts.
+function linkLength() {
+  if ($('expires').value) return 'Links last until the file ends.';
+  const days = S.cfg && S.cfg.linkDays;
+  return days ? 'Each link lasts ' + plural(Math.round(days), 'day') + '.' : 'Links have no end.';
+}
+// "File ends" is the file's own end. A private file without one says how long each link lasts
+// instead of "Never", and the line under the field says when a link copied today would stop.
+const neverWords = (vis) => {
+  const days = S.cfg && S.cfg.linkDays;
+  return vis === 'private' && days ? 'Each link: ' + plural(Math.round(days), 'day') : 'Never';
+};
+function syncFileEnd() {
+  const vis = (qs('input[name=vis]:checked') || {}).value || 'private';
+  qs('[data-preset-for=expires] [data-d="0"]').textContent = neverWords(vis);
+  const day = $('expires').value;
+  const ends = day ? Date.parse(endOfDay(day, $('expiresTime').value)) : NaN;
+  const key = vis === 'private' ? keyEndsAt({ visibility: 'private', expiresAt: day ? new Date(ends).toISOString() : undefined }) : NaN;
+  const at = [key, ends].filter(Number.isFinite);
+  $('expiresSays').textContent = vis === 'private' && at.length ? 'Links you copy today end on ' + endsOn(Math.min(...at)) + '.' : '';
+}
 function projectOptions(sel, current, withNew) {
   sel.innerHTML = '<option value="">No project</option>' + allPaths().map((p) => `<option value="${esc(p)}">${esc(pathLabel(p))}</option>`).join('')
     + (withNew ? '<option value="__new__">New project…</option>' : '');
@@ -42,8 +62,8 @@ function setSrc(v) {
   $('srcLink').hidden = v !== 'link';
   $('title').placeholder = v === 'file' ? 'Uses the file’s heading or name if empty' : v === 'link' ? 'e.g. Pricing shortlink' : 'Optional';
   // A shortlink is for printing and QR codes, and a private one's key lapses in 30 days, so it
-  // starts Public. Any choice the person made stands.
-  if (!NEW.touched.has('vis')) {
+  // starts Public. Any choice the person made stands, and a pasted address never changes access.
+  if (!NEW.touched.has('vis') && !NEW.pasted) {
     const want = v === 'link' ? 'public' : 'private';
     qsa('input[name=vis]').forEach((r) => { r.checked = r.value === want; });
   }
@@ -63,6 +83,7 @@ function syncVis() {
     ? 'A private link stops working after a while, so a printed link or QR code would stop too. Pick Public for anything printed.'
     : VIS_HELP[v]();
   $('passwordWrap').hidden = v !== 'password';
+  syncFileEnd();
 }
 function syncNewFields() {
   const src = srcNow();
@@ -92,7 +113,7 @@ function offerTypes() {
   for (const o of qsa('#type option')) if (!offers(o.value)) o.remove();
   if (!offers('redirect')) qs('input[name=src][value=link]').closest('label').remove();
   const mb = (uploadBytes || 0) / 1048576;
-  $('typeHint').textContent = types.map((t) => TYPES[t] || t).join(', ') + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (offers('pdf') && mb > 7 ? ', 7 MB for a PDF.' : '.') : '');
+  $('typeHint').textContent = [...new Set(types.map((t) => (t === 'tsx' ? TYPES.jsx : TYPES[t] || t)))].join(', ') + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (offers('pdf') && mb > 7 ? ', 7 MB for a PDF.' : '.') : '');
 }
 function setPicked(files) {
   NEW.files = [...files];
@@ -120,7 +141,7 @@ const CHECKS = {
   },
   projectNew: () => ($('project').value === '__new__' && $('projectNew').value.trim() ? pathError(normPath($('projectNew').value)) || '' : ''),
   expires: () => ($('expires').value && Date.parse(endOfDay($('expires').value, $('expiresTime').value)) <= Date.now() ? 'That has already passed. Pick a later day or time.'
-    : !$('expires').value && $('expiresTime').value ? 'Choose a date for this time, or press Never.' : ''),
+    : !$('expires').value && $('expiresTime').value ? 'Choose a date for this time, or clear the time.' : ''),
   ogImage: () => badCardImage($('ogImage').value.trim()),
 };
 const ERR_OF = { projectNew: 'projectErr' };
@@ -146,6 +167,7 @@ for (const id of Object.keys(CHECKS)) {
   $(id).addEventListener('input', () => fieldError(errOf(id), ''));
 }
 $('expiresTime').addEventListener('input', () => fieldError('expiresErr', ''));
+for (const id of ['expires', 'expiresTime']) $(id).addEventListener('input', syncVis);
 $('expiresTime').addEventListener('blur', () => checkField('expires'));
 $('content').addEventListener('input', () => fieldError('contentErr', ''));
 $('password').addEventListener('input', () => fieldError('passwordErr', ''));
@@ -163,18 +185,30 @@ function detectType(text) {
   return 'md';
 }
 $('content').addEventListener('input', () => {
-  if (NEW.typeTouched) return;
   const t = detectType($('content').value);
-  if (!t) { $('detected').textContent = ''; return; }
-  if (t === 'redirect') { $('target').value = $('content').value.trim(); $('content').value = ''; setSrc('link'); $('target').focus(); return; }
-  $('type').value = t;
-  $('detected').textContent = '· looks like ' + (TYPES[t] || t);
+  // A web address could be meant either way, so it stays as typed and a short link is offered.
+  $('linkOffer').hidden = t !== 'redirect';
+  if (t === 'redirect') NEW.pasted = true;
+  if (NEW.typeTouched) return;
+  $('detected').textContent = !t || t === 'redirect' ? '' : '· looks like ' + (TYPES[t] || t);
+  if (t && t !== 'redirect') $('type').value = t;
+});
+$('linkOfferButton').addEventListener('click', () => {
+  $('target').value = $('content').value.trim();
+  $('content').value = '';
+  $('linkOffer').hidden = true;
+  setSrc('link');
+  $('target').focus();
 });
 $('type').addEventListener('change', () => {
   NEW.typeTouched = true;
   const t = $('type').value;
   $('detected').textContent = '';
-  if (t === 'redirect') { setSrc('link'); $('target').focus(); }
+  if (t === 'redirect') {
+    if (detectType($('content').value) === 'redirect') { $('linkOfferButton').click(); return; }
+    setSrc('link');
+    $('target').focus();
+  }
   else if (t === 'pdf' || APP_TYPES.has(t)) { setSrc('file'); $('fileIn').accept = '.' + t; $('pickHint').textContent = 'Choose the .' + t + ' file, or drag it here.'; }
 });
 qsa('[data-preset-for]').forEach((box) => box.addEventListener('click', (e) => {
@@ -191,6 +225,8 @@ function resetNew(project) {
   $('newForm').reset();
   NEW.typeTouched = false;
   NEW.draft = false;
+  NEW.pasted = false;
+  $('linkOffer').hidden = true;
   NEW.touched.clear();
   NEW.tags.set([]);
   $('fileIn').accept = acceptList();
@@ -212,8 +248,10 @@ function openNew(opts) {
   const blocked = publishBlock();
   if (blocked) return toast(blocked, { error: true });
   opts = opts || {};
-  // What was typed and not published is still there, unless this opens with something new.
-  if (!NEW.draft || opts.files || opts.text) {
+  // Something new beside an unfinished file: the person says which one, and nothing is lost until then.
+  if (NEW.draft && (opts.files || opts.text)) return void offerDraft(opts);
+  // What was typed and not published is still there.
+  if (!NEW.draft) {
     resetNew(opts.project);
     setPicked(opts.files || []);
     setSrc(opts.text ? 'paste' : 'file');
@@ -224,6 +262,30 @@ function openNew(opts) {
   openDlg($('dNew'), opts.text ? $('content') : null);
 }
 $('dNew').addEventListener('closed', () => { NEW.draft = !NEW.sending && typedSomething(); });
+async function offerDraft(opts) {
+  const way = await askTwo({ title: 'You have an unfinished file', body: 'What you typed last time is still here.', first: 'Resume draft', second: opts.text ? 'Start from clipboard' : 'Start with the new file' });
+  if (way === 'first') return openNew({});
+  if (way !== 'second') return;
+  NEW.draft = false;
+  openNew(opts);
+}
+// Two plain buttons and neither one preselected: nothing happens until one is pressed.
+function askTwo({ title, body, node, first, second }) {
+  const box = document.createElement('div');
+  if (node) box.append(node);
+  const row = document.createElement('div');
+  row.className = 'two-ways';
+  row.innerHTML = `<button class="btn" type="button" data-way="first">${esc(first)}</button><button class="btn" type="button" data-way="second">${esc(second)}</button>`;
+  box.append(row);
+  let way = null;
+  row.addEventListener('click', (e) => {
+    const button = e.target.closest('[data-way]');
+    if (!button) return;
+    way = button.dataset.way;
+    $('dAsk').close();
+  });
+  return ask({ title, body, node: box, noOk: true, focus: $('dAskCancel') }).then(() => way);
+}
 $('newClear').addEventListener('click', () => { resetNew(); $('fileIn').focus(); });
 document.addEventListener('click', (e) => { if (e.target.closest('[data-new]')) openNew({}); });
 
@@ -314,7 +376,7 @@ function guessTitle(type, text) {
 function fileSpec(file, fields) {
   const ext = extOf(file.name);
   const type = TYPE_BY_EXT[ext];
-  if (!type) return { error: '“' + file.name + '” is a .' + ext + ' file. Dropkiln publishes HTML, Markdown, JSX, TSX, BPMN, PDF, ZIP, APK, AAB, IPA, DMG, PKG, MSIX and DEB.' };
+  if (!type) return { error: '“' + file.name + '” is a .' + ext + ' file. Dropkiln publishes HTML, Markdown, React, BPMN, PDF, zipped sites, and APK, AAB, IPA, DMG, PKG, MSIX and DEB.' };
   if (type === 'pdf' && file.size > PDF_MAX_BYTES) return { error: '“' + file.name + '” is ' + (file.size / 1048576).toFixed(1) + ' MB, over the 7 MB PDF limit.' };
   const f = { ...fields };
   if (type === 'zip' || APP_TYPES.has(type)) delete f.frame;
@@ -393,12 +455,16 @@ async function replaceInstead(spec, slug, onProgress) {
   }
   const createdAt = a.createdAt;
   const guard = spec.kind === 'app' ? guardBox(spec.type, false) : null;
-  const v = await ask({ title: nameOf(a) + ' is already in your library', body: 'Publish this as a new version of it, or as a separate copy with its own link?', node: a.type === 'zip' ? notKeptBox(a) : guard && !guard.el.hidden ? guard.el : undefined, choices: [
-    { value: 'replace', label: 'New version of “' + titleOf(a) + '”', desc: 'Same link, new content. ' + (changes.length ? 'Also applies the ' + changes.join(', ') + ' you set.' : 'Keeps who can open it, the project and the title.') },
-    { value: 'copy', label: 'Publish a copy', desc: 'A new file with a new link. The old one stays as it is.' },
-  ], current: 'replace', okText: 'Continue' });
-  if (v === null) return { cancelled: true };
-  if (v !== 'replace') return null;
+  const box = await liveFile(a);
+  const note = document.createElement('p');
+  note.className = 'hint';
+  note.textContent = changes.length ? 'Updating also applies the ' + changes.join(', ') + ' you set.' : 'Updating keeps who can open it, the project and the title.';
+  box.append(note);
+  if (a.type === 'zip') box.append(notKeptBox(a));
+  if (guard && !guard.el.hidden) box.append(guard.el);
+  const way = await askTwo({ title: 'A live file has this name', body: 'Is “' + spec.name + '” a newer ' + nameOf(a) + ', or something else?', node: box, first: 'Update it, same link', second: 'Publish as a new file' });
+  if (way === null) return { cancelled: true };
+  if (way !== 'first') return null;
   let r;
   if (spec.kind !== 'inline') {
     const q = queryOf(null, { ...meta, visibility: vis === 'password' ? 'private' : vis, ...(f.filename && { filename: f.filename }) }, spec.kind === 'app' ? spec.type : '');
@@ -426,6 +492,21 @@ async function replaceInstead(spec, slug, onProgress) {
   if (r.ok && spec.kind === 'app') await sendNotes(r, slug, f.releaseNotes);
   if (r.ok) { r.replaced = true; if (!r.data.slug) r.data.slug = slug; }
   return r;
+}
+// The live file as the owner knows it: its picture, where it is, who has it and when it changed.
+async function liveFile(a) {
+  const pins = PINNABLE.has(a.type) && !a.disabled && !expired(a) ? await api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/pins') : null;
+  const copies = (pins && pins.ok && pins.data.pins?.length) || 0;
+  const who = a.disabled ? 'Nobody, it is turned off' : expired(a) ? 'Nobody, it has ended'
+    : a.visibility === 'private' ? 'Everyone you sent a private link' : a.visibility === 'password' ? 'Everyone with the address and the password' : 'Everyone with the address';
+  const box = document.createElement('div');
+  box.className = 'live-file';
+  box.innerHTML = `<div class="shot">${pagePicture(a, 'Picture of ' + titleOf(a))}</div>
+    <dl><dt>Project</dt><dd>${esc(a.project ? pathLabel(a.project) : 'No project')}</dd>
+    <dt>Who has it</dt><dd>${esc(who + (copies ? ', and ' + plural(copies, 'pinned copy', 'pinned copies') : ''))}</dd>
+    <dt>Last changed</dt><dd>${esc(fmtFull(a.updatedAt))}</dd></dl>`;
+  wirePreviews(box);
+  return box;
 }
 // Slugs this run has already taken, so two files with one name in a batch never meet a 409.
 const PUBLISHED_NOW = new Set();
