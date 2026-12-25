@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 
 import { findProgram } from '../lib/agent-setup.js';
 import { runConnect } from '../lib/connect-cli.js';
-import { openProfiles, parseAddress, profilesDir, replaceFile } from '../lib/profiles.js';
+import { openProfiles, parseAddress, profilesDir, replaceFile, typedAddress } from '../lib/profiles.js';
 import { computer } from './helpers/computer.js';
 import { startFakeConnect } from './helpers/fake-connect.js';
 import { tmpDir } from './helpers/tmp.js';
@@ -605,4 +605,30 @@ test('a program behind a link counts with the folder it really is in', async () 
   assert.equal(await findProgram('codex', env), path.join(dir, 'bin', 'codex'));
   await fs.chmod(path.join(dir, 'open'), 0o777);
   assert.equal(await findProgram('codex', env), null);
+});
+
+test('a typed localhost gets http://, and another name is asked for https://', () => {
+  assert.equal(typedAddress('localhost:7999'), 'http://localhost:7999');
+  assert.throws(() => typedAddress('files.example.com'), /Add https:\/\/ in front/);
+});
+
+test('connect names a private certificate authority as the reason, when that is the reason', async (t) => {
+  const state = allowAtOnce(await startFakeConnect(t));
+  const pc = await computer();
+  pc.env.NODE_EXTRA_CA_CERTS = path.join(pc.home, 'authority.pem');
+  const { status, text } = await pc.run('connect', state.origin, {}, { checkBridge: async (entry) => Boolean(entry.env?.NODE_EXTRA_CA_CERTS) });
+  assert.equal(status, 1);
+  assert.match(text, /certificate authority/);
+  assert.equal(state.keys.size, 0, 'the key is ended, so nothing is left half done');
+});
+
+// An entry whose program is gone cannot be removed, and then no run could ever finish.
+test('--local-only finishes also when an agent is not installed any more', async (t) => {
+  const state = allowAtOnce(await startFakeConnect(t));
+  const pc = await computer();
+  await pc.run('connect', state.origin);
+  await fs.rm(path.join(pc.home, 'bin', 'codex'));
+  assert.equal((await pc.run('disconnect', state.origin)).status, 1);
+  assert.equal((await pc.run('disconnect', state.origin, { 'local-only': true })).status, 0);
+  assert.deepEqual(await pc.profiles(), []);
 });
