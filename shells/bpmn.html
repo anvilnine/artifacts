@@ -46,7 +46,9 @@
     position: absolute; inset: 0; display: none;
     align-items: center; justify-content: center; padding: 32px 20px; text-align: center;
   }
-  #error p { margin: 0; max-width: 46ch; color: var(--bar-muted); font-size: 14px; line-height: 1.5; }
+  #error p { margin: 0 auto; max-width: 46ch; color: var(--bar-muted); font-size: 14px; line-height: 1.5; }
+  #error .ways { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
+  #error .act[hidden] { display: none; }
   /* Only Fit drops its word: the two downloads look the same without theirs. */
   @media (max-width: 480px) {
     #fit .label { display: none; }
@@ -67,7 +69,15 @@
     <button class="act" id="svg" type="button" title="Download the diagram as SVG" aria-label="Download the diagram as SVG">&#8681;&nbsp;<span class="label">SVG</span></button>
     <button class="act" id="xml" type="button" title="Download the .bpmn file" aria-label="Download the .bpmn file">&#8681;&nbsp;<span class="label">BPMN</span></button>
   </div>
-  <div id="error"><p></p></div>
+  <div id="error">
+    <div>
+      <p></p>
+      <div class="ways">
+        <button class="act" id="retry" type="button" hidden>Try again</button>
+        <button class="act" id="errorFile" type="button">&#8681;&nbsp;Download the .bpmn file</button>
+      </div>
+    </div>
+  </div>
   <!-- The XML rides in the page rather than being fetched, so a private artifact needs no
        second authenticated request. JSON with every "<" escaped, so nothing in it can close
        this element. -->
@@ -82,7 +92,9 @@
       var viewer = null;
       var drawnTheme = '';
 
-      function fail(message) {
+      // The diagram's file came with the page, so it can be taken even when nothing can draw it.
+      function fail(message, retry) {
+        document.getElementById('retry').hidden = !retry;
         // Read by the automatic preview renderer (lib/preview.js), which then stores nothing.
         root.setAttribute('data-render-failed', '');
         var box = document.getElementById('error');
@@ -91,8 +103,10 @@
         document.getElementById('loading').hidden = true;
         document.getElementById('tools').style.display = 'none';
       }
+      document.getElementById('retry').onclick = function () { location.reload(); };
+      document.getElementById('errorFile').onclick = function () { save(new Blob([xml], { type: 'application/xml' }), fileName); };
       if (!window.BpmnJS) {
-        fail('The diagram viewer did not load. Reload the page to try again.');
+        fail('The diagram viewer did not load.', true);
         return;
       }
 

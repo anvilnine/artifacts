@@ -12,6 +12,18 @@ body[data-state=lock] #lock { display: grid; }
 .shake { animation: shake var(--slow); }
 @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
 
+/* ---- before the scripts: the frame, the logo and grey cards, drawn from the first HTML ---- */
+body[data-state=boot][data-frame=app] #app { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); min-height: 100dvh; }
+body[data-state=boot] main > :not(#vLibrary, #vFile, .arriving) { display: none; }
+body[data-state=boot]:not([data-boot=library]) #vLibrary { display: none; }
+body[data-state=boot][data-boot=file] #vFile { display: block !important; }
+body[data-state=boot][data-frame=lock] #lock { display: grid; }
+body[data-state=boot] :is(#lockTitle, #lockSub, #lockForm, #lockFoot) { visibility: hidden; }
+#lockCard > .lift-in { position: relative; }
+.lock-wait { display: none; position: absolute; left: var(--s6); right: var(--s6); top: calc(var(--s8) * 2); }
+.lock-wait .skel-line { margin: 0 0 var(--s5); height: var(--ctl); }
+body[data-state=boot] .lock-wait { display: block; }
+
 /* ---- marks: the operator's logo when set, else the Dropkiln mark ---- */
 .mark { height: var(--s7); width: auto; max-width: calc(var(--s8) * 3); object-fit: contain; border-radius: var(--r-ctl); flex: none; }
 .dk-logo { width: var(--s7); }
@@ -136,7 +148,7 @@ main { flex: 1; min-width: 0; width: 100%; max-width: var(--main-max); margin: 0
 /* ---- phone: designed, not squeezed ---- */
 @media (max-width: 760px) {
   :root { --rail: 0px; }
-  body[data-state=app] #app { display: block; }
+  body[data-state=app] #app, body[data-state=boot][data-frame=app] #app { display: block; }
   .rail { display: none; }
   .topbar { display: flex; align-items: center; gap: var(--s1); position: sticky; top: 0; z-index: 25; height: var(--topbar); padding: 0 var(--s2) 0 var(--s4); background: color-mix(in srgb, var(--wall) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
   .topbar .brand { flex: 1; padding: 0; }

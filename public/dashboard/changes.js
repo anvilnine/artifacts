@@ -134,6 +134,7 @@ function whyNot(r) {
   if (code === 'artifact_not_found' || r.status === 404) return 'It is no longer at this address.';
   if (code === 'record_damaged') return 'Its record is damaged and has to be repaired in storage.';
   if (code === 'rename_unfinished') return 'A change of its address has not finished yet.';
+  if (r.status >= 500) return 'The server had a problem.';
   return errText(r);
 }
 

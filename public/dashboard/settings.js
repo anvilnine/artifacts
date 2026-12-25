@@ -258,6 +258,7 @@ function loadUsage() {
     renderNow();
     renderBanners();
     syncBlocked();
+    if (S.route.name === 'room') renderHead();
   })();
   return usageAsked;
 }
@@ -355,7 +356,7 @@ function renderRoom() {
   const env = !cfg.hosted && low
     ? '<p class="hint">These limits are yours to raise: set STORAGE_LIMIT_MB or MAX_LIVE_FILES on the server and restart it.</p>' : '';
   body.innerHTML = `<div class="panel">${bars}${damaged}
-      <p class="hint">${room.limitBytes ? esc(roomSize(free)) + ' of storage is free.' : ''}${esc(upload)}</p>${env}</div>
+      <p class="hint">${room.limitBytes ? esc(roomSize(free)) + ' of storage is free.' : ''}${esc(upload)}</p>${env}${state.files ? '<div class="set-foot"><a class="btn" href="#room">Choose files to move to Trash</a></div>' : ''}</div>
     ${planHtml(cfg, low)}
     <div class="panel"><h3 class="set-h">What uses the storage</h3>
       <div class="stack" aria-hidden="true">${stack}</div>
@@ -420,13 +421,16 @@ function notice() {
   const titles = [];
   if (state.storage) titles.push((state.storage === 'full' ? 'Your storage is full: ' : 'Your storage is nearly full: ') + roomSize(room.bytes) + ' of ' + roomSize(room.limitBytes) + ' used.');
   if (state.files) titles.push((state.files === 'full' ? 'You have reached your file limit: ' : 'You are close to your file limit: ') + room.files + ' of ' + room.limitFiles + ' files.');
+  // Only Trash frees a place under the file limit; the Room left page is about storage.
+  const way = state.files && state.storage !== 'full' ? '#room' : '#settings/room';
+  const onIt = S.route.name === 'room' || (way === '#settings/room' && S.route.name === 'settings' && S.route.section === 'room');
   return {
     kind: 'warn',
     title: titles.join(' '),
     body: hosted
       ? (full ? 'Links you shared still work. Make room, or move to a plan with more.' : 'Make room now, or move to a plan with more.')
       : 'Make room, or raise STORAGE_LIMIT_MB or MAX_LIVE_FILES on the server and restart it.',
-    acts: [{ href: '#settings/room', label: 'Make room' }, ...(hosted && cfg.accountUrl ? [{ href: cfg.accountUrl, label: 'See plans', out: true }] : [])],
+    acts: onIt ? [] : [{ href: way, label: 'Make room' }, ...(hosted && cfg.accountUrl ? [{ href: cfg.accountUrl, label: 'See plans', out: true }] : [])],
   };
 }
 let noticeShown = '';
@@ -495,9 +499,9 @@ function afterRender() {
 async function ownerDownload(what, name, slug) {
   const r = await api('POST', '/api/downloads', { what, slug });
   if (!r.ok) {
-    return r.data.code === 'export_running'
-      ? 'A download of everything is already running. Try again when it has finished.'
-      : errText(r);
+    if (r.data.code === 'export_running') return 'A download of everything is already running. Try again when it has finished.';
+    if (r.status === 0) return 'No answer from the server. Check your connection, then try again.';
+    return r.status >= 500 ? 'The server could not prepare it. Your files are as they were. Try again.' : errText(r);
   }
   const link = document.createElement('a');
   link.href = r.data.url;

@@ -22,6 +22,7 @@ const store = {
 let CSRF = document.querySelector('meta[name="artifacts-csrf"]')?.content || '';
 const csrfHeader = () => ({ 'X-Artifacts-Csrf': CSRF });
 
+const READ_WAIT = 45000;
 // One shape for every answer: {ok, status, data}. A network failure is status 0, never a throw,
 // so callers branch on one thing.
 async function api(method, url, body, opts) {
@@ -35,10 +36,14 @@ async function api(method, url, body, opts) {
     init.headers['Content-Type'] = 'application/json';
   }
   if (opts.keepalive) init.keepalive = true;
+  // A read that never answers says so in the end. A change is left alone: giving up on it would
+  // not stop it.
+  if (method === 'GET') init.signal = AbortSignal.timeout(READ_WAIT);
   try {
     const res = await fetch(url, init);
     let data = {};
-    try { data = await res.json(); } catch {}
+    // A good answer cut off halfway is no answer. Taken as one, it reads as "there is nothing".
+    try { data = await res.json(); } catch { if (res.ok) throw new Error('cut'); }
     if (res.status === 413 && !data.error) data.error = 'Too large for the server or a proxy in front of it.';
     // Any 401 from the API means the session is gone, reads included (a key list or the
     // settings that fail to load); the wrong current password is the one 401 that is not.
@@ -48,7 +53,10 @@ async function api(method, url, body, opts) {
     return { ok: false, status: 0, data: { error: 'Network error. Check your connection and try again.' } };
   }
 }
-const errText = (r, fallback) => (r.data && r.data.error) || fallback || ('Request failed (HTTP ' + r.status + ')');
+// A server fault has no words for a person ("internal error"), so ours are said: that it failed,
+// and what the caller names.
+const errText = (r, fallback) => (r.status >= 500 ? 'The server had a problem. ' + (fallback ? fallback.replace(/\.?$/, '.') : 'Try again.')
+  : (r.data && r.data.error) || fallback || ('Request failed (HTTP ' + r.status + ')'));
 
 // fetch() reports no upload progress, and a build can run to hundreds of megabytes, so builds go
 // through XHR and their ticket shows a percentage while they upload.
@@ -61,7 +69,10 @@ function upload(method, url, file, type, onProgress) {
     xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
     xhr.onload = () => {
       let data = {};
-      try { data = JSON.parse(xhr.responseText); } catch {}
+      try { data = JSON.parse(xhr.responseText); } catch {
+        // Taken, but the answer was cut off: not a refusal, and it may well be done.
+        if (xhr.status >= 200 && xhr.status < 300) return resolve({ ok: false, status: 0, data: { code: 'answer_lost', error: 'The answer did not arrive, so it may already be published. Look in your library before you send it again.' } });
+      }
       // A proxy in front (Cloudflare caps bodies at 100 MB on its free plan) answers 413 in HTML.
       if (xhr.status === 413 && !data.error) data.error = 'Too large for the server or a proxy in front of it.';
       if (xhr.status === 401) sessionLost();
@@ -604,7 +615,7 @@ async function mintLink(a, open) {
   const days = open ? 0 : linkDaysFor(a);
   const query = open ? '?open=1' : days ? '?ttl=' + days : '';
   const r = await api('GET', '/api/artifacts/' + encodeURIComponent(a.slug) + '/link' + query);
-  if (!r.ok || !r.data.url) throw new Error(errText(r, 'Could not mint a link'));
+  if (!r.ok || !r.data.url) throw new Error(errText(r, 'Could not make a link'));
   // The server noted when this one ends; the library says it without waiting for the next list.
   if (!open) linkHandedOut(a, keyExpiry(r.data.url));
   // Opening a password file on another address needs the key, which the server names apart.
@@ -613,7 +624,10 @@ async function mintLink(a, open) {
 const closedWhat = () => (S.cfg && S.cfg.hosted ? 'your account' : 'this server');
 // The share link for a card. Password files share the bare address: a ?k= link would walk
 // straight past the password. Private files need a minted key link.
+// A closed server answers every link as if it were not there, so none is handed out, from anywhere.
+const closedWords = () => 'Links do not open while ' + closedWhat() + ' is closed. You can still download your files.';
 function copyLink(a) {
+  if (S.limits.mode === 'closed') return toast(closedWords(), { error: true });
   if (a.disabled) return toast('“' + titleOf(a) + '” is turned off. Turn it on before sharing it.', { error: true });
   if (expired(a)) return toast('“' + titleOf(a) + '” has ended. Set a later end date, or remove it, before sharing it.', { error: true });
   if (a.visibility !== 'private') {
@@ -709,6 +723,17 @@ qsa('dialog').forEach((d) => {
   d.addEventListener('mousedown', (e) => { if (e.target === d) d.dataset.downOutside = '1'; else delete d.dataset.downOutside; });
   d.addEventListener('click', (e) => { if (e.target === d && d.dataset.downOutside) d.close(); });
 });
+// A sheet's buttons stay over its end. So what takes the focus is brought clear of them, together
+// with its message when it has a mistake.
+function showInSheet(el) {
+  const sheet = el.closest?.('.dlg'), foot = sheet && qs('.dlg-f', sheet);
+  if (!foot || foot.contains(el)) return;
+  requestAnimationFrame(() => {
+    sheet.style.scrollPaddingBottom = foot.offsetHeight + 'px';
+    (el.getAttribute('aria-invalid') ? el.closest('.field') || el : el).scrollIntoView({ block: 'nearest' });
+  });
+}
+document.addEventListener('focusin', (e) => showInSheet(e.target));
 // Phones: where the on-screen keyboard overlays the page instead of resizing it (iOS Safari),
 // lift the bottom sheet by its height and fit the sheet into what is left, so Publish and the
 // lower fields are never under the keyboard. interactive-widget in the viewport meta covers

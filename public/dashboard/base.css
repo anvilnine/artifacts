@@ -254,6 +254,14 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
 .drop > svg.i { width: var(--i-l); height: var(--i-l); color: var(--acc-t); }
 .drop.over { border-color: var(--acc-t); background: var(--tint); }
 .drop .picked { font: var(--t-code); color: var(--ink); overflow-wrap: anywhere; }
+/* The chosen files, one line each. A file that stays behind says why under its name. */
+.picked-list { width: 100%; margin: 0; padding: 0; list-style: none; text-align: left; }
+.picked-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: var(--s2); padding: var(--s1) 0; }
+.picked-list li + li { border-top: 1px solid var(--line); }
+.picked-list .nm { font: var(--t-code); overflow-wrap: anywhere; }
+.picked-list .sz { font: var(--t-code); color: var(--muted); white-space: nowrap; }
+.picked-list .why { grid-column: 1 / -1; color: var(--danger); font: var(--t-small); }
+.picked-list .out .nm { color: var(--muted); text-decoration: line-through; }
 .vis-help { margin: var(--s2) 0 0; color: var(--muted); font: var(--t-small); }
 .more-opts { margin: 0 0 var(--s2); }
 .more-opts > div { margin-top: var(--s3); }
