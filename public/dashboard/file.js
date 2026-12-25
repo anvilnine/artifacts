@@ -693,11 +693,11 @@ const roundOf = (pinName, pinnedAt) => pinName ? roundName(pinName) : 'the link 
 // The same link in a sentence about who has it: by the name its reader typed, when they typed one.
 const linkOf = (reader, pinName, pinnedAt) => reader ? reader + '’s link' : roundOf(pinName, pinnedAt);
 const startOfSentence = (words) => words.replace(/^./, (c) => c.toUpperCase());
-// "the version from 24 December", or the time of day for one from today.
+// "the version from Dec 24", or the time of day for one from today. In the page's own format.
+const clockFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 function versionFrom(savedAt) {
-  const at = new Date(savedAt), now = new Date();
-  if (dayOf(at) === dayOf(now)) return 'the version from ' + at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ' today';
-  return 'the version from ' + at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(at.getFullYear() !== now.getFullYear() && { year: 'numeric' }) });
+  const at = new Date(savedAt);
+  return 'the version from ' + (dayOf(at) === dayOf(new Date()) ? clockFmt.format(at) + ' today' : fmtDate(savedAt));
 }
 // What the link of an answer shows beside a new version. `pins` are the links still open.
 function answeredLinkSays(n, pins, verb, revision) {
