@@ -11,6 +11,7 @@
 
 ### Added
 
+- **The command palette.** Cmd+K or Ctrl+K now searches with filters and plain sentences, previews the file you point at, and offers its actions: share, rename, move, tag, access, end date, versions and Trash, for one file or several. It manages projects and keys, restores from Trash, makes short links, publishes what you paste or drop, and walks through connecting a tool. On a phone it is a sheet from the bottom. [What it can do](docs/command-palette.md).
 - **`artifacts connect <address>`** sets up Claude Code, Codex and OpenCode on macOS and Linux. You allow it once in the browser and never copy a key. `artifacts disconnect <address>` removes the entries and the key. See [Connect your agents](docs/cli.md#connect-your-agents).
 - **A file's page is about its link.** Title you can edit in place, the link with Copy link, one sentence on who can open it and until when, and the page itself. Rare actions sit closed at the bottom.
 - **The real page, not a drawing.** HTML and Markdown files show themselves on their page, on cards and after a publish, in a sandboxed frame that runs no scripts and loads nothing.
@@ -68,6 +69,8 @@
 
 ### Changed
 
+- **The link of a password file now asks for the password.** Publish, update, rotate, rename, duplicate and every other answer of the API, MCP and the CLI give the plain address as `url`. Before, they gave a `?k=` link that opened the file without the password. Scripts that used that link must ask for it by name: call `GET /api/artifacts/:slug/link` and read `url_without_password`, pass `--without-password` to the CLI, or call `get_artifact_card` with `withoutPassword: true`. Private and public files do not change. See [visibility](docs/api.md#visibility).
+- A bad address for a file, and a zip with no `index.html` at the top, say what to do in plain words. The status and the code do not change.
 - **The work comes first on a shared page.** The toolbar is one slim row with your name and the title. Download for a page or a document moved into its menu.
 - **A pinned copy says what it is** in plain words, with the day its version is from. It looks calm, and Download there never gives the live file.
 - **Answering takes seconds.** The answer sheet sits beside the work on a computer and under it on a phone, keeps a note through errors and reloads, and hands it back if the link ends.

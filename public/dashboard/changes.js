@@ -109,6 +109,7 @@ function stateNow(a, op) {
   if (op.tag) return (a.tags || []).includes(op.tag) ? 'Tagged “' + op.tag + '”' : 'Still without the tag “' + op.tag + '”';
   const patch = op.patch(a);
   if ('project' in patch) return a.project ? 'Still in ' + pathLabel(a.project) : 'Still in no project';
+  if ('expiresAt' in patch) return a.expiresAt ? 'Still ends ' + fmtFull(a.expiresAt) : 'Still has no end date';
   if (patch.disabled === true) return a.disabled ? 'Turned off' : 'Still on (' + whoWords(a) + ')';
   if (patch.disabled === false) return a.disabled ? 'Still turned off' : 'On';
   if (a.visibility === 'password' && patch.password) return 'Password protected, new password not confirmed';
@@ -119,6 +120,7 @@ function matchesChange(a, op) {
   if (op.tag) return (a.tags || []).includes(op.tag);
   const patch = op.patch(a);
   if ('project' in patch) return (a.project || '') === patch.project;
+  if ('expiresAt' in patch) return ts(a.expiresAt) === ts(patch.expiresAt);
   if ('disabled' in patch) return !!a.disabled === patch.disabled;
   return (a.visibility || 'public') === patch.visibility;
 }

@@ -35,25 +35,26 @@ Every tool also carries four labels, so a client can decide when to ask you firs
 ## Tools
 
 Every tool the server registers. `?` marks an optional argument. "Share link" is the text of the result and `url`
-in `structuredContent`. It includes the `?k=` token for a private or password file.
+in `structuredContent`. It includes the `?k=` token for a private file. The link of a password file is plain and asks for the
+password.
 
 | Tool | Args | Returns |
 |---|---|---|
-| `publish_artifact` | `content`, `type?`, `slug?`, `title?`, `description?`, `ogImage?`, `expiresAt?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private/password) and `structuredContent.revision` |
-| `update_artifact` | `slug`, `content`, `type?`, `expectedRevision?`, `title?`, `description?`, `ogImage?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private/password) and `structuredContent.revision` |
+| `publish_artifact` | `content`, `type?`, `slug?`, `title?`, `description?`, `ogImage?`, `expiresAt?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private) and `structuredContent.revision` |
+| `update_artifact` | `slug`, `content`, `type?`, `expectedRevision?`, `title?`, `description?`, `ogImage?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private) and `structuredContent.revision` |
 | `rename_artifact` | `slug`, `newSlug` | new share link |
 | `set_artifact_expiry` | `slug`, `expiresAt` (ISO 8601, or `null` to clear) | share link and confirmation |
 | `set_artifact_tags` | `slug`, `tags` (full list; empty array clears) | confirmation |
 | `set_artifact_project` | `slug`, `project` (a name or a nested path like `Acme/Website`, up to 4 segments joined by `/`; each segment 1 to 64 chars of letters, digits, spaces and `-` `_` `.`, starting with a letter or digit; empty string clears) | confirmation |
 | `set_artifact_visibility` | `slug`, `visibility` (`public`/`private`/`password`), `password?` | new share link and confirmation |
-| `rotate_artifact_link` | `slug` | new share link. Earlier links, open browser access and [private pins](api.md#private-pins) end. For private and password files |
+| `rotate_artifact_link` | `slug` | the link to hand out. Earlier links, open browser access and [private pins](api.md#private-pins) end. For private and password files. A password file keeps its plain link, and `structuredContent.note` says what ended |
 | `set_artifact_frame` | `slug`, `frame` (`true` framed, `false` unframed, `null` inherits the server default) | confirmation |
 | `disable_artifact` | `slug` | confirmation (URL serves 404, content kept) |
 | `enable_artifact` | `slug` | share link and confirmation |
 | `list_artifacts` | `tag?`, `project?`, `descendants?`, `query?`, `limit?` | JSON list, then a text notice if more match |
 | `pin_artifact` | `slug`, `expectedRevision`, `expiresAt?`, `feedback?`, `name?` | JSON with the [private pin](api.md#private-pins) ID, revision, expiry and signed URL for the current file (requires `publish`). `feedback: true` lets anyone with the link send an answer. `name` labels the link for the owner; the reader never sees it |
 | `get_artifact_feedback` | `slug` | JSON `{notice, responses}` with the [answers](api.md#answers) sent through the file's pins (requires `publish`) |
-| `get_artifact_card` | `slug` | share URL and card for an active artifact (requires `read`) |
+| `get_artifact_card` | `slug`, `withoutPassword?` | share URL and card for an active artifact (requires `read`). `withoutPassword: true` on a password file adds `url_without_password` |
 | `get_artifact_source` | `slug` | JSON `{slug, type, title, revision}`, then the source |
 | `delete_artifact` | `slug` | confirmation |
 
@@ -120,7 +121,9 @@ needs `type` on every update, because its bytes cannot be rebuilt from a client'
 
 No MCP tool for zip sites, because the payload is a binary archive. Use the [CLI](cli.md) or the [zip endpoint](api.md#zip-sites-multi-file-static-projects). PDFs are better sent the same way, through the [CLI](cli.md) or the [PDF publish call](formats.md#pdf), even though the type is in the enum.
 
-**New artifacts default to `private`** (set `DEFAULT_VISIBILITY=public` on the server to change this). For a `private` or `password` artifact the returned URL is a capability link (`?k=<token>`) that is immediately viewable, so hand that whole URL out. Pass `visibility: "public"` to publish a bare link instead. See [visibility](api.md#visibility).
+**New artifacts default to `private`** (set `DEFAULT_VISIBILITY=public` on the server to change this). For a `private` artifact the returned URL is a capability link (`?k=<token>`) that is immediately viewable, so hand that whole URL out. Pass `visibility: "public"` to publish a bare link instead. See [visibility](api.md#visibility).
+
+For a `password` artifact the returned URL is plain and asks for the password. An agent should give the person the link and tell them to send the password separately. When the person asks for a link that skips the password, call `get_artifact_card` with `withoutPassword: true` and use `url_without_password`. A [private pin](api.md#private-pins) link also opens without the password, because it is a key of its own.
 
 ## Refusals
 

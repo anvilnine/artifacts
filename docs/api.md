@@ -12,7 +12,7 @@ PUT    /api/artifacts/:slug/zip  raw zip body (?ttl=) → 200 {slug, url, files,
 PUT    /api/artifacts/:slug/app  raw build body, same query fields except slug: swaps the build, keeps the link → {slug, url, type, visibility, app, installCheck?}   [publish]
 POST   /api/artifacts/app/installable, PUT /api/artifacts/:slug/app/installable  the same, but an IPA or AAB that cannot install is a 422 and stores nothing   [publish]
 PUT    /api/artifacts/:slug  {content, type, expectedRevision?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → {slug, url, visibility, revision, updatedAt, previousUpdatedAt}   [publish]
-PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, releaseNotes?, visibility?, password?, rotateToken?, ttl?} → {slug, url, visibility, updatedAt, previousUpdatedAt}   [publish]
+PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, releaseNotes?, visibility?, password?, rotateToken?, ttl?} → {slug, url, visibility, updatedAt, previousUpdatedAt, note?}   [publish]
 GET    /api/artifacts/:slug/versions                  → {limit, versions, type, updatedAt, revision?}   [full]
 PATCH  /api/artifacts/:slug/versions {limit: 1..10}   → {limit, versions}   [full]
 GET    /api/artifacts/:slug/versions/:id              → {id, type, updatedAt, size, excerpt}   [full]
@@ -25,7 +25,7 @@ POST   /api/trash/:slug/restore           optional ?trashedAt=<ISO>, or ?undo=1&
 DELETE /api/trash/:slug?trashedAt=<ISO>   [full]
 DELETE /api/artifacts/:slug                                                  → {deleted}   [full]
 GET    /api/artifacts        list (?tag=, project=, descendants=1, q=, limit=) → [...]   [read]
-GET    /api/artifacts/:slug/link  optional ?ttl=90, mint a fresh share link, no mutation; ?open=1 for a key that ends in 5 minutes → {url, visibility}   [read]
+GET    /api/artifacts/:slug/link  optional ?ttl=90, mint a fresh share link, no mutation; ?open=1 for a key that ends in 5 minutes → {url, visibility}; a password file adds url_without_password   [read]
 GET    /api/artifacts/:slug/qr    QR code for the canonical URL (?format=svg|png&scale=&margin=) → image   [read]
 PUT    /api/artifacts/:slug/preview  raw PNG/JPEG/WebP body, max 2 MB         → {slug, preview}   [publish]
 DELETE /api/artifacts/:slug/preview                                          → {slug, preview: null}   [publish]
@@ -650,13 +650,21 @@ Each artifact has one of three access levels, set with the `visibility` field on
 
 - **`public`** — anyone with the unguessable link views it. The returned `url` is the bare `/a/<slug>`.
 - **`private`** (default) — viewed through a **capability link**: the write returns `url` with a `?k=<token>` grant. Opening it sets a per-slug unlock cookie and `302`s to a clean URL. Without a valid token or cookie every serve path (`/a/:slug`, `?raw=1`, `/source`, zip assets) returns a byte-identical `404` — no password, no prompt, no existence leak. No per-artifact secret is stored.
-- **`password`** — the link plus a shared password. `visibility: "password"` requires a `password` field; the top-level URL returns a prompt that accepts that per-artifact password, sub-resources `404` until unlocked.
+- **`password`**: the plain link plus a shared password. `visibility: "password"` requires a `password` field. The write returns `url` without a token. It shows a prompt that accepts that per-artifact password, and sub-resources `404` until unlocked. Send the link and the password separately.
 
-Write responses include `slug`, `url` and `visibility`. Publishing a redirect also returns `target`. JSON PUT and PATCH also return the new `updatedAt` and, for an existing file, `previousUpdatedAt`, the value the write replaced. The `url` includes a token for private and password files. Public files use the bare link. Mint a fresh link later without mutating the artifact via `GET /api/artifacts/:slug/link` → `{ url }`. An artifact whose `expiresAt` has passed answers `410` there instead of minting a link nobody can open.
+Write responses include `slug`, `url` and `visibility`. Publishing a redirect also returns `target`. JSON PUT and PATCH also return the new `updatedAt` and, for an existing file, `previousUpdatedAt`, the value the write replaced. The `url` includes a token for private files. Public and password files use the plain address, and a password file's address asks for the password. Mint a fresh link later without mutating the artifact via `GET /api/artifacts/:slug/link` → `{ url }`. An artifact whose `expiresAt` has passed answers `410` there instead of minting a link nobody can open.
 
-**Revocation.** `PATCH /api/artifacts/:slug {"rotateToken": true}` bumps a per-artifact epoch, invalidating every issued capability token **and** every live unlock cookie for that slug immediately; it returns a fresh `url`. Changing visibility revokes grants issued under the previous visibility. A valid dashboard session also opens private and password views on the same host. It cannot open disabled, deleted or expired content. The owner can still [download those files](#getting-your-files-back).
+**Revocation.** `PATCH /api/artifacts/:slug {"rotateToken": true}` bumps a per-artifact epoch, invalidating every issued capability token **and** every live unlock cookie for that slug immediately; it returns the `url` to hand out. For a password file that is the same plain address, so the answer adds a `note` saying that earlier links and unlocked browsers ended. Changing visibility revokes grants issued under the previous visibility. A valid dashboard session also opens private and password views on the same host. It cannot open disabled, deleted or expired content. The owner can still [download those files](#getting-your-files-back).
 
-**Link lifetime.** Pass `ttl` as a positive whole number of days or `"never"` to set the lifetime of the returned link. Send it in JSON for inline uploads and rotation (`{"rotateToken":true,"ttl":90}`). Use the query string for ZIP and app uploads and `GET /api/artifacts/:slug/link?ttl=90`. This last route leaves existing links intact. Invalid values return `400` before any rotation. The default is `CAP_TOKEN_TTL_DAYS` (30). The server limits every new link, including `never`, to `CAP_TOKEN_MAX_TTL_DAYS` (365). Set the maximum to `never` to allow unlimited links. Artifact expiry still applies.
+**Link lifetime.** Pass `ttl` as a positive whole number of days or `"never"` to set the lifetime of a key link: a private file's `url`, or the `url_without_password` of a password file. Send it in JSON for inline uploads and rotation (`{"rotateToken":true,"ttl":90}`). Use the query string for ZIP and app uploads and `GET /api/artifacts/:slug/link?ttl=90`. This last route leaves existing links intact. Invalid values return `400` before any rotation. The default is `CAP_TOKEN_TTL_DAYS` (30). The server limits every new link, including `never`, to `CAP_TOKEN_MAX_TTL_DAYS` (365). Set the maximum to `never` to allow unlimited links. Artifact expiry still applies.
+
+**The link past a password.** `GET /api/artifacts/:slug/link` on a password file answers with the plain `url`, and with `url_without_password`, a link that opens the file without the password. `url_without_password_note` says so in one sentence. It is the only REST answer with that link, so give it only to someone who may skip the password. A script that handed out the `?k=` link from a write answer for a password file must now call this route and read `url_without_password`.
+
+```json
+{"url":"https://artifacts.example.com/a/offer","visibility":"password",
+ "url_without_password":"https://artifacts.example.com/a/offer?k=…",
+ "url_without_password_note":"Anyone with this link opens the file without typing the password."}
+```
 
 **Shared projects.** Send `{"path":"Photos/Trip","access":"shared"}` to `PUT /api/projects/access` with `full` scope. Opening a valid member link or entering a member's password sets a signed project cookie for `/a/` in addition to the individual cookie. It lasts up to seven days and expires with the link if sooner. This includes private and password items at the exact path. Subprojects stay separate. Public pages grant no access.
 

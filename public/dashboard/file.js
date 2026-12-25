@@ -756,10 +756,9 @@ async function changeLink(a) {
   if (!(await confirmDlg('Change the link of ' + nameOf(a) + '?', body, 'Change link', true))) return;
   const r = await change(current() || a, 'access', { rotateToken: true });
   if (!r.ok) return;
-  // The server answers with a key link. For a password file that link walks past the password,
-  // so the owner gets the bare address, which still asks for it.
   // A file with an end date gets a link that lasts until then, which the change's own answer does not.
-  const url = a.visibility === 'password' ? canonicalLink(a) : linkDaysFor(a) ? await mintLink(current() || a).catch(() => r.data.url) : r.data.url;
+  // For a password file the answer is the plain address, which still asks for the password.
+  const url = linkDaysFor(a) ? await mintLink(current() || a).catch(() => r.data.url) : r.data.url;
   ask({ title: 'The link is new', body: a.visibility === 'password' ? 'Old links and browsers need the password again. The address still asks for it.' : 'The old links are dead. Send this one. It is not copied yet.', node: linkBox(a, url, copyMessage(a, url)), noOk: true, cancelText: 'Done' });
 }
 async function renameSlug(a) {
@@ -1487,7 +1486,7 @@ async function inspectFile(slug) {
   $('inspectIndex').textContent = (index + 1) + ' / ' + S.shown.length;
   $('inspectPrev').disabled = $('inspectNext').disabled = S.shown.length < 2;
   $('inspectDetails').href = '#a/' + encodeURIComponent(slug);
-  $('inspectLinks').innerHTML = `<button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}Open</button><button class="btn btn-blue" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}">${ic('copy')}Copy link</button>`;
+  $('inspectLinks').innerHTML = `<button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}Open</button><button class="btn btn-blue" type="button" data-copy="${esc(a.slug)}" aria-label="${copyWords(canonicalLink(a))} to ${esc(titleOf(a))}">${ic('copy')}${copyWords(canonicalLink(a))}</button>`;
   const body = $('inspectBody');
   const readable = ['html', 'md', 'jsx', 'tsx', 'bpmn'].includes(a.type) && !a.disabled && !expired(a);
   body.innerHTML = `<p>${esc(pathLabel(a.project))} · ${esc(subLine(a))}</p><p class="hint">${accessHtml(a)} · ${timeHtml(a.updatedAt)}</p>
