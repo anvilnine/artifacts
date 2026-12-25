@@ -36,7 +36,7 @@ the reliable pairing, so use `GIT_USERNAME` + `GIT_PASSWORD` (not `GIT_TOKEN`, w
 `x-access-token` username is a GitHub convention). **Never put credentials in `GIT_REMOTE_URL`** —
 it is rejected at boot.
 
-```bash
+```dotenv
 STORAGE_BACKEND=git
 GIT_REMOTE_URL=https://forgejo.example.com/you/artifacts-store.git
 GIT_USERNAME=you
@@ -49,10 +49,10 @@ GIT_BRANCH=main            # optional, defaults to main
 
 **Keep it on the private network.** If Forgejo and the app run on the same host/orchestrator
 (Docker, Coolify), point `GIT_REMOTE_URL` at Forgejo's **internal** address over `http` so git
-traffic never hits the public internet:
+traffic never hits the public internet. Replace `forgejo` in the URL with your service name.
 
 ```bash
-GIT_REMOTE_URL=http://<forgejo-service>:3000/you/artifacts-store.git
+GIT_REMOTE_URL=http://forgejo:3000/you/artifacts-store.git
 ```
 
 Bare-node example:
@@ -60,7 +60,7 @@ Bare-node example:
 ```bash
 STORAGE_BACKEND=git \
 GIT_REMOTE_URL=https://forgejo.example.com/you/artifacts-store.git \
-GIT_USERNAME=you GIT_PASSWORD=<token> \
+GIT_USERNAME=you GIT_PASSWORD="${GIT_PASSWORD:?Set the Forgejo access token first}" \
 ARTIFACTS_API_KEY=$(openssl rand -hex 32) \
 BASE_URL=https://artifacts.example.com \
 node server.js
@@ -94,6 +94,16 @@ wiped working copy and the artifact is still served — it re-cloned from Forgej
 | **Write volume** | Each publish is a push. Fine for interactive/preview use; use S3/Postgres for heavy write throughput. |
 | **Auth** | `GIT_USERNAME` + `GIT_PASSWORD`(=token) is the safe pairing. Credentials never go in the URL (rejected at boot) and are scrubbed from logs. |
 | **http remote** | Allowed, and the right call for an internal Forgejo. Only use a public `http` remote on a trusted network — prefer `https` off-network. |
+
+## When the copies disagree
+
+If somebody else pushed to the branch while the server held a change it could not push, neither copy
+contains the other. Pages stay readable and every write answers `500`. To start again from the remote:
+
+1. Stop the server and rename its working copy (`GIT_WORK_DIR`, or `DATA_DIR` if that is unset).
+2. Start the server. It clones the branch again.
+3. Compare `artifacts/` in the renamed folder with the new one. Publish again what only the old one has.
+4. Delete the renamed folder when nothing is missing.
 
 ## Security follow-ups
 

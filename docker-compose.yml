@@ -1,7 +1,7 @@
 services:
   artifacts:
     build: .
-    # Or use the prebuilt image instead of building locally:
+    # Replace build with image only after the signed-out check in CONTRIBUTING.md passes:
     # image: ghcr.io/anvilnine/artifacts:latest
     ports:
       - "3000:3000"

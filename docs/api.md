@@ -5,24 +5,26 @@ Full HTTP reference, including zip-site deploys. ([← back to README](../README
 The `/api/artifacts*` and `/api/config` routes accept **either** an `Authorization: Bearer <key>` (a scoped [managed key](auth.md) or the bootstrap `ARTIFACTS_API_KEY`) **or** a valid admin session cookie plus its `X-Artifacts-Csrf` token (how the dashboard calls them; see [auth](auth.md)). `/mcp` is bearer-only. Each write route enforces a minimum scope (below). Reads under `/a/` are public unless the artifact's [visibility](#visibility) is set.
 
 ```
-POST   /api/artifacts        {ttl?, content, type: html|jsx|tsx|md|bpmn|pdf|redirect, slug?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → 201 {slug, url, visibility}   [publish]
+POST   /api/artifacts        {ttl?, content, type: html|jsx|tsx|md|bpmn|pdf|redirect, slug?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → 201 {slug, url, visibility, revision}   [publish]
 POST   /api/artifacts/zip    raw zip body (?ttl=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=) → 201 {slug, url, files, visibility}   [publish]
-POST   /api/artifacts/app    raw .apk/.aab/.ipa/.dmg/.pkg/.msix/.deb body (?ttl=&type=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=&releaseNotes=) → 201 {slug, url, type, visibility, app}   [publish]
+POST   /api/artifacts/app    raw .apk/.aab/.ipa/.dmg/.pkg/.msix/.deb body (?ttl=&type=&slug=&filename=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=&releaseNotes=) → 201 {slug, url, type, visibility, app, installCheck?}   [publish]
 PUT    /api/artifacts/:slug/zip  raw zip body (?ttl=) → 200 {slug, url, files, visibility}   [publish]
-PUT    /api/artifacts/:slug/app  raw build body, same query fields except slug: swaps the build, keeps the link → {slug, url, type, visibility, app}   [publish]
-PUT    /api/artifacts/:slug  {content, type, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → {slug, url, visibility}   [publish]
-PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, releaseNotes?, visibility?, password?, rotateToken?, ttl?} → {slug, url, visibility}   [publish]
-GET    /api/artifacts/:slug/versions                  → {limit, versions}   [full]
+PUT    /api/artifacts/:slug/app  raw build body, same query fields except slug: swaps the build, keeps the link → {slug, url, type, visibility, app, installCheck?}   [publish]
+POST   /api/artifacts/app/installable, PUT /api/artifacts/:slug/app/installable  the same, but an IPA or AAB that cannot install is a 422 and stores nothing   [publish]
+PUT    /api/artifacts/:slug  {content, type, expectedRevision?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → {slug, url, visibility, revision, updatedAt, previousUpdatedAt}   [publish]
+PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, releaseNotes?, visibility?, password?, rotateToken?, ttl?} → {slug, url, visibility, updatedAt, previousUpdatedAt}   [publish]
+GET    /api/artifacts/:slug/versions                  → {limit, versions, type, updatedAt, revision?}   [full]
 PATCH  /api/artifacts/:slug/versions {limit: 1..10}   → {limit, versions}   [full]
 GET    /api/artifacts/:slug/versions/:id              → {id, type, updatedAt, size, excerpt}   [full]
-POST   /api/artifacts/:slug/versions/:id/restore {visibility?} → {slug, type}   [full]
+GET    /api/artifacts/:slug/versions/:id/compare      → {id, type, updatedAt, size, live, revision?, identical?, hunks, cut}   [full]
+POST   /api/artifacts/:slug/versions/:id/restore {visibility?, expectedRevision?, updatedAt?} → {slug, type, revision?}   [full]
 GET    /api/trash                         [full]
 GET    /api/trash/:slug/source            original of a file in Trash; a zip site comes back as a new zip   [full]
 POST   /api/artifacts/:slug/trash         [full]
 POST   /api/trash/:slug/restore           [full]
 DELETE /api/trash/:slug?trashedAt=<ISO>   [full]
 DELETE /api/artifacts/:slug                                                  → {deleted}   [full]
-GET    /api/artifacts        list (?tag= and/or ?project= to filter, &descendants=1 for a whole subtree) → [...]   [read]
+GET    /api/artifacts        list (?tag=, project=, descendants=1, q=, limit=) → [...]   [read]
 GET    /api/artifacts/:slug/link  optional ?ttl=90, mint a fresh share link, no mutation; ?open=1 for a key that ends in 5 minutes → {url, visibility}   [read]
 GET    /api/artifacts/:slug/qr    QR code for the canonical URL (?format=svg|png&scale=&margin=) → image   [read]
 PUT    /api/artifacts/:slug/preview  raw PNG/JPEG/WebP body, max 2 MB         → {slug, preview}   [publish]
@@ -37,58 +39,70 @@ DELETE /api/projects?path=<path>                                             →
 GET    /api/config                                                           → {frame: {enabled, default}, md: {font, width, size, theme}, branding: {productName, logoUrl, faviconUrl, accentColor, footerText}, baseUrl, previews: {auto}}   [read]
 PUT    /api/config           {frame?: {enabled?, default?}, md?: {font?, width?, size?, theme?}, branding?: {productName?, logoUrl?, faviconUrl?, accentColor?, footerText?}} → updated config   [full]
 GET    /api/usage            counts, the report setting and the room used   → {report, reporting: {available, enabled, url, lastSentAt, lastError}, limits}   [full]
-PUT    /api/usage            {enabled: boolean} turns the daily report on or off      → same as GET   [full]
+PUT    /api/usage            {enabled: boolean} turns the daily report on or off      → same as GET, with report null if the files cannot be counted   [admin]
 GET    /a/:slug              rendered artifact, framed when active (public unless private/password)
 GET    /a/:slug?k=<token>    capability-link exchange: sets the unlock cookie, 302s to a clean URL (private/password)
 GET    /a/:slug?raw=1        bare artifact without the frame
 GET    /api/artifacts/:slug/source  original source with read scope; a zip site comes back as a new zip of its files
 GET    /api/export           one zip with the original of every file, and files.json   [full]
 POST   /api/downloads        {what: "everything" | "file" | "trash", slug?} → {url, expiresIn: 60}, a one-time address   [dashboard session]
-GET    /a/:slug/source       original uploaded source, text/plain (for a redirect, the stored target; for a pdf, the file as an attachment)
+GET    /a/:slug/source       original uploaded source, text/plain (for a redirect, the stored target; for a pdf, the file as an attachment). `?download=1` sends any single file as an attachment
 GET    /a/:slug/file.pdf     a pdf artifact's file, application/pdf (?download=1 for an attachment; a falsy value renders inline)
 GET    /a/:slug/<Name>-<version>.<ext>  an app build's file as an attachment; also at /a/:slug/app.<ext> (?t=<install token> on private/password builds)
 GET    /a/:slug/manifest.plist  an ipa's install manifest for itms-services (?t=<install token> on private/password builds)
 POST   /a/:slug/unlock       {password} → sets a per-slug unlock cookie (password mode only)
 ```
 
-The `[read|publish|full]` tag on each route is the minimum key scope required (`full` implies `publish` implies `read`). Admin session + managed-key endpoints (`/api/auth/*`, `/api/keys*`) are documented in [Auth & API keys](auth.md).
+The `[read|publish|full]` tag on each route is the minimum key scope required (`full` implies `publish` implies `read`). `[admin]` needs the admin session or the bootstrap key. Admin session + managed-key endpoints (`/api/auth/*`, `/api/keys*`) are documented in [Auth & API keys](auth.md).
 
 Semantics:
 
-- A refusal is `{"error": "..."}`. Three of them, and a busy export, also carry a `code`, for a client that has to tell two answers with one status apart:
+- A refusal is `{"error": "..."}`. Some also carry a `code`, a fixed name for a client that has to tell two answers with one status apart. The text in `error` can change:
 
   | `code` | Status | Meaning |
   |---|---|---|
-  | `name_taken` | 409 | Another file, or one in Trash, has this address. |
+  | `name_taken` | 409 | Another file, or one in Trash, has this address. Also a project path that exists. This is the only `409` that another name solves. |
+  | `changed_elsewhere` | 409 | The record changed since you read it: `updatedAt`, `createdAt` or `trashedAt` does not match. |
+  | `content_changed` | 409 | The content changed since you read it. The answer has `currentRevision`. |
+  | `artifact_not_found` | 404 | A replace or delete found nothing, and the address is free. |
+  | `artifact_in_trash` | 404 or 409 | The file is in Trash and keeps its address. |
+  | `record_damaged` | 404 or 409 | Something is stored at the address, but its record cannot be read or names another file. |
+  | `rename_unfinished` | 409 | A rename of this file stopped halfway. Try again later. |
+  | `build_not_installable` | 422 | The upload asked for a build that can install, and this one cannot. |
   | `no_room_files` | 409 | The server holds as many files as it may. Move one to Trash. |
   | `no_room_storage` | 413 | The upload does not fit. Delete files from Trash or keep fewer earlier versions. |
   | `export_running` | 429 | A download of everything is already running. `Retry-After` says when to try again. |
 
-- `limits` in `GET /api/usage` is `null` unless `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` is set. Otherwise it is `{bytes, parts: {current, versions, previews, trash}, files, limitBytes, limitFiles}`. The four parts add up to `bytes`. A file in Trash counts under `trash` with its versions and preview. It also has `largest`, the five files that take the most room, and `history` and `picture`, the live file with the most earlier versions and the largest preview (or `null`).
+- `limits` in `GET /api/usage` is `null` unless `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` is set. Otherwise it is `{bytes, parts: {current, versions, previews, pins, trash}, files, damaged, limitBytes, limitFiles}`. The parts add up to `bytes`. `pins` holds pinned copies and the feedback on them. A file in Trash counts under `trash` with all it keeps. `damaged` is the number of files whose stored record cannot be read. They count toward both limits. It also has `largest`, the five files that take the most room, and `history` and `picture`, the live file with the most earlier versions and the largest preview (or `null`). When the server cannot count the files just now, it still answers, with `report` or `limits` set to `null`.
 - A new file without a title uses its HTML title or first heading when available, then the original file name in words. Pass `filename` in the publish body or query string. Use the query string for ZIPs and app builds, and to name an upload that exceeds the body limit before the server can read it. A replacement keeps its title when you omit `title`.
 - Body limits by caller: a key with `publish` scope or better, and an admin session, get 10 MB of JSON (50 MB on the zip route, `APP_MAX_MB` on the app routes, 200 MB by default). Everyone else gets 256 kB, because no route here takes a bigger body below `publish` scope. The credential routes (`/api/auth/*`, `/a/:slug/unlock`) get 16 kB whoever is calling.
 - Over whichever body limit applied is a `413` with `{"error":"body too large: the limit on this request is 256 kb"}`, naming the limit the request actually hit rather than every limit there is. A body the JSON parser refuses is a `400` with `{"error":"invalid JSON body: expected a JSON object"}`, which includes a bare `null`, `"x"`, `5` or `true`: the parser is in strict mode, so only an object or an array counts as a body. A body the parser refuses before it gets that far answers its own `4xx` carrying the parser's own message, and the full set is `invalid JSON body: expected a JSON object` (400), `unsupported charset "X"` (415), `unsupported content encoding "X"` (415), `content encoding unsupported` (415), `request aborted` (400) and `request size did not match content length` (400). Each one repeats only what the request itself carried. Everything else is a `500` with `{"error":"internal server error"}` and nothing else, apart from the one `503` in the write-queue bullet below, so a 5xx still never means your request was malformed.
 - Large bodies from a caller below `publish` scope are capped: 20 a minute per client IP, counting any request that carries a body and declares 256 kB or more in `Content-Length`, whatever its method or route. A chunked body declares no length and never counts; the 256 kB parser below is what bounds it. Over the budget is a `429` with `Retry-After` and `{"error":"too many large publishes, try again later"}`. The check runs above the body parser, so a refused request is never buffered. A key that may publish and an admin session never count against it, and an ordinary write is a few kB and never touches it. See [rate limiting and the edge](deploy.md#rate-limiting-and-the-edge).
-- Writes to one slug run one at a time, so a `PUT`, `PATCH`, `DELETE` or duplicate waits for the write ahead of it. One write gets 3 minutes, which clears the longest publish this server can be asked to make (a zip deploy is one handler writing every file in the archive). A storage call that has not answered by then answers `503` with `{"error":"the storage backend did not answer in time; retry"}` and `Retry-After: 5`. The server is fine and that one call is not, which is why it is worth retrying. The slug is not handed on: the stalled call is still running and cannot be cancelled, so letting the next write land underneath it meant the stalled one put its own snapshot back on top and undid a visibility flip or a token rotation with a `200` on it. It may still land later, so a retry can find the change already made.
+- Within one server process, writes to one slug run one at a time, so a `PUT`, `PATCH`, `DELETE` or duplicate waits for the write ahead of it. One write gets 3 minutes, which clears the longest publish this server can be asked to make (a zip deploy is one handler writing every file in the archive). A storage call that has not answered by then answers `503` with `{"error":"the storage backend did not answer in time; retry"}` and `Retry-After: 5`. The server is fine and that one call is not, which is why it is worth retrying. The slug is not handed on: the stalled call is still running and cannot be cancelled, so letting the next write land underneath it meant the stalled one put its own snapshot back on top and undid a visibility flip or a token rotation with a `200` on it. It may still land later, so a retry can find the change already made.
 - Everyone queued behind that write hears the same `503` at the same moment, and their writes are dropped where they stand rather than run later. Otherwise the caller in front got its answer and the callers in line got nothing at all: their writes never started, so their clocks never ran, and nothing else here closes an idle socket. A failure that is not a storage timeout (a `404` on a missing slug, a `409` on a taken one) belongs to the caller that made it and does not travel down the queue.
 - `type` is required on a `PUT` of anything that is not html. A `PUT` replaces the artifact, and `type` falls back to `html` when the body leaves it out, so an update that omits it rewrites a jsx, tsx, md or redirect artifact as an html page and deletes the files the old type owned, the source you uploaded among them. Every other optional field goes the other way and keeps its stored value when omitted (`title`, `tags`, `project`, `description`, `ogImage`, `frame`, `visibility`, `pdf`), which is what makes this one easy to miss. Two types refuse the call instead of converting: a pdf answers `400` (below), and a zip site refuses an inline `PUT` at all. `PATCH` never touches the body or the type, so reach for it when you only want to change metadata.
 - `type: "pdf"` takes the file base64-encoded in `content` (a `data:application/pdf;base64,` prefix and wrapped lines are both fine). Max 7 MB measured on the decoded bytes. Two checks on the decoded body, both a `400`: it has to start with `%PDF-`, and it has to carry `%%EOF` in its last 1 KB, which is what a truncated upload fails. Nothing beyond those two is parsed. `GET /a/:slug` is a viewer page around the browser's own PDF viewer, `GET /a/:slug/file.pdf` is the file, and `?download=1` on it sends the same bytes as an attachment. Full behavior in [PDF](formats.md#pdf).
 - `PUT` on a pdf must name `type`. Where any other artifact converts, a pdf would lose bytes the caller cannot rebuild from anything it holds, so it is a `400` instead. Pass `type: "pdf"` to send new bytes, or another type to convert the artifact and drop the file.
 - PDF viewer controls: the `pdf` field takes `{mode, download}`. `mode` is `standard` (the default), `presentation` or `minimal`; `download` is a boolean, `true` by default. A patch naming one key keeps the other, `{"pdf": null}` restores both defaults, and an unknown key or value is a `400`. So is `pdf` on an artifact that is not a pdf, on any route that takes it. A `PUT` that omits `pdf` keeps the stored settings, the way it keeps `tags` and `project`; `{"pdf": null}` on a `PUT` resets them too. `POST /api/artifacts/:slug/duplicate` inherits the source's settings and takes a `pdf` override in the body, validated the same way. An artifact left on both defaults stores nothing and shows no `pdf` field in the list. `download: false` is viewer-level only: `/a/:slug/file.pdf` still answers with the bytes. See [What "disable download" actually does](formats.md#what-disable-download-actually-does).
-- App builds (`apk`, `aab`, `ipa` and [desktop packages](formats.md#desktop-packages)) go up as the raw file on `POST /api/artifacts/app`, with the other fields in the query string the way the zip endpoint takes them. Any `Content-Type` is accepted, because the server decides the type from what is inside the archive. `type` in the query is optional; a file that turns out to be a different kind of build is a `400` naming both, and so is a file that is not a build at all. For desktop packages, `title` defaults to the slug and `app` returns the size in bytes. For mobile builds, the title defaults to the app's name and `app` holds `name`, `id`, `version`, `build` and `size`, and `GET /api/artifacts` carries the full record read from the build (for an IPA, the provisioning profile's kind, team, expiry and device count, never the device ids). `type: "apk"` and the others on `POST /api/artifacts` are a `400` pointing at this endpoint. Full behavior, the install page and its tokens in [App builds](formats.md#app-builds-apk-aab-ipa).
-- `PUT /api/artifacts/:slug/app` swaps the build under an existing app artifact and keeps its slug, link, visibility, tags, project and title (send `?title=` to change it). It is a `404` on a missing slug and a `400` on a slug that holds anything other than an app build. A JSON `PUT` on an app artifact must name `type`, for the same reason a pdf must: the build cannot be rebuilt from the request. Naming another type converts the artifact and deletes the build.
+- App builds (`apk`, `aab`, `ipa` and [desktop packages](formats.md#desktop-packages)) go up as the raw file on `POST /api/artifacts/app`, with the other fields in the query string the way the zip endpoint takes them. Any `Content-Type` is accepted, because the server decides the type from what is inside the archive. `type` in the query is optional; a file that turns out to be a different kind of build is a `400` naming both, and so is a file that is not a build at all. For desktop packages, pass `filename=Tool-1.0.dmg` to use `Tool-1.0` as the title. The slug is the fallback. An explicit `title` takes precedence. The `app` field returns the size in bytes. For mobile builds, the title defaults to the app's name and `app` holds `name`, `id`, `version`, `build` and `size`, and `GET /api/artifacts` carries the full record read from the build (for an IPA, the provisioning profile's kind, team, expiry and device count, never the device ids). `type: "apk"` and the others on `POST /api/artifacts` are a `400` pointing at this endpoint. Full behavior, the install page and its tokens in [App builds](formats.md#app-builds-apk-aab-ipa).
+- `PUT /api/artifacts/:slug/app` swaps the build under an existing app artifact and keeps its slug, link, visibility, tags, project and title. Only the [automatic title](formats.md#desktop-packages) of a desktop package changes: it follows the `filename` you send with each build. Send `title` to set a custom title. Send `createdAt` from the artifact you mean to update, and the answer is a `409` if a different file has the address now. It is a `404` on a missing slug and a `400` on a slug that holds anything other than an app build. A JSON `PUT` on an app artifact must name `type`, for the same reason a pdf must: the build cannot be rebuilt from the request. Naming another type converts the artifact and deletes the build.
 - Release notes: `releaseNotes` is plain text of at most 4,000 characters, on app builds only. Send it in the query string with the build, or in a `PATCH` body, which suits long notes better. `null` or an empty string clears it. A new build without notes drops the old ones. The list returns them as `app.releaseNotes`, and each earlier build in `/versions` keeps its own.
+- Install check: `POST /api/artifacts/app/installable` and `PUT /api/artifacts/:slug/app/installable` take the same body and query as the app routes. They refuse an IPA or AAB that the server knows cannot install from its page. The answer is a `422` with the `code` `build_not_installable`, and nothing is stored. A conversion that fails or times out counts too. A `429` means another bundle is being converted: nothing changed, so retry. An accepted upload returns `installCheck`: `no_known_blocker` for an IPA or AAB, or `not_checked` for an APK or desktop package. Neither value says that a phone will accept the build. An older server answers `404` without a `code` and stores nothing, also during a rolling update. See [what it checks](formats.md#refuse-a-build-that-cannot-install).
 - Install tokens: on a `private` or `password` build, the install page's file links carry `?t=<token>`, because iOS's install process and Android download managers fetch them without the unlock cookie. A token opens the build file and `manifest.plist` of its own slug and nothing else, lasts 6 hours, and dies on `rotateToken`.
 - `type: "bpmn"` takes BPMN 2.0 XML in `content` and serves a diagram viewer. The XML is checked on the way in: a file that does not parse, uses an unknown element, repeats an id, references an id that does not exist, or carries a `<!DOCTYPE>` is a `400` naming the problem. A file with no diagram layout gets one, and the laid-out file is what is stored and what `/source` returns. Details in [BPMN process maps](formats.md#bpmn-process-maps).
 - `type: "redirect"` publishes a short link instead of a page: `content` is the target, and `GET /a/:slug` answers `301` with `Location: <target>`, `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. The target must be an absolute `http://` or `https://` URL, cannot carry a username or password, and cannot point back at the slug being published; anything else is a `400`. What gets stored is the normalized URL, capped at 2048 characters, in `meta.target` (which the 301 follows) and in the artifact body. Redirects are never framed and ignore `?raw=1`, and `GET /a/:slug/source` returns the stored target as `text/plain`. Full behavior, including what an open redirector costs you, in [Redirects](formats.md#redirects).
-- `PUT` without `title` keeps the title already stored, the way it keeps `tags` and `project`. Send `"title": ""` to clear it back to the slug.
+- For single files, `PUT` without `title` keeps the title already stored, the way it keeps `tags` and `project`. Send `"title": ""` to clear it back to the slug.
 - A write that stores a redirect answers with `target`, the normalized URL it stored, which is not always the string that was sent.
 - QR codes: `GET /api/artifacts/:slug/qr` returns an image of the artifact's canonical URL (`<base>/a/<slug>`, with the trailing slash for a zip site). `format` is `svg` (default) or `png`, `scale` is 1 to 16 pixels per module (default 8) and `margin` is 0 to 8 modules of quiet zone (default 4). Both take digits only: anything else, including a value out of range, is a `400` rather than a silent fallback. Rendering a PNG is the only synchronous CPU on a `read` route, which is what the scale ceiling is for. The code always carries the permanent link, never a capability link: a `?k=` token expires and can be revoked, and a printed code cannot be reissued. A scan of a password artifact lands on the unlock page; a private artifact answers `404` on its bare link, so make it public or password-protected before printing the code. A disabled or expired artifact still has a QR, the same way it still has a share link. Encoding is byte mode at error-correction level M, up to 666 bytes, generated in-process with no external service.
 - Link previews: `description` and `ogImage` are what a chat app shows when someone pastes the link. `description` is one line, max 300 characters, with runs of whitespace collapsed to single spaces. `ogImage` must be an absolute `http://` or `https://` URL and cannot carry a username or password, capped at 2048 characters on the normalized URL; another artifact's URL works, a relative path does not, because the chat app fetches the image from its own base. Anything else is a `400`, not a silent drop. `PUT` keeps both when they are omitted, the way it keeps `tags` and `project`; `PATCH` with `""` clears one. Both ride `GET /api/artifacts`. The tags render in the viewer frame, in a markdown page and in the pdf viewer page, so an html, jsx, tsx or zip artifact carries them only while it is framed, and a redirect stores them and renders nothing. Both keep storing and both keep listing either way, so the dashboard dialogs and the CLI say when a preview will not show rather than letting it look set. Full rules in [Link previews](formats.md#link-previews).
+- To avoid overwriting a later change, append `?updatedAt=<ISO>` to `PATCH /api/artifacts/:slug`, `DELETE /api/artifacts/:slug` or `POST /api/artifacts/:slug/trash`. Use the exact `updatedAt` from `GET /api/artifacts` or the last successful PATCH. Add `&createdAt=` from the same row to also refuse a different file that took over the address. The server checks both just before writing. A mismatch returns `409` and leaves the file alone. Omit the parameter to skip the check. Preview renders and project renames leave `updatedAt` alone.
 - `POST` with an existing slug → `409` (use `PUT` to update).
+- A `404` from `PUT` or `DELETE` on `/api/artifacts/:slug` and from its `/app` and `/zip` routes has the `code` `artifact_not_found` only if the address is free. `artifact_in_trash` and `record_damaged` mean that something is still stored there. A record that cannot be read answers `409` to a create or delete, so nothing overwrites it. So does a replace if the record names another file. `rename_unfinished` (`409`) means that a rename stopped halfway. The server settles it at its next start or within the hour, so try again later. The answer to an upload has `disabled` or `expired` set to `true` if its link does not open.
 - Disabled artifacts return `404`; expired ones (`expiresAt` in the past, or holding a value that cannot be read as a date at all) return `410`. Both keep their content: re-enable or clear/extend the expiry to serve again.
 - What those two statuses look like depends on who asked. A request whose `Accept` header names `text/html`, which is what a browser sends for a navigation, gets the branded page built from `shells/not-found.html`: "This link does not work" for a 404, or "This link has expired" for a 410. The page shows no status number. Anything else (curl, `fetch()`, an `<img>`, a range read) keeps the one-line `not found` / `artifact expired` body, so an asset request never gets an HTML page in place of the asset. `GET /a/:slug` itself always answers with the card, the way it always has for a miss. A browser that once opened a private link, and asks again without its key, gets "This private link needs its key" instead. The server reads that from a cookie on the visitor's own browser, so the answer is the same whether the file is there, turned off or gone. The JSON API routes are unaffected and keep their `{error}` bodies.
 - Tags: an array of strings, or one comma-separated string (the only form the zip endpoint's `?tags=` accepts). Each tag must match `[a-z0-9][a-z0-9-]{0,31}`; max 10 per artifact. Input is lowercased and deduplicated. `PATCH` replaces the whole list; an empty list clears it. `PUT` without `tags` keeps the existing ones. Artifacts published before tags existed list as `"tags": []`. In the web UI, tags render as chips — click one to filter the list.
+- Search with `GET /api/artifacts?project=Acme&descendants=1&q=launch+plan&limit=10`. Every word must occur in the title, slug, project path or tags. Search ignores case and normalizes Unicode to NFC. It skips file contents, redirect targets and access settings. Exact titles and slugs come first, then prefixes, word starts and other substrings. The latest update wins ties. Without `q`, rows stay in update order, newest first.
+- `limit` takes a positive integer. The server filters and ranks before applying it. With `q` or `limit`, `X-More-Matches` says `true` if more rows match and `false` if not. An older server sends no such header and ignores both. The body stays a JSON array. Omit `limit` for all matches.
 - Project: one grouping label per artifact, distinct from tags, which can be a nested path such as `Acme/Website/Q4`. Each segment takes Unicode letters/digits, spaces, and `-` `_` `.`, starts with a letter or digit, and is at most 64 chars; segments are joined by `/`, at most 4 deep and 200 chars in all. Whitespace around each `/` is trimmed and internal whitespace collapsed, so `Acme / Website` is stored as `Acme/Website`. Paths are stored in Unicode NFC, so `Café` typed with a precomposed `é` and with `e` plus a combining accent is one project, and the `?project=` filter normalizes the same way. More than 4 combining marks on one character is a `400`. An empty segment (`Acme//Q4`, a leading or trailing `/`) is a `400`. A value with no `/` is a top-level project, exactly as before nesting existed. Matching is **exact and case-sensitive**: `Acme` and `acme` are different projects. `PATCH` sets it; an empty string clears it. `PUT` without `project` keeps the existing one. `GET /api/artifacts?project=<path>` returns only the artifacts at exactly that path (an empty `?project=` is ignored, not a filter for "no project"); add `&descendants=1` to get everything at that path or under it (`Acme` and `Acme/...`, never a sibling such as `Acme2`). Duplicate, the zip and app routes, the CLI's `--project` and the MCP tools take the same paths.
 - Projects as folders: `GET /api/projects` lists every project as `{path, count, descendants, updatedAt}`, sorted so a parent comes straight before its children. The list is every path an artifact uses, every path created with `POST /api/projects`, and every ancestor of either, so `Acme/Website` alone also lists `Acme`. `count` is the artifacts at exactly that path, `descendants` those at it or under it, and `updatedAt` the newest artifact `updatedAt` at it or under it (`null` for an empty folder).
   - `POST /api/projects {path}` creates an empty project (and its ancestors), so a folder can exist before anything is in it. `409` if the path is already listed.
@@ -115,7 +129,7 @@ A dashboard session needs its `X-Artifacts-Csrf` header, as on other API routes.
 
 A browser's own download cannot send that header. So the dashboard first asks `POST /api/downloads` for a one-time address, and the browser downloads from it. The address is one of the three routes above with `?ticket=`. It works once, for 60 seconds, for that file, and only with the sign-in that asked for it. Signing out ends it.
 
-The zip holds the current version of each file, not earlier versions, preview images or settings.
+The zip holds the current version of each file, not earlier versions, [pinned copies](#private-pins), reviewer feedback, preview images or settings.
 
 - A file is named after its title. A zipped site is a folder. A project is a folder.
 - Files in Trash are under `Trash/`.
@@ -124,6 +138,128 @@ The zip holds the current version of each file, not earlier versions, preview im
 - A renamed file inside a site is under `renamed`. A file that could not be read is under `notIncluded`.
 
 The zip is made while it is sent. If something fails on the way, the connection drops, so half a download never looks complete. One download of everything runs at a time.
+
+## Editing a single file
+
+Read `X-Artifact-Revision` from `GET /a/:slug/source` or `GET /api/artifacts/:slug/source`. A `HEAD`
+request and a `304` answer carry it too.
+The body still contains the source alone. Send that value as `expectedRevision` in the JSON
+body of `PUT /api/artifacts/:slug`, along with the original `type` and your edited `content`.
+A successful publish or update returns `revision` for your next edit.
+
+If the file changed, the server returns `409` with `error`, the `code` `content_changed` and `currentRevision`. It leaves the
+file, timestamp, history and preview alone. Read the source again and reapply your edit.
+Omitting `expectedRevision` allows an unconditional write.
+
+The revision covers the type and stored bytes, including any layout added to BPMN, the
+normalized redirect target or the decoded PDF. Restoring identical bytes and type returns
+the same revision. Changes to tags, title, project, access, expiry or the link leave it valid.
+To guard a change to the whole record, tag edits included, add `?updatedAt=` with the value you last read
+to `PATCH`, `DELETE` or the Trash route. The server answers `409` if the record changed since. The dashboard
+sends neither check, so its last save wins.
+
+`GET /api/artifacts/:slug/versions` includes the live file's `type`, `updatedAt` and `revision`. Pass that
+revision as `expectedRevision` when restoring a version to guard the file you replace. A `null` revision
+means the stored source is missing. Sending `null` back repairs the file only while it is still missing. ZIP sites and
+app builds have no revision. Their raw upload routes reject `?expectedRevision=` with `400`.
+
+### Comparing a version
+
+`GET /api/artifacts/:slug/versions/:id/compare` shows what restoring that version would change in
+the live file. It writes nothing. Send the returned `revision` as `expectedRevision` when you
+restore, and the server answers `409` if the live file changed after the comparison. Disabled and
+expired files answer `404` and `410`, as they do for a version preview.
+
+`hunks` is a list of `{line, lines}`. `line` is the line number in the live file. Each entry in
+`lines` starts with `-` (restoring removes it), `+` (restoring adds it) or a space (unchanged).
+A long line is shortened to the part that differs, with `…` at the cut. `␍` marks a carriage return.
+
+`cut` is `true` when a limit left changes out. After the shared start and end of the two files, the
+comparison reads up to 1 MiB and 20,000 lines from each side and follows up to 1,000 changed lines.
+It returns up to 400 lines, and up to about 400 characters of each.
+
+`hunks` is `null` when the type changes and for PDFs and app builds. `type` and `size` describe the
+version, and `live` holds the same two fields for the live file. `identical` is present when both
+have the same type and are not app builds. A live app build has no `revision`. Send the returned
+`live.updatedAt` as `updatedAt` with the restore instead, and a build uploaded since gives `409`.
+
+One server process checks the revision inside its write queue. Two processes sharing
+storage can still accept competing edits. Route writes through one process for this check.
+
+## Private pins
+
+Make a pin with the routes below or the `pin_artifact` [MCP tool](mcp.md). The dashboard has no screen for
+pins yet. The signed link opens a fixed copy with its pin date.
+Even for a public or password file, possession of this link alone grants access to that copy.
+It identifies no person. The address after the redirect only works in an unlocked browser or an admin session.
+
+```
+POST   /api/artifacts/:slug/pins      {expectedRevision, versionId?, expiresAt?, feedback?} → 201   [publish, full for versionId]
+GET    /api/artifacts/:slug/pins      → {pins, defaultExpiry}                             [full]
+PATCH  /api/artifacts/:slug/pins/:id  {expiresAt?, feedback?} → same link, changed settings [full]
+DELETE /api/artifacts/:slug/pins/:id  → {revoked}                                         [full]
+```
+
+Send the live `expectedRevision` from the source read, even when selecting an earlier `versionId`
+from the version list. A save in between returns `409` with `currentRevision`. A missing version
+returns `404`. The create and edit responses include `id`, `type`, `revision`, `size` in bytes,
+`savedAt` for the draft it holds, `createdAt`, `expiresAt`, `feedback` and `url`. Listing returns
+active pins with their signed URLs. Pin changes leave the file's `updatedAt` and content revision alone.
+A browser that opened a pin keeps access for seven days after its last visit, or until the pin ends.
+
+- HTML, JSX, TSX, Markdown, BPMN and PDF only. ZIP sites, builds and redirects return `400`.
+- Download in the toolbar of a pinned PDF saves the pinned copy. The other types have no Download there.
+- The page shows the title the file had when you made the pin, also on an earlier version. Versions do not keep their own title.
+- Use a future ISO timestamp. Creation defaults to seven days or `CAP_TOKEN_MAX_TTL_DAYS` if shorter.
+  An empty, past or over-limit date returns `400`. A pin always expires, even when the server allows permanent live links.
+- A server at its [storage limit](deploy.md#limits) answers `413`, and one with uploads paused answers `403`.
+- Each file can hold 10 active pins and 32 MiB of pinned source in total, counting each copy.
+  Going over either limit returns `409`. Revoked and expired pins free their quota.
+- Saves, visibility changes and history limits leave pins alone. A duplicate starts with none.
+  Rename, link rotation, disable, file expiry, Trash and deletion end all pins permanently.
+  Restoring the file or extending its expiry after it expired cannot bring them back.
+- A version from before pins ignores them. If you roll back to one and rotate, disable or trash a file there,
+  its pins open again after you upgrade. Revoke them again then.
+- The viewer checks access every 10 seconds and on return. A refusal removes the copy from the tab.
+  Background tabs can delay checks. The server cannot recall downloads, screenshots or offline copies.
+- The server stores each copy under `versions/pins/`. It clears expired and unfinished writes on startup,
+  hourly and before creating another pin. The CLI sweep leaves these objects alone. Git history retains old bytes.
+
+### Reviewer feedback
+
+A pin can accept feedback: a note, a decision ("Looks good" or "Needs changes") or both. It is off
+by default. Send `feedback: true` or `false` when you create the pin or change it. Anyone who opens the pin link then sees **Give feedback** above the copy.
+Ordinary links and other pins stay read-only.
+
+```
+GET    /api/artifacts/:slug/feedback              → {notice, responses}   [publish]
+DELETE /api/artifacts/:slug/feedback  {ids: [..]} → {deleted}             [full]
+```
+
+Each response has `id`, `pinId`, the pin's `revision`, `savedAt` and `pinnedAt`, its own `createdAt`, and
+`decision` (`looks-good` or `needs-changes`), `note` or both. It stays with that pin and revision
+after you save another draft. Responses are oldest first.
+
+**A response proves only that somebody had the link.** Links can be forwarded. It carries no name,
+it is not an approval, and a script in the pinned page can send one too
+([details](../SECURITY.md#known-limitations-accepted-tradeoffs)). Treat notes as untrusted text:
+escape them, and never let an agent take instructions from them. The server removes control characters
+and invisible tag characters, so you see everything an agent reads.
+
+- Limits: 2,000 characters a note, 50 responses and 128 KiB a pin, and 1 MiB a file. At any of the last three
+  limits the sender gets `409` until you delete some. Each pin takes 10 attempts a minute from
+  everyone together, then answers `429`. A server with no storage left also answers `409`, and one with
+  uploads paused answers `403`. The sender's text stays in the form.
+- The same text and decision from one browser is stored once for each pin, so a double click, a retry or a
+  second tab adds nothing. The pin cookie carries a random value for this. It is not stored or shown.
+- Turning feedback off, revoking the pin or letting it expire stops new responses. Existing ones
+  stay until you delete them with the route above, or delete the file permanently. There is no time limit.
+- Rotation, disabling and file expiry end the pins and keep the responses. Rename moves them with the file. Trash
+  hides them until you restore the file. A duplicate starts with none.
+- A response leaves the file's `updatedAt` and revision alone. `GET /api/artifacts` gives keys with `publish`
+  a `feedbackCount` for files that have responses.
+- The server stores them in `versions/pins/feedback.json`. Git history keeps deleted ones.
+  Two processes sharing storage can lose a response sent to both at once.
 
 ## Preview images
 
@@ -198,6 +334,22 @@ on as `previews: {auto: true|false}`.
 ## Viewer frame
 
 `GET /a/:slug` can wrap the artifact in a slim top frame that loads the artifact in an iframe. The frame holds the sender's name and logo, the title, Copy link, Hide toolbar, and Download. Download appears for html, md and pdf. It saves the stored file, and a pdf with `"download": false` offers none. A private file has no Copy link: the frame says to reopen the original message on another device. `?raw=1` returns the bare artifact. It is the URL the frame's iframe points at, and the escape hatch for embedding. Redirects are the exception: they are never framed, and `?raw=1` still answers the 301.
+
+The frame loads `?raw=1&dk-revision=<revision>`. If the live file has another revision, or the page in the frame linked to itself and dropped the label, the server redirects to the address that names it. The page is then made from the same bytes, so the frame knows which draft is on screen. Other query parameters are kept. The name `dk-revision` is reserved in these addresses. A browser that sends no `Sec-Fetch-*` headers gets no label back after such a link, so that view shows no notice.
+
+### Newer draft notice
+
+A reader can keep a draft open while the author saves another. When the reader returns to the tab, or comes Back to the page, it sends one `HEAD /a/:slug/source` and compares `X-Artifact-Revision` with the draft on screen. A different revision shows "A newer draft is available." with a button that loads it. The page never reloads by itself. It checks only on return, at most once every 3 seconds. A return inside that gap is checked when the gap ends. A PDF page also checks once after loading, and again if the file does not show. An expired file is reported as no longer available. For a `404` the notice says that the draft cannot be opened right now, because it may have been removed or the reader's access may have ended. The old text stays in both cases.
+
+| View | Notice |
+|---|---|
+| Viewer frame around HTML, JSX, TSX, Markdown, BPMN or PDF | Yes |
+| Markdown, BPMN or PDF page without the frame, including `?raw=1` | Yes |
+| HTML, JSX or TSX without the frame | No |
+| ZIP sites and app install pages | No |
+| Any page embedded in another site | No |
+
+Changes to tags, title, project or access never count as a newer draft.
 
 Whether an artifact is framed resolves as `config.frame.enabled && (meta.frame ?? config.frame.default)`:
 
@@ -309,7 +461,7 @@ bytes served, so there is nothing stale to republish.
 There is no per-artifact branding. A single artifact that needs its own mark uses a watermark
 instead.
 
-`GET /api/config` also returns `baseUrl`, the `BASE_URL` the server builds artifact links from. It is not config and `PUT` ignores it: the dashboard needs it because the origin an operator opens the dashboard on is not always the origin artifact links use.
+`GET /api/config` also returns `baseUrl`, which is `BASE_URL`, and `artifactUrl`, the address links to files use. They differ only with [`CONTENT_URL`](deploy.md#a-separate-address-for-artifacts) set. Neither is config and `PUT` ignores both: the dashboard needs them because the origin an operator opens the dashboard on is not always the origin artifact links use.
 
 When the frame is globally disabled or off for an item, `/a/:slug` serves the artifact exactly as `?raw=1` does.
 
@@ -375,7 +527,7 @@ Each artifact has one of three access levels, set with the `visibility` field on
 - **`private`** (default) — viewed through a **capability link**: the write returns `url` with a `?k=<token>` grant. Opening it sets a per-slug unlock cookie and `302`s to a clean URL. Without a valid token or cookie every serve path (`/a/:slug`, `?raw=1`, `/source`, zip assets) returns a byte-identical `404` — no password, no prompt, no existence leak. No per-artifact secret is stored.
 - **`password`** — the link plus a shared password. `visibility: "password"` requires a `password` field; the top-level URL returns a prompt that accepts that per-artifact password, sub-resources `404` until unlocked.
 
-The write response is `{ slug, url, visibility }`, plus `target` when the artifact is a redirect — `url` is the tokened capability link for `private`/`password`, the bare link for `public`. Mint a fresh link later without mutating the artifact via `GET /api/artifacts/:slug/link` → `{ url }`. An artifact whose `expiresAt` has passed answers `410` there instead of minting a link nobody can open.
+Write responses include `slug`, `url` and `visibility`. Publishing a redirect also returns `target`. JSON PUT and PATCH also return the new `updatedAt` and, for an existing file, `previousUpdatedAt`, the value the write replaced. The `url` includes a token for private and password files. Public files use the bare link. Mint a fresh link later without mutating the artifact via `GET /api/artifacts/:slug/link` → `{ url }`. An artifact whose `expiresAt` has passed answers `410` there instead of minting a link nobody can open.
 
 **Revocation.** `PATCH /api/artifacts/:slug {"rotateToken": true}` bumps a per-artifact epoch, invalidating every issued capability token **and** every live unlock cookie for that slug immediately; it returns a fresh `url`. Changing visibility revokes grants issued under the previous visibility. A valid dashboard session also opens private and password views on the same host. It cannot open disabled, deleted or expired content. The owner can still [download those files](#getting-your-files-back).
 
@@ -405,7 +557,10 @@ curl -s -X POST "https://artifacts.example.com/api/artifacts/zip?slug=my-site" \
   -H "Authorization: Bearer $ARTIFACTS_API_KEY" \
   -H "Content-Type: application/zip" \
   --data-binary @site.zip
-# {"slug":"my-site","url":"https://artifacts.example.com/a/my-site/","files":12}
+```
+
+```json
+{"slug":"my-site","url":"https://artifacts.example.com/a/my-site/?k=…","files":12,"visibility":"private"}
 ```
 
 The archive is validated before anything is stored:
@@ -417,4 +572,4 @@ The archive is validated before anything is stored:
 
 A `404.html` at the root of the zip becomes the site's not-found page: any miss under `/a/{slug}/` serves it with a 404 status. Sites without one fall back to the branded 404 card for a browser navigation, and to the plain-text `not found` for everything else. Locked artifacts are unaffected, they return the standard artifact-not-found page on every path. See [formats](formats.md#custom-not-found-page).
 
-Rename, disable/enable, expiry, and delete all work the same as single-file artifacts. To replace the files, send a raw `application/zip` body to `PUT /api/artifacts/:slug/zip` with `publish` scope. A missing slug returns `404`. A different artifact type or invalid ZIP returns `400`. The server validates and stages the files before switching the site in one metadata write. Failed uploads leave the old files live. The slug, links, unlock cookies, visibility, tags, project and expiry stay the same. Use `PATCH` to change settings. ZIP sites have no version history. The web UI accepts dropped `.zip` files. For binary uploads use curl or the [CLI](cli.md).
+Rename, disable/enable, expiry, and delete all work the same as single-file artifacts. To replace the files, send a raw `application/zip` body to `PUT /api/artifacts/:slug/zip` with `publish` scope. A valid ZIP for a missing slug returns `404` with `code` set to `artifact_not_found`. Trash reserves the address and returns `409` with `artifact_in_trash`. A different artifact type or invalid ZIP returns `400`. The server validates and stages the files before switching the site in one metadata write. Failed uploads leave the old files live. The slug, links, unlock cookies, visibility, tags, project and expiry stay the same. Use `PATCH` to change settings. ZIP sites have no version history. The web UI accepts dropped `.zip` files. For binary uploads use curl or the [CLI](cli.md).

@@ -1,0 +1,15 @@
+*
+!package.json
+!package-lock.json
+!cli.js
+!ratelimit.js
+!server.js
+!lib
+!public
+!shells
+!storage
+!examples/local-demo
+!examples/private-handoff/print-queue.html
+!examples/playwright-report/shop
+**/.*
+**/data

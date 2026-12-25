@@ -243,8 +243,8 @@ function loadUsage() {
   usageAsked = (async () => {
     const r = await api('GET', '/api/usage');
     usageAsked = null;
-    if (r.ok) { usageData = r.data; usageError = ''; }
-    else usageError = errText(r);
+    if (r.ok && r.data.report && (r.data.limits || !S.limits.limited)) { usageData = r.data; usageError = ''; }
+    else usageError = r.ok ? 'Try again in a moment.' : errText(r);
     renderRoom();
     renderReport();
     renderExportLead();
@@ -562,7 +562,8 @@ $('useReport').addEventListener('change', async () => {
     box.checked = !box.checked;
     return sign($('useReportState'), 'bad', 'Not saved. ' + errText(r));
   }
-  usageData = r.data;
+  // Saved, but the files could not be counted just now: keep the counts already shown.
+  usageData = r.data.report ? r.data : { ...usageData, reporting: r.data.reporting };
   $('useReportState').className = 'set-state';
   renderReport();
 });

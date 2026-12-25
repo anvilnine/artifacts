@@ -1,34 +1,71 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.anvilnine/artifacts",
-  "title": "Artifacts",
-  "description": "Self-hosted artifact publishing: POST HTML/JSX/Markdown/zip, get an unguessable URL on your domain",
+  "title": "Dropkiln",
+  "description": "Dropkiln: publish HTML, React, Markdown or PDF files to private links on your own server",
   "repository": {
     "url": "https://github.com/anvilnine/artifacts",
     "source": "github"
   },
   "version": "1.9.2",
-  "websiteUrl": "https://github.com/anvilnine/artifacts",
+  "websiteUrl": "https://dropkiln.com",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/anvilnine/artifacts:latest",
+      "identifier": "ghcr.io/anvilnine/artifacts:1.9.2",
+      "runtimeHint": "docker",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--init",
+          "description": "Stop the server cleanly"
+        },
+        {
+          "type": "named",
+          "name": "-p",
+          "value": "127.0.0.1:3000:3000",
+          "description": "Open the server on port 3000 of this computer only"
+        },
+        {
+          "type": "named",
+          "name": "-v",
+          "value": "artifacts-data:/data",
+          "description": "Keep published files in a Docker volume"
+        }
+      ],
       "transport": {
         "type": "streamable-http",
-        "url": "http://localhost:3000/mcp"
+        "url": "http://127.0.0.1:3000/mcp",
+        "headers": [
+          {
+            "name": "Authorization",
+            "value": "Bearer {ARTIFACTS_API_KEY}",
+            "isRequired": true,
+            "isSecret": true,
+            "variables": {
+              "ARTIFACTS_API_KEY": {
+                "description": "The key you started the server with, or a key from the dashboard",
+                "isRequired": true,
+                "isSecret": true,
+                "format": "string"
+              }
+            }
+          }
+        ]
       },
       "environmentVariables": [
         {
           "name": "ARTIFACTS_API_KEY",
-          "description": "Bearer token required for all writes and the MCP endpoint",
+          "description": "Full-access key for the API and MCP. Generate one with: openssl rand -hex 32",
           "isRequired": true,
           "isSecret": true,
           "format": "string"
         },
         {
           "name": "BASE_URL",
-          "description": "Public origin used in returned artifact URLs (e.g. https://artifacts.example.com)",
+          "description": "Address people use to open your links, such as https://artifacts.example.com",
           "isRequired": false,
+          "default": "http://127.0.0.1:3000",
           "format": "string"
         }
       ]

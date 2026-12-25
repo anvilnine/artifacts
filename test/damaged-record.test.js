@@ -1,7 +1,7 @@
 // A record that does not parse still holds its address: nothing may publish over the files beside it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 
@@ -45,9 +45,34 @@ test('nothing replaces a file whose record names another one', async (t) => {
   const answers = [
     await server.api('PUT', '/api/artifacts/notes', { type: 'md', content: 'new' }),
     await server.api('PUT', '/api/artifacts/build/app', fixture('sample.apk')),
+    await server.api('PUT', '/api/artifacts/build/app/installable', fixture('sample.apk')),
   ];
-  assert.deepEqual(answers.map((r) => r.status), [409, 409]);
+  for (const res of answers) assert.deepEqual([res.status, (await res.json()).code], [409, 'record_damaged']);
   assert.equal(await readFile(at('notes', 'source.md'), 'utf8'), 'notes');
   assert.equal(await readFile(at('build', 'meta.json'), 'utf8'), before);
   assert.equal((await server.api('PUT', '/api/artifacts/other', { type: 'md', content: 'new' })).status, 200);
+
+  // A rename that stopped names the old address too. A replace finishes it and goes through.
+  const stopped = { ...JSON.parse(await readFile(at('other', 'meta.json'), 'utf8')), renamingTo: 'moved' };
+  await rename(at('other'), at('moved'));
+  await writeFile(at('moved', 'meta.json'), JSON.stringify(stopped));
+  assert.equal((await server.api('PUT', '/api/artifacts/moved', { type: 'md', content: 'newer' })).status, 200);
+  assert.equal(JSON.parse(await readFile(at('moved', 'meta.json'), 'utf8')).slug, 'moved');
+});
+
+test('a file deleted for good is in no download while its folder is still there', async (t) => {
+  const server = await startServer();
+  t.after(() => server.stop());
+  for (const slug of ['ended', 'kept']) {
+    await server.api('POST', '/api/artifacts', { slug, type: 'md', content: slug });
+    await server.api('POST', `/api/artifacts/${slug}/trash`);
+  }
+  const record = path.join(server.dataDir, 'artifacts', 'ended', 'meta.json');
+  const meta = JSON.parse(await readFile(record, 'utf8'));
+  // What a permanent delete stores before it removes the files.
+  await writeFile(record, JSON.stringify({ ...meta, trashedAt: new Date(0).toISOString() }));
+  assert.equal((await server.api('GET', '/api/trash/ended/source')).status, 404);
+  assert.equal((await server.api('GET', '/api/trash/kept/source')).status, 200);
+  const zip = new AdmZip(Buffer.from(await (await server.api('GET', '/api/export')).arrayBuffer()));
+  assert.deepEqual(JSON.parse(zip.readAsText('files.json')).files.map((file) => file.slug), ['kept']);
 });

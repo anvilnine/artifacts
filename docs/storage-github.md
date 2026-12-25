@@ -44,7 +44,7 @@ GitHub → Settings → Developer settings → Fine-grained tokens → Generate:
 The token goes in `GIT_TOKEN`; the app sends it as the git password with username
 `x-access-token`. **Never put credentials in `GIT_REMOTE_URL`** — that is rejected at boot.
 
-```bash
+```dotenv
 STORAGE_BACKEND=git
 GIT_REMOTE_URL=https://github.com/you/artifacts-store.git
 GIT_TOKEN=github_pat_xxx
@@ -93,6 +93,16 @@ wiped working copy and the artifact is still there — it re-cloned from GitHub.
 | **File size** | GitHub rejects any single file over 100 MB. Zip-site assets are usually far smaller, but a huge bundled asset would fail the push (→ `5xx`). |
 | **Write volume** | Each publish/patch is a network push. Fine for interactive/preview use, wrong for a firehose — pick S3/Postgres for that. |
 | **Credentials** | Only `GIT_TOKEN` (or `GIT_USERNAME`/`GIT_PASSWORD`). Never in the URL (rejected at boot); scrubbed from error logs. |
+
+## When the copies disagree
+
+If somebody else pushed to the branch while the server held a change it could not push, neither copy
+contains the other. Pages stay readable and every write answers `500`. To start again from the remote:
+
+1. Stop the server and rename its working copy (`GIT_WORK_DIR`, or `DATA_DIR` if that is unset).
+2. Start the server. It clones the branch again.
+3. Compare `artifacts/` in the renamed folder with the new one. Publish again what only the old one has.
+4. Delete the renamed folder when nothing is missing.
 
 ## Security follow-ups
 
