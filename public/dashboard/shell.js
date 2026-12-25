@@ -216,7 +216,7 @@ addEventListener('hashchange', async () => {
     const target = location.hash;
     history.replaceState(null, '', S.hash || '#library');
     const a = bySlug(S.route.slug);
-    const leave = await ask({ title: 'Leave without saving?', body: 'Your changes to “' + (a ? titleOf(a) : S.route.slug) + '” are not saved yet.', okText: 'Leave', cancelText: 'Keep editing', danger: true });
+    const leave = await ask({ title: 'Leave without saving?', body: 'Your changes to “' + (a ? labelOf(a) : S.route.slug) + '” are not saved yet.', okText: 'Leave', cancelText: 'Keep editing', danger: true });
     if (!leave) return;
     S.detailDirty = false;
     go(target);
@@ -245,7 +245,7 @@ function renderAll() {
   $('vSettings').hidden = r.name !== 'settings';
   let title = 'Library';
   if (isDesk(r)) { renderLibrary(); title = r.name === 'project' ? leafOf(r.path) : views.get(r.name)?.label || 'Library'; }
-  else if (r.name === 'file') { renderDetail(r.slug); const a = bySlug(r.slug); title = a ? titleOf(a) : 'Not found'; }
+  else if (r.name === 'file') { renderDetail(r.slug); const a = bySlug(r.slug); title = a ? labelOf(a) : 'Not found'; }
   else if (r.name === 'trash') title = 'Trash';
   else if (r.name === 'connect') { renderConnect(); title = 'Connect'; }
   else if (r.name === 'settings') { showSettings(r.section); title = 'Settings'; }

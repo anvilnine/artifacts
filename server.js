@@ -74,7 +74,7 @@ import { compareVersion, readVersion, setVersionLimit, versionList, writeContent
 import { addFeedback, deleteFeedback, FEEDBACK_NOTICE, parseFeedback, moveFeedback, readFeedback } from './lib/review-notes.js';
 import { markAnswers, noteLinkEnd, ownerSignals, tallyAnswers } from './lib/owner-signals.js';
 import { carryHeld, heldBack, heldCount, openPins, putBackPins, setHeld, undoUntil } from './lib/undo.js';
-import { activePins, cleanPins, commitPins, createPin, pinExpiry, pinKey, pinName, retirePins, suggestedPinName } from './lib/pins.js';
+import { activePins, cleanPins, commitPins, createPin, endedLinks, pinEnded, pinExpiry, pinKey, pinName, retirePins, suggestedPinName } from './lib/pins.js';
 import { heldAddress, purgeTrash, trashDeadline } from './lib/trash.js';
 import { createUsage, parseReportUrl } from './lib/usage-report.js';
 import { createLimits, recordSize } from './lib/limits.js';
@@ -244,6 +244,7 @@ const [config, {
   capLifetime,
   signCapToken,
   verifyCapToken,
+  capTokenEnded,
 }] = await Promise.all([
   createConfigStore(storage),
   createAuthStore(storage, { apiKey: API_KEY, baseUrl: BASE_URL, tickets: Boolean(ticketKey), noSession: origins.isContentHost }).catch((err) => {
@@ -2422,6 +2423,8 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt, card, hands
   if (renaming || changes.rotateToken || was.expired || isExpired(meta)) {
     retirePins(meta);
     delete meta.held;
+    // A new link or address: the old ones say nothing at all, also the ones that had ended.
+    if (renaming || changes.rotateToken) delete meta.endedPins;
   } else if (meta.disabled) {
     if (!was.disabled && Object.keys(was.pins).length) setHeld(meta, 'off', { at: new Date().toISOString(), stamp: was.updatedAt, pins: was.pins });
     retirePins(meta);
@@ -3471,7 +3474,8 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
     if (!exchange && !opened && !sessionPrincipal(req)) return notFound(res);
     const meta = await readMeta(slug);
     const pin = meta?.slug === slug && activePins(meta).find(p => p.id === id);
-    if (!pin) return notFound(res);
+    // Only for the holder of this link or its cookie, and only when nothing but the date closed it.
+    if (!pin) return (exchange || opened) && meta?.slug === slug && pinEnded(meta, id) ? expired(res) : notFound(res);
     // Kept across a browser restart and renewed while the page is open. Every request still checks
     // the pin itself, so a longer cookie never outlasts a revoke or an expiry.
     if (exchange || (opened && !part)) {
@@ -3583,7 +3587,15 @@ app.use('/a/:slug', async (req, res, next) => {
     if (!token) return next();
     const { slug } = req.params;
     const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
-    if (!meta || meta.disabled || isExpired(meta)) return next(); // don't leak; normal gate 404s
+    if (!meta || meta.disabled) return next(); // don't leak; normal gate 404s
+    // A private link that is right in every way but its date says that it ended. Somebody this
+    // browser lets in anyway goes on as before.
+    if (meta.slug === slug && meta.visibility === 'private' && capTokenEnded(token, slug, grantEpoch(meta), isExpired(meta))
+      && !(await artifactUnlocked(req, meta))) {
+      res.set('Cache-Control', 'no-store');
+      return expiredFor(req, res);
+    }
+    if (isExpired(meta)) return next();
     if (!artifactGated(meta)) return next(); // public: k is meaningless
     if (!verifyCapToken(token, slug, grantEpoch(meta))) return next(); // bad token → gate handles it
     const p = verifySession(token, auth.sessionSecret);
@@ -4154,7 +4166,7 @@ async function managePins(action, slug, id, body = {}) {
     };
     if (action === 'list') {
       return {
-        pins: activePins(meta).map(link), defaultExpiry: pinExpiry(undefined, maxMs),
+        pins: activePins(meta).map(link), ended: endedLinks(meta), defaultExpiry: pinExpiry(undefined, maxMs),
         latestExpiry: Number.isFinite(maxMs) ? new Date(Date.now() + maxMs).toISOString() : null,
         suggestedName: suggestedPinName(meta),
       };

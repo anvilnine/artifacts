@@ -669,9 +669,14 @@ const noteCount = (a) => a.feedbackCount || 0;
 function notesLink(a) {
   const all = noteCount(a), unread = unreadOf(a);
   if (!all) return '';
-  const yes = unread === 1 && a.answers.yes === 1;
-  const words = !unread ? plural(all, 'answer') : yes ? 'Looks good' : plural(unread, 'new answer');
-  return `<a tabindex="-1" class="notes${unread ? ' unread' : ''}${yes ? ' yes' : ''}" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${esc((yes ? 'New answer: looks good' : words) + ' on ' + nameOf(a))}">${ic(yes ? 'check' : 'note')}${unread ? '' : all}<span class="word">${unread ? words : all === 1 ? 'answer' : 'answers'}</span></a>`;
+  // The newest unread answer asks for work, so that is what the card says.
+  const no = unread > 0 && !!a.answers.no;
+  const yes = !no && unread === 1 && a.answers.yes === 1;
+  const words = !unread ? plural(all, 'answer') : no ? 'Needs changes' : yes ? 'Looks good' : plural(unread, 'new answer');
+  // Who answered, as they typed it. The Answers view shows it, and a screen reader hears it anywhere.
+  const by = unread === 1 && a.answers.by ? '\u2068' + a.answers.by + '\u2069' : '';
+  const who = by && S.route.name === 'answers' ? `<span class="by">${esc(by)}:</span>` : '';
+  return `<a tabindex="-1" class="notes${unread ? ' unread' : ''}${yes ? ' yes' : ''}" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${esc((no ? 'New answer: needs changes' : yes ? 'New answer: looks good' : words) + (by ? ', from ' + by : '') + ' on ' + nameOf(a))}">${ic(yes ? 'check' : 'note')}${unread ? '' : all}${who}<span class="word">${unread ? words : all === 1 ? 'answer' : 'answers'}</span></a>`;
 }
 // The file page moves focus to its list of answers.
 addEventListener('click', (e) => { const link = e.target.closest?.('[data-notes]'); if (link) S.showFeedback = link.dataset.notes; });
@@ -738,7 +743,7 @@ async function downloadFile(a, button) {
   const name = a.type === 'zip' ? a.slug + '.zip' : a.type === 'redirect' ? a.slug + '.txt' : fileName(a);
   const problem = await ownerDownload('file', name, a.slug);
   done();
-  if (problem) toast('Could not download ' + titleOf(a) + ': ' + problem, { error: true });
+  if (problem) toast('Could not download ' + nameOf(a) + ': ' + problem, { error: true });
   else toast('Download started: ' + name);
 }
 function toggleSelect(slug) {
@@ -768,12 +773,14 @@ function fileMenu(anchor, a, byKeys) {
     { sep: true },
     { label: 'Rename title', icon: 'edit', act: () => renameTitle(a) },
     { label: 'Move to…', icon: 'move', act: async () => {
+      // The dialog gives the focus back to what had it, and the menu item is gone by then.
+      anchor.focus();
       const dest = await pickProject('Move ' + nameOf(a), a.project || '', { moving: [a] });
       if (dest !== null) moveFiles([a.slug], dest, { told: true });
     } },
-    a.disabled ? { label: 'Turn on', icon: 'check', act: () => turnOn([a]) } : { label: 'Turn off', icon: 'off', act: () => turnOff([a]) },
+    a.disabled ? { label: 'Turn on', icon: 'check', act: () => turnOn([a]) } : { label: 'Turn off', icon: 'off', act: () => { anchor.focus(); turnOff([a]); } },
     { sep: true },
-    { label: 'Move to Trash', icon: 'trash', danger: true, act: () => trashFiles([a]) },
+    { label: 'Move to Trash', icon: 'trash', danger: true, act: () => { anchor.focus(); trashFiles([a]); } },
   ], 'File menu');
 }
 $('items').addEventListener('contextmenu', e => {
@@ -1211,11 +1218,11 @@ function offline(text) {
   el.hidden = !text;
   if (text) qs('span', el).textContent = text;
 }
-// A hosted Dropkiln sleeps when nobody needs it, and every look keeps it awake. There an open page
-// looks only while somebody uses it, and once when they come back.
+// An open page asks only while somebody uses it, and once when they come back. A hosted Dropkiln
+// sleeps when nobody needs it, and every look keeps it awake, so there a hidden tab asks nothing.
 const AWAY = 5 * 60000;
 let lastUse = Date.now();
-const unattended = () => !!(S.cfg && S.cfg.hosted) && (document.hidden || Date.now() - lastUse > AWAY);
+const unattended = () => Date.now() - lastUse > AWAY || (document.hidden && !!(S.cfg && S.cfg.hosted));
 for (const event of ['pointermove', 'pointerdown', 'keydown', 'scroll']) {
   addEventListener(event, () => {
     const back = unattended() && !document.hidden;
@@ -1283,6 +1290,8 @@ function mergeRows(rows) {
     S.items = S.items.filter((a) => here.has(a.slug));
     deskFiles = deskFiles.filter((a) => here.has(a.slug));
   }
+  // An empty library has nothing to keep still: its first files show at once.
+  if (!S.items.length && incoming.size) return firstArrivals([...incoming.values()]);
   FRESH.waiting = incoming;
   if (desk) syncWhich();
   deriveProjects();
@@ -1323,8 +1332,7 @@ function syncArrivals() {
   button.hidden = !n || !isDesk(S.route);
   if (n) qs('span', button).textContent = plural(n, 'new file');
 }
-$('arrivals').addEventListener('click', () => {
-  const fresh = [...FRESH.waiting.values()];
+function takeArrivals(fresh) {
   FRESH.waiting.clear();
   for (const a of fresh) {
     S.items.push(a);
@@ -1332,14 +1340,30 @@ $('arrivals').addEventListener('click', () => {
     S.landed.add(a.slug);
     S.rank.set(a.slug, -(++S.rankSeq));
   }
+  deriveProjects();
   renderAll();
   syncArrivals();
+  setTimeout(() => qsa('.card.landed').forEach((c) => c.classList.remove('landed')), 1700);
+}
+// The focus stays where it is, unless it was on the empty screen that just went.
+function firstArrivals(fresh) {
+  const held = $('vEmpty').contains(document.activeElement);
+  takeArrivals(fresh);
+  if (held) $('main').focus({ preventScroll: true });
+  // On a small screen the first steps fill it, and the file would be under them.
+  const card = fileElements.get(S.shown[0]);
+  if (card && card.getBoundingClientRect().bottom > innerHeight * 0.8) card.scrollIntoView({ block: 'center' });
+  // Connect says for itself that the first file arrived.
+  if (isDesk(S.route)) toast(fresh.length === 1 ? labelOf(fresh[0]) + ' is in your library.' : plural(fresh.length, 'file') + ' are in your library.', { said: true });
+}
+$('arrivals').addEventListener('click', () => {
+  const fresh = [...FRESH.waiting.values()];
+  takeArrivals(fresh);
   const first = fileElements.get(S.shown.find((s) => fresh.some((a) => a.slug === s)));
   if (first) {
     first.scrollIntoView({ block: 'nearest' });
     qs('.ttl, .t a', first)?.focus({ preventScroll: true });
   }
-  setTimeout(() => qsa('.card.landed').forEach((c) => c.classList.remove('landed')), 1700);
 });
 $('offlineRetry').addEventListener('click', async (e) => {
   const done = busy(e.currentTarget, 'Trying…');

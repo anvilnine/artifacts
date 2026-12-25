@@ -143,6 +143,23 @@
 
 ### Fixed
 
+- **A password says what it does not cover before you set it.** With pinned links on a file, the form says they keep opening without the password, and shows them.
+- Times in the sentences about a reviewer's link are written like every other time on the page.
+- A dashboard nobody has used for five minutes stops asking your server for the list, and catches up as soon as you return.
+- Move, Turn off and Move to Trash from a file's menu leave the keyboard on that file, or the next one when it left the list.
+- A client reads who can see their answer, and that it cannot be changed, above the choices. On a small phone the send button used to cover it.
+- With large text, the labels at the bottom of a phone grow too and take two lines.
+- With large text, the lines of a search result no longer run into each other.
+- Connect, Settings and Trash show their heading at once on a slow line.
+- A pinned link that ended keeps its line for 30 days, says when nobody answered, and makes a new one under the same name.
+- The next review link for somebody keeps their link's name: "Acme, June, round 2".
+- A card says "Needs changes" when the newest unread answer asks for them, instead of "1 new answer".
+- On a file's page each change is said once: a typed end date and a change of who can open it no longer add "Saved" to their message, and the Undo of Turn off sits in the warning itself.
+- Undo after "Now private" says that the file is public again.
+- A file that is too big for the server says so and names the limit, instead of asking you to empty a Trash that holds nothing.
+- **A link past its date says it ended.** A client who opens a private or pinned link after its end reads "This link has ended" instead of "This link does not work". Any other link answers as before.
+- **The first file an agent publishes shows up.** An empty library that is open shows it as soon as it sees it and says it is there, instead of keeping it behind a button nobody could see.
+- **A yes says who and to what.** The message, the page title and search name a file as its card does, so two files with one title stay apart, and they name the client when the client typed a name.
 - **One press is one file, and you see whose file you copy.** An upload that gets no answer is never called nothing: "Check the library" says whether it is there, and a second try makes no second file. Files with the same title show their project on every screen, a React page called `App` takes its file name, and Trash can be emptied in one step.
 - A private link that a rename had ended worked again when the file was renamed back. It stays ended now.
 - With SQLite, a copy of `artifacts.db` alone could be empty, also after a clean stop. A clean stop of this version puts everything into that file.

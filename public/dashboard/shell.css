@@ -17,6 +17,10 @@ body[data-state=boot][data-frame=app] #app { display: grid; grid-template-column
 body[data-state=boot] main > :not(#vLibrary, #vFile, .arriving) { display: none; }
 body[data-state=boot]:not([data-boot=library]) #vLibrary { display: none; }
 body[data-state=boot][data-boot=file] #vFile { display: block !important; }
+/* These pages show their heading at once, and the rest when there is something to put in it. */
+body[data-state=boot][data-boot=connect] #vConnect, body[data-state=boot][data-boot=settings] #vSettings, body[data-state=boot][data-boot=trash] #vTrash { display: block !important; }
+body[data-state=boot] :is(#vConnect, #vSettings, #vTrash) > :not(.page-head) { display: none; }
+body[data-boot=connect] .arriving, body[data-boot=settings] .arriving, body[data-boot=trash] .arriving { display: none !important; }
 body[data-state=boot][data-frame=lock] #lock { display: grid; }
 body[data-state=boot] :is(#lockTitle, #lockSub, #lockForm, #lockFoot) { visibility: hidden; }
 #lockCard > .lift-in { position: relative; }

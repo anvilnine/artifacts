@@ -9,6 +9,7 @@
 .notes.unread { color: var(--flame-t); }
 .notes.unread::before { content: ''; width: var(--s2); height: var(--s2); border-radius: var(--r-pill); background: var(--flame); }
 .notes.unread .word { display: inline; }
+.notes .by { overflow: hidden; max-width: 100px; text-overflow: ellipsis; }
 .notes.yes::before { display: none; }
 .notes.unread:not(.yes) svg.i { display: none; }
 /* The answer is the news: on a narrow card it takes the room of the date. */

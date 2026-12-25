@@ -353,6 +353,8 @@ async function drainRun(fromForm) {
       return r;
     } else {
       job.state = 'err';
+      // Advice to empty Trash is worth nothing when Trash and the earlier versions hold nothing.
+      if (r.data?.code === 'no_room_storage') r.nothingOld = await api('GET', '/api/usage').then((u) => u.data?.limits?.parts?.trash === 0 && u.data.limits.parts.versions === 0);
       showFailure(job, r);
     }
   }
@@ -402,7 +404,11 @@ function problemOf(r, spec) {
   }
   if (r.data.code === 'no_room_storage') {
     const need = /needs (.+?) and (.+?) of (.+?) is free/.exec(text);
-    return { text: `Not enough room${need ? `: this file needs ${need[1]} and ${need[2]} is free` : ''}. Empty Trash or keep fewer versions.`, actions: [{ label: 'Open Trash', hash: '#trash' }, ...account] };
+    // Bigger than all the room there is: removing something would not help.
+    if (need && parseFloat(need[1]) > parseFloat(need[3])) return { text: `This file does not fit. The limit is ${need[3].replace('.0 ', ' ')}.`, actions: account };
+    const short = `Not enough room${need ? `: this file needs ${need[1]} and ${need[2]} is free` : ''}.`;
+    if (r.nothingOld) return { text: short + ' Move a file you do not need to Trash, then empty Trash.', actions: [{ label: 'Make room', hash: '#room' }, ...account] };
+    return { text: short + ' Empty Trash or keep fewer versions.', actions: [{ label: 'Open Trash', hash: '#trash' }, ...account] };
   }
   if (r.status === 403 && /paused/.test(text)) return { text: hosted() ? 'Uploads are paused.' : sentence(text), actions: hosted() && S.cfg.accountUrl ? [{ label: 'Go to your account', href: S.cfg.accountUrl }] : [] };
   if (r.status >= 500) return { text: `Something went wrong while publishing ${spec.name}. Nothing was changed.`, actions: [retry, { label: 'Report this', report: true }] };
@@ -578,7 +584,7 @@ async function finishRun() {
   if (broken.length) return readyToast(broken.length === 1 ? '“' + broken[0].spec.name + '” was published, but it cannot be shown yet.' : broken.length + ' pages cannot be shown yet.', 'Show', () => openDlg($('dDone'), $('dDoneT')));
   if (done.length) {
     const a = bySlug(done[0].slug) || { slug: done[0].slug }, url = shareUrlFor(a, done[0].url);
-    readyToast('“' + titleOf(a) + '” is ready.', copyWords(url), (button) => { const ready = lasting(a, url); ready.then(noteCopied); copyInto(button, ready, copyWords(url)); });
+    readyToast('“' + labelOf(a) + '” is ready.', copyWords(url), (button) => { const ready = lasting(a, url); ready.then(noteCopied); copyInto(button, ready, copyWords(url)); });
   }
 }
 const nounOf = (type) => (['html', 'md', 'jsx', 'tsx'].includes(type) ? 'page' : type === 'zip' ? 'site' : type === 'redirect' ? 'short link' : 'file');

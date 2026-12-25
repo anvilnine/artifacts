@@ -508,7 +508,7 @@ function renderWait() {
     row.append(b);
   } else {
     const a = w.file;
-    say('It works', '“' + titleOf(a) + '” arrived just now.');
+    say('It works', '“' + labelOf(a) + '” arrived just now.');
     const b = el('button', 'btn btn-blue', 'Open');
     b.type = 'button';
     b.addEventListener('click', () => openFile(a));

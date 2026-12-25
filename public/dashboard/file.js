@@ -236,7 +236,7 @@ function rebuildText(live, hunks) {
 // what somebody has typed but not saved is carried over.
 // ---------------------------------------------------------------------------------------------
 const SOUGHT = { slug: '', at: 0, busy: false };
-const FILE = { slug: '', key: '', versions: null, pins: null, pinList: null, notes: null, fresh: '', again: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set() };
+const FILE = { slug: '', key: '', versions: null, pins: null, pinList: null, notes: null, fresh: '', again: '', after: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set() };
 const fileApi = (a, tail = '') => '/api/artifacts/' + encodeURIComponent(a.slug) + tail;
 const current = () => bySlug(FILE.slug);
 const linkShut = (a) => a.disabled || expired(a) || S.limits.mode === 'closed';
@@ -352,11 +352,13 @@ const DECISIONS = { 'looks-good': 'Looks good', 'needs-changes': 'Needs changes'
 
 // ---- the parts ----
 function statusHtml(a) {
-  const box = (kind, text, acts) => `<div class="file-status ${kind}" role="status"><p>${esc(text)}</p><div class="acts-row">${acts}</div></div>`;
+  const box = (kind, text, acts, live = true) => `<div class="file-status ${kind}"${live ? ' role="status"' : ''}><p>${esc(text)}</p><div class="acts-row">${acts}</div></div>`;
   const download = `<button class="btn sm" type="button" data-act="download">${ic('download')}Download</button>`;
   // The banner above says what is closed and where to go; this is about this file.
   if (S.limits.mode === 'closed') return box('bad', 'You can still download this file.', download);
-  if (a.disabled) return box('warn', 'Turned off. Its link shows nothing until you turn it on. You can still download the file.', `<button class="btn sm" type="button" data-act="toggle">Turn on</button>` + download);
+  // Just turned off here: this box is the message, so its button is the Undo and no toast repeats it.
+  const just = FILE.justOff?.slug === a.slug && FILE.justOff;
+  if (a.disabled) return box('warn', 'Turned off. Its link shows nothing until you turn it on. You can still download the file.' + (just && just.pins ? ' ' + just.pins : ''), `<button class="btn sm" type="button" data-act="toggle">${just ? 'Undo' : 'Turn on'}</button>` + download, !just);
   if (expired(a)) return box('warn', 'Remove the end date, or set a later one, to open the link again. You can still download the file.', `<button class="btn sm" type="button" data-act="end" data-ed="0">Remove the end date</button>` + download);
   if (FILE.versions && FILE.versions.revision === null) return box('bad', 'The stored file is missing. Send a new version to repair it. The link stays the same.', `<button class="btn sm" type="button" data-act="replace">${ic('upload')}Send the file again</button>`);
   // The tester is only told to ask for another link; what has to change is said here, to the owner.
@@ -425,10 +427,10 @@ async function staysBehind(a) {
   if (!a || !PINNABLE.has(a.type)) return null;
   const [pins, versions] = await Promise.all([api('GET', fileApi(a, '/pins')), api('GET', fileApi(a, '/versions'))]);
   const behind = pins.ok && versions.ok && leftBehind(a.slug, pins.data.pins, versions.data.revision);
-  return behind ? { says: behind.says, revision: versions.data.revision } : null;
+  return behind ? { says: behind.says, after: behind.after, revision: versions.data.revision } : null;
 }
 // The same block and the same links as on the file's page, for a result elsewhere.
-function leftLinks(a, { says, revision }) {
+function leftLinks(a, { says, revision, after }) {
   const box = document.createElement('div');
   box.className = 'left-links';
   const revised = { revision, link: null };
@@ -437,7 +439,7 @@ function leftLinks(a, { says, revision }) {
     const b = e.target.closest('[data-act]');
     if (!b) return;
     if (b.dataset.act === 'send-message') return copyRevisionMessage(a, revised.link);
-    const link = await revisionLink(a, b, b.dataset.act === 'send-review' ? 'review' : 'live', revision);
+    const link = await revisionLink(a, b, b.dataset.act === 'send-review' ? 'review' : 'live', revision, after);
     if (!link) return;
     revised.link = link;
     draw();
@@ -471,10 +473,14 @@ function accessHtmlOf(a) {
   const exp = expiryParts(a.expiresAt);
   const asking = vis === 'password';
   const hasPassword = a.visibility === 'password';
+  // A list that has not arrived, or did not, is not an empty one.
+  const pinned = !PINNABLE.has(a.type) || a.disabled || expired(a) ? 0 : Array.isArray(FILE.pins) ? FILE.pins.length : null;
+  const skips = pinsSkipPassword(pinned);
+  const see = pinned ? ` <button class="linkbtn" type="button" data-act="see-pins">See pinned ${pinned === 1 ? 'link' : 'links'}</button>` : '';
   return `<section class="panel" aria-labelledby="accessHead"><h2 id="accessHead">Who can open it</h2>
     <div class="seg" role="radiogroup" aria-labelledby="accessHead">${Object.entries(VIS).map(([k, l]) => `<label><input type="radio" name="dVis" data-auto="1" value="${k}"${vis === k ? ' checked' : ''}><span>${ic(k === 'private' ? 'lock' : k === 'password' ? 'key' : 'globe')}${l}</span></label>`).join('')}</div>
     <p class="hint vis-words">${VIS_WORDS[vis]}</p>
-    ${asking ? `<div class="field"><label for="dPassword">${hasPassword ? 'New password' : 'Password'}</label><input type="password" id="dPassword" data-f="password" autocomplete="new-password" aria-describedby="dPasswordErr"><span class="hint">${hasPassword ? 'Leave it empty to keep the current one.' : 'People need it to open the file. Links you already sent will ask for it too. Nothing changes until you save it.'}</span><span class="err" id="dPasswordErr" role="alert"></span></div>
+    ${asking ? `<div class="field"><label for="dPassword">${hasPassword ? 'New password' : 'Password'}</label><input type="password" id="dPassword" data-f="password" autocomplete="new-password" aria-describedby="dPasswordErr"><span class="hint">${hasPassword ? 'Leave it empty to keep the current one.' : esc(skips || 'People need it to open the file. Links you already sent will ask for it too.') + ' Nothing changes until you save it.' + see}</span><span class="err" id="dPasswordErr" role="alert"></span></div>
     <button class="btn sm" type="button" data-act="set-password" hidden>${hasPassword ? 'Change password' : 'Protect with this password'}</button>` : ''}
     ${a.visibility === 'password' && openWithout() ? `<p class="hint open-without">${openWithout()} <button class="linkbtn" type="button" data-act="see-pins">See ${FILE.pins.length === 1 ? 'it' : 'them'}</button></p>` : ''}
     <div class="field end-date"><label for="dExpires">File ends</label>
@@ -512,7 +518,17 @@ function notesHtml() {
 const canPinNow = (a) => PINNABLE.has(a.type) && !!FILE.pins && typeof currentRevision() === 'string' && !linkShut(a) && (!S.limits.mode || S.limits.mode === 'active');
 function pinsHtml() {
   if (FILE.pins?.failed) return `<section class="panel" aria-labelledby="pinsHead"><h2 id="pinsHead" tabindex="-1">Pinned copies</h2><p class="hint" role="alert">Could not load your pinned copies. The links you sent are not affected.</p><button class="btn sm" type="button" data-act="reload">Try again</button></section>`;
-  if (!Array.isArray(FILE.pins) || !FILE.pins.length) return '';
+  if (!Array.isArray(FILE.pins)) return '';
+  const ended = endedShown();
+  if (!FILE.pins.length && !ended.length) return '';
+  const a = current();
+  const gone = ended.map((e) => {
+    const label = e.name || 'The link made ' + pinTimeFmt.format(new Date(e.createdAt));
+    // Said only when the answers are here and none came through this link.
+    const silent = e.feedback && Array.isArray(FILE.notes) && !FILE.notes.some((n) => n.pinId === e.id);
+    return `<li><p class="hint"><span dir="auto">${esc(label)}</span> ended on ${esc(fmtDate(e.end))}.${silent ? ' No answer.' : ''}</p>${a && canPinNow(a)
+      ? `<div class="acts-row"><button class="btn sm" type="button" data-act="pin-again" data-id="${esc(e.id)}" aria-label="Make a new link in place of ${esc(label)}">Make a new link</button></div>` : ''}</li>`;
+  }).join('');
   const rows = [...FILE.pins].reverse().map((p) => {
     const what = p.name ? 'Version of ' + pinTimeFmt.format(new Date(p.savedAt)) + ' · link made ' + pinTimeFmt.format(new Date(p.createdAt)) + '. ' : '';
     const label = pinLabel(p, FILE.pins);
@@ -526,8 +542,19 @@ function pinsHtml() {
     </div></li>`;
   }).join('');
   return `<section class="panel" aria-labelledby="pinsHead"><h2 id="pinsHead" tabindex="-1">Pinned copies</h2>
-    <p class="hint">Each link keeps showing one version, whatever you change later, to anyone who has it. Turning the file off or moving it to Trash ends them, and undoing that within 10 minutes brings them back. A new link or address ends them for good.</p>
-    <ul class="rows">${rows}</ul></section>`;
+    ${rows ? '<p class="hint">Each link keeps showing one version, whatever you change later, to anyone who has it. Turning the file off or moving it to Trash ends them, and undoing that within 10 minutes brings them back. A new link or address ends them for good.</p>' : ''}
+    <ul class="rows">${rows}${gone}</ul></section>`;
+}
+// A link that ended keeps its line until a new one has taken over its name.
+const endedShown = () => (FILE.pinList?.ended || []).filter((e) => !(e.name && FILE.pins.some((p) => p.name === e.name && p.createdAt > e.end)));
+// A new link for whoever had the ended one: the same name, and answers if it took them.
+async function linkAgain(a, button, id) {
+  const ended = endedShown().find((e) => e.id === id);
+  if (!ended) return;
+  const made = await copyReviewLink(a, button, { another: true, name: ended.name, feedback: !!ended.feedback });
+  if (!made) return;
+  await refreshPins(a);
+  await linkDialog(a, made.pin, { copied: made.copied });
 }
 function versionsHtml(a) {
   if (a.type === 'zip') return '';
@@ -715,11 +742,11 @@ const roundOf = (pinName, pinnedAt) => pinName ? roundName(pinName) : 'the link 
 // The same link in a sentence about who has it: by the name its reader typed, when they typed one.
 const linkOf = (reader, pinName, pinnedAt) => reader ? reader + '’s link' : roundOf(pinName, pinnedAt);
 const startOfSentence = (words) => words.replace(/^./, (c) => c.toUpperCase());
-// "the version from 24 December", or the time of day for one from today.
+// "the version from Dec 24", or the time of day for one from today. In the page's own format.
+const clockFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 function versionFrom(savedAt) {
-  const at = new Date(savedAt), now = new Date();
-  if (dayOf(at) === dayOf(now)) return 'the version from ' + at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ' today';
-  return 'the version from ' + at.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(at.getFullYear() !== now.getFullYear() && { year: 'numeric' }) });
+  const at = new Date(savedAt);
+  return 'the version from ' + (dayOf(at) === dayOf(new Date()) ? clockFmt.format(at) + ' today' : fmtDate(savedAt));
 }
 // What the link of an answer shows beside a new version. `pins` are the links still open.
 function answeredLinkSays(n, pins, verb, revision) {
@@ -736,9 +763,9 @@ function leftBehind(slug, pins, revision) {
   if (!older.length) return null;
   const notes = FILE.slug === slug && Array.isArray(FILE.notes) ? FILE.notes : [];
   const reader = (p) => [...notes].reverse().find((n) => n.pinId === p.id && n.name)?.name || '';
-  if (older.length > 1) return { again: '', says: 'The ' + older.length + (older.every((p) => p.feedback) ? ' review' : ' pinned') + ' links still show earlier versions.' };
+  if (older.length > 1) return { again: '', after: '', says: 'The ' + older.length + (older.every((p) => p.feedback) ? ' review' : ' pinned') + ' links still show earlier versions.' };
   const again = reader(older[0]);
-  return { again, says: startOfSentence(linkOf(again, older[0].name, older[0].createdAt)) + ' still shows the old one.' };
+  return { again, after: older[0].name, says: startOfSentence(linkOf(again, older[0].name, older[0].createdAt)) + ' still shows the old one.' };
 }
 // The answer that was pressed first, then what the other links still wait for: changes asked about
 // the version on the screen, unless the same link has said "Looks good" since.
@@ -788,7 +815,7 @@ function renderDetail(slug) {
     return;
   }
   if (FILE.slug !== slug || !qs('.detail', v)) {
-    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinList: null, notes: null, fresh: '', again: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set(), fullTitle: false, password: '' });
+    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinList: null, notes: null, fresh: '', again: '', after: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set(), fullTitle: false, password: '', justOff: null });
     S.detailDirty = false;
     const part = (...names) => names.map((n) => `<div data-part="${n}"></div>`).join('');
     v.innerHTML = `${part('crumbs')}<div class="detail"><div class="lift"><div class="lift-in">${part('status', 'head', 'link', 'fresh', 'shot')}</div></div>
@@ -846,8 +873,9 @@ const whyFile = (r, typed, a, body) => {
   return errText(r, notSaved(a, body));
 };
 // One change to this file. The server refuses it when the file moved on since the page read it;
-// then the list is read again and the page says so.
-async function change(a, part, body, typed) {
+// then the list is read again and the page says so. `quiet` when a message says what changed, so that
+// it is not also called "Saved".
+async function change(a, part, body, typed, quiet) {
   say(part, 'Saving…');
   const item = { a: { ...a } };
   await sendChanges([item], { patch: () => body });
@@ -864,7 +892,7 @@ async function change(a, part, body, typed) {
   if (r.ok) {
     const live = bySlug(body.slug || a.slug);
     if (live && 'releaseNotes' in body) { live.app = { ...live.app, releaseNotes: body.releaseNotes || undefined }; delete live.releaseNotes; }
-    FILE.msg[part] = { ok: 'Saved' };
+    FILE.msg[part] = quiet ? null : { ok: 'Saved' };
     setTimeout(() => { if (FILE.msg[part] && FILE.msg[part].ok) { say(part, ''); } }, 4000);
   } else {
     FILE.msg[part] = { bad: lost || whyFile(r, typed, a, body) };
@@ -901,17 +929,18 @@ async function setAccess(a, vis) {
   const no = () => { repaintPart('access'); repaint(); setTimeout(() => qs('#vFile input[name=dVis]:checked')?.focus(), 30); };
   if (vis === 'public' && !(await confirmDlg('Make ' + nameOf(a) + ' public?', 'Anyone with the address can open it.' + (was === 'private' ? publicAgain([a]) : ''), 'Make public'))) return no();
   if (vis === 'private' && was === 'password' && !(await confirmDlg('Stop using the password?', 'The address and password you sent stop working. Send those people a private link instead.', 'Make private'))) return no();
-  const r = await change(a, 'access', { visibility: vis });
+  const toasted = (was === 'public' && vis === 'private') || (was === 'private' && vis === 'public');
+  const r = await change(a, 'access', { visibility: vis }, false, toasted);
   if (r.ok) accessUndo?._done('dismiss');
   // Undo puts back what was. After "Now public" that includes the private links already sent.
   const undo = (body, words) => ({ action: async () => {
     const live = current();
     if (!live || live.slug !== a.slug) return;
-    const back = await change(live, 'access', body);
+    const back = await change(live, 'access', body, false, !!words);
     if (back.ok && words) toast(words(back.data));
   } });
   if (r.ok && was === 'public' && vis === 'private') {
-    accessUndo = toast('Now private. Links you sent before do not open any more. Copy a new one.', undo({ visibility: 'public' }));
+    accessUndo = toast('Now private. Links you sent before do not open any more. Copy a new one.', undo({ visibility: 'public' }, () => 'Public again. Anyone with the address can open it.'));
   } else if (r.ok && was === 'private' && vis === 'public') {
     accessUndo = toast('Now public. Anyone with the address can open it.', undo({ visibility: 'private', undo: true },
       (data) => data.linksRestored ? 'Private again. The links you sent work again.' : 'Private again. Links you sent before do not open. Copy a new one.'));
@@ -951,10 +980,11 @@ async function setEnd(a, days) {
   FILE.savingEnd = true;
   syncSaves();
   // One save at a time, each on top of what the one before it wrote.
-  const r = await (FILE.endSave = Promise.resolve(FILE.endSave).then(() => change(current() || a, 'access', { expiresAt: iso }, days === undefined)));
+  const typed = days === undefined;
+  const r = await (FILE.endSave = Promise.resolve(FILE.endSave).then(() => change(current() || a, 'access', { expiresAt: iso }, typed, typed)));
   FILE.savingEnd = false;
   if (!r.ok) return syncSaves();
-  if (a.visibility === 'private') say('access', 'Saved. Links you copied earlier keep their own end.');
+  if (a.visibility === 'private') say('access', (typed ? '' : 'Saved. ') + 'Links you copied earlier keep their own end.');
   for (const f of qsa('#vFile [data-f=expires], #vFile [data-f=expTime]')) f.value = f.defaultValue;
   syncSaves();
   // A date typed and left was saved without a press, so it can be taken back.
@@ -1300,21 +1330,21 @@ async function published(slug, message, warn, answer, asked, found) {
   const live = bySlug(slug);
   if (live && S.previewsAuto) pollPreviews([slug], 0);
   // A pinned link never moves, so what those links show is said instead of "same link".
-  let revised = null, again = '';
+  let revised = null, again = '', after = '';
   if (message && live && PINNABLE.has(live.type)) {
     const r = await api('GET', fileApi(live, '/pins'));
     const pins = r.ok ? r.data.pins : null;
     const revision = answer?.revision ?? (await api('GET', fileApi(live, '/versions'))).data.revision;
     if (asked && FILE.slug === slug) {
       message = (found ? 'Your version is live. ' : 'Published. ') + answeredLinkSays(asked, pins, 'still shows', revision);
-      revised = { revision, link: null };
+      revised = { revision, link: null, after: asked.pinName };
     } else {
       const behind = pins && leftBehind(slug, pins, revision);
-      if (behind) { message = message.replace(/,? at the same link\.$/, '.') + ' ' + behind.says; again = behind.again; }
+      if (behind) { message = message.replace(/,? at the same link\.$/, '.') + ' ' + behind.says; again = behind.again; after = again ? behind.after : ''; }
     }
   }
   FILE.key = '';
-  if (FILE.slug === slug) { FILE.fresh = message; FILE.again = again; FILE.revised = revised; FILE.copy = !!found; FILE.pins = null; }
+  if (FILE.slug === slug) { FILE.fresh = message; FILE.again = again; FILE.after = after; FILE.revised = revised; FILE.copy = !!found; FILE.pins = null; }
   renderAll();
   // On the file's own page the green line says it, so a message would say it twice. A version that was
   // checked for comes with its link.
@@ -1438,7 +1468,7 @@ async function linkDialog(a, pin, { title, copied, had } = {}) {
     qs('[data-another]', box).addEventListener('click', () => { another = true; $('dAsk').close(); });
   }
   const input = qs('input[data-name]', box);
-  const body = '“' + titleOf(a) + '”, the version of ' + fmtFull(pin.savedAt) + '. Anyone with this link sees that version'
+  const body = nameOf(a) + ', the version of ' + fmtFull(pin.savedAt) + '. Anyone with this link sees that version'
     + (pin.feedback ? ' and can answer. No account needed.' : '.') + (a.visibility === 'password' ? ' This link opens without the password.' : '') + ' ' + cutoffOf(dayOf(new Date(pin.expiresAt)), { keep: pin.expiresAt }).says;
   const closed = ask({ title: title || (here ? 'Test link ready' : 'Send this to your client'), body, node: box, noOk: true, cancelText: 'Done', focus: qs('button', link) });
   // Inside the dialog, which is open by now.
@@ -1453,16 +1483,29 @@ async function linkDialog(a, pin, { title, copied, had } = {}) {
   if (another) askForAnswer(a, null, true);
 }
 
+// The next round of a link keeps the name that says whose it is: "Acme, June, round 2". A link with
+// no name of its own gets the server's "Round 2".
+function nextRound(name, pins) {
+  if (!name || /^Round \d+$/.test(name)) return '';
+  const [, base = name, was = '1'] = /^(.*), round (\d+)$/i.exec(name) || [];
+  const taken = new Set(pins.map((p) => p.name));
+  for (let n = Number(was) + 1; ; n++) {
+    const tail = ', round ' + n;
+    // A name has room for 40 characters.
+    const next = [...base].slice(0, 40 - tail.length).join('').trimEnd() + tail;
+    if (!taken.has(next)) return next;
+  }
+}
 // The link that asks about the version there now. One already made for it is handed out again,
 // unless another is wanted. `expected` is a version the file must still be.
-async function reviewLink(a, { another, expected } = {}) {
+async function reviewLink(a, { another, expected, after, name, feedback = true } = {}) {
   const [list, versions] = await Promise.all([api('GET', fileApi(a, '/pins')), api('GET', fileApi(a, '/versions'))]);
   if (!list.ok || !versions.ok) throw new Error(pinWhy(list.ok ? versions : list));
   const revision = expected || versions.data.revision;
   if (revision !== versions.data.revision) throw new Error('This file was changed somewhere else. Nothing was made. Look at it, then press again.');
   const open = !another && list.data.pins.filter((p) => p.feedback && p.revision === revision).pop();
   if (open) return { pin: open, had: true };
-  const r = await api('POST', fileApi(a, '/pins'), { expectedRevision: revision, feedback: true, name: list.data.suggestedName, expiresAt: aWeek(list.data.latestExpiry) });
+  const r = await api('POST', fileApi(a, '/pins'), { expectedRevision: revision, feedback, name: name || nextRound(after, list.data.pins) || list.data.suggestedName, expiresAt: aWeek(list.data.latestExpiry) });
   if (!r.ok) throw new Error(pinWhy(r));
   return { pin: r.data, had: false };
 }
@@ -1480,8 +1523,8 @@ async function copyReviewLink(a, button, options) {
   if (problem) { toast(problem, { error: true }); return null; }
   return { ...made, copied: await wrote };
 }
-async function askForAnswer(a, button, another) {
-  const made = await copyReviewLink(a, button, { another });
+async function askForAnswer(a, button, another, after) {
+  const made = await copyReviewLink(a, button, { another, after });
   if (!made) return;
   await refreshPins(a);
   await linkDialog(a, made.pin, { copied: made.copied, had: made.had, title: made.had ? 'You already have a link for this version' : '' });
@@ -1490,17 +1533,17 @@ async function askForAnswer(a, button, another) {
 // ---- which link goes to the client after a revision ----
 async function sendRevision(a, button, kind) {
   const revised = FILE.revised;
-  const link = await revisionLink(a, button, kind, revised.revision);
+  const link = await revisionLink(a, button, kind, revised.revision, revised.after);
   if (!link || FILE.revised !== revised) return;
   revised.link = link;
   repaint();
   if (!qs('dialog[open]')) offerSender();
 }
 // Copies the link of that kind, and says what it is. Null when there is none.
-async function revisionLink(a, button, kind, revision) {
+async function revisionLink(a, button, kind, revision, after) {
   let url = '', said = '';
   if (kind === 'review') {
-    const made = await copyReviewLink(a, button, { expected: revision });
+    const made = await copyReviewLink(a, button, { expected: revision, after });
     if (!made) return null;
     url = made.pin.url;
     const here = onlyHere(url);
@@ -1710,7 +1753,7 @@ $('vFile').addEventListener('click', async (e) => {
   if (!b || !a || b.getAttribute('aria-disabled') === 'true') return;
   const act = b.dataset.act, id = b.dataset.id;
   if (act === 'copy') copyLink(a);
-  else if (act === 'ask') askForAnswer(a, b);
+  else if (act === 'ask') askForAnswer(a, b, false, FILE.after);
   else if (act === 'open') openFile(a);
   else if (act === 'share') shareFile(a);
   else if (act === 'qr') openQr(a);
@@ -1756,6 +1799,7 @@ $('vFile').addEventListener('click', async (e) => {
     const made = await newProject(a.project || '', { stay: true });
     if (made) change(current(), 'details', { project: made });
   } else if (act === 'pin-new') pinNew(a, id);
+  else if (act === 'pin-again') linkAgain(a, b, id);
   else if (act.startsWith('pin-')) pinChange(a, id, act.slice(4));
   else if (act === 'note-del') deleteNotes(a, [id]);
   else if (act === 'note-del-all') deleteNotes(a, FILE.notes.map((n) => n.id));
@@ -1846,7 +1890,7 @@ function openQr(a) {
       <div class="acts-row"><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr?format=png&scale=12" download="${esc(a.slug)}.png">${ic('download')}PNG</a><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr" download="${esc(a.slug)}.svg">${ic('download')}SVG</a></div>`;
   qs('img', box).addEventListener('error', () => { box.innerHTML = '<p class="hint">The QR code could not be loaded. The file may have been deleted; reload the page.</p>'; });
   const warn = a.visibility === 'password' ? ' Whoever scans it is asked for the password.' : '';
-  ask({ title: 'QR code for “' + titleOf(a) + '”', body: 'It points at the address, so it keeps working after a new version.' + warn, node: box, noOk: true, cancelText: 'Close' });
+  ask({ title: 'QR code for ' + nameOf(a), body: 'It points at the address, so it keeps working after a new version.' + warn, node: box, noOk: true, cancelText: 'Close' });
 }
 function openEmbed(a) {
   // ?raw=1 rather than the bare link: a browser that sends no Sec-Fetch-Dest would otherwise
@@ -1868,7 +1912,7 @@ function openEmbed(a) {
     st.textContent = ok ? 'Code copied.' : 'Could not copy. The code is selected: copy it by hand.';
     if (!ok) ta.focus();
   }));
-  ask({ title: 'Embed “' + titleOf(a) + '”', body: 'Paste this where the page should appear. It loads without the toolbar and keeps working after a new version.', node: box, noOk: true, cancelText: 'Close' });
+  ask({ title: 'Embed ' + nameOf(a), body: 'Paste this where the page should appear. It loads without the toolbar and keeps working after a new version.', node: box, noOk: true, cancelText: 'Close' });
 }
 
 // A copy keeps its type and content (copied on the server); the rest can be changed here.
@@ -1904,7 +1948,7 @@ async function openDuplicate(a) {
   box.addEventListener('change', tell);
   tell();
   let result = null;
-  const ok = await ask({ title: 'Duplicate “' + titleOf(a) + '”', body: 'The copy gets its own link. Its content and settings come with it.', node: box, okText: 'Create copy', focus: qs('[data-k=title]', box),
+  const ok = await ask({ title: 'Duplicate ' + nameOf(a), body: 'The copy gets its own link. Its content and settings come with it.', node: box, okText: 'Create copy', focus: qs('[data-k=title]', box),
     validate: async () => {
       const vis = qs('input[name=dupVis]:checked', box).value;
       const typed = qs('[data-k=title]', box).value.trim();

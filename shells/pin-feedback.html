@@ -4,17 +4,17 @@
     <button class="act" id="answerClose" type="button" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <form id="answerForm" method="post" novalidate data-token="{{TOKEN}}">
-    <div class="choices" role="group" aria-label="Your decision">
+    <p class="hint terms" id="answerTerms">Editors can read this. You can’t change it after sending. It is not an approval.</p>
+    <div class="choices" role="group" aria-label="Your decision" aria-describedby="answerTerms">
       <button class="choice" type="button" data-decision="looks-good" aria-pressed="false">Looks good</button>
       <button class="choice" type="button" data-decision="needs-changes" aria-pressed="false">Needs changes</button>
     </div>
     <label for="answerNote">In your words</label>
-    <textarea id="answerNote" name="note" rows="3" dir="auto" aria-describedby="answerError answerCount answerHint"></textarea>
+    <textarea id="answerNote" name="note" rows="3" dir="auto" aria-describedby="answerError answerCount answerTerms"></textarea>
     <p class="field-error" id="answerError" role="alert"></p>
     <p class="count" id="answerCount" hidden></p>
     <label for="answerName">Your name (optional)</label>
     <input id="answerName" type="text" maxlength="60" autocomplete="name" dir="auto">
-    <p class="hint" id="answerHint">Not an approval. Anyone who can edit this file can read it. You cannot change it after sending.</p>
     <div class="send-row">
       <button class="main-btn" id="answerSend" type="submit">Send answer</button>
       <p class="send-state" id="answerState" role="status"></p>
@@ -74,7 +74,7 @@
   .field-error { margin: var(--s2) 0 0; padding: var(--s2) var(--s3); border-radius: 8px; background: var(--danger-bg); color: var(--danger); font-weight: 600; }
   .field-error:empty { margin: 0; padding: 0; }
   .count { margin: var(--s1) 0 0; font-size: .8125rem; color: var(--muted); text-align: right; }
-  .hint { margin: var(--s2) 0 0; font-size: .8125rem; line-height: 1.45; color: var(--muted); }
+  .hint { margin: 0 0 var(--s3); font-size: .8125rem; line-height: 1.45; color: var(--muted); }
   /* Send stays at the foot of the sheet, whatever the height left by a keyboard or large text. */
   .send-row { position: sticky; bottom: 0; display: flex; flex-direction: column; margin-top: var(--s2); padding: var(--s2) 0 max(var(--s3), env(safe-area-inset-bottom)); background: var(--paper); }
   /* While a phone keyboard is up there is little room, and the sheet takes all of it. */
