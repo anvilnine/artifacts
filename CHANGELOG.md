@@ -48,6 +48,7 @@
 
 ### Fixed
 
+- Claude Code gets the link back after it publishes or updates a file. It reads only the structured part of a result, and that part had no link in it since 1.8.0.
 - React files can use standard imports, named exports and TypeScript hook types. Failed pages show the missing import or source error, with a line number when available.
 - On a full library the dashboard sent an upload twice and marked a free address as invalid.
 - The dashboard showed no date for how long a private link works.

@@ -89,7 +89,7 @@ No MCP tool for zip sites, because the payload is a binary archive. Use the [CLI
 Supported [T3 Code sessions](https://t3.codes/docs/html-renders) with Codex or Claude Code
 show a card with **Open**, **Copy link** and **Details**. Details opens the dashboard
 where you can sign in to manage access and versions. Anyone holding a private link can
-open the artifact. Other clients still receive the URL as text.
+open the artifact. Other clients still receive the URL, as text and as `url` in the result.
 
 Ask for a revision in the same thread. Use `update_artifact` with the same slug and
 explicit original type. Existing access and expiry stay unchanged when omitted.

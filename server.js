@@ -3795,7 +3795,8 @@ app.delete('/api/keys/:id', requireAdmin, async (req, res, next) => {
 
 function artifactCard(meta, url, warnings) {
   const { slug, title, type, project, expiresAt, updatedAt } = meta;
-  const card = { slug, title, type, project, expiresAt, updatedAt, visibility: meta.visibility || 'public' };
+  // Some clients, Claude Code among them, hand the model only the card, so the link is in it too.
+  const card = { url, slug, title, type, project, expiresAt, updatedAt, visibility: meta.visibility || 'public' };
   if (meta.disabled || isExpired(meta)) card.unavailable = true;
   const result = { content: [{ type: 'text', text: url }], structuredContent: card };
   if (warnings?.length) {
