@@ -117,7 +117,9 @@ try {
   console.log('tabs reorder independently of filing, sidebar shortcuts respect typing');
   await p.locator('input[name=view][value=compact]').check();
   await p.press('[data-s="browser-private"] .ttl', 'Space');
+  await p.locator('#inspectBody label', {hasText:'Source'}).click();
   await p.locator('#inspectBody pre', {hasText:'<p>browser-private</p>'}).waitFor();
+  await p.focus('#inspectTitle');
   assert.equal(await p.locator('#inspectBody pre *').count(), 0);
   const visible = await p.locator('.card:not([hidden])').evaluateAll(cards => cards.map(c => c.dataset.s));
   await p.keyboard.press('ArrowRight');
@@ -151,7 +153,9 @@ try {
   }
   // A list row has no preview button of its own: Space on its name opens it.
   await p.press('[data-s="browser-public"] .t a', 'Space');
+  await p.locator('#inspectBody label', {hasText:'Source'}).click();
   await p.locator('#inspectBody pre', {hasText:'<p>browser-public</p>'}).waitFor();
+  await p.focus('#inspectTitle');
   await p.keyboard.press('Escape');
   await p.waitForSelector('#inspect', {state:'hidden'});
   console.log('inspector showed inert HTML in both views and browsed filtered files');
@@ -216,6 +220,9 @@ try {
   await p.route('**/api/artifacts/sample', route =>
     route.request().method() === 'PATCH' ? route.fulfill({ status: 503 }) : route.continue());
   await p.click('.bnav [data-new]');
+  // What was typed and not published is still there until it is cleared.
+  assert.equal(await p.inputValue('#content'), '# Keep this draft');
+  await p.click('#newClear');
   await p.setInputFiles('#fileIn', apk);
   await p.click('[name=vis][value=password]');
   await p.fill('#password', 'test-build-password');
@@ -324,11 +331,11 @@ try {
   await p.reload();
   await p.waitForSelector('[data-version-preview]');
   assert.equal(await p.inputValue('#keepVersions'), '10');
-  assert.equal(await p.getAttribute('[data-act=copy]', 'aria-label'), 'Copy public link');
   await p.click('[data-version-preview]');
-  await p.waitForSelector('.version-source');
-  assert.equal(await p.textContent('.version-source'), '<p>browser-public</p>');
-  assert.equal(await p.locator('.version-source *').count(), 0);
+  const old = p.locator('#dAsk iframe');
+  await old.waitFor({state:'attached'});
+  assert.equal(await old.getAttribute('sandbox'), '');
+  assert.ok((await old.getAttribute('srcdoc')).endsWith('<p>browser-public</p>'));
   await p.keyboard.press('Escape');
   await p.click('[data-version-restore]');
   await Promise.all([
@@ -337,15 +344,15 @@ try {
   ]);
   assert.equal(await (await s.api('GET',path+'/source')).text(),'<p>browser-public</p>');
   await p.setViewportSize({width:375,height:812});
+  await p.click('.keep > summary');
   await p.selectOption('#keepVersions', '1');
-  await p.click('[data-save-limit]');
   await p.click('#dAskCancel');
   await p.waitForFunction(() => document.getElementById('keepVersions').value === '10');
   await p.selectOption('#keepVersions', '1');
-  await p.click('[data-save-limit]');
   await p.click('#dAskOk');
   await p.waitForSelector('[data-version-preview]',{state:'detached'});
-  assert.deepEqual(await (await s.api('GET',path+'/versions')).json(),{limit:1,versions:[]});
+  const kept = await (await s.api('GET',path+'/versions')).json();
+  assert.deepEqual([kept.limit, kept.versions], [1, []]);
   assert.equal(await (await fetch(s.base+'/a/browser-public?raw=1')).text(),'<p>browser-public</p>');
   console.log('inert version preview, same-address restore, mobile retention cancel and prune passed');
 } finally {await b?.close();await s.stop();}

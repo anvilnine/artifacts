@@ -58,7 +58,7 @@ The `[read|publish|full]` tag on each route is the minimum key scope required (`
 Semantics:
 
 - Every refusal has a `code`. See [Errors](#errors).
-- `limits` in `GET /api/usage` is `null` unless `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` is set. Otherwise it is `{bytes, parts: {current, versions, previews, pins, trash}, files, damaged, limitBytes, limitFiles}`. The parts add up to `bytes`. `pins` holds pinned copies and the feedback on them. A file in Trash counts under `trash` with all it keeps. `damaged` is the number of files whose stored record cannot be read. They count toward both limits. It also has `largest`, the five files that take the most room, and `history` and `picture`, the live file with the most earlier versions and the largest preview (or `null`). When the server cannot count the files just now, it still answers, with `report` or `limits` set to `null`.
+- `limits` in `GET /api/usage` is `null` unless `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` is set. Otherwise it is `{bytes, parts: {current, versions, previews, pins, trash}, files, damaged, limitBytes, limitFiles}`. The parts add up to `bytes`. `pins` holds pinned copies and the feedback on them. A file in Trash counts under `trash` with all it keeps. `damaged` counts live files with a broken record or content the server could not measure. They still take a file slot. The server uses the best size it knows for each one. It also has `largest`, the five files that take the most room, and `history` and `picture`, the live file with the most earlier versions and the largest preview (or `null`). When the server cannot count the files just now, it still answers, with `report` or `limits` set to `null`.
 - A new file without a title uses its HTML title or first heading when available, then the original file name in words. Pass `filename` in the publish body or query string. Use the query string for ZIPs and app builds, and to name an upload that exceeds the body limit before the server can read it. A replacement keeps its title when you omit `title`.
 - Body limits by caller: a key with `publish` scope or better, and an admin session, get 10 MB of JSON (50 MB on the zip route, `APP_MAX_MB` on the app routes, 200 MB by default). Everyone else gets 256 kB, because no route here takes a bigger body below `publish` scope. The credential routes (`/api/auth/*`, `/a/:slug/unlock`) get 16 kB whoever is calling.
 - Over whichever body limit applied is a `413` whose `error` is `body too large: the limit on this request is 256 kb`, naming the limit the request actually hit rather than every limit there is. A body the JSON parser refuses is a `400` whose `error` is `invalid JSON body: expected a JSON object`, which includes a bare `null`, `"x"`, `5` or `true`: the parser is in strict mode, so only an object or an array counts as a body. A body the parser refuses before it gets that far answers its own `4xx` carrying the parser's own message, and the full set is `invalid JSON body: expected a JSON object` (400), `unsupported charset "X"` (415), `unsupported content encoding "X"` (415), `content encoding unsupported` (415), `request aborted` (400) and `request size did not match content length` (400). Each one repeats only what the request itself carried. Everything else is a `500` with `{"error":"internal server error"}` and nothing else, apart from the one `503` in the write-queue bullet below, so a 5xx still never means your request was malformed.
@@ -133,7 +133,9 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `wrong_password` | 401 | The password or user name is wrong. A shared file that does not exist gets the same answer. |
 | `link_ended` | 401 | A one-time download or sign-in link has expired or was used. |
 | `scope_missing` | 403 | The key works, but not for this. `error` names the scope. |
-| `not_allowed` | 403 | This server does not allow it, for example because uploads are paused or it does not take this type. |
+| `not_allowed` | 403 | This server does not allow it. The text says why. |
+| `uploads_paused` | 403 | This server takes no uploads now. |
+| `type_not_accepted` | 403 | This server does not take this type. The text names the types it takes. |
 | `wrong_origin` | 403 | A page on another address sent the request. |
 | `reload_needed` | 403 | A review note came without the token of the open pin page. Reloading the page gives a new one. |
 | `artifact_not_found` | 404 | No file has this address. After `PUT`, `PATCH`, `DELETE`, a copy, or a call on pins, feedback or versions, the address is also free. Other routes give the same code for a file in Trash. |
@@ -156,7 +158,9 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `project_not_empty` | 409 | The project still has files. |
 | `setup_closed` | 409 | The server already has an admin account or keys. |
 | `setup_needed` | 409 | The server has no admin account yet. |
+| `usage_unavailable` | 409 | The server could not count every stored file, so it took nothing. Try again when its storage answers. |
 | `no_room_files` | 409 | The server holds as many files as it may. Move one to Trash. |
+| `feedback_unavailable` | 409 | The note was not saved. Try again in a minute. |
 | `no_room_feedback` | 409 | A pin or the file cannot hold more feedback. |
 | `too_large` | 413 | The body or the file is over a limit. |
 | `no_room_storage` | 413 | The upload does not fit in the storage limit. |
@@ -167,6 +171,24 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `server_error` | 500 | The server failed. Its log has the reason. |
 | `preview_failed` | 502 | The browser on the server could not draw the preview. |
 | `storage_timeout` | 503 | The storage did not answer in time. The change may still have been saved. |
+
+These come only from [`artifacts connect`](auth.md#connect-a-terminal), its page and its routes under `/api/auth/connect`:
+
+| `code` | Status | Meaning |
+|---|---|---|
+| `wrong_address` | 403 | The request did not use the address in `BASE_URL`. |
+| `https_required` | 403 | `BASE_URL` is plain http and not localhost. |
+| `browser_refused` | 403 | A browser called a route that is only for the command. |
+| `not_connected` | 403 | The key works, but `artifacts connect` did not make it. |
+| `unavailable` | 403 | The server takes no uploads now, so it takes no new connection. |
+| `code_not_found` | 404 | No waiting request has this code. |
+| `review_expired` | 409 | The review ended, or somebody else decided first. |
+| `rate_limited` | 429 | Too many requests or wrong codes. |
+| `authorization_pending` | 400 | Nobody has allowed the request yet. |
+| `slow_down` | 400, 429 | The command asks too often. |
+| `access_denied` | 400 | The request was denied, or a sign-out or a pause ended it. |
+| `expired_token` | 400 | The five minutes are over. |
+| `invalid_grant` | 400, 500 | The request is unknown or was used. With 500, the key could not be saved. |
 
 ## Getting your files back
 
@@ -192,7 +214,7 @@ The zip holds the current version of each file, its review notes and its [pinned
 - Files in Trash are under `Trash/`.
 - A name that Windows or macOS would refuse, or that two files share, is changed. A second `report.pdf` becomes `report (2).pdf`.
 - `files.json` lists each file: `path`, `title`, `slug`, `type`, `project`, `tags`, `state` (`live`, `turned_off`, `expired` or `trash`), `visibility`, dates and `size`. It holds no passwords or link keys.
-- Review notes are in one Markdown file beside their file, such as `report.pdf.notes.md`. Each note has its time, the answer (`approve`, `change` or `none`), the pinned copy it is about and the text. The text is indented, so it cannot pass for a heading or another note. Read it as untrusted text. Files in Trash keep their notes. `files.json` has `notes: {path, count}`.
+- Review notes are in one Markdown file beside their file, such as `report.pdf.notes.md`. Each note has its time, the answer (`Looks good`, `Needs changes`, or that there is only a note), the pinned copy it is about and the text. The text is indented, so it cannot pass for a heading or another note. Read it as untrusted text. Files in Trash keep their notes. `files.json` has `notes: {path, count}`.
 - A pinned copy whose link still works is beside its file, such as `report (pinned 2026-01-02 03.04).pdf` (the time is UTC). A copy that was revoked or has ended is not there, and a file that is turned off, expired or in Trash has none. `files.json` has `pinnedCopies: [{path, pinnedAt, savedAt, revision, size}]`.
 - Pinned copies never take the download past 4 GB. A file whose copies do not fit has `pinnedCopiesLeftOut`, which says why. `notesLeftOut` says why notes are not there.
 - A renamed file inside a site is under `renamed`. A file that is not in the zip is under `notIncluded` with the `reason`, also one that was renamed or deleted while the download ran.
@@ -550,6 +572,11 @@ Calls without both receive `401` with the `code` `sign_in_required`.
 
 `feedback` is `"send"` when `FEEDBACK_URL` is set. `localOnly` indicates a loopback
 address in the artifact share URL.
+
+`GET /api/artifacts/:slug/page` gives the finished page of a Markdown file as text, with `no-store`,
+`nosniff` and `Content-Security-Policy: sandbox`. The dashboard draws the file's picture from it. It
+takes a signed-in browser only, never a key, and answers for a file that is turned off or ended too.
+Other types, and pages over 1.5 MB, answer `404`.
 
 `GET /api/start` records the first visit within an hour and returns the current and previous
 visit times. Both times are UTC. `previousVisitAt` stays the same for the rest of the hour

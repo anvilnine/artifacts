@@ -20,7 +20,6 @@ import {
   SESSION_COOKIE,
   hashPassword,
   verifyPassword,
-  hashKey,
   signSession,
   verifySession,
   readCookies,
@@ -57,6 +56,7 @@ import { readZipEntry } from './lib/zip-entry.js';
 import { libraryEntries } from './lib/export.js';
 import { zipOut } from './lib/zip-out.js';
 import { createConfigStore } from './lib/config.js';
+import { createConnectRoutes } from './lib/connect-routes.js';
 import { createFeedback, httpUrl } from './lib/feedback.js';
 import { START_MARKS, createStartStore } from './lib/getting-started.js';
 import { fileName, guessArtifactTitle } from './lib/artifact-title.js';
@@ -184,7 +184,8 @@ try {
 }
 const usage = createUsage({
   storage,
-  listMetas: () => listArtifactMetas(),
+  listMetas: stored => listArtifactMetas({}, stored),
+  snapshot: limits.limited ? limits.snapshot : undefined,
   version: VERSION,
   backend: process.env.STORAGE_BACKEND || 'local',
   reportUrl,
@@ -211,6 +212,7 @@ const [config, {
   auth,
   DECOY_ADMIN,
   update,
+  createKey,
   ensureSessionSecret,
   issueSession,
   sessionPrincipal,
@@ -220,6 +222,7 @@ const [config, {
   requireApiKey,
   requireAuth,
   requireSession,
+  requireConnectedKey,
   requireAdmin,
   capLifetime,
   signCapToken,
@@ -351,7 +354,10 @@ async function projectGrant(meta) {
   if (!meta.project) return null;
   const id = (await registry.sharedProjects()).get(meta.project);
   if (!id) return null;
-  const members = (await listArtifactMetas())
+  // Access depends on the latest token epochs, even after an uncertain write.
+  // A record that cannot be read is left out. Its file loses the grant and no other file does.
+  const stored = await storage.listMetas({ width: limits.limited ? 128 : undefined });
+  const members = (await listArtifactMetas({}, stored))
     .filter((m) => m.project === meta.project && !m.disabled && !isExpired(m) &&
       (m.visibility === 'private' || m.visibility === 'password'))
     .map((m) => [m.slug, grantEpoch(m), m.visibility])
@@ -1110,7 +1116,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
   // Only a free address can authorize a create. claimSlug finishes an expired delete on POST.
   const existing = replace && trashDeadline(stored?.trashedAt) <= Date.now() ? null : stored;
   if (replace && existing?.trashedAt !== undefined) {
-    throw new ApiError(409, 'This address is in Trash. Restore it or choose another slug.', 'artifact_in_trash');
+    throw new ApiError(409, 'This address is in Trash. Restore it first.', 'artifact_in_trash');
   }
   if (replace && existing && !zipSites.visible(finalSlug, existing)) throw new ApiError(409, 'invalid site record', 'record_damaged');
   if (replace && existing?.renamingTo) await checkSettled(finalSlug, existing);
@@ -1923,7 +1929,7 @@ function publicMeta(meta, { feedback = false } = {}) {
 // hand out (GET /api/keys counting redirects per key) goes through here.
 // `own` leaves out a record that names another folder, as in a copy made by hand.
 async function listArtifactMetas({ trash = false, own = trash !== false } = {}, metas) {
-  metas ??= await storage.listMetas();
+  metas ??= await limits.records();
   return metas
     .map(({ slug, buffer }) => {
       try {
@@ -1942,8 +1948,7 @@ async function listArtifactMetas({ trash = false, own = trash !== false } = {}, 
 // What takes up room, for lib/limits.js. A folder whose record is damaged or names another file is
 // measured by what is in it. It counts as a file unless it is in Trash or a rename left it beside
 // the original.
-async function listForLimits() {
-  const stored = await storage.listMetas();
+async function listForLimits(stored) {
   const own = await listArtifactMetas({ trash: null }, stored);
   const named = new Set(own.map((meta) => meta.slug));
   const others = stored.filter(({ slug }) => SLUG_RE.test(slug) && !named.has(slug)).map(({ slug, buffer }) => {
@@ -1991,7 +1996,8 @@ async function patchArtifact(slug, patch, expected, createdAt, { card = false } 
     throw new ApiError(400, 'slug must match [a-z0-9][a-z0-9-]{2,63}');
   }
   await settleMark(slug, { original: renaming });
-  return withMetaChains(renaming ? [slug, newSlug] : [slug], () => applyPatch(slug, patch, newSlug, expected, createdAt, card));
+  const apply = () => applyPatch(slug, patch, newSlug, expected, createdAt, card);
+  return withMetaChains(renaming ? [slug, newSlug] : [slug], apply);
 }
 
 // Reads a patch and returns the values to write, or throws on the first one the server refuses.
@@ -3297,6 +3303,24 @@ function downloadAuth(scope) {
   };
 }
 
+// The finished page of a Markdown file, as text, for the picture the dashboard draws of it. The
+// dashboard may not read the files address, so this is on its own, and it is for the signed-in owner
+// only: no key opens it, and the owner gets it for a file that is turned off or ended too.
+const PAGE_MAX_BYTES = 1536 * 1024; // what the dashboard will draw, see LIVE_BYTES in file.js
+app.get('/api/artifacts/:slug/page', requireSession, async (req, res, next) => {
+  try {
+    res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox' });
+    const { slug } = req.params;
+    const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
+    const source = meta && meta.slug === slug && meta.type === 'md' ? await readSource(storage, meta) : null;
+    const page = source && source.length <= PAGE_MAX_BYTES ? await renderMd(meta, source, null) : '';
+    if (!page || Buffer.byteLength(page) > PAGE_MAX_BYTES) throw new ApiError(404, 'no page to show for this file');
+    res.type('text/plain').send(page);
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.get('/a/:slug/source', (req, res, next) => serveSource(req, res, next, false).catch(next));
 app.get('/api/artifacts/:slug/source', downloadAuth('read'), zipSites.track, (req, res, next) =>
   serveSource(req, res, next, true).catch(next));
@@ -4348,7 +4372,7 @@ app.post('/api/artifacts/:slug/preview/refresh', requireAuth('publish'), async (
     } catch (err) {
       console.warn(`preview: automatic preview of ${slug} failed: ${err.message}`);
       await dropStaleAutoPreview(slug);
-      return refuse(res, { status: 502, message: `the preview could not be rendered: ${err.message}`, code: 'preview_failed' });
+      return refuse(res, { status: 502, message: 'the preview could not be rendered. The server log has the reason.', code: 'preview_failed' });
     }
     if (!preview) {
       await dropStaleAutoPreview(slug);
@@ -4536,9 +4560,7 @@ app.put('/api/start', requireSession, jsonCredential, startStatus);
 // `limits` is null on a server without them, which then does not measure old versions and Trash.
 // A store that cannot list its files leaves `report` and `limits` null. The setting still answers.
 async function usageStatus() {
-  const status = await usage.status({ partly: true });
-  const room = limits.limited ? await limits.usage({ detail: true }).catch((err) => { console.error('Could not count the files', err); return null; }) : null;
-  return { ...status, limits: room };
+  return usage.status({ partly: true });
 }
 
 app.get('/api/usage', requireAuth('full'), async (req, res, next) => {
@@ -4688,6 +4710,7 @@ app.post('/api/auth/logout', async (req, res, next) => {
     // exactly what logout did before this route rotated anything.
     res.clearCookie(SESSION_COOKIE, { path: '/' });
     res.set('Clear-Site-Data', '"cache"');
+    connect.forgetSession(liveSession(req));
     // "Sign out here" ends this browser's sign-in only. Other devices stay signed in.
     if (req.body?.here === true) return res.json({ ok: true });
 
@@ -4741,6 +4764,19 @@ app.post('/api/auth/password', requireSession, async (req, res, next) => {
   }
 });
 
+// `artifacts connect`: /connect and /api/auth/connect/*. See lib/connect-routes.js.
+const connect = createConnectRoutes({
+  store: { auth, update, createKey, liveSession, sessionPrincipal, sessionCsrf, requireConnectedKey },
+  baseUrl: BASE_URL,
+  mode: () => limits.mode,
+  elsewhere: ticketKey ? { url: LOGIN_TICKET_URL } : null,
+  branding: () => config.current.branding,
+  clientIp,
+  log: logAuth,
+  headers: APP_HEADERS,
+});
+app.use(connect.router);
+
 // Managed API keys — admin session or bootstrap admin bearer only.
 app.get('/api/keys', requireAdmin, async (req, res, next) => {
   try {
@@ -4764,22 +4800,7 @@ app.get('/api/keys', requireAdmin, async (req, res, next) => {
 app.post('/api/keys', requireAdmin, async (req, res, next) => {
   try {
     const { name, scopes, expiresAt } = req.body || {};
-    const parsed = parseKeyInput(name, scopes, expiresAt);
-    const token = 'ah_' + crypto.randomBytes(24).toString('hex');
-    const record = {
-      id: nanoid(),
-      name: parsed.name,
-      hash: hashKey(token),
-      prefix: token.slice(0, 11), // 'ah_' + first 8 hex chars, for display
-      scopes: parsed.scopes,
-      createdAt: new Date().toISOString(),
-      expiresAt: parsed.expiresAt,
-      lastUsedAt: null,
-      disabled: false,
-    };
-    await update((a) => {
-      a.keys.push(record);
-    });
+    const { token, record } = await createKey(parseKeyInput(name, scopes, expiresAt));
     // The full token is shown once, here, and never stored in the clear. `redirects: 0` is
     // there so this row has the same shape as a row from GET /api/keys, which the dashboard
     // and the CLI both drop straight into their list without a second fetch.
@@ -5540,7 +5561,7 @@ async function cleanTrashAndPins() {
 
 async function scanTrashAndPins() {
   try {
-    let metas = await storage.listMetas();
+    let metas = await limits.forCleanup();
     const stopped = metas.flatMap(({ slug, buffer }) => {
       try {
         const m = JSON.parse(buffer.toString('utf8'));

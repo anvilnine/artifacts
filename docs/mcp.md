@@ -2,7 +2,15 @@
 
 Let Claude Code, Codex, or any MCP client publish artifacts with one tool call. ([← back to README](../README.md))
 
-The quickest way is the dashboard's **Connect** page: pick your tool, make a key, and paste what it shows, with your address and key already in it. The commands below are the same ones by hand.
+On macOS or Linux, with Claude Code, Codex or OpenCode, one command does it:
+
+```bash
+npm i -g github:anvilnine/artifacts && artifacts connect https://artifacts.example.com
+```
+
+Allow it in the browser and start a new agent session. You never handle a key. `artifacts disconnect` with the same address undoes it. Details: [Connect your agents](cli.md#connect-your-agents).
+
+For any other tool, use a key. The dashboard's **Connect** page is the quickest way: pick your tool, make a key, and paste what it shows, with your address and key already in it. The commands below are the same ones by hand.
 
 The server exposes a streamable HTTP endpoint at `/mcp`, bearer-authenticated. [`server.json`](../server.json) describes it for the MCP registry as `io.github.anvilnine/artifacts`. [Look up the name](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.anvilnine/artifacts) to see if the registry lists it.
 

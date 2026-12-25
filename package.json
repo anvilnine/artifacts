@@ -36,7 +36,8 @@
     "storage/",
     "!**/.*",
     "!**/.*/**",
-    "!**/data/**"
+    "!**/data/**",
+    ".agents/skills/dropkiln-publish/SKILL.md"
   ],
   "scripts": {
     "start": "node server.js",

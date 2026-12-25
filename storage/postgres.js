@@ -55,8 +55,16 @@ export async function create() {
       );
     },
 
-    async listMetas() {
-      const { rows } = await q("SELECT key, data FROM artifacts WHERE key LIKE '%/meta.json'");
+    async inventory() {
+      // A change creates a new row version, even for two edits of the same size.
+      const { rows } = await q("SELECT key, length(data) AS size, xmin::text || ':' || ctid::text AS stamp FROM artifacts WHERE key NOT LIKE '%/site%/%'");
+      return rows;
+    },
+
+    async listMetas(keys) {
+      const { rows } = keys
+        ? await q('SELECT key, data FROM artifacts WHERE key = ANY($1::text[])', [keys])
+        : await q("SELECT key, data FROM artifacts WHERE key LIKE '%/meta.json'");
       const out = [];
       for (const row of rows) {
         const slug = slugFromMetaKey(row.key);

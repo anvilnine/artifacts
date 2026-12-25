@@ -354,7 +354,12 @@ const pick = async (p) => {
   for (const slug of ['launch-checklist', 'landing-draft']) await p.locator(`[data-s="${slug}"] .pick`).click();
 };
 const newSource = (value) => (p) => p.locator(`input[name=src][value="${value}"]`).check({ force: true });
-const act = (name) => click(`#vFile [data-act="${name}"]`);
+// Some actions sit in a section that is closed until asked for.
+const act = (name) => async (p) => {
+  await p.locator(`#vFile [data-act="${name}"]`).first().waitFor({ state: 'attached' });
+  await p.evaluate(() => { for (const d of document.querySelectorAll('#vFile details')) d.open = true; });
+  await click(`#vFile [data-act="${name}"]`)(p);
+};
 
 // [name, how to get there, the states it needs]. Every shot starts from a freshly loaded page.
 const DASHBOARD = [
@@ -484,6 +489,8 @@ export async function shoot({ base, out, state, setupBase, now, only, allWidths 
       const open = async (origin, extra = {}) => {
         const context = await browser.newContext({ ...options, ...extra });
         await context.addInitScript(([t, user]) => {
+          // Not in the sandboxed frames that draw a page: they have no storage to read.
+          if (window !== window.top) return;
           // A shot that switches the view or the density must not change the next one.
           localStorage.clear();
           localStorage.setItem('dk-theme', t);

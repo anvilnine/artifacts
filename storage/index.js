@@ -13,7 +13,7 @@
 //     get(key, { range, ifMatch }) -> { stream, size, fingerprint } | { changed: true } | null
 //     head(key, { fingerprint })  -> { size, mtime?, fingerprint? } | null
 //     put(key, data, { contentType, onlyIf })                    // MUST await a durable, whole-object write
-//     listMetas()               -> [{ slug, buffer }]            // every artifact's meta.json
+//     listMetas({strict, previous}) -> [{ slug, buffer }]            // every artifact's meta.json
 //     move?(oldSlug, newSlug, record?) -> true | undefined       // rename a whole namespace in one step. true: record is stored as its meta.json too
 //     copySlug(srcSlug, dstSlug)                                 // copy a namespace's content objects (skip meta.json and versions/)
 //     listKeys(folder)          -> [key]                         // every object under a slug or a folder in it
@@ -21,6 +21,10 @@
 //     deleteSlug(slug, { before })                               // remove a whole namespace
 //     flush?()                  // optional: durably commit a completed write (git)
 //   }
+//
+// A strict listing must throw if it cannot read every record. With limits enabled,
+// previous maps slugs to the last complete listing. Reusing a row also reuses its
+// measured bytes. Only do that after checking the record and object sizes.
 //
 // A fingerprint identifies the whole object's bytes, even on a ranged read. If ifMatch is
 // supplied, get returns { changed: true } instead of sending bytes from a different object.
