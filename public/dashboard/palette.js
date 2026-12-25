@@ -713,7 +713,7 @@ function fileView(a, message) {
     rows(text, words) {
       const f = bySlug(slug);
       if (!f) return [];
-      const off = f.disabled || expired(f), isStarred = stars.has(slug);
+      const off = shut(f), isStarred = stars.has(slug);
       const group = (title, items) => ({ title, items: matching(words, items.filter(Boolean)) });
       return [
         group('Share', [

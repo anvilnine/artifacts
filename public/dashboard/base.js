@@ -621,7 +621,10 @@ async function mintLink(a, open) {
 const closedWhat = () => (S.cfg && S.cfg.hosted ? 'your account' : 'this server');
 // The share link for a card. Password files share the bare address: a ?k= link would walk
 // straight past the password. Private files need a minted key link.
+// A closed server answers every link as if it were not there, so none is handed out, from anywhere.
+const closedWords = () => 'Links do not open while ' + closedWhat() + ' is closed. You can still download your files.';
 function copyLink(a) {
+  if (S.limits.mode === 'closed') return toast(closedWords(), { error: true });
   if (a.disabled) return toast('“' + titleOf(a) + '” is turned off. Turn it on before sharing it.', { error: true });
   if (expired(a)) return toast('“' + titleOf(a) + '” has ended. Set a later end date, or remove it, before sharing it.', { error: true });
   if (a.visibility !== 'private') {

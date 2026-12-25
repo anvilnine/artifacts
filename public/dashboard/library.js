@@ -706,9 +706,10 @@ function fileMenu(anchor, a) {
   if (!a) return;
   openMenu(anchor, [
     { head: titleOf(a) },
-    { label: copyWords(canonicalLink(a)), icon: 'copy', act: () => copyLink(a) },
-    ...(navigator.share ? [{ label: 'Share', icon: 'share', act: () => shareFile(a) }] : []),
-    { label: 'Open in new tab', icon: 'open', act: () => openFile(a) },
+    // No link is offered for a file nobody can open. Download stays.
+    ...(shut(a) ? [] : [{ label: copyWords(canonicalLink(a)), icon: 'copy', act: () => copyLink(a) },
+      ...(navigator.share ? [{ label: 'Share', icon: 'share', act: () => shareFile(a) }] : []),
+      { label: 'Open in new tab', icon: 'open', act: () => openFile(a) }]),
     { label: 'Preview', icon: 'eye', act: () => { anchor.focus(); inspectFile(a.slug); } },
     { label: 'Details', icon: 'files', act: () => { location.hash = '#a/' + encodeURIComponent(a.slug); } },
     { label: S.sel.has(a.slug) ? 'Deselect' : 'Select', icon: 'check', act: () => toggleSelect(a.slug) },
@@ -742,7 +743,7 @@ function fileMenuButton(a) {
 }
 const pickHtml = (a) => `<label class="pick" title="Select"><input type="checkbox" data-pick="${esc(a.slug)}"${S.sel.has(a.slug) ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></label>`;
 function actionsHtml(a, cls) {
-  return `<button class="${cls}" type="button" data-copy="${esc(a.slug)}" aria-label="${copyWords(canonicalLink(a))} to ${esc(titleOf(a))}" title="${copyWords(canonicalLink(a))}">${ic('copy')}</button><button class="${cls}" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab" title="Open in new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}</button>`;
+  return `<button class="${cls}" type="button" data-copy="${esc(a.slug)}" aria-label="${copyWords(canonicalLink(a))} to ${esc(titleOf(a))}" title="${copyWords(canonicalLink(a))}"${shut(a) ? ' disabled' : ''}>${ic('copy')}</button><button class="${cls}" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab" title="Open in new tab"${shut(a) ? ' disabled' : ''}>${ic('open')}</button>`;
 }
 const star = (a) => (stars.has(a.slug) ? '<span class="star" aria-label="Starred">★</span> ' : '');
 // Picture, title, file name, then who can open it and when it changed. One mark at most.
@@ -1271,6 +1272,7 @@ function syncBulk() {
   // A disabled button drops focus. Hold it on the status, then give it back.
   if (working && $('bulk').contains(document.activeElement) && document.activeElement !== $('selCount')) { bulkFocus = document.activeElement; $('selCount').focus({ preventScroll: true }); }
   for (const b of qsa('button', $('bulk'))) b.disabled = working;
+  if (closedNow()) $('bCopy').disabled = true;
   if (!working && bulkFocus) { if (document.activeElement === $('selCount') && on) bulkFocus.focus({ preventScroll: true }); bulkFocus = null; }
   const list = selected();
   qs('span', $('bDisable')).textContent = list.length && list.every((a) => a.disabled) ? 'Turn on' : 'Turn off';
@@ -1289,6 +1291,7 @@ const sharedProject = (list) => { const ps = [...new Set(list.map((a) => a.proje
 const cleanTag = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/^-+/, '').slice(0, 32);
 $('bClear').addEventListener('click', () => { clearSelection(); announce('Selection cleared.'); $('search').focus(); });
 function copyLinks(picked) {
+  if (closedNow()) return toast(closedWords(), { error: true });
   const list = picked.filter((a) => !a.disabled && !expired(a));
   if (!list.length) return toast('Turned off and ended files have no working link to copy.', { error: true });
   const lines = (urls) => urls.length === 1 ? urls[0] : list.map((a, i) => titleOf(a) + (a.app && a.app.version ? ' ' + a.app.version + (a.app.build && a.app.build !== a.app.version ? ' (' + a.app.build + ')' : '') : '') + '\n' + urls[i]).join('\n\n');
@@ -1297,7 +1300,6 @@ function copyLinks(picked) {
   copyText(p).then((ok) => {
     if (ok) {
       const left = picked.length - list.length;
-      if (S.limits.mode === 'closed') return toast(plural(list.length, 'link') + ' copied, but links do not open while ' + closedWhat() + ' is closed.');
       const here = onlyHere(text);
       if (here) return toast('Copied for testing. ' + reachText(here));
       offerSender();
