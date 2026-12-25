@@ -550,19 +550,20 @@
 <dialog id="dNew" aria-labelledby="dNewT"><div class="dlg">
   <form id="newForm" novalidate>
     <div class="dlg-h"><h2 id="dNewT">New file</h2><button class="btn btn-ghost ib" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-    <div class="seg" role="radiogroup" aria-label="Source" style="margin-bottom:var(--s4)">
+    <div class="seg new-src" role="radiogroup" aria-label="What to publish">
       <label><input type="radio" name="src" value="file" checked><span><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>Upload</span></label>
       <label><input type="radio" name="src" value="paste"><span><svg class="i" aria-hidden="true"><use href="#i-code"/></svg>Paste</span></label>
-      <label><input type="radio" name="src" value="link"><span><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>Shortlink</span></label>
+      <label><input type="radio" name="src" value="link"><span><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>Short link</span></label>
     </div>
     <div id="srcFile">
       <div class="drop" id="newDrop"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>
         <p class="picked" id="picked" hidden></p><p class="hint" id="pickHint">Drag files here, or</p>
-        <label class="btn"><input type="file" id="fileIn" class="sr" multiple accept=".html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa,.dmg,.pkg,.msix,.deb">Choose files</label>
+        <label class="btn"><input type="file" id="fileIn" class="sr" multiple aria-describedby="fileErr" accept=".html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa,.dmg,.pkg,.msix,.deb">Choose files</label>
         <p class="hint" id="typeHint">HTML, Markdown, JSX, TSX, BPMN, PDF (7 MB), a zipped site (50 MB), or an app build (APK, AAB, IPA, DMG, PKG, MSIX, DEB).</p></div>
+      <p class="err" id="fileErr" role="alert"></p>
     </div>
     <div id="srcPaste" hidden>
-      <label class="field"><span>Content <span class="detected" id="detected"></span></span><textarea id="content" rows="7" placeholder="&lt;h1&gt;Hello&lt;/h1&gt;, # Markdown, or a React component with a default export" spellcheck="false"></textarea></label>
+      <div class="field"><label for="content">Content <span class="detected" id="detected"></span></label><textarea id="content" rows="7" placeholder="&lt;h1&gt;Hello&lt;/h1&gt;, # Markdown, or a React component with a default export" spellcheck="false" aria-describedby="contentErr"></textarea><span class="err" id="contentErr" role="alert"></span></div>
       <label class="field"><span>Type</span>
         <select id="type">
           <option value="html">HTML</option>
@@ -570,7 +571,7 @@
           <option value="jsx">React (JSX)</option>
           <option value="tsx">React (TSX)</option>
           <option value="bpmn">BPMN process map</option>
-          <option value="redirect">Redirect (shortlink)</option>
+          <option value="redirect">Short link (redirect)</option>
           <option value="pdf">PDF (upload)</option>
           <option value="apk">Android build, APK (upload)</option>
           <option value="aab">Android bundle, AAB (upload)</option>
@@ -582,38 +583,35 @@
         </select></label>
     </div>
     <div id="srcLink" hidden>
-      <label class="field"><span>Where it goes</span><input type="url" id="target" placeholder="https://example.com/where-it-goes" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="url" enterkeyhint="go"></label>
-      <p class="hint" style="margin:calc(var(--s2) * -1) 0 var(--s4)">You can repoint it later and the slug stays the same, so printed links and QR codes keep working.</p>
+      <div class="field"><label for="target">Where it goes</label><input type="url" id="target" placeholder="https://example.com/where-it-goes" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="url" enterkeyhint="go" aria-describedby="targetErr"><span class="hint">You can change where it goes later. The link stays the same, so printed links and QR codes keep working.</span><span class="err" id="targetErr" role="alert"></span></div>
     </div>
-    <div class="row2">
-      <label class="field"><span>Title</span><input type="text" id="title" placeholder="Uses the file name if empty" maxlength="200"></label>
-      <label class="field"><span>Slug</span><input type="text" id="slug" placeholder="Made up if empty" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="slugHint newErr"><span class="hint" id="slugHint" hidden></span></label>
-    </div>
-    <label class="field" id="notesField" hidden><span>Release notes</span><textarea id="releaseNotes" rows="4" maxlength="4000" placeholder="What changed in this build"></textarea></label>
-    <div class="field"><label for="project">Project</label><select id="project"></select>
-      <input type="text" id="projectNew" hidden placeholder="e.g. Acme/Website" autocomplete="off" spellcheck="false" aria-label="New project path" aria-describedby="projectNewHint"><span class="hint" id="projectNewHint" hidden>Made when you publish. A / nests it, up to four deep.</span></div>
+    <label class="field" id="notesField" hidden><span>Release notes for testers</span><textarea id="releaseNotes" rows="3" maxlength="4000" placeholder="What changed in this build"></textarea></label>
     <fieldset><legend>Who can open it</legend>
-      <div class="seg" role="radiogroup" aria-label="Access" style="margin-top:var(--s2)">
+      <div class="seg" role="radiogroup" aria-label="Who can open it">
         <label><input type="radio" name="vis" value="private" checked><span><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Private</span></label>
         <label><input type="radio" name="vis" value="password"><span><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>Password</span></label>
         <label><input type="radio" name="vis" value="public"><span><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg>Public</span></label>
       </div>
       <p class="vis-help" id="visHelp"></p>
-      <label class="field" id="passwordWrap" hidden style="margin-top:var(--s2)"><span>Password</span><input type="password" id="password" autocomplete="new-password"></label>
+      <div class="field" id="passwordWrap" hidden><label for="password">Password</label><input type="password" id="password" autocomplete="new-password" aria-describedby="passwordErr"><span class="err" id="passwordErr" role="alert"></span></div>
     </fieldset>
-    <details class="more-opts" id="moreOpts"><summary><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>Tags, expiry, frame and link preview</summary>
+    <div class="row2">
+      <label class="field"><span>Title</span><input type="text" id="title" placeholder="Uses the file name if empty" maxlength="200"></label>
+      <div class="field"><label for="slug">Address</label><input type="text" id="slug" placeholder="Made up if empty" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="slugHint slugErr"><span class="hint" id="slugHint" hidden></span><span class="err" id="slugErr" role="alert"></span></div>
+    </div>
+    <details class="more-opts" id="moreOpts"><summary><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>Project, tags, end date and more</summary>
       <div>
+        <div class="field"><label for="project">Project</label><select id="project"></select>
+          <input type="text" id="projectNew" hidden placeholder="e.g. Acme/Website" autocomplete="off" spellcheck="false" aria-label="New project path" aria-describedby="projectNewHint projectErr"><span class="hint" id="projectNewHint" hidden>Made when you publish. A / nests it, up to four deep.</span><span class="err" id="projectErr" role="alert"></span></div>
         <div class="field"><span id="tagsLbl">Tags</span><div class="tagbox" id="tags"></div></div>
-        <div class="row2">
-          <div class="field"><label for="expires">Expires</label><span class="colorrow"><input type="date" id="expires"><input type="time" id="expiresTime" aria-label="Expiry time (optional)" title="Time of day, optional. Empty means the end of the day."></span><span class="presets" data-preset-for="expires" role="group" aria-label="Expiry presets"><button type="button" data-d="7">1 week</button><button type="button" data-d="30">30 days</button><button type="button" data-d="0">Never</button></span></div>
-          <label class="field" id="frameField"><span>Viewer frame</span><select id="frame"><option value="default">Server default</option><option value="on">On</option><option value="off">Off</option></select></label>
-        </div>
-        <label class="field"><span>Link preview description</span><input type="text" id="description" maxlength="300" placeholder="One line a chat app shows under the title"></label>
-        <label class="field"><span>Link preview image URL</span><input type="url" id="ogImage" placeholder="https://example.com/card.png" autocapitalize="none" spellcheck="false"></label>
+        <div class="field"><label for="expires">Ends</label><span class="colorrow"><input type="date" id="expires" aria-describedby="expiresErr"><input type="time" id="expiresTime" aria-label="End time (optional)" title="Time of day, optional. Empty means the end of the day."></span><span class="presets" data-preset-for="expires" role="group" aria-label="End date presets"><button type="button" data-d="7">1 week</button><button type="button" data-d="30">30 days</button><button type="button" data-d="0">Never</button></span><span class="err" id="expiresErr" role="alert"></span></div>
+        <label class="field" id="frameField"><span>Toolbar over the page</span><select id="frame"><option value="default">Usual</option><option value="on">On</option><option value="off">Off</option></select></label>
+        <label class="field"><span>Line under the title in chat apps</span><input type="text" id="description" maxlength="300"></label>
+        <div class="field"><label for="ogImage">Picture address for chat apps</label><input type="url" id="ogImage" placeholder="https://example.com/card.png" autocapitalize="none" spellcheck="false" aria-describedby="ogImageErr"><span class="err" id="ogImageErr" role="alert"></span></div>
       </div>
     </details>
     <p class="err" id="newErr" role="alert" tabindex="-1"></p>
-    <div class="dlg-f"><button class="btn" type="button" data-close>Cancel</button><button class="btn btn-blue" type="submit" id="publish"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>Publish</button></div>
+    <div class="dlg-f"><button class="btn btn-ghost" type="button" id="newClear" hidden>Start over</button><button class="btn" type="button" data-close>Cancel</button><button class="btn btn-blue" type="submit" id="publish"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>Publish</button></div>
   </form>
 </div></dialog>
 

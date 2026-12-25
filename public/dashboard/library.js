@@ -606,68 +606,6 @@ function isNew(a) {
 }
 const newHtml = (a) => (isNew(a) ? '<span class="new">New</span>' : '');
 
-const inspector = $('inspect');
-let sourceRequest;
-async function inspectFile(slug) {
-  const a = bySlug(slug), index = S.shown.indexOf(slug);
-  if (!a || index < 0) return;
-  remember(slug);
-  sourceRequest?.abort();
-  inspector.dataset.slug = slug;
-  $('inspectTitle').textContent = titleOf(a);
-  $('inspectIndex').textContent = (index + 1) + ' / ' + S.shown.length;
-  $('inspectPrev').disabled = $('inspectNext').disabled = S.shown.length < 2;
-  $('inspectDetails').href = '#a/' + encodeURIComponent(slug);
-  $('inspectLinks').innerHTML = `<button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}Open</button><button class="btn btn-blue" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}">${ic('copy')}Copy link</button>`;
-  const body = $('inspectBody');
-  body.innerHTML = `<p>${esc(pathLabel(a.project))} · ${esc(subLine(a))}</p><p class="hint">${accessHtml(a)} · ${timeHtml(a.updatedAt)}</p>`;
-  openDlg(inspector, $('inspectTitle'));
-  if (a.disabled || expired(a)) return;
-  if (a.preview) {
-    body.insertAdjacentHTML('beforeend', pvImg(a, 'shot', titleOf(a)));
-    wirePreviews(body);
-  } else if (['html','md','jsx','tsx','bpmn'].includes(a.type)) {
-    const pre = document.createElement('pre');
-    pre.textContent = 'Loading…';
-    body.append(pre);
-    const request = sourceRequest = new AbortController();
-    try {
-      const res = await fetch('/api/artifacts/' + encodeURIComponent(slug) + '/source', { headers: csrfHeader(), signal: request.signal });
-      if (!res.ok) throw new Error();
-      const reader = res.body.getReader();
-      const { value } = await reader.read();
-      await reader.cancel();
-      pre.textContent = new TextDecoder().decode(value?.subarray(0, 4096));
-    } catch { pre.textContent = 'Preview unavailable.'; }
-  } else {
-    body.insertAdjacentHTML('beforeend', `<div class="pv" aria-hidden="true">${miniature(a)}</div>`);
-  }
-}
-function stepPreview(by) {
-  const n = S.shown.length;
-  if (n) inspectFile(S.shown[(S.shown.indexOf(inspector.dataset.slug) + by + n) % n]);
-}
-$('inspectPrev').onclick = () => stepPreview(-1);
-$('inspectNext').onclick = () => stepPreview(1);
-inspector.addEventListener('closed', () => { sourceRequest?.abort(); $('inspectBody').replaceChildren(); $('inspectLinks').replaceChildren(); });
-inspector.addEventListener('keydown', e => {
-  if (e.altKey || e.ctrlKey || e.metaKey) return;
-  if (e.key === ' ' && e.target === $('inspectTitle')) inspector.close();
-  else if (['ArrowLeft', 'ArrowUp'].includes(e.key)) stepPreview(-1);
-  else if (['ArrowRight', 'ArrowDown'].includes(e.key)) stepPreview(1);
-  else return;
-  e.preventDefault();
-});
-$('items').addEventListener('keydown', e => {
-  if (e.key !== ' ' || !e.target.matches('.ttl, tr[data-s] .t a')) return;
-  e.preventDefault();
-  inspectFile(e.target.closest('[data-s]').dataset.s);
-});
-$('items').addEventListener('click', e => {
-  const button = e.target.closest('[data-inspect]');
-  if (button) inspectFile(button.dataset.inspect);
-});
-
 function accessHtml(a) {
   const date = a.expiresAt ? ` <span class="hint">${expired(a) ? 'ended ' + esc(fmtDate(a.expiresAt)) : 'ends in ' + timeLeft(a.expiresAt) + ' · ' + esc(fmtDate(a.expiresAt))}</span>` : '';
   return `<span class="acc ${accessClass(a)}">${ic(whoIcon(a))}${esc(whoText(a))}</span>${date}`;
