@@ -266,7 +266,7 @@ artifacts list --project Acme --descendants --query "launch plan" --limit 5
 ```
 
 This searches Acme and projects under it, including Acme/Web and excluding Acme2.
-Every word must match the title, slug, project path or tags. Exact titles and slugs rank first.
+Every word must match the title, slug, project path or tags. Exact titles, slugs and file names rank first, then words found in the title, the slug and the project.
 A search returns up to 20 rows by default. Use `--limit` with a positive integer to change that
 or to cap a list without a query. The last line tells you if more match.
 
