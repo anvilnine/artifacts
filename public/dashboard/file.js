@@ -1431,7 +1431,7 @@ addEventListener('dragend', endFileDrag);
 // ---------------------------------------------------------------------------------------------
 const ASK_SAYS = '“Ask for an answer” sends this version. Your client can say yes or no.';
 // A hosted copy also says how its owner hears of an answer.
-const askSays = () => ASK_SAYS + (!(S.cfg && S.cfg.hosted) ? '' : S.cfg.events ? ' We email you when they answer.' : ' The answer shows up in your library.');
+const askSays = () => ASK_SAYS + (!(S.cfg && S.cfg.hosted) ? '' : S.cfg.events ? ' You can get an email when they answer.' : ' The answer shows up in your library.');
 const canAsk = (a) => PINNABLE.has(a.type) && !linkShut(a) && a.shows !== false && (!S.limits.mode || S.limits.mode === 'active');
 
 // ---- when a pinned link ends: the end of a day, said with the reader's own clock and zone ----
