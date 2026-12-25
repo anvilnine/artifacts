@@ -13,6 +13,7 @@
 // leave bytes from both. The local backend builds that with a temp file plus rename. These
 // stores get it from the driver.
 
+import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 
 import { assertSafeKey } from './index.js';
@@ -21,10 +22,15 @@ function toBuffer(data) {
   return typeof data === 'string' ? Buffer.from(data) : Buffer.from(data);
 }
 
+function hashBytes(buf) {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
 // driver: {
 //   kind,
 //   get(key)         -> Promise<Buffer|null>
 //   size(key)        -> Promise<number|null>
+//   fingerprint?(key) -> Promise<{ size, fingerprint }|null>
 //   put(key, buf, contentType) -> Promise<void>   (upsert)
 //   listMetas()      -> Promise<[{slug, buffer}]>
 //   listKeys(folder) -> Promise<[key]>
@@ -45,18 +51,25 @@ export function makeSqlStore(driver) {
       return driver.get(key);
     },
 
-    async head(key) {
+    async head(key, { fingerprint = false } = {}) {
       assertSafeKey(key);
+      if (fingerprint) {
+        if (driver.fingerprint) return driver.fingerprint(key);
+        const buf = await driver.get(key);
+        return buf ? { size: buf.length, fingerprint: hashBytes(buf) } : null;
+      }
       const size = await driver.size(key);
       return size == null ? null : { size };
     },
 
-    async get(key, { range } = {}) {
+    async get(key, { range, ifMatch } = {}) {
       assertSafeKey(key);
       const buf = await driver.get(key);
       if (!buf) return null;
+      const fingerprint = hashBytes(buf);
+      if (ifMatch !== undefined && ifMatch !== fingerprint) return { changed: true };
       const body = range ? buf.subarray(range.start, range.end + 1) : buf;
-      return { stream: Readable.from(body), size: buf.length };
+      return { stream: Readable.from(body), size: buf.length, fingerprint };
     },
 
     async put(key, data, { contentType } = {}) {

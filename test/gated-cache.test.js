@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 import { startServer } from './helpers/server.js';
 
-test('gated artifact responses are private and never stored', async (t) => {
+test('gated artifact responses can only be stored by the browser', async (t) => {
   const srv = await startServer();
   t.after(() => srv.stop());
 
@@ -21,7 +21,7 @@ test('gated artifact responses are private and never stored', async (t) => {
   for (const path of ['/a/cache-priv', '/a/cache-priv?raw=1', '/a/cache-priv/source']) {
     const res = await fetch(`${srv.base}${path}`, { headers: { Cookie: cookie } });
     assert.equal(res.status, 200, path);
-    assert.equal(res.headers.get('cache-control'), 'private, no-store', path);
+    assert.equal(res.headers.get('cache-control'), 'private, no-cache', path);
     assert.match(res.headers.get('vary') || '', /Cookie/, path);
   }
 
@@ -50,4 +50,16 @@ test('gated artifact responses are private and never stored', async (t) => {
   assert.equal((await srv.api('POST', '/api/artifacts', { slug: 'cache-pub', content: '<p>p</p>', visibility: 'public', frame: false })).status, 201);
   const open = await fetch(`${srv.base}/a/cache-pub`);
   assert.equal(open.headers.get('cache-control'), 'no-cache');
+});
+
+test('PRIVATE_NO_STORE prevents browser storage of gated files', async (t) => {
+  const srv = await startServer({ PRIVATE_NO_STORE: '1' });
+  t.after(() => srv.stop());
+  const pub = await srv.api('POST', '/api/artifacts', { slug: 'cache-priv', content: '<p>secret</p>' });
+  const { url } = await pub.json();
+  const exchange = await fetch(url, { redirect: 'manual' });
+  const cookie = exchange.headers.get('set-cookie').split(';')[0];
+  const res = await fetch(`${srv.base}/a/cache-priv?raw=1`, { headers: { Cookie: cookie } });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'private, no-store');
 });

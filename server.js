@@ -33,6 +33,7 @@ import {
   parseKeyInput,
 } from './lib/auth.js';
 import { SOURCE_EXT, appBuildFiles, dropOrphanObjects, dropStaleObjects } from './lib/artifact-files.js';
+import { artifactGzip, entityTag, notModified, responseEncoding } from './lib/artifact-response.js';
 import {
   APP_MIME,
   appDownloadName,
@@ -262,12 +263,17 @@ const UNLOCK_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 // (opt in to public). 'password' is nonsensical as a default (no password to set), so only
 // 'public' overrides; anything else falls back to 'private'.
 const DEFAULT_VISIBILITY = process.env.DEFAULT_VISIBILITY === 'public' ? 'public' : 'private';
+const PRIVATE_NO_STORE = process.env.PRIVATE_NO_STORE === '1';
 
 // Unlock cookie: HMAC({typ:'unlock', slug, epoch, exp}) signed with the session
 // secret, HttpOnly and scoped to Path=/a/<slug> so it never rides to another artifact.
 // Set by the ?k= capability-link exchange, or by a correct password ('password' mode).
 function unlockCookieName(slug) {
   return `au_${slug}`;
+}
+
+function artifactGated(meta) {
+  return meta.visibility === 'private' || meta.visibility === 'password';
 }
 
 // Non-secret per-artifact revocation counter. Bumping it (rotate) invalidates every
@@ -287,10 +293,10 @@ function canonicalUrl(meta) {
   return `${ARTIFACT_URL}/a/${meta.slug}${meta.type === 'zip' ? '/' : ''}`;
 }
 
-function tokenedUrl(meta, ttlMs) {
+function tokenedUrl(meta, ttlMs, now) {
   const base = canonicalUrl(meta);
-  if (meta.visibility !== 'private' && meta.visibility !== 'password') return base;
-  return `${base}?k=${signCapToken(meta.slug, grantEpoch(meta), ttlMs)}`;
+  if (!artifactGated(meta)) return base;
+  return `${base}?k=${signCapToken(meta.slug, grantEpoch(meta), ttlMs, {}, now)}`;
 }
 
 function projectCookieName(project) {
@@ -364,13 +370,12 @@ function projectPayloads(req, meta) {
 // `t`, not `k`: the capability-link middleware below answers any `?k=` with a 302 that strips it
 // and sets a cookie, which an install daemon would follow straight into a 404. This token is
 // read in place on the build's own routes and nowhere else. It binds the slug and the epoch, so
-// Rotate link revokes it with everything else, and it lives a few hours because the page mints a
-// fresh one on every view.
+// Rotate link revokes it with everything else, and it lives a few hours.
 const INSTALL_TOKEN_TTL_MS = 6 * 60 * 60 * 1000;
 
-function signInstallToken(meta) {
+function signInstallToken(meta, now = Date.now()) {
   return signSession(
-    { typ: 'install', slug: meta.slug, epoch: grantEpoch(meta), exp: Date.now() + INSTALL_TOKEN_TTL_MS },
+    { typ: 'install', slug: meta.slug, epoch: grantEpoch(meta), exp: now + INSTALL_TOKEN_TTL_MS },
     auth.sessionSecret,
   );
 }
@@ -383,24 +388,19 @@ function installTokenValid(req, meta) {
   return Number.isFinite(p.exp) && p.exp > Date.now();
 }
 
-// A private or password artifact answers differently per viewer, by unlock cookie, so no shared
-// cache (a CDN rule, a corporate proxy) may keep a copy and hand it to the next caller. Applied
-// at writeHead so it wins over the no-cache every branch below sets on its own. Called only
-// once the gate has passed: a locked artifact's 404 has to match a missing slug's header for header.
-function keepOutOfSharedCaches(res, meta) {
-  if (meta.visibility !== 'private' && meta.visibility !== 'password') return;
-  const writeHead = res.writeHead;
-  res.writeHead = function (...args) {
-    res.setHeader('Cache-Control', 'private, no-store');
-    const vary = String(res.getHeader('Vary') || '');
-    if (!/\bCookie\b/i.test(vary)) res.setHeader('Vary', vary ? `${vary}, Cookie` : 'Cookie');
-    return writeHead.apply(this, args);
-  };
+function keepOutOfSharedCaches(res) {
+  res.vary('Cookie');
+  res.set('Cache-Control', PRIVATE_NO_STORE ? 'private, no-store' : 'private, no-cache');
+}
+
+function cacheAuthenticatedResponse(res) {
+  keepOutOfSharedCaches(res);
+  res.vary('Authorization').vary('X-Artifacts-Csrf');
 }
 
 // A dashboard session can read on its own host. API calls still require CSRF.
 async function artifactUnlocked(req, meta) {
-  if (meta.visibility !== 'private' && meta.visibility !== 'password') return true;
+  if (!artifactGated(meta)) return true;
   if (sessionPrincipal(req) || unlockValid(req, meta)) return true;
   if (!meta.project) return false;
   const shared = projectPayloads(req, meta);
@@ -571,12 +571,6 @@ function buildBpmnHtml(meta, xml) {
 
 // ---- app builds: the install page and its files ----
 
-// Does this artifact's build need a token on its file URLs? Only a gated one: a public build's
-// files open to anyone holding the link, the same as its page.
-function needsInstallToken(meta) {
-  return meta.visibility === 'private' || meta.visibility === 'password';
-}
-
 // The path a build downloads from, named for the file that lands on disk. `app.<ext>` answers
 // too (serveAppFile), as a stable name for scripts that do not want to know the version.
 function appFilePath(meta) {
@@ -589,21 +583,22 @@ function withInstallToken(urlPath, token) {
 
 // How long a link shared from a private build's page may work. An owner's session gets the server
 // default; a visitor passes on no more time than their own unlock cookie has left.
-function shareTtl(req, meta) {
+function shareTtl(req, meta, now) {
   if (sessionPrincipal(req)) return undefined;
-  return ((unlockPayload(req, meta) ?? projectPayloads(req, meta)[0])?.exp ?? 0) - Date.now();
+  return ((unlockPayload(req, meta) ?? projectPayloads(req, meta)[0])?.exp ?? 0) - now;
 }
 
-// The install page, built per request from meta.json. Each view of a gated build mints a fresh
-// install token, so the links on the page always have hours left on them.
+// Keep a gated page stable for repeat visits within a minute. Round down so neither
+// the install token nor the share link lasts any longer than before.
 function buildAppHtml(meta, req) {
-  const token = needsInstallToken(meta) ? signInstallToken(meta) : '';
+  const now = Math.floor(Date.now() / 60_000) * 60_000;
+  const token = artifactGated(meta) ? signInstallToken(meta, now) : '';
   const { universalApk } = appBuildFiles(meta);
   const manifestUrl = `${ARTIFACT_URL}${withInstallToken(`/a/${meta.slug}/manifest.plist`, token)}`;
   // What the QR code opens on the phone and the Share button sends. A private build gets its capability link, which the
   // reader of this page already holds. A password build gets the bare link and asks the phone
   // for the password, so the code on the screen is not a way around it.
-  const shareUrl = meta.visibility === 'private' ? tokenedUrl(meta, shareTtl(req, meta)) : canonicalUrl(meta);
+  const shareUrl = meta.visibility === 'private' ? tokenedUrl(meta, shareTtl(req, meta, now), now) : canonicalUrl(meta);
   const slots = appPageSlots(meta, {
     urls: {
       download: withInstallToken(appFilePath(meta), token),
@@ -628,22 +623,25 @@ async function serveAppFile(req, res, meta) {
     // The IPA URL inside carries a token when the build is gated: the one this request came
     // with if it had one, else a fresh one for a reader who opened the manifest with a cookie.
     let token = '';
-    if (needsInstallToken(meta)) token = installTokenValid(req, meta) ? req.query.t : signInstallToken(meta);
+    if (artifactGated(meta)) token = installTokenValid(req, meta) ? req.query.t : signInstallToken(meta);
+    if (artifactGated(meta)) res.vary('Cookie');
     res.set('Cache-Control', 'no-store');
-    return res.type('application/xml; charset=utf-8').send(buildInstallManifest({
+    const manifest = buildInstallManifest({
       ipaUrl: `${ARTIFACT_URL}${withInstallToken(appFilePath(meta), token)}`,
       info: appInfo(meta),
       title: meta.title,
-    }));
+    });
+    return res.type('application/xml; charset=utf-8').set('Content-Length', String(Buffer.byteLength(manifest)))
+      .end(req.method === 'HEAD' ? undefined : manifest);
   }
   const files = appBuildFiles(meta);
   if (files.universalApk && rel === 'universal.apk') {
     res.set('Content-Disposition', `attachment; filename="${appDownloadName({ ...meta, type: 'apk' })}"`);
-    return serveObject(req, res, files.universalApk);
+    return serveObject(req, res, files.universalApk, meta);
   }
   if (rel === appDownloadName(meta) || rel === `app.${meta.type}`) {
     res.set('Content-Disposition', `attachment; filename="${appDownloadName(meta)}"`);
-    return serveObject(req, res, files.source);
+    return serveObject(req, res, files.source, meta);
   }
   return notFound(res);
 }
@@ -653,30 +651,22 @@ async function serveAppFile(req, res, meta) {
 // loop, 8 MB costs ~780ms. A public md artifact is readable by anyone holding the link,
 // so without a cache any reader can stall the whole process once per request.
 //
-// Keyed on the md config and the branding as well as the artifact, so editing either set of
-// global knobs still takes effect immediately. Writers drop their slug's entries (dropMdRender) rather than relying
-// on updatedAt, which is only millisecond-precise. Bounded by rendered bytes, not entry
+// Keyed on the content and render settings. Writers also drop their slug's entries so old
+// renders do not occupy space until the cache fills. Bounded by rendered bytes, not entry
 // count, because the entries worth caching are the large ones.
 const MD_CACHE_MAX_BYTES = 48 * 1024 * 1024;
 const mdRenderCache = new Map();
 let mdCacheBytes = 0;
 
-// SLUG_RE allows no '|', so the separator can never appear in the slug half of the key, which
-// is the half dropMdRender matches on. Branding values may hold one; everything after the first
-// separator is opaque, so that costs nothing.
-function mdCacheKey(slug, mdCfg, branding) {
-  return `${slug}|${mdCfg.font}:${mdCfg.width}:${mdCfg.size}:${mdCfg.theme}|${JSON.stringify(branding)}`;
-}
-
-function renderMd(slug, meta, source, mdCfg = config.current.md, branding = config.current.branding) {
-  const key = mdCacheKey(slug, mdCfg, branding);
+function renderMd(meta, source, mdCfg = config.current.md, branding = config.current.branding) {
+  const key = `${meta.slug}|${entityTag([publicMeta(meta), mdCfg, branding], source)}`;
   const hit = mdRenderCache.get(key);
   if (hit !== undefined) {
     mdRenderCache.delete(key); // re-insert so iteration order stays least-recent-first
     mdRenderCache.set(key, hit);
     return hit;
   }
-  const html = buildMdHtml(source, meta, mdCfg, branding);
+  const html = buildMdHtml(source.toString('utf8'), meta, mdCfg, branding);
   mdRenderCache.set(key, html);
   mdCacheBytes += html.length;
   while (mdCacheBytes > MD_CACHE_MAX_BYTES && mdRenderCache.size > 1) {
@@ -2127,55 +2117,121 @@ function parseRange(header, size) {
   return { start, end };
 }
 
-// Pipe a storage stream with a hardened error contract: once the first byte is sent the
-// status/headers are flushed and immutable, so an upstream error must ABORT the socket
-// (res.destroy) — never res.end(), which would pass a truncated artifact off as complete.
-function pipeStream(req, res, stream) {
-  stream.on('error', (err) => {
-    if (res.headersSent) return res.destroy();
-    // A read that passed the stat can still miss when the open happens: local checks the file
-    // and then opens it, so a write that landed in between took the object away. That is the
-    // same "not there" the stat catches, and the rename path has always answered it as a 404,
-    // so it answers 404 here too rather than the 500 a real read error gets.
+// Abort on a read error after the headers go out so a truncated download cannot look complete.
+function pipeStream(req, res, stream, encoding) {
+  const gzip = encoding ? artifactGzip() : null;
+  function failed(err) {
+    if (res.headersSent || res.destroyed) return res.destroy();
+    for (const name of ['ETag', 'Content-Length', 'Content-Encoding', 'Content-Range', 'Accept-Ranges']) {
+      res.removeHeader(name);
+    }
     const gone = err?.code === 'ENOENT' || err?.code === 'ENOTDIR';
     if (gone) return missing(req, res);
     res.status(500).type('text/plain').send('internal error');
+  }
+  stream.on('error', failed);
+  if (req.method === 'HEAD' || res.destroyed) {
+    stream.destroy();
+    gzip?.destroy();
+    return res.end();
+  }
+  res.once('close', () => {
+    stream.destroy();
+    gzip?.destroy();
   });
-  stream.pipe(res);
+  if (gzip) {
+    gzip.on('error', failed);
+    stream.pipe(gzip).pipe(res);
+  } else {
+    stream.pipe(res);
+  }
+}
+
+function artifactRevision(meta) {
+  return [meta.slug, meta.type, meta.siteId, meta.createdAt, meta.updatedAt, meta.visibility,
+    artifactGated(meta) ? grantEpoch(meta) : null];
+}
+
+function setArtifactCache(res, meta, authenticated) {
+  // Apply this only after the gate. A locked private link must look like a missing slug.
+  if (authenticated) cacheAuthenticatedResponse(res);
+  else if (artifactGated(meta)) keepOutOfSharedCaches(res);
+  else res.set('Cache-Control', 'no-cache');
+}
+
+function sendCachedBody(req, res, type, body, parts) {
+  const bytes = Buffer.from(body);
+  const encoding = responseEncoding(req, res, type, bytes.length);
+  if (notModified(req, res, entityTag([type, encoding, parts], bytes))) return;
+  res.set('Content-Type', type);
+  if (encoding) {
+    res.set('Content-Encoding', 'gzip');
+    return pipeStream(req, res, Readable.from(bytes), encoding);
+  }
+  res.set('Content-Length', String(bytes.length)).end(req.method === 'HEAD' ? undefined : bytes);
+}
+
+function sendArtifactPage(req, res, meta, html) {
+  setArtifactCache(res, meta);
+  const { branding, frame, md } = config.current;
+  sendCachedBody(req, res, 'text/html; charset=utf-8', html,
+    [VERSION, artifactRevision(meta), branding, frame, meta.frame, meta.pdf, meta.type === 'md' ? md : null]);
 }
 
 // Serve one storage object as an artifact response. The route has already validated meta
 // and set ARTIFACT_HEADERS. serveObject owns Content-Type (the app's strict map, or an
 // absolute forceType override used by /source) and Range. It never throws — an unsafe key
 // (only reachable via user-controlled zip sub-paths) or a missing object becomes a 404.
-async function serveObject(req, res, key, { forceType } = {}) {
+async function serveObject(req, res, key, meta, { forceType, authenticated } = {}) {
   const contentType = forceType || mimeForKey(key);
+  const tagFor = (fingerprint, encoding) => entityTag([
+    key, fingerprint, artifactRevision(meta), contentType, res.get('Content-Disposition'), encoding,
+  ]);
+  const prepare = (info) => {
+    setArtifactCache(res, meta, authenticated);
+    const encoding = responseEncoding(req, res, contentType, info.size);
+    return { encoding, tag: tagFor(info.fingerprint, encoding) };
+  };
+  const setBodyHeaders = ({ size }, encoding) => {
+    res.set({ 'Content-Type': contentType, 'Accept-Ranges': 'bytes' });
+    if (encoding) res.set('Content-Encoding', 'gzip');
+    else if (size != null) res.set('Content-Length', String(size));
+  };
   try {
-    const rangeHeader = req.headers.range;
-    if (rangeHeader) {
-      const info = await storage.head(key);
+    const rangeHeader = req.method === 'GET' ? req.get('Range') : undefined;
+    if (rangeHeader || req.get('If-None-Match') || req.method === 'HEAD') {
+      const info = await storage.head(key, { fingerprint: true });
       if (!info) return missing(req, res);
-      const range = parseRange(rangeHeader, info.size);
-      if (range === 'invalid') {
-        return res.status(416).set('Content-Range', `bytes */${info.size}`).end();
+      const { tag, encoding } = prepare(info);
+      if (info.fingerprint && notModified(req, res, tag)) return;
+      if (req.method === 'HEAD' && info.fingerprint) {
+        setBodyHeaders(info, encoding);
+        return res.end();
       }
-      if (range) {
-        const got = await storage.get(key, { range });
+      const ifRange = req.get('If-Range');
+      if (rangeHeader && info.fingerprint && (!ifRange || ifRange === tag)) {
+        const range = parseRange(rangeHeader, info.size);
+        if (range === 'invalid') {
+          return res.status(416).set('Content-Range', `bytes */${info.size}`).end();
+        }
+        const got = await storage.get(key, { range, ifMatch: info.fingerprint });
         if (!got) return missing(req, res);
-        res.status(206).set({
-          'Content-Type': contentType,
-          'Accept-Ranges': 'bytes',
-          'Content-Range': `bytes ${range.start}-${range.end}/${info.size}`,
-          'Content-Length': String(range.end - range.start + 1),
-        });
-        return pipeStream(req, res, got.stream);
+        if (!got.changed) {
+          res.status(206).set('Content-Range', `bytes ${range.start}-${range.end}/${info.size}`);
+          setBodyHeaders({ size: range.end - range.start + 1 });
+          return pipeStream(req, res, got.stream);
+        }
       }
     }
     const got = await storage.get(key);
     if (!got) return missing(req, res);
-    res.status(200).set({ 'Content-Type': contentType, 'Accept-Ranges': 'bytes' });
-    if (got.size != null) res.set('Content-Length', String(got.size));
-    pipeStream(req, res, got.stream);
+    const { tag, encoding } = prepare(got);
+    if (notModified(req, res, tag)) {
+      got.stream.destroy();
+      return;
+    }
+    setBodyHeaders(got, encoding);
+    pipeStream(req, res, got.stream, encoding);
   } catch (err) {
     if (err instanceof UnsafeKeyError) {
       if (!res.headersSent) missing(req, res);
@@ -2194,9 +2250,13 @@ async function serveObject(req, res, key, { forceType } = {}) {
 async function serveSiteNotFound(req, res, meta) {
   const got = await storage.get(`${siteRoot(meta)}/404.html`).catch(() => null);
   if (!got) return missing(req, res);
-  res.status(404).set({ 'Content-Type': 'text/html; charset=utf-8' });
-  if (got.size != null) res.set('Content-Length', String(got.size));
-  pipeStream(req, res, got.stream);
+  setArtifactCache(res, meta);
+  const type = 'text/html; charset=utf-8';
+  const encoding = responseEncoding(req, res, type, got.size);
+  res.status(404).set('Content-Type', type);
+  if (encoding) res.set('Content-Encoding', 'gzip');
+  else if (got.size != null) res.set('Content-Length', String(got.size));
+  pipeStream(req, res, got.stream, encoding);
 }
 
 // The frame wrapper is our own page: inline styles/script + a same-origin iframe.
@@ -2229,7 +2289,7 @@ app.use('/a/:slug', async (req, res, next) => {
     const { slug } = req.params;
     const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
     if (!meta || meta.disabled || isExpired(meta)) return next(); // don't leak; normal gate 404s
-    if (meta.visibility !== 'private' && meta.visibility !== 'password') return next(); // public: k is meaningless
+    if (!artifactGated(meta)) return next(); // public: k is meaningless
     if (!verifyCapToken(token, slug, grantEpoch(meta))) return next(); // bad token → gate handles it
     const p = verifySession(token, auth.sessionSecret);
     const end = p.until ?? p.exp;
@@ -2272,7 +2332,6 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
     }
     return notFound(res);
   }
-  keepOutOfSharedCaches(res, meta);
   // A redirect artifact is the Location header, so it runs before the frame and raw
   // branches: there is no body to wrap in a toolbar and no bare version to link to.
   // 301 is the honest status for a slug that exists to point somewhere else. A browser
@@ -2299,7 +2358,8 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
   if (isAppType(meta.type)) {
     if (!(await storage.head(appBuildFiles(meta).source).catch(() => null))) return notFound(res);
     res.set(ARTIFACT_HEADERS);
-    return res.type('html').send(buildAppHtml(meta, req));
+    res.vary('User-Agent');
+    return sendArtifactPage(req, res, meta, buildAppHtml(meta, req));
   }
 
   // Framed view: serve the wrapper page (toolbar + iframe → ?raw=1). `?raw=1`
@@ -2307,10 +2367,11 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
   // A sub-frame load (the toolbar iframe, and any navigation the user makes inside it) carries
   // Sec-Fetch-Dest: iframe. Treat those as raw so an in-artifact link back to the root does not
   // re-enter the frame branch and stack a second toolbar. Top-level visits still get the frame.
+  if (frameActive(meta) && req.query.raw === undefined) res.vary('Sec-Fetch-Dest');
   const wantsRaw = req.query.raw !== undefined || req.get('sec-fetch-dest') === 'iframe';
   if (frameActive(meta) && !wantsRaw) {
     if (meta.type === 'zip' && !req.path.endsWith('/')) {
-      return res.redirect(301, `/a/${slug}/`);
+      return res.set('Cache-Control', 'no-store').redirect(301, `/a/${slug}/`);
     }
     const rawUrl = meta.type === 'zip' ? `/a/${slug}/?raw=1` : `/a/${slug}?raw=1`;
     res.set({
@@ -2319,7 +2380,7 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
       'Referrer-Policy': 'no-referrer',
       'Cache-Control': 'no-cache',
     });
-    return res.type('html').send(buildFrameHtml(meta, rawUrl));
+    return sendArtifactPage(req, res, meta, buildFrameHtml(meta, rawUrl));
   }
 
   res.set(ARTIFACT_HEADERS);
@@ -2327,29 +2388,27 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
     // Trailing slash so relative asset URLs resolve inside the site; keep ?raw=1
     // so a slash-less raw URL doesn't bounce back into the frame.
     if (!req.path.endsWith('/')) {
-      return res.redirect(301, `/a/${slug}/${wantsRaw ? '?raw=1' : ''}`);
+      return res.set('Cache-Control', 'no-store').redirect(301, `/a/${slug}/${wantsRaw ? '?raw=1' : ''}`);
     }
-    return serveObject(req, res, `${siteRoot(meta)}/index.html`);
+    return serveObject(req, res, `${siteRoot(meta)}/index.html`, meta);
   }
   if (meta.type === 'md') {
     const buf = await storage.getBuffer(`${slug}/source.md`);
     if (!buf) return notFound(res);
-    res.set('Cache-Control', 'no-cache'); // reflect global config changes on next view
-    return res.type('html').send(renderMd(slug, meta, buf.toString('utf8'), config.current.md));
+    return sendArtifactPage(req, res, meta, renderMd(meta, buf));
   }
   if (meta.type === 'bpmn') {
     const buf = await storage.getBuffer(`${slug}/source.bpmn`);
     if (!buf) return notFound(res);
-    return res.type('html').send(buildBpmnHtml(meta, buf.toString('utf8')));
+    return sendArtifactPage(req, res, meta, buildBpmnHtml(meta, buf.toString('utf8')));
   }
   if (meta.type === 'pdf') {
     // The viewer page, not the file. The bytes live one path down at /a/<slug>/file.pdf,
     // which is what the shell's <object> loads and what a direct link points at.
     if (!(await storage.head(`${slug}/source.pdf`).catch(() => null))) return notFound(res);
-    res.set('Cache-Control', 'no-cache'); // the page reflects a settings change on next view
-    return res.type('html').send(buildPdfHtml(meta));
+    return sendArtifactPage(req, res, meta, buildPdfHtml(meta));
   }
-  serveObject(req, res, `${slug}/index.html`);
+  return serveObject(req, res, `${slug}/index.html`, meta);
 });
 
 app.get('/a/:slug/source', (req, res, next) => serveSource(req, res, next, false).catch(next));
@@ -2363,7 +2422,6 @@ async function serveSource(req, res, next, authenticated) {
   // Unlock before expiry so a locked artifact yields the canonical 404, never a 410 that
   // would leak existence.
   if (!authenticated && !(await artifactUnlocked(req, meta))) return notFound(res);
-  keepOutOfSharedCaches(res, meta);
   if (isExpired(meta)) return expiredFor(req, res);
   if (meta.type === 'zip') return authenticated ? sendSiteZip(req, res, meta) : next(); // zip sites serve /source as a site path
   res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
@@ -2373,7 +2431,8 @@ async function serveSource(req, res, next, authenticated) {
   if (meta.type === 'redirect') {
     const target = await resolveRedirectTarget({ meta, readSource: () => storage.getBuffer(`${slug}/source.url`) });
     if (target === null) return notFound(res);
-    return res.type('text/plain; charset=utf-8').send(target);
+    setArtifactCache(res, meta, authenticated);
+    return sendCachedBody(req, res, 'text/plain; charset=utf-8', target, artifactRevision(meta));
   }
   // A pdf's source is the file that was uploaded, so it answers with the PDF itself rather
   // than the text/plain every other type gets. As an attachment: the point of /source is to
@@ -2385,21 +2444,22 @@ async function serveSource(req, res, next, authenticated) {
     // route gets. The two above are a subset of them.
     res.set(ARTIFACT_HEADERS);
     res.set('Content-Disposition', `attachment; filename="${pdfDownloadName(meta)}"`);
-    return serveObject(req, res, `${slug}/source.pdf`);
+    return serveObject(req, res, `${slug}/source.pdf`, meta, { authenticated });
   }
   // An app build's source is the build itself, sent the way the pdf's is: as its own type, as
   // an attachment, under the name the install page's download button uses.
   if (isAppType(meta.type)) {
     res.set(ARTIFACT_HEADERS);
     res.set('Content-Disposition', `attachment; filename="${appDownloadName(meta)}"`);
-    return serveObject(req, res, appBuildFiles(meta).source);
+    return serveObject(req, res, appBuildFiles(meta).source, meta, { authenticated });
   }
   // meta.type comes off disk unvalidated, and a bare SOURCE_EXT lookup walks the prototype, so a
   // hand-edited "constructor" built a key out of a function body. Same guard ownedKeys uses.
   if (!Object.hasOwn(SOURCE_EXT, meta.type)) return notFound(res);
   // forceType keeps source inert: an HTML/JSX source is served as text/plain, never executed.
-  serveObject(req, res, `${slug}/source.${SOURCE_EXT[meta.type]}`, {
+  return serveObject(req, res, `${slug}/source.${SOURCE_EXT[meta.type]}`, meta, {
     forceType: 'text/plain; charset=utf-8',
+    authenticated,
   });
 }
 
@@ -2417,6 +2477,7 @@ async function sendSiteZip(req, res, meta) {
     }
   }
   res.set({ ...ARTIFACT_HEADERS, 'Content-Disposition': `attachment; filename="${meta.slug}.zip"` }).type('application/zip');
+  res.set('Cache-Control', 'private, no-store');
   pipeStream(req, res, Readable.from(zipOut(files(), { date: Date.parse(meta.updatedAt) || 0 })));
 }
 
@@ -2428,7 +2489,6 @@ app.get('/a/:slug/*', zipSites.track, async (req, res) => {
   // See signInstallToken.
   const appBuild = isAppType(meta.type);
   if (!(await artifactUnlocked(req, meta)) && !(appBuild && installTokenValid(req, meta))) return notFound(res);
-  keepOutOfSharedCaches(res, meta);
   if (isExpired(meta)) return expiredFor(req, res);
   if (appBuild) return serveAppFile(req, res, meta);
   // A pdf artifact owns one sub-path: the file its viewer loads. `?download=1` sends the same
@@ -2440,7 +2500,7 @@ app.get('/a/:slug/*', zipSites.track, async (req, res) => {
     if (wantsPdfDownload(req.query.download)) {
       res.set('Content-Disposition', `attachment; filename="${pdfDownloadName(meta)}"`);
     }
-    return serveObject(req, res, `${slug}/source.pdf`);
+    return serveObject(req, res, `${slug}/source.pdf`, meta);
   }
   if (meta.type !== 'zip') return notFound(res);
   res.set(ARTIFACT_HEADERS);
@@ -2457,13 +2517,14 @@ app.get('/a/:slug/*', zipSites.track, async (req, res) => {
     if (await storage.head(alt).catch(() => null)) key = alt;
     else return serveSiteNotFound(req, res, meta);
   }
-  serveObject(req, res, key);
+  return serveObject(req, res, key, meta);
 });
 
 // Verify the unlock password and set the per-slug unlock cookie. 'password' mode only —
 // 'private' is viewed via a capability link (?k=), never a password. Rate-limited per
 // IP+slug (10 failures/hour) so it is not an unthrottled brute-force channel.
 app.post('/a/:slug/unlock', async (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
   try {
     const { slug } = req.params;
     const ip = clientIp(req);
@@ -2498,7 +2559,6 @@ app.post('/a/:slug/unlock', async (req, res, next) => {
     // paths already order it this way; this one did not.
     if (isExpired(meta)) return res.status(410).json({ error: 'expired' });
     await issueUnlock(res, meta);
-    res.set('Cache-Control', 'no-store');
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -3100,7 +3160,8 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
     if (typeof tag === 'string' && tag !== '') opts.tag = tag;
     if (typeof project === 'string' && project !== '') opts.project = project;
     if (descendants === '1' || descendants === 'true') opts.descendants = true;
-    res.json(await listArtifacts(opts));
+    cacheAuthenticatedResponse(res);
+    sendCachedBody(req, res, 'application/json; charset=utf-8', JSON.stringify(await listArtifacts(opts)), 'artifact-list');
   } catch (err) {
     next(err);
   }
@@ -3335,6 +3396,7 @@ app.post('/api/auth/logout', async (req, res, next) => {
     // the dashboard showed the sign-in screen. Clearing first degrades a failed logout to
     // exactly what logout did before this route rotated anything.
     res.clearCookie(SESSION_COOKIE, { path: '/' });
+    res.set('Clear-Site-Data', '"cache"');
 
     // Only a caller already holding a live session triggers the rotation. An anonymous POST
     // still answers 200 and writes nothing, so the route cannot be used to sign the operator

@@ -4,7 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
+import { constants } from 'node:fs';
 import path from 'node:path';
 
 import { assertSafeKey, UnsafeKeyError } from './index.js';
@@ -103,12 +103,12 @@ export async function createAt(root) {
   async function statFile(abs) {
     let st;
     try {
-      st = await fs.lstat(abs);
+      st = await fs.lstat(abs, { bigint: true });
     } catch (err) {
       if (isMissing(err)) return null;
       throw err;
     }
-    if (st.isSymbolicLink() || st.isDirectory()) return null;
+    if (!st.isFile()) return null;
     let real;
     try {
       real = await fs.realpath(abs);
@@ -118,6 +118,11 @@ export async function createAt(root) {
     }
     if (!contained(real)) return null;
     return st;
+  }
+
+  // App writes replace the inode. The timestamps also catch changes made in place.
+  function fingerprint(st) {
+    return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
   }
 
   // The write side of the same guard. Reads refuse a symlink and re-check the real path, but
@@ -172,20 +177,29 @@ export async function createAt(root) {
       const st = await statFile(resolveKey(key));
       // mtime is what the sweep's age floor reads (lib/artifact-files.js). The stat is already
       // done here, so it costs nothing.
-      return st ? { size: st.size, mtime: st.mtimeMs } : null;
+      return st ? { size: Number(st.size), mtime: Number(st.mtimeNs) / 1e6, fingerprint: fingerprint(st) } : null;
     },
 
-    async get(key, { range } = {}) {
+    async get(key, { range, ifMatch } = {}) {
       const abs = resolveKey(key);
-      const st = await statFile(abs);
-      if (!st) return null;
-      if (range) {
-        return {
-          stream: createReadStream(abs, { start: range.start, end: range.end }),
-          size: st.size,
-        };
+      if (!(await statFile(abs))) return null;
+      let file;
+      try {
+        // Stat the open handle so the validator and the stream refer to the same inode.
+        file = await fs.open(abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const st = await file.stat({ bigint: true });
+        if (!st.isFile()) return null;
+        const tag = fingerprint(st);
+        if (ifMatch !== undefined && ifMatch !== tag) return { changed: true };
+        const stream = file.createReadStream(range);
+        file = null; // the stream closes its handle
+        return { stream, size: Number(st.size), fingerprint: tag };
+      } catch (err) {
+        if (isMissing(err) || err.code === 'ELOOP') return null;
+        throw err;
+      } finally {
+        await file?.close();
       }
-      return { stream: createReadStream(abs), size: st.size };
     },
 
     // Write the bytes to a scratch file beside the target, then rename it into place.

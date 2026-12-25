@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Repeat visits to shared files and the dashboard file list can reuse an unchanged copy. Access is checked on every visit, and large text files are sent with gzip to browsers that accept it. Set `PRIVATE_NO_STORE=1` to keep browsers from storing private files.
+
 ## 1.9.2
 
 This version fixes security and data-loss problems found in 1.9.0. Update if you use `CONTENT_URL`, keep zip sites on local storage or set a storage limit. Older versions have some of these problems too.

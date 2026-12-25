@@ -33,6 +33,13 @@ expect_code() { # expect_code <expected> <actual> <label>
   echo "ok: $3 -> $1"
 }
 
+read_etag() {
+  local tag
+  tag=$(tr -d '\r' < "$1" | sed -n 's/^[Ee][Tt][Aa][Gg]: "\([^"]*\)"$/"\1"/p')
+  [ -n "$tag" ] || fail "missing strong ETag"
+  printf '%s' "$tag"
+}
+
 # One field of one artifact out of GET /api/artifacts, printed exactly. Empty when the slug is
 # not listed or the field is absent, so comparing the value also catches a row that vanished.
 # Parsed with node, not grep: a '{' inside a target or a title splits any text scan of the
@@ -127,6 +134,7 @@ if grep -i '^content-security-policy' "$embed_hdr" | grepq -i 'frame-ancestors';
   fail "an artifact's CSP names frame-ancestors and cannot be embedded"
 fi
 curl -s -D "$embed_hdr" -o /dev/null "$BASE/a/ci-smoke"
+public_etag=$(read_etag "$embed_hdr")
 grep -i '^content-security-policy' "$embed_hdr" | grepq -F "frame-ancestors 'none'" \
   || fail "the viewer toolbar page can be framed"
 rm "$embed_hdr"
@@ -162,7 +170,7 @@ echo "ok: five writes to one slug, and the one after them, all land"
 
 # disable -> public read 404
 curl -sf -X PATCH "$BASE/api/artifacts/ci-smoke" -H "$AUTH" -H "$JSON" -d '{"disabled":true}' > /dev/null
-code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-smoke")
+code=$(curl -s -H "If-None-Match: $public_etag" -o /dev/null -w '%{http_code}' "$BASE/a/ci-smoke")
 expect_code 404 "$code" "disabled artifact"
 
 curl -sf -X PATCH "$BASE/api/artifacts/ci-smoke" -H "$AUTH" -H "$JSON" -d '{"disabled":false,"expiresAt":"2020-01-01"}' > /dev/null
@@ -171,7 +179,7 @@ curl -sf -X PATCH "$BASE/api/artifacts/ci-smoke" -H "$AUTH" -H "$JSON" -d '{"dis
 # reusing the 404 copy. A reader who lands on a lapsed link needs to know the link was fine.
 expired_headers=$(mktemp)
 expired_body=$(mktemp)
-code=$(curl -s -H 'Accept: text/html' -D "$expired_headers" -o "$expired_body" -w '%{http_code}' "$BASE/a/ci-smoke")
+code=$(curl -s -H 'Accept: text/html' -H "If-None-Match: $public_etag" -D "$expired_headers" -o "$expired_body" -w '%{http_code}' "$BASE/a/ci-smoke")
 expect_code 410 "$code" "expired artifact page"
 grep -qi '^Content-Type: text/html' "$expired_headers" || fail "expired artifact is not HTML"
 grep -qi '^Vary: Accept' "$expired_headers" || fail "expired card has no Vary: Accept"
@@ -212,7 +220,7 @@ echo "ok: expiry sub-path splits by Accept"
 curl -sf -X PATCH "$BASE/api/artifacts/ci-smoke" -H "$AUTH" -H "$JSON" -d '{"expiresAt":null,"slug":"ci-smoke-2"}' > /dev/null
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-smoke-2")
 expect_code 200 "$code" "renamed artifact"
-code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-smoke")
+code=$(curl -s -H "If-None-Match: $public_etag" -o /dev/null -w '%{http_code}' "$BASE/a/ci-smoke")
 expect_code 404 "$code" "old slug gone"
 
 # invalid md enum -> 400 (no write happens)
@@ -953,11 +961,46 @@ ZIPDIR=$(mktemp -d)
 mkdir -p "$ZIPDIR/site/css"
 echo '<!doctype html><link rel="stylesheet" href="css/s.css"><h1>zip smoke</h1>' > "$ZIPDIR/site/index.html"
 echo 'h1{color:green}' > "$ZIPDIR/site/css/s.css"
+node -e 'console.log("/* range test */\n".repeat(90))' >> "$ZIPDIR/site/css/s.css"
+cp "$(dirname "$0")/../../examples/flutter-demo/web/icons/Icon-192.png" "$ZIPDIR/site/icon.png"
 (cd "$ZIPDIR/site" && zip -qr ../site.zip .)
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts/zip?slug=ci-zip&tags=zipped,site&visibility=public" -H "$AUTH" -H "Content-Type: application/zip" --data-binary @"$ZIPDIR/site.zip")
 expect_code 201 "$code" "zip deploy"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-zip/css/s.css")
 expect_code 200 "$code" "zip asset"
+
+asset="$BASE/a/ci-zip/css/s.css"
+cache_headers="$ZIPDIR/cache-headers"
+cache_body="$ZIPDIR/cache-body"
+curl -sf -D "$cache_headers" -o /dev/null "$asset"
+asset_etag=$(read_etag "$cache_headers")
+code=$(curl -s -H "If-None-Match: \"another,tag\", W/$asset_etag" -o /dev/null -w '%{http_code} %{size_download}' "$asset")
+expect_code '304 0' "$code" "repeat public file returns no body"
+code=$(curl -s -H 'Accept-Encoding: gzip' -H "If-None-Match: $asset_etag" -D "$cache_headers" -o "$cache_body" -w '%{http_code}' "$asset")
+expect_code 200 "$code" "gzip and identity select different representations"
+grepq -i '^Content-Encoding: gzip' "$cache_headers" || fail "large text asset was not gzipped"
+gzip -dc "$cache_body" | cmp -s "$ZIPDIR/site/css/s.css" - || fail "gzip changed the asset"
+gzip_etag=$(read_etag "$cache_headers")
+code=$(curl -s -H 'Accept-Encoding: gzip' -H "If-None-Match: $gzip_etag" -o /dev/null -w '%{http_code} %{size_download}' "$asset")
+expect_code '304 0' "$code" "repeat compressed asset returns no body"
+curl -sf -H 'Accept-Encoding: gzip' -D "$cache_headers" -o /dev/null "$BASE/a/ci-zip/icon.png"
+if grepq -i '^Content-Encoding:' "$cache_headers"; then fail "PNG was compressed"; fi
+
+code=$(curl -s -H 'Accept-Encoding: gzip' -H 'Range: bytes=3-' -H "If-Range: $asset_etag" -D "$cache_headers" -o "$cache_body" -w '%{http_code}' "$asset")
+expect_code 206 "$code" "matching If-Range returns the requested bytes through EOF"
+if grepq -i '^Content-Encoding:' "$cache_headers"; then fail "range was compressed"; fi
+tail -c +4 "$ZIPDIR/site/css/s.css" | cmp -s "$cache_body" - || fail "range returned the wrong bytes"
+code=$(curl -s -H 'Range: bytes=3-' -H "If-Range: $gzip_etag" -o "$cache_body" -w '%{http_code}' "$asset")
+expect_code 200 "$code" "If-Range from the gzip representation returns the whole identity file"
+cmp -s "$cache_body" "$ZIPDIR/site/css/s.css" || fail "If-Range missed the full asset"
+
+sed 's/color:green/color:black/' "$ZIPDIR/site/css/s.css" > "$ZIPDIR/site/css/next.css"
+mv "$ZIPDIR/site/css/next.css" "$ZIPDIR/site/css/s.css"
+(cd "$ZIPDIR/site" && zip -qr ../site.zip .)
+curl -sf -X PUT "$BASE/api/artifacts/ci-zip/zip" -H "$AUTH" -H 'Content-Type: application/zip' --data-binary @"$ZIPDIR/site.zip" > /dev/null
+code=$(curl -s -H 'Range: bytes=3-' -H "If-Range: $asset_etag" -o "$cache_body" -w '%{http_code}' "$asset")
+expect_code 200 "$code" "stale If-Range returns the whole replacement"
+cmp -s "$cache_body" "$ZIPDIR/site/css/s.css" || fail "stale If-Range missed the full replacement"
 
 # zip site without a 404.html: a miss stays the plain-text not-found
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-zip/nope.html")
@@ -1326,7 +1369,8 @@ if [ -n "$ADMIN_USER" ] && [ -n "$ADMIN_PASS" ]; then
   code=$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/sessjar -H "$CSRF" "$BASE/api/keys")
   expect_code 200 "$code" "the operator's session survives a logout without the csrf token"
 
-  curl -s -b /tmp/sessjar -c /tmp/sessjar -o /dev/null -X POST "$BASE/api/auth/logout" -H "$CSRF"
+  curl -s -b /tmp/sessjar -c /tmp/sessjar -D - -o /dev/null -X POST "$BASE/api/auth/logout" -H "$CSRF" \
+    | grepq -i '^Clear-Site-Data: "cache"' || fail "logout did not clear the browser cache"
   code=$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/sessjar -H "$CSRF" "$BASE/api/keys")
   expect_code 401 "$code" "logout drops the session"
 
@@ -1377,7 +1421,7 @@ echo "ok: login limiter sets Retry-After"
 
 # --- capability links: default is private, tokened URL, no existence leak ---
 resp=$(curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"<h1>cap secret</h1>","type":"html","slug":"cap-one"}')
+  -d '{"content":"<h1>cap secret</h1>","type":"html","slug":"cap-one","tags":["ci-cache"]}')
 capurl=$(printf '%s' "$resp" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
 case "$capurl" in
   *'?k='*) echo "ok: default publish is private (tokened url returned)" ;;
@@ -1394,13 +1438,17 @@ expect_code 302 "$code" "capability link redirects"
 
 # the 302 sets a cookie; a raw read with that cookie serves the body
 curl -s -c /tmp/capjar -o /dev/null "$capurl"
-body=$(curl -s -b /tmp/capjar "$BASE/a/cap-one?raw=1")
+cache_headers=$(mktemp)
+body=$(curl -s -D "$cache_headers" -b /tmp/capjar "$BASE/a/cap-one?raw=1")
 echo "$body" | grepq 'cap secret' || fail "unlock cookie did not serve raw body"
 echo "ok: capability cookie serves the body"
+private_etag=$(read_etag "$cache_headers")
+code=$(curl -s -b /tmp/capjar -H "If-None-Match: $private_etag" -o /dev/null -w '%{http_code} %{size_download}' "$BASE/a/cap-one?raw=1")
+expect_code '304 0' "$code" "repeat private file returns no body"
 
 # rotate -> the live cookie is invalidated immediately
 curl -sf -X PATCH "$BASE/api/artifacts/cap-one" -H "$AUTH" -H "$JSON" -d '{"rotateToken":true}' > /dev/null
-code=$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/capjar "$BASE/a/cap-one?raw=1")
+code=$(curl -s -H "If-None-Match: $private_etag" -o /dev/null -w '%{http_code}' -b /tmp/capjar "$BASE/a/cap-one?raw=1")
 expect_code 404 "$code" "rotate invalidates live cookie"
 
 # a lapsed artifact mints no link: the dashboard's Copy button calls this route, so a 200 here
@@ -1422,17 +1470,28 @@ if echo "$list" | grepq 'tokenEpoch'; then fail "tokenEpoch leaked in list"; fi
 if echo "$list" | grepq -iE 'passwordhash|passwordsalt'; then fail "password hash leaked in list"; fi
 echo "ok: no secret fields in list output"
 
+cache_list="$BASE/api/artifacts?tag=ci-cache"
+curl -sf -H "$AUTH" -D "$cache_headers" -o /dev/null "$cache_list"
+list_etag=$(read_etag "$cache_headers")
+code=$(curl -s -H "$AUTH" -H "If-None-Match: $list_etag" -o /dev/null -w '%{http_code} %{size_download}' "$cache_list")
+expect_code '304 0' "$code" "repeat artifact list returns no body"
+code=$(curl -s -H "If-None-Match: $list_etag" -o /dev/null -w '%{http_code}' "$cache_list")
+expect_code 401 "$code" "a matching list tag does not grant access"
+
 # --- password mode: prompt, wrong/right unlock, cookie serves ---
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"<h1>pw body</h1>","type":"html","slug":"cap-pw","visibility":"password","password":"letmein"}' > /dev/null
-code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/cap-pw")
-expect_code 401 "$code" "password mode shows prompt"
-code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/a/cap-pw/unlock" -H "$JSON" -d '{"password":"nope"}')
-expect_code 401 "$code" "password unlock wrong -> 401"
+  -d '{"content":"<h1>pw body</h1>","type":"html","slug":"cap-pw","visibility":"password","password":"letmein","tags":["ci-cache"]}' > /dev/null
+code=$(curl -s -H "$AUTH" -H "If-None-Match: $list_etag" -o /dev/null -w '%{http_code}' "$cache_list")
+expect_code 200 "$code" "the artifact list changed"
 curl -s -c /tmp/pwjar -o /dev/null -X POST "$BASE/a/cap-pw/unlock" -H "$JSON" -d '{"password":"letmein"}'
-body=$(curl -s -b /tmp/pwjar "$BASE/a/cap-pw?raw=1")
+body=$(curl -s -D "$cache_headers" -b /tmp/pwjar "$BASE/a/cap-pw?raw=1")
 echo "$body" | grepq 'pw body' || fail "password unlock cookie did not serve body"
 echo "ok: password mode unlock round-trip"
+password_etag=$(read_etag "$cache_headers")
+code=$(curl -s -H "If-None-Match: $password_etag" -o /dev/null -w '%{http_code}' -X POST "$BASE/a/cap-pw/unlock" -H "$JSON" -d '{"password":"nope"}')
+expect_code 401 "$code" "wrong password is refused even with a matching tag"
+code=$(curl -s -H "If-None-Match: $password_etag" -o /dev/null -w '%{http_code}' "$BASE/a/cap-pw?raw=1")
+expect_code 401 "$code" "password prompt stays locked even with a matching tag"
 
 # --- branding: one config change rebrands every shell, no shell file touched ---
 # This block writes the config, so it saves what the target already had and puts it back at the
@@ -1453,9 +1512,17 @@ curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
   -d '{"content":"# brand smoke\n\nhi","type":"md","slug":"ci-brand-md","visibility":"public"}' > /dev/null
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
   -d '{"content":"export default function A(){ return <div>brand</div>; }","type":"jsx","slug":"ci-brand-jsx","visibility":"public"}' > /dev/null
+curl -sf --compressed -D "$cache_headers" -o /dev/null "$BASE/a/ci-brand-md?raw=1"
+grepq -i '^Content-Encoding: gzip' "$cache_headers" || fail "the Markdown viewer was not gzipped"
+md_etag=$(read_etag "$cache_headers")
+code=$(curl -s --compressed -H "If-None-Match: $md_etag" -o /dev/null -w '%{http_code} %{size_download}' "$BASE/a/ci-brand-md?raw=1")
+expect_code '304 0' "$code" "the Markdown viewer can be revalidated"
 
 curl -sf -X PUT "$BASE/api/config" -H "$AUTH" -H "$JSON" \
   -d '{"branding":{"productName":"Smokebrand","logoUrl":"/brand/logo.png","faviconUrl":"/brand/f.ico","accentColor":"#0055ff","footerText":"Published with Smokebrand"}}' > /dev/null
+code=$(curl -s --compressed -H "If-None-Match: $md_etag" -o /dev/null -w '%{http_code}' "$BASE/a/ci-brand-md?raw=1")
+expect_code 200 "$code" "branding changed the Markdown viewer tag"
+rm "$cache_headers"
 
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
   -d '{"content":"export default function A(){ return <div>brand</div>; }","type":"jsx","slug":"ci-brand-jsx-2","visibility":"public"}' > /dev/null

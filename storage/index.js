@@ -10,11 +10,8 @@
 //
 //   interface Storage {
 //     getBuffer(key)            -> Buffer | null                 // small reads (meta.json)
-//     get(key, { range })       -> { stream, size } | null       // streamed body for serving
-//     head(key)                 -> { size, mtime? } | null       // existence / size, no body
-//                                                                // mtime is epoch ms when the
-//                                                                // store can say; the sweep's
-//                                                                // age floor reads it
+//     get(key, { range, ifMatch }) -> { stream, size, fingerprint } | { changed: true } | null
+//     head(key, { fingerprint })  -> { size, mtime?, fingerprint? } | null
 //     put(key, data, { contentType })                            // MUST await a durable, whole-object write
 //     listMetas()               -> [{ slug, buffer }]            // every artifact's meta.json
 //     move(oldSlug, newSlug)                                     // rename a whole namespace
@@ -24,6 +21,10 @@
 //     deleteSlug(slug)                                           // remove a whole namespace
 //     flush?()                  // optional: durably commit a completed write (git)
 //   }
+//
+// A fingerprint identifies the whole object's bytes, even on a ranged read. If ifMatch is
+// supplied, get returns { changed: true } instead of sending bytes from a different object.
+// When the store provides mtime, the sweep reads it as milliseconds since the epoch.
 //
 // flush() is optional. The app calls `await storage.flush?.()` at the end of each logical
 // write (publish / replace / patch / delete), so a backend that batches — the git backend

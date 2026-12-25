@@ -39,6 +39,20 @@ test('overlapping puts to one key never leave a torn object', async () => {
   }
 });
 
+test('ranged reads bind the open file to the checked fingerprint', async () => {
+  const { store } = await tmpStore();
+  const key = 'race/file.txt';
+  const range = { start: 2, end: 4 };
+  await store.put(key, 'abcdef');
+  const { fingerprint } = await store.head(key);
+  const opened = await store.get(key, { range, ifMatch: fingerprint });
+  await store.put(key, 'uvwxyz');
+  assert.equal((await store.get(key, { range, ifMatch: fingerprint })).changed, true);
+  const chunks = [];
+  for await (const bytes of opened.stream) chunks.push(bytes);
+  assert.equal(Buffer.concat(chunks).toString(), 'cde');
+});
+
 // The scratch file is written, then the rename fails: a directory sitting at the target path
 // makes it EISDIR. Handing put() unwritable bytes instead would throw in argument validation
 // before anything was created, so the cleanup branch would never run and the test would pass

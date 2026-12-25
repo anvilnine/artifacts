@@ -224,19 +224,26 @@ export async function create() {
       const modified = Date.parse(res.headers.get('last-modified') || '');
       return {
         size: len == null ? undefined : Number(len),
+        fingerprint: res.headers.get('etag'),
         ...(Number.isFinite(modified) ? { mtime: modified } : {}),
       };
     },
 
-    async get(key, { range } = {}) {
+    async get(key, { range, ifMatch } = {}) {
       const headers = {};
       if (range) headers.Range = `bytes=${range.start}-${range.end}`;
+      if (ifMatch !== undefined) headers['If-Match'] = ifMatch;
       const res = await sendForStream(objectUrl(key), { headers });
       if (res.status === 404) {
         await drain(res);
         return null;
       }
-      if (res.status !== 200 && res.status !== 206) {
+      const fingerprint = res.headers.get('etag');
+      if (ifMatch !== undefined && (res.status === 412 || (res.ok && ifMatch !== fingerprint))) {
+        await res.body?.cancel();
+        return { changed: true };
+      }
+      if (res.status !== (range ? 206 : 200) || !fingerprint || fingerprint.startsWith('W/')) {
         await drain(res);
         throw new Error(`s3 get ${key}: ${res.status}`);
       }
@@ -244,6 +251,7 @@ export async function create() {
       return {
         stream: Readable.fromWeb(res.body),
         size: len == null ? undefined : Number(len),
+        fingerprint,
       };
     },
 
