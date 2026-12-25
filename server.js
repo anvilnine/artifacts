@@ -2043,7 +2043,10 @@ async function copyArtifact(source, sourceSlug, targetSlug, body, keyId, handsOu
 // publicMeta never returns it, so keeping it on a public record exposes nothing. Idempotent,
 // so every write path can call it.
 function seedTokenEpoch(meta, previousVisibility) {
-  if (previousVisibility && previousVisibility !== meta.visibility) meta.visibilityId = crypto.randomUUID();
+  if (previousVisibility && previousVisibility !== meta.visibility) {
+    meta.visibilityId = crypto.randomUUID();
+    setHeld(meta, 'public', undefined);
+  }
   if (meta.tokenEpoch !== undefined) return;
   if (meta.visibility === 'private' || meta.visibility === 'password') {
     meta.tokenEpoch = crypto.randomInt(1, 2 ** 47);
@@ -2257,6 +2260,8 @@ async function parsePatch(patch, meta) {
     changes.rotateToken = true;
   }
 
+  if (patch.undo === true) changes.undo = true;
+
   return changes;
 }
 
@@ -2357,7 +2362,21 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt, card, hands
     if (off) pinsBack = putBackPins(meta, off);
     setHeld(meta, 'off', undefined);
   }
+  // Making a private file public and private again ends the links sent before. An Undo of the first
+  // step, asked for as one within ten minutes, keeps the id those links were made with. A rotation,
+  // a rename or any other change of who can open it drops the hold.
+  const from = before.visibility || 'public';
+  const to = meta.visibility || 'public';
+  const back = changes.undo && from === 'public' && to === 'private' ? heldBack(before, 'public') : null;
   seedTokenEpoch(meta, previousVisibility);
+  if (from === 'private' && to === 'public' && !renaming && !changes.rotateToken) {
+    setHeld(meta, 'public', { at: new Date().toISOString(), stamp: was.updatedAt, visibilityId: before.visibilityId ?? null });
+  }
+  if (back) {
+    if (back.visibilityId) meta.visibilityId = back.visibilityId;
+    else delete meta.visibilityId;
+    setHeld(meta, 'public', undefined);
+  }
   if (handsOut) handOut(meta, ttlMs);
 
   const previousUpdatedAt = meta.updatedAt;
@@ -2390,6 +2409,7 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt, card, hands
     ...(note && { note }),
     ...(heldCount(off) && { pinsHeld: heldCount(off), undoUntil: undoUntil(off) }),
     ...(pinsBack && { pinsRestored: pinsBack }),
+    ...(back && { linksRestored: true }),
   };
 }
 

@@ -383,6 +383,7 @@ function linkHtml(a) {
     ${here ? reachNote(here) : ''}
     ${linkEnding(a) ? `<p class="local">A link you sent ends ${esc(dayWords(ts(a.linkEndsAt)))}. ${copyWords(url)} gives a new one.</p>` : ''}
     ${ask && Array.isArray(FILE.pins) && !FILE.pins.length && !notes ? `<p class="hint ask-says">${ASK_SAYS}</p>` : ''}
+    ${a.type === 'zip' && !off ? '<p class="hint ask-says">Answers work for single pages, not for zipped sites yet.</p>' : ''}
     ${notes ? `<p class="waiting"><button class="linkbtn" type="button" data-act="notes">${plural(notes, 'answer')}</button> from your pinned links.</p>` : ''}
   </div>`;
 }
@@ -429,8 +430,9 @@ function accessHtmlOf(a) {
   return `<section class="panel" aria-labelledby="accessHead"><h2 id="accessHead">Who can open it</h2>
     <div class="seg" role="radiogroup" aria-labelledby="accessHead">${Object.entries(VIS).map(([k, l]) => `<label><input type="radio" name="dVis" data-auto="1" value="${k}"${vis === k ? ' checked' : ''}><span>${ic(k === 'private' ? 'lock' : k === 'password' ? 'key' : 'globe')}${l}</span></label>`).join('')}</div>
     <p class="hint vis-words">${VIS_WORDS[vis]}</p>
-    ${asking ? `<div class="field"><label for="dPassword">${hasPassword ? 'New password' : 'Password'}</label><input type="password" id="dPassword" data-f="password" autocomplete="new-password" aria-describedby="dPasswordErr"><span class="hint">${hasPassword ? 'Leave it empty to keep the current one.' : 'People need it to open the file. Nothing changes until you save it.'}</span><span class="err" id="dPasswordErr" role="alert"></span></div>
+    ${asking ? `<div class="field"><label for="dPassword">${hasPassword ? 'New password' : 'Password'}</label><input type="password" id="dPassword" data-f="password" autocomplete="new-password" aria-describedby="dPasswordErr"><span class="hint">${hasPassword ? 'Leave it empty to keep the current one.' : 'People need it to open the file. Links you already sent will ask for it too. Nothing changes until you save it.'}</span><span class="err" id="dPasswordErr" role="alert"></span></div>
     <button class="btn sm" type="button" data-act="set-password" hidden>${hasPassword ? 'Change password' : 'Protect with this password'}</button>` : ''}
+    ${a.visibility === 'password' && openWithout() ? `<p class="hint open-without">${openWithout()} <button class="linkbtn" type="button" data-act="see-pins">See ${FILE.pins.length === 1 ? 'it' : 'them'}</button></p>` : ''}
     <div class="field end-date"><label for="dExpires">File ends</label>
       <span class="colorrow"><input type="date" id="dExpires" data-f="expires" value="${esc(exp.day === '?' ? '' : exp.day)}" min="${isoDay(0)}" aria-describedby="dEndErr"><input type="time" data-f="expTime" value="${esc(exp.time)}" aria-label="End time (optional)" title="Time of day, optional. Empty means the end of the day."></span>
       <span class="presets" role="group" aria-label="End date presets">${[['7', '1 week'], ['30', '30 days'], ['90', '90 days'], ['0', neverWords(a.visibility || 'public')]].map(([d, l]) => `<button type="button" data-act="end" data-ed="${d}">${l}</button>`).join('')}</span>
@@ -440,6 +442,8 @@ function accessHtmlOf(a) {
     ${said('access')}
   </section>`;
 }
+// A pinned link opens without the password of the file, also one made before the password was set.
+const openWithout = () => (Array.isArray(FILE.pins) && FILE.pins.length ? plural(FILE.pins.length, 'pinned link') + ' still ' + (FILE.pins.length === 1 ? 'opens' : 'open') + ' without it.' : '');
 // What a client wrote comes first and large. Who could have written it is said once, under them.
 function notesHtml() {
   if (FILE.notes && FILE.notes.error) return `<section class="panel"><h2 id="notesHead" tabindex="-1">Answers</h2><p class="err">${esc(FILE.notes.error)}</p><button class="btn sm" type="button" data-act="reload">Try again</button></section>`;
@@ -782,6 +786,7 @@ function notSaved(a, body) {
 function isSaved(a, body, before) {
   return Object.entries(body).every(([k, v]) => {
     if (k === 'rotateToken' || k === 'password') return false;
+    if (k === 'undo') return true;
     if (k === 'releaseNotes') return ((a.app && a.app.releaseNotes) || '') === v;
     if (k === 'visibility') return (a.visibility || 'public') === v && (v !== 'password' || before.visibility !== 'password');
     if (k === 'expiresAt') return (a.expiresAt || null) === (v || null);
@@ -849,11 +854,21 @@ async function setAccess(a, vis) {
   }
   // A choice that was not taken goes back, and the focus with it, also after the dialog's own return.
   const no = () => { repaintPart('access'); repaint(); setTimeout(() => qs('#vFile input[name=dVis]:checked')?.focus(), 30); };
-  if (vis === 'public' && !(await confirmDlg('Make ' + nameOf(a) + ' public?', 'Anyone with the address can open it. Private links you sent keep working.', 'Make public'))) return no();
+  if (vis === 'public' && !(await confirmDlg('Make ' + nameOf(a) + ' public?', 'Anyone with the address can open it.' + (was === 'private' ? publicAgain([a]) : ''), 'Make public'))) return no();
   if (vis === 'private' && was === 'password' && !(await confirmDlg('Stop using the password?', 'The address and password you sent stop working. Send those people a private link instead.', 'Make private'))) return no();
   const r = await change(a, 'access', { visibility: vis });
+  // Undo puts back what was. After "Now public" that includes the private links already sent.
+  const undo = (body, words) => ({ action: async () => {
+    const live = current();
+    if (!live || live.slug !== a.slug) return;
+    const back = await change(live, 'access', body);
+    if (back.ok && words) toast(words(back.data));
+  } });
   if (r.ok && was === 'public' && vis === 'private') {
-    toast('Now private. The plain address no longer opens.', { action: () => { const live = current(); if (live) change(live, 'access', { visibility: 'public' }); } });
+    toast('Now private. Links you sent before do not open any more. Copy a new one.', undo({ visibility: 'public' }));
+  } else if (r.ok && was === 'private' && vis === 'public') {
+    toast('Now public. Anyone with the address can open it.', undo({ visibility: 'private', undo: true },
+      (data) => data.linksRestored ? 'Private again. The links you sent work again.' : 'Private again. Links you sent before do not open. Copy a new one.'));
   }
 }
 const underField = (id, text) => { const el = qs('#' + id); if (el) el.textContent = text; };
@@ -869,6 +884,7 @@ async function setPassword(a) {
   if (next) next.value = '';
   FILE.pending = '';
   repaint();
+  if (openWithout()) announce(openWithout());
   qs('#vFile [name=dVis][value=password]')?.focus();
 }
 async function setEnd(a, days) {
@@ -1281,7 +1297,7 @@ async function linkDialog(a, pin, { title, copied, had } = {}) {
   }
   const input = qs('input[data-name]', box);
   const body = '“' + titleOf(a) + '”, the version of ' + fmtFull(pin.savedAt) + '. Anyone with this link sees that version'
-    + (pin.feedback ? ' and can answer. No account needed.' : '.') + ' ' + cutoffOf(dayOf(new Date(pin.expiresAt)), { keep: pin.expiresAt }).says;
+    + (pin.feedback ? ' and can answer. No account needed.' : '.') + (a.visibility === 'password' ? ' This link opens without the password.' : '') + ' ' + cutoffOf(dayOf(new Date(pin.expiresAt)), { keep: pin.expiresAt }).says;
   const closed = ask({ title: title || (here ? 'Test link ready' : 'Send this to your client'), body, node: box, noOk: true, cancelText: 'Done', focus: qs('button', link) });
   // Inside the dialog, which is open by now.
   if (copied) offerSender();
@@ -1339,7 +1355,7 @@ async function sendRevision(a, button, kind) {
     url = made.pin.url;
     const here = onlyHere(url);
     const called = made.pin.name ? roundName(made.pin.name) + ' link' : 'Review link';
-    said = called + (here ? ' copied for testing. ' + reachText(here) : ' copied. It shows the new version and takes answers until ' + fmtDate(made.pin.expiresAt) + '.');
+    said = called + (here ? ' copied for testing. ' + reachText(here) : ' copied. It shows the new version and takes answers until ' + fmtDate(made.pin.expiresAt) + '.') + (a.visibility === 'password' ? ' It opens without the password.' : '');
     if (!made.copied) copyByHand(url, 'Link');
     await refreshPins(a);
   } else {
@@ -1573,6 +1589,7 @@ $('vFile').addEventListener('click', async (e) => {
     repaint();
     qs('#vFile [data-act=title]').focus();
   } else if (act === 'notes') focusPart('notesHead');
+  else if (act === 'see-pins') focusPart('pinsHead');
   else if (act === 'copy-both') copyText(linkAndPassword(canonicalLink(a), FILE.password)).then((ok) => ok ? toast('Link and password copied, on two lines.') : copyByHand(linkAndPassword(canonicalLink(a), FILE.password), 'Link and password'));
   else if (act === 'title-full') { FILE.fullTitle = !FILE.fullTitle; repaint(); qs('#vFile [data-act=title-full]')?.focus(); }
   else if (act === 'message') copyMessageFor(a);

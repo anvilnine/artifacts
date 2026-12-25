@@ -864,7 +864,7 @@ function accessView(files) {
       }))),
       option('public', 'Public', 'globe', 'Anyone with the address. Never listed or indexed', async () => {
         if (same('public')) return pop();
-        if (await askFirst({ title: 'Make ' + namesOf(files) + ' public?', body: 'Anyone with the address can open ' + (one ? 'it' : 'them') + '.' + (now.includes('private') ? ' Private links you sent keep working.' : ''), ok: 'Make public', files })) set('public');
+        if (await askFirst({ title: 'Make ' + namesOf(files) + ' public?', body: 'Anyone with the address can open ' + (one ? 'it' : 'them') + '.' + (now.includes('private') ? publicAgain(files) : ''), ok: 'Make public', files })) set('public');
       }),
     ]) }],
   };
