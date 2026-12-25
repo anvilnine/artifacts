@@ -2585,6 +2585,18 @@ async function sendSiteZip(req, res, meta) {
   pipeStream(req, res, Readable.from(zipOut(files(), { date: Date.parse(meta.updatedAt) || 0 })));
 }
 
+// A cache in front of the server drops Range from the first request for a file it might keep, and
+// Cloudflare decides that by the ending: .mp4 is one. The player then gets one long stream that it
+// cannot jump in, and Safari does not play it at all. Players always ask with Range, so one without
+// it was cut short: it is sent to the same file at an address without an ending, which caches leave alone.
+const PLAYED = /^(.+\.(?:mp4|webm|mp3|wav|ogg))\/~play$/i;
+const PLAYABLE = /\.(?:mp4|webm|mp3|wav|ogg)$/i;
+function rangeWasDropped(req) {
+  if (req.method !== 'GET' || req.get('Range')) return false;
+  // Apple's own player names itself instead of sending Sec-Fetch-Dest.
+  return ['video', 'audio'].includes(req.get('Sec-Fetch-Dest')) || /\bAppleCoreMedia\//.test(req.get('User-Agent') || '');
+}
+
 app.get('/a/:slug/*', zipSites.track, async (req, res) => {
   const { slug } = req.params;
   const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
@@ -2609,7 +2621,8 @@ app.get('/a/:slug/*', zipSites.track, async (req, res) => {
   if (meta.type !== 'zip') return notFound(res);
   res.set(ARTIFACT_HEADERS);
 
-  const rel = req.params[0];
+  const played = PLAYED.exec(req.params[0]);
+  const rel = played ? played[1] : req.params[0];
   // Directory -> index.html: object stores have no directories, so try the path, then fall
   // back to <path>/index.html. The storage key guard (assertSafeKey) rejects any traversal.
   let key = `${siteRoot(meta)}/${rel}`;
@@ -2620,6 +2633,10 @@ app.get('/a/:slug/*', zipSites.track, async (req, res) => {
     const alt = `${siteRoot(meta)}/${rel}/index.html`;
     if (await storage.head(alt).catch(() => null)) key = alt;
     else return serveSiteNotFound(req, res, meta);
+  }
+  if (!played && PLAYABLE.test(key) && rangeWasDropped(req)) {
+    const [file, query] = req.originalUrl.split(/\?(.*)/s);
+    return res.set('Cache-Control', 'no-store').redirect(307, `${file}/~play${query ? `?${query}` : ''}`);
   }
   return serveObject(req, res, key, meta);
 });
