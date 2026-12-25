@@ -166,9 +166,10 @@ const childrenOf = (p) => projectChildren.get(p) || [];
 const allPaths = () => [...S.projects.keys()];
 
 async function loadData() {
-  const [list, projs] = await Promise.all([
+  const [list, projs, trash] = await Promise.all([
     api('GET', '/api/artifacts'),
     S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
+    api('GET', '/api/trash'),
   ]);
   if (!list.ok) {
     if (list.status === 401) return sessionLost();
@@ -177,6 +178,8 @@ async function loadData() {
     return false;
   }
   S.items = (Array.isArray(list.data) ? list.data : []).filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug));
+  // Only the sidebar asks: without an answer, Trash stays in view rather than hiding files.
+  S.trashCount = trash.ok && Array.isArray(trash.data) ? trash.data.length : 1;
   if (projs) {
     if (projs.ok && Array.isArray(projs.data)) { S.projectsApi = true; S.registry = new Set(projs.data.map((p) => p.path).filter(Boolean)); }
     else if (projs.status === 404) { S.projectsApi = false; S.registry = new Set(); }
@@ -234,6 +237,8 @@ async function loadTrash() {
   const r = await api('GET', '/api/trash');
   if (request !== trashRequest || S.route.name !== 'trash') return;
   if (!r.ok) { box.textContent = errText(r); return; }
+  S.trashCount = r.data.length;
+  syncViews();
   box.replaceChildren();
   if (!r.data.length) box.textContent = 'Trash is empty.';
   for (const a of r.data) {
@@ -419,7 +424,7 @@ function renderTabs() {
     const library = href === '#library';
     const view = views.get(href.slice(1));
     const name = library ? 'All files' : view?.label || pathLabel(path);
-    const count = library ? S.items.length : view ? S.items.filter(view.has).length : S.projects.get(path)?.descendants;
+    const count = !S.loaded ? undefined : library ? S.items.length : view ? S.items.filter(view.has).length : S.projects.get(path)?.descendants;
     const drop = href === '#unfiled' ? '' : S.projects.has(path) ? path : undefined;
     html += `<span class="tab"${drop !== undefined ? ` data-drop="${esc(drop)}"` : ''}>
         <a href="${esc(href)}" title="${esc(name)}"${href === locKey(r) ? ' aria-current="page"' : ''}><span class="nm">${esc(name)}</span>${count === undefined ? '' : `<b>${count}</b>`}</a>
@@ -738,7 +743,9 @@ function renderLibrary() {
   $('search').placeholder = r.name === 'project' ? 'Search ' + leafOf(r.path) + ' and below' : 'Search ' + searchScope;
   $('search').title = 'Search ' + searchScope;
   $('search').setAttribute('aria-label', $('search').title);
-  $('libSub').textContent += currentProject() ? ' · Upload to ' + pathLabel(currentProject()) : ' · Uploads start unfiled';
+  $('libSub').textContent += currentProject() ? ' · Upload to ' + pathLabel(currentProject()) : ' · Uploads start with no project';
+  // No counts before the list has arrived, or when it never did.
+  if (!S.loaded) $('libSub').textContent = '';
   $('projMenuBtn').hidden = r.name !== 'project' || !S.projects.has(r.path);
   renderTabs();
   fillFilters(scope);

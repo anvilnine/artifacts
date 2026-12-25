@@ -50,12 +50,9 @@ async function removePreview(a) {
   renderAll();
 }
 async function regenPreview(a, btn) {
-  btn.classList.add('busy');
-  const label = btn.lastChild.textContent;
-  btn.lastChild.textContent = 'Drawing…';
+  const done = busy(btn, 'Drawing…');
   const r = await api('POST', '/api/artifacts/' + encodeURIComponent(a.slug) + '/preview/refresh');
-  btn.classList.remove('busy');
-  btn.lastChild.textContent = label;
+  done();
   if (!r.ok) return toast(errText(r, 'Could not draw a preview'), { error: true });
   a.preview = r.data.preview;
   toast('Preview redrawn.');
@@ -427,7 +424,7 @@ function openQr(a) {
   box.style.cssText = 'display:grid;justify-items:center;gap:12px';
   box.innerHTML = `<img src="/api/artifacts/${encodeURIComponent(a.slug)}/qr?scale=8" alt="QR code for ${esc(canonical)}" style="width:232px;height:232px;background:#fff;border-radius:10px;padding:8px;box-shadow:inset 0 0 0 1.5px var(--hair)">
       <code class="mono" style="font-size:12px;color:var(--muted);overflow-wrap:anywhere;text-align:center">${esc(canonical)}</code>
-      <div class="acts-row"><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr?format=png&scale=12" download="${esc(a.slug)}.png">${ic('upload')}PNG</a><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr" download="${esc(a.slug)}.svg">${ic('upload')}SVG</a></div>`;
+      <div class="acts-row"><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr?format=png&scale=12" download="${esc(a.slug)}.png">${ic('download')}PNG</a><a class="btn sm" href="/api/artifacts/${encodeURIComponent(a.slug)}/qr" download="${esc(a.slug)}.svg">${ic('download')}SVG</a></div>`;
   qs('img', box).addEventListener('error', () => { box.innerHTML = '<p class="hint">The QR code could not be loaded. The file may have been deleted; reload the page.</p>'; });
   // The code points at the permanent link, so the three kinds of access read differently.
   const warn = a.visibility === 'private' ? ' This file is private, so the permanent link answers 404 and the code cannot open it. Make it public or password-protected first.'
@@ -450,7 +447,7 @@ function openEmbed(a) {
   qs('[data-c]', box).addEventListener('click', () => copyText(snippet).then((ok) => {
     const st = qs('.cstate', box);
     st.className = 'cstate ' + (ok ? 'ok' : 'bad');
-    st.textContent = ok ? 'Snippet copied.' : 'Could not copy. The snippet is selected: press Ctrl+C.';
+    st.textContent = ok ? 'Snippet copied.' : 'Could not copy. The snippet is selected: copy it by hand.';
     if (!ok) ta.focus();
   }));
   const warn = a.visibility === 'private' ? ' This file is private, so another site’s frame gets a 404. A key link does not help: the unlock cookie is same-site and browsers drop it inside someone else’s page. Make it public to embed it.'

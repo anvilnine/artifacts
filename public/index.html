@@ -69,6 +69,14 @@
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M9 15l6-6M11 6l.5-.5a4.2 4.2 0 0 1 6 6l-.5.5M13 18l-.5.5a4.2 4.2 0 0 1-6-6l.5-.5"/></symbol>
   <symbol id="i-dup" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2M14 11v6M11 14h6"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></symbol>
+  <symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M7 3h10M7 21h10M8 3v3c0 2 4 4 4 6s-4 4-4 6v3M16 3v3c0 2-4 4-4 6s4 4 4 6v3"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 13 6.5 5h11L20 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 13h4l1.5 3h5l1.5-3h4"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.4v.3M12 17v.01"/></symbol>
+  <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M10 4v16"/></symbol>
+  <symbol id="i-markdown" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15V9l2.5 3L12 9v6M17 9v6M15 13l2 2 2-2"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 18a9 9 0 1 1 16 0M12 14l4-4M12 14v.01"/></symbol>
+  <symbol id="i-grid-small" viewBox="0 0 24 24"><path d="M4 4h4v4H4zM10 4h4v4h-4zM16 4h4v4h-4zM4 10h4v4H4zM10 10h4v4h-4zM16 10h4v4h-4zM4 16h4v4H4zM10 16h4v4h-4zM16 16h4v4h-4z"/></symbol>
 </svg>
 
 <div id="lock">
@@ -97,9 +105,9 @@
     <nav class="nav" aria-label="Sections">
       <a href="#library" data-r="library" title="Library" id="navLibrary"><svg class="i" aria-hidden="true"><use href="#i-files"/></svg><span>Library</span><b class="n" id="nLib"></b></a>
       <button class="navbtn projbtn" type="button" data-projects title="Projects" aria-label="Projects"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg><span>Projects</span></button>
-      <button class="navbtn" type="button" data-commands aria-label="Search or run" title="Search or run (Ctrl or Cmd + K)" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>Search or run</span><b class="n">⌘ K</b></button>
-      <button class="navbtn" type="button" id="railToggle" aria-controls="sidebar" aria-expanded="true" aria-keyshortcuts="Control+B Meta+B"><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg><span>Collapse sidebar</span></button>
+      <button class="navbtn" type="button" data-commands aria-label="Search or run" title="Search or run" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>Search or run</span><kbd class="n" data-key="K"></kbd></button>
     </nav>
+    <button class="views-fold" type="button" id="viewsFold" aria-expanded="false" aria-controls="railViews" hidden><span>Views</span><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg></button>
     <nav class="nav rail-views" id="railViews" aria-label="Library views"></nav>
     <div class="rail-projects">
       <p class="kick"><span id="treeHead">Projects</span><button class="btn btn-ghost sm ib" type="button" data-newproj="" aria-label="New project" title="New project"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button></p>
@@ -107,11 +115,13 @@
     </div>
     <nav class="nav rail-tools" aria-label="Tools">
       <a href="#connect" data-r="connect" title="Connect"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg><span>Connect</span></a>
+      <a href="https://github.com/anvilnine/artifacts#readme" id="navHelp" data-help target="_blank" rel="noopener noreferrer" title="Help"><svg class="i" aria-hidden="true"><use href="#i-help"/></svg><span>Help</span></a>
       <a href="#settings" data-r="settings" title="Settings"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg><span>Settings</span></a>
     </nav>
     <div class="rail-foot">
       <button class="who" type="button" id="whoBtn" aria-haspopup="menu" aria-expanded="false"><span class="av" id="whoAv" aria-hidden="true">A</span><span><span class="sr">Account menu: </span><b id="whoName">admin</b><small id="whoHost"></small></span></button>
       <button class="btn btn-ghost ib" type="button" data-theme-toggle aria-label="Switch to dark theme"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg></button>
+      <button class="btn btn-ghost ib" type="button" id="railToggle" aria-controls="sidebar" aria-expanded="true" aria-keyshortcuts="Control+B Meta+B" aria-label="Collapse sidebar"><svg class="i" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
     </div>
   </aside>
 
@@ -139,7 +149,7 @@
             <label class="sr" for="search">Search files</label>
             <input id="search" type="search" placeholder="Search titles, slugs, tags" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">/</kbd></div>
           <span class="grow"></span>
-          <button type="button" id="density" class="btn ib" title="Compact cards" aria-label="Compact cards" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-grid"/></svg></button>
+          <button type="button" id="density" class="btn ib" title="Compact cards" aria-label="Compact cards" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-grid-small"/></svg></button>
           <label class="sr" for="sort">Sort by</label>
           <select id="sort">
             <option value="updated">Recently updated</option>
@@ -256,9 +266,9 @@
         <div class="set-layout">
           <nav class="set-nav" aria-label="Settings sections" id="setNav">
             <a href="#settings/frame" data-sec="frame"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Viewer frame</a>
-            <a href="#settings/markdown" data-sec="markdown"><svg class="i" aria-hidden="true"><use href="#i-files"/></svg>Markdown</a>
+            <a href="#settings/markdown" data-sec="markdown"><svg class="i" aria-hidden="true"><use href="#i-markdown"/></svg>Markdown</a>
             <a href="#settings/branding" data-sec="branding"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg>Branding</a>
-            <a href="#settings/usage" data-sec="usage"><svg class="i" aria-hidden="true"><use href="#i-files"/></svg>Usage</a>
+            <a href="#settings/usage" data-sec="usage"><svg class="i" aria-hidden="true"><use href="#i-gauge"/></svg>Usage</a>
             <a href="#settings/account" data-sec="account"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg>Account</a>
           </nav>
           <div class="set-body">
@@ -370,7 +380,7 @@
       <label><input type="radio" name="src" value="link"><span><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>Shortlink</span></label>
     </div>
     <div id="srcFile">
-      <div class="drop" id="newDrop"><svg class="i" style="width:26px;height:26px;color:var(--acc-t)" aria-hidden="true"><use href="#i-upload"/></svg>
+      <div class="drop" id="newDrop"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>
         <p class="picked" id="picked" hidden></p><p class="hint" id="pickHint">Drag files here, or</p>
         <label class="btn"><input type="file" id="fileIn" class="sr" multiple accept=".html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa,.dmg,.pkg,.msix,.deb">Choose files</label>
         <p class="hint" id="typeHint">HTML, Markdown, JSX, TSX, BPMN, PDF (7 MB), a zipped site (50 MB), or an app build (APK, AAB, IPA, DMG, PKG, MSIX, DEB).</p></div>
@@ -456,7 +466,7 @@
     <div class="command-bar">
       <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
       <input id="commandQuery" type="text" role="combobox" aria-label="Search or run" aria-controls="commandList" aria-expanded="true" aria-autocomplete="list" placeholder="Search files, projects or actions" autocomplete="off" spellcheck="false" autofocus>
-      <button type="button" data-close aria-label="Close"><kbd>Esc</kbd></button>
+      <button class="btn btn-ghost sm ib" type="button" data-close aria-label="Close"><kbd>Esc</kbd><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>
     <div id="commandList" class="command-list" role="listbox" aria-label="Results"></div>
     <p id="commandEmpty" role="status" hidden>No matches</p>

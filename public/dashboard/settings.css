@@ -10,12 +10,7 @@
 .set-nav a[aria-current=true] { background: var(--paper); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--hair); }
 .set-body { max-width: 760px; }
 .set-body .panel { scroll-margin-top: 20px; }
-.savebar { position: sticky; bottom: 16px; z-index: 5; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; border-radius: 14px; background: var(--raised); box-shadow: 0 14px 28px -12px rgba(var(--srgb), .4), inset 0 0 0 1.5px var(--hair); margin: 8px 0 18px; }
-.savebar > span { flex: 1; color: var(--muted); font-weight: 600; min-width: 0; }
-.savebar.dirty > span { color: var(--warn); }
-.savebar.bad > span { color: var(--danger); }
-.fielderr { color: var(--danger); font-size: 12.5px; line-height: 1.4; }
-.fielderr:empty { display: none; }
+
 
 @media (max-width: 1100px) {
   .set-layout { grid-template-columns: minmax(0, 1fr); }
@@ -23,7 +18,7 @@
 }
 /* ---- phone: designed, not squeezed ---- */
 @media (max-width: 760px) {
-  .savebar { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .savebar { bottom: calc(var(--bnav) + var(--s3) + env(safe-area-inset-bottom)); }
   .set-nav a { height: 40px; }
   .set-body .panel { scroll-margin-top: 78px; }
 }

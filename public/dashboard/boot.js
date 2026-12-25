@@ -18,6 +18,7 @@ function showLock(msg) {
   $('lockUserHint').hidden = !SETUP;
   $('lockPassHint').hidden = !SETUP;
   $('lockSubmit').textContent = SETUP ? 'Create account' : 'Sign in';
+  $('lockSubmit').dataset.busy = SETUP ? 'Creating…' : 'Signing in…';
   $('lockPass').setAttribute('autocomplete', SETUP ? 'new-password' : 'current-password');
   $('lockPass').value = '';
   $('lockError').textContent = msg || '';

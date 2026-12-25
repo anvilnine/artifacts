@@ -58,9 +58,9 @@ function renderKeys(keys) {
 $('keyList').addEventListener('click', async (e) => {
   const t = e.target.closest('[data-ktoggle]');
   if (t) {
-    t.classList.add('busy');
+    const done = busy(t, t.dataset.off ? 'Enabling…' : 'Disabling…');
     const r = await api('PATCH', '/api/keys/' + encodeURIComponent(t.dataset.ktoggle), { disabled: !t.dataset.off });
-    if (!r.ok) { t.classList.remove('busy'); return toast(errText(r, 'Could not change the key'), { error: true }); }
+    if (!r.ok) { done(); return toast(errText(r, 'Could not change the key'), { error: true }); }
     toast(t.dataset.off ? 'Key enabled.' : 'Key disabled. Anything using it gets 401 until you enable it.');
     return loadKeys();
   }
