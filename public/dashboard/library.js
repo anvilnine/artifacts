@@ -185,6 +185,20 @@ function deriveProjects() {
 const childrenOf = (p) => projectChildren.get(p) || [];
 const allPaths = () => [...S.projects.keys()];
 
+// Shared projects (docs/api.md): whoever opened one private or password file there can open the
+// others. Every way to put such a file into one says this first.
+const isShared = (p) => S.shared.has(p);
+const takeRegistry = (rows) => {
+  S.registry = new Set(rows.map((p) => p.path).filter(Boolean));
+  S.shared = new Set(rows.filter((p) => p.access === 'shared').map((p) => p.path));
+};
+const sharedSays = (p) => pathLabel(p) + ' is a shared project: anyone who can open one of its private or password files can then open them all.';
+const locks = (visibility) => visibility === 'private' || visibility === 'password';
+// The sentence, when moving these files to `to` would widen who can open one of them, else ''.
+const widens = (files, to) => (isShared(to) && files.some((a) => locks(a.visibility) && (a.project || '') !== to) ? sharedSays(to) : '');
+const folderIcon = (p) => (isShared(p) ? 'folder-shared' : 'folder');
+const projectName = (p) => pathLabel(p) + (isShared(p) ? ' (shared)' : '');
+
 async function loadData() {
   const [list, projs, trash] = await Promise.all([
     api('GET', '/api/artifacts'),
@@ -200,8 +214,8 @@ async function loadData() {
   // Only the sidebar asks: without an answer, Trash stays in view rather than hiding files.
   S.trashCount = trash.ok && Array.isArray(trash.data) ? trash.data.length : 1;
   if (projs) {
-    if (projs.ok && Array.isArray(projs.data)) { S.projectsApi = true; S.registry = new Set(projs.data.map((p) => p.path).filter(Boolean)); }
-    else if (projs.status === 404) { S.projectsApi = false; S.registry = new Set(); }
+    if (projs.ok && Array.isArray(projs.data)) { S.projectsApi = true; takeRegistry(projs.data); }
+    else if (projs.status === 404) { S.projectsApi = false; takeRegistry([]); }
   }
   takeFiles(list.data);
   if (!S.loaded && projs?.ok) {
@@ -688,8 +702,8 @@ function fileMenu(anchor, a) {
     { sep: true },
     { label: 'Rename title', icon: 'edit', act: () => renameTitle(a) },
     { label: 'Move to…', icon: 'move', act: async () => {
-      const dest = await pickProject('Move ' + nameOf(a), a.project || '');
-      if (dest !== null) moveFiles([a.slug], dest);
+      const dest = await pickProject('Move ' + nameOf(a), a.project || '', { moving: [a] });
+      if (dest !== null) moveFiles([a.slug], dest, { told: true });
     } },
     a.disabled ? { label: 'Turn on', icon: 'check', act: () => turnOn([a]) } : { label: 'Turn off', icon: 'off', act: () => turnOff([a]) },
     { sep: true },
@@ -754,10 +768,10 @@ const folderMeta = (p) => {
 };
 const projectButton = (p) => `<button class="btn btn-ghost sm ib" type="button" data-pmenu="${esc(p)}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for project ${esc(leafOf(p))}">${ic('dots')}</button>`;
 function folderCardHtml(p) {
-  return `<li class="fcard" data-drop="${esc(p)}" data-dragproj="${esc(p)}" draggable="true">${ic('folder')}<div><a class="fc-name" href="${esc(projHash(p))}">${esc(leafOf(p))}<span class="sr">, project</span></a><p class="fc-meta">${esc(folderMeta(p))}</p></div>${projectButton(p)}</li>`;
+  return `<li class="fcard" data-drop="${esc(p)}" data-dragproj="${esc(p)}" draggable="true">${ic(folderIcon(p))}<div><a class="fc-name" href="${esc(projHash(p))}">${esc(leafOf(p))}<span class="sr">, project</span></a><p class="fc-meta">${isShared(p) ? 'Shared · ' : ''}${esc(folderMeta(p))}</p></div>${projectButton(p)}</li>`;
 }
 function folderRowHtml(p) {
-  return `<tr data-fold="${esc(p)}" data-drop="${esc(p)}"><td class="c-pick">${ic('folder')}</td><td class="t"><div class="l1"><a class="fold" href="${esc(projHash(p))}">${esc(leafOf(p))}</a></div><div class="rsub">${esc(folderMeta(p))}</div></td><td class="c-who"></td><td class="c-proj"></td><td class="c-upd"></td><td class="act"><div>${projectButton(p)}</div></td></tr>`;
+  return `<tr data-fold="${esc(p)}" data-drop="${esc(p)}"><td class="c-pick">${ic(folderIcon(p))}</td><td class="t"><div class="l1"><a class="fold" href="${esc(projHash(p))}">${esc(leafOf(p))}</a></div><div class="rsub">${isShared(p) ? 'Shared · ' : ''}${esc(folderMeta(p))}</div></td><td class="c-who"></td><td class="c-proj"></td><td class="c-upd"></td><td class="act"><div>${projectButton(p)}</div></td></tr>`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1024,7 +1038,7 @@ async function lookAgain(asked) {
   offline('');
   // Something the person did meanwhile is newer than this answer.
   if (changeQueue) return;
-  if (Array.isArray(registry)) S.registry = new Set(registry.map((p) => p.path).filter(Boolean));
+  if (Array.isArray(registry)) takeRegistry(registry);
   mergeRows(rows);
 }
 function mergeRows(rows) {
@@ -1211,7 +1225,7 @@ function syncBulk() {
 document.addEventListener('changes', syncBulk);
 // What a bulk action acts on: the files that are both selected and on screen.
 const selected = () => { const vis = new Set(S.shown || []); return S.items.filter((a) => S.sel.has(a.slug) && vis.has(a.slug)); };
-const sharedProject = (list) => { const ps = [...new Set(list.map((a) => a.project || ''))]; return ps.length === 1 ? ps[0] : null; };
+const commonProject = (list) => { const ps = [...new Set(list.map((a) => a.project || ''))]; return ps.length === 1 ? ps[0] : null; };
 const cleanTag = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/^-+/, '').slice(0, 32);
 $('bClear').addEventListener('click', () => { clearSelection(); announce('Selection cleared.'); $('search').focus(); });
 function copyLinks(picked) {
@@ -1236,8 +1250,8 @@ function copyLinks(picked) {
 $('bCopy').addEventListener('click', () => copyLinks(selected()));
 async function bulkMove() {
   const list = selected();
-  const to = await pickProject('Move ' + fileNames(list), sharedProject(list));
-  if (to !== null) moveFiles(list.map((a) => a.slug), to);
+  const to = await pickProject('Move ' + fileNames(list), commonProject(list), { moving: list });
+  if (to !== null) moveFiles(list.map((a) => a.slug), to, { told: true });
 }
 async function bulkTag() {
   const list = selected();
@@ -1293,15 +1307,21 @@ function pickProject(title, current, opts) {
   const rows = [['', 'No project', 0], ...allPaths().map((p) => [p, leafOf(p), depthOf(p) - 1])];
   box.innerHTML = `<ul class="plist" role="radiogroup" aria-label="Projects">${rows.filter(([p]) => !(opts.excludeRoot && p === '')).map(([p, n, d]) => {
       const dis = opts.disable && opts.disable(p);
-      return `<li><label style="padding-left:${10 + d * 18}px"><input type="radio" name="${name}" value="${esc(p)}"${p === current ? ' checked' : ''}${dis ? ' disabled' : ''}>${ic(p ? 'folder' : 'files')}<span class="nm">${esc(opts.rootLabel && p === '' ? opts.rootLabel : n)}</span></label></li>`;
+      return `<li><label style="padding-left:${10 + d * 18}px"><input type="radio" name="${name}" value="${esc(p)}"${p === current ? ' checked' : ''}${dis ? ' disabled' : ''}>${ic(p ? folderIcon(p) : 'files')}<span class="nm">${esc(opts.rootLabel && p === '' ? opts.rootLabel : n)}</span>${isShared(p) ? '<span class="badge">Shared</span>' : ''}</label></li>`;
     }).join('')}</ul>
+    <p class="shared-note" role="status" hidden></p>
     <label class="field"><span>Or a new project inside the one picked</span><input type="text" placeholder="Name" autocomplete="off"></label>`;
   const input = qs('input[type=text]', box);
+  const note = qs('.shared-note', box);
   const read = () => {
     const base = (qs('input:checked', box) || {}).value || '';
     const extra = normPath(input.value);
     return extra ? normPath((base ? base + '/' : '') + extra) : (qs('input:checked', box) ? base : null);
   };
+  // Said while the choice is made, before Move is pressed.
+  const tell = () => { if (opts.moving) sharedNote(note, widens(opts.moving, read() || '')); };
+  box.addEventListener('input', tell);
+  box.addEventListener('change', tell);
   return ask({ title, node: box, read, okText: opts.okText || 'Move', focus: qs('input:checked', box) || qs('input[type=radio]:not(:disabled)', box),
     validate: async (v) => {
       if (v === null) return 'Pick a project.';
@@ -1359,7 +1379,9 @@ async function renameProject(from, to, opts) {
   if (S.projectsApi) {
     // The target exists (or, as the server may say, a rename stopped part way): offer to move
     // everything into it, which the server does with merge.
-    const offer = () => confirmDlg('Move everything into ' + pathLabel(to) + '?', pathLabel(to) + ' already exists. Its files stay, and everything in ' + pathLabel(from) + ' joins them. Links to the files do not change.', 'Merge into it');
+    // Sub-projects join their namesakes, and any of those may be shared.
+    const widened = () => S.items.filter((a) => under(a.project, from)).map((a) => widens([a], to + a.project.slice(from.length))).find(Boolean);
+    const offer = () => confirmDlg('Move everything into ' + pathLabel(to) + '?', pathLabel(to) + ' already exists. Its files stay, and everything in ' + pathLabel(from) + ' joins them. Links to the files do not change.' + (widened() ? ' ' + widened() : ''), 'Merge into it');
     let merge = false;
     if (S.projects.has(to)) { if (!(await offer())) return false; merge = true; }
     let r = await api('POST', '/api/projects/rename', merge ? { from, to, merge } : { from, to });

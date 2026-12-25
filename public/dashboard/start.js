@@ -183,15 +183,18 @@ function publishFiles(files, at) {
   $('firstSheet').classList.remove('refused');
   const blocked = publishBlock();
   if (blocked) return refuse(blocked);
-  const fields = { project: currentProject(), visibility: 'private' };
+  const project = currentProject();
+  const fields = { project, visibility: 'private' };
   const specs = [], bad = [];
   for (const file of files) {
     const why = refusal(file);
     if (why) bad.push({ name: file.name, why }); else specs.push(fileSpec(file, fields));
   }
   if (!specs.length) return refuse(bad.map((b) => b.why).join(' '));
-  runPublishes(specs, false, bad);
-  slipIn(specs.map((s) => s.name), at);
+  const send = () => { runPublishes(specs, false, bad); slipIn(specs.map((s) => s.name), at); };
+  // Nothing was picked here, so a shared project is confirmed before anything goes up.
+  if (!isShared(project)) return send();
+  confirmDlg('Publish into a shared project?', sharedSays(project), 'Publish').then((ok) => { if (ok) send(); });
 }
 // The file is in your hand at once: a slip of paper where it was let go, then on its way in.
 function slipIn(names, at) {
@@ -227,7 +230,7 @@ function endDrag() {
 addEventListener('dragenter', (e) => {
   if (!hasFiles(e) || !dropAllowed()) return;
   dragDepth++;
-  $('dragWhere').textContent = currentProject() ? 'Into ' + pathLabel(currentProject()) + ', private' : 'Private until you share it';
+  $('dragWhere').textContent = currentProject() ? 'Into ' + pathLabel(currentProject()) + (isShared(currentProject()) ? ', a shared project' : ', private') : 'Private until you share it';
   document.body.classList.add('dk-drag');
   $('dragmask').classList.add('on');
   $('dDone').classList.add('over');

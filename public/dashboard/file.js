@@ -365,6 +365,7 @@ function linkHtml(a) {
       ${newVersionButton(a)}
     </div>
     <p class="who-can">${esc(whoSentence(a))}</p>
+    ${!a.disabled && !expired(a) && locks(a.visibility) && isShared(a.project) ? `<p class="shared-note">${esc(sharedSays(a.project))}</p>` : ''}
     ${here ? `<p class="local">${esc(reachText(here))}</p>` : ''}
     ${notes ? `<p class="waiting"><button class="linkbtn" type="button" data-act="notes">${plural(notes, 'review note')}</button> from your pinned links.</p>` : ''}
   </div>`;
@@ -482,7 +483,7 @@ function detailsHtml(a) {
   const pdfDl = !(a.pdf && a.pdf.download === false);
   const option = (value, label, on) => `<option value="${value}"${on ? ' selected' : ''}>${label}</option>`;
   const canRegen = S.previewsAuto && AUTO_PREVIEW_TYPES.has(a.type) && !(a.preview && a.preview.source === 'upload') && !a.disabled;
-  const projects = `<option value="">No project</option>` + allPaths().map((p) => option(esc(p), esc(pathLabel(p)), a.project === p)).join('');
+  const projects = `<option value="">No project</option>` + allPaths().map((p) => option(esc(p), esc(projectName(p)), a.project === p)).join('');
   return `<form class="panel" id="detailForm" data-slug="${esc(a.slug)}" novalidate><h2>Details</h2>
     <div class="field"><label for="dProject">Project</label><div class="with-btn"><select data-f="project" data-auto="1" id="dProject">${projects}</select><button class="btn ib" type="button" data-act="newproj-here" aria-label="New project" title="New project">${ic('folder-plus')}</button></div></div>
     <div class="field"><span id="dTagsLbl">Tags</span><div class="tagbox" data-tags></div></div>
@@ -660,6 +661,16 @@ async function change(a, part, body, typed) {
   return r;
 }
 let arrowing = false;
+// The choice saves itself, so a shared project is confirmed before it does.
+async function setProject(a, to) {
+  if (widens([a], to) && !(await confirmDlg('Move into a shared project?', widens([a], to), 'Move'))) {
+    repaintPart('details');
+    repaint();
+    setTimeout(() => qs('#dProject')?.focus(), 30);
+    return;
+  }
+  change(a, 'details', { project: to });
+}
 async function setAccess(a, vis) {
   const was = a.visibility || 'public';
   FILE.pending = vis === 'password' && was !== 'password' ? 'password' : '';
@@ -1206,7 +1217,7 @@ $('vFile').addEventListener('change', (e) => {
   if (!a) return;
   if (el.name === 'dVis') setAccess(a, el.value);
   else if (el.name === 'dFrame') change(a, 'details', { frame: el.value === 'auto' ? null : el.value === 'on' });
-  else if (el.dataset.f === 'project') change(a, 'details', { project: el.value });
+  else if (el.dataset.f === 'project') setProject(a, el.value);
   else if (el.dataset.f === 'pdfMode' || el.dataset.f === 'pdfDl') change(a, 'details', { pdf: { mode: qs('#vFile [data-f=pdfMode]').value, download: qs('#vFile [data-f=pdfDl]').value === 'on' } });
   else if (el.id === 'keepVersions') keepVersions(a, el);
 });
@@ -1317,6 +1328,7 @@ async function openDuplicate(a) {
   const box = document.createElement('div');
   box.innerHTML = `<div class="row2"><label class="field"><span>Title</span><input type="text" data-k="title" maxlength="200"></label><label class="field"><span>Address</span><input type="text" data-k="slug" autocapitalize="none" spellcheck="false"></label></div>
       <label class="field"><span>Project</span><select data-k="project"></select></label>
+      <p class="shared-note" role="status" hidden></p>
       <fieldset><legend>Who can open it</legend><div class="seg" role="radiogroup" aria-label="Who can open it">${Object.entries(VIS).map(([k, l]) => `<label><input type="radio" name="dupVis" value="${k}"${(a.visibility || 'public') === k ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>
       <label class="field" data-pw${a.visibility === 'password' ? '' : ' hidden'}><span>Password</span><input type="password" data-k="password" autocomplete="new-password"><span class="hint">Passwords are never copied. Set one for the copy.</span></label></fieldset>
       <div class="field"><span id="dupTagsLbl">Tags</span><div class="tagbox" data-k="tags"></div></div>
@@ -1326,6 +1338,9 @@ async function openDuplicate(a) {
   qs('[data-k=slug]', box).value = made.slug;
   projectOptions(qs('[data-k=project]', box), a.project || '');
   qsa('input[name=dupVis]', box).forEach((r) => r.addEventListener('change', () => { qs('[data-pw]', box).hidden = r.value !== 'password' || !r.checked; }));
+  const tell = () => sharedNote(qs('.shared-note', box), widens([{ visibility: qs('input[name=dupVis]:checked', box).value }], qs('[data-k=project]', box).value));
+  box.addEventListener('change', tell);
+  tell();
   let result = null;
   const ok = await ask({ title: 'Duplicate “' + titleOf(a) + '”', body: 'The copy gets its own link. Its content and settings come with it.', node: box, okText: 'Create copy', focus: qs('[data-k=title]', box),
     validate: async () => {

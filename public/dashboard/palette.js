@@ -514,7 +514,7 @@ function fileRow(a) {
 }
 function projectRow(path) {
   const n = S.projects.get(path)?.descendants;
-  return { key: 'project:' + path, kind: 'project', label: pathLabel(path), icon: 'folder', meta: n ? count(n, 'file') : 'Empty', run: () => visit(projHash(path)), actions: () => projectView(path) };
+  return { key: 'project:' + path, kind: 'project', label: pathLabel(path), icon: folderIcon(path), meta: (isShared(path) ? 'Shared, ' : '') + (n ? count(n, 'file') : 'Empty'), run: () => visit(projHash(path)), actions: () => projectView(path) };
 }
 const trashRow = (a) => ({ key: 'trash:' + a.slug, kind: 'trash', label: titleOf(a), sub: fileName(a), icon: 'trash', meta: 'Deleted for good ' + fmtDate(a.purgeAt), stay: true, deeper: true, run: () => push(trashedView(a)), actions: () => trashedView(a) });
 const keyState = (k) => (k.broken ? 'Broken' : k.disabled ? 'Turned off' : k.expiresAt && Date.parse(k.expiresAt) <= Date.now() ? 'Ended' : '');
@@ -811,9 +811,13 @@ function moveView(files) {
   return {
     name: 'choose', title: 'Move ' + namesOf(files), placeholder: 'Search or name a new project', about: files.length === 1 ? files[0].slug : null,
     rows(text, words) {
-      const to = (path) => finish(moveFiles(files.map((a) => a.slug), path));
+      const to = async (path) => {
+        const note = widens(fresh(files), path);
+        if (note && !await askFirst({ title: 'Move into a shared project?', body: note, ok: 'Move', danger: false })) return;
+        await finish(moveFiles(files.map((a) => a.slug), path, { told: true }));
+      };
       const paths = ['', ...allPaths()];
-      const items = matching(words, paths.map((p) => ({ key: 'to:' + p, label: pathLabel(p), icon: p ? 'folder' : 'inbox', current: here.length === 1 && here[0] === p, stay: true, verb: 'Move', run: () => to(p) })));
+      const items = matching(words, paths.map((p) => ({ key: 'to:' + p, label: pathLabel(p), icon: p ? folderIcon(p) : 'inbox', meta: isShared(p) ? 'Shared' : '', current: here.length === 1 && here[0] === p, stay: true, verb: 'Move', run: () => to(p) })));
       const path = normPath(text);
       if (path && !pathError(path) && !paths.some((p) => foldText(p) === foldText(path))) items.push({ key: 'new', label: 'Create ' + pathLabel(path) + ' and move', icon: 'folder-plus', stay: true, run: async () => {
         const r = await createProject(path, { quiet: true });
@@ -1178,7 +1182,7 @@ function projectMoveView(path) {
   const parent = parentOf(path);
   return { name: 'choose', title: 'Move ' + pathLabel(path) + ' into', placeholder: 'Search projects', rows: (text, words) => [{ title: '', items: matching(words, ['', ...allPaths()]
     .filter((p) => !under(p, path) && depthOf(p) + 1 + maxDepthBelow(path) <= 4)
-    .map((p) => ({ key: 'into:' + p, label: p ? pathLabel(p) : 'Top level', icon: p ? 'folder' : 'files', current: p === parent, stay: true, verb: 'Move', run: () => finish(moveProject(path, p)) }))) }] };
+    .map((p) => ({ key: 'into:' + p, label: p ? pathLabel(p) : 'Top level', icon: p ? folderIcon(p) : 'files', meta: isShared(p) ? 'Shared' : '', current: p === parent, stay: true, verb: 'Move', run: () => finish(moveProject(path, p)) }))) }] };
 }
 
 // ---- publishing ----
@@ -1244,7 +1248,7 @@ function publish({ files, text }) {
       { node: wrap },
       { name: 'text', label: 'Or paste text', type: 'textarea', value: text || '', placeholder: 'Markdown, HTML or a React component', when: byText, live: (v) => v.text.trim() ? 'Looks like ' + (TYPES[detectType(v.text) || 'md']) + '.' : '' },
       { name: 'title', label: 'Title (optional)', max: 200, placeholder: (text && guessTitle(kind(), text)) || 'Taken from the file', when: () => byText() || chosen.length === 1 },
-      { name: 'project', label: 'Project', type: 'select', value: currentProject(), options: [['', 'No project'], ...allPaths().map((p) => [p, pathLabel(p)])] },
+      { name: 'project', label: 'Project', type: 'select', value: currentProject(), options: [['', 'No project'], ...allPaths().map((p) => [p, projectName(p)])], live: (v) => widens([v], v.project) },
       { name: 'visibility', label: 'Who can open it', type: 'seg', value: 'private', options: [['private', 'Private', 'lock'], ['password', 'Password', 'key'], ['public', 'Public', 'globe']] },
       { name: 'password', label: 'Password', type: 'password', when: (v) => v.visibility === 'password' },
     ],
@@ -1286,7 +1290,7 @@ function shortLinkView(url) {
     fields: [
       { name: 'target', label: 'Goes to', type: 'url', value: url, mono: true, placeholder: 'https://example.com/a/long/address' },
       { name: 'address', label: 'Short address (optional)', value: suggested, mono: true, placeholder: 'Made up if empty', live: (v) => v.address.trim() ? canonicalLink({ slug: v.address.trim() }) : '' },
-      { name: 'visibility', label: 'Who can open it', type: 'seg', value: 'public', options: [['public', 'Public', 'globe'], ['private', 'Private', 'lock']], live: (v) => v.visibility === 'private' ? 'A private short link carries a key that stops working. Pick Public for print and QR codes.' : 'Anyone with the short link reaches the address.' },
+      { name: 'visibility', label: 'Who can open it', type: 'seg', value: 'public', options: [['public', 'Public', 'globe'], ['private', 'Private', 'lock']], live: (v) => v.visibility === 'private' ? 'A private short link carries a key that stops working. Pick Public for print and QR codes. ' + widens([v], currentProject()) : 'Anyone with the short link reaches the address.' },
     ],
     async submit(v) {
       const target = v.target.trim(), slug = v.address.trim(), bad = badTarget(target);

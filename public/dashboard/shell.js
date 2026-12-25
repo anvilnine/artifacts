@@ -262,7 +262,7 @@ function treeBranch(parent) {
     const open = S.expanded.has(p);
     return `<li><div class="trow">
         <button class="ttog${kids.length ? '' : ' leaf'}" type="button" data-tog="${esc(p)}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} ${esc(leafOf(p))}"${kids.length ? '' : ' tabindex="-1" aria-hidden="true"'}>${ic('chev')}</button>
-        <a href="${esc(projHash(p))}" data-drop="${esc(p)}" data-dragproj="${esc(p)}" draggable="true"${cur === p ? ' aria-current="page"' : ''}>${ic('folder', 'i fi')}<span class="nm">${esc(leafOf(p))}</span><b class="n" aria-label="${plural(info.descendants, 'file')}">${info.descendants}</b></a>
+        <a href="${esc(projHash(p))}" data-drop="${esc(p)}" data-dragproj="${esc(p)}" draggable="true"${cur === p ? ' aria-current="page"' : ''}>${ic(folderIcon(p), 'i fi')}<span class="nm">${esc(leafOf(p))}${isShared(p) ? '<span class="sr">, shared</span>' : ''}</span><b class="n" aria-label="${plural(info.descendants, 'file')}">${info.descendants}</b></a>
       </div>${kids.length && open ? `<ul>${treeBranch(p)}</ul>` : ''}</li>`;
   }).join('');
 }
@@ -297,17 +297,21 @@ $('tree').addEventListener('click', (e) => {
 function openProjectsSheet() {
   const box = document.createElement('div');
   const rows = [['#library', 'All files', S.items.length]];
-  for (const [p, info] of S.projects) rows.push([projHash(p), pathLabel(p), info.descendants]);
-  for (const [key, view] of views) rows.push(['#' + key, view.label, S.items.filter(view.has).length]);
-  rows.push(['#trash', 'Trash', '']);
-  box.innerHTML = `<label class="field"><input type="search" aria-label="Search project paths" placeholder="Search project paths" autocomplete="off"></label>
-      <ul class="plist"></ul>
+  for (const [p, info] of S.projects) rows.push([projHash(p), pathLabel(p), info.descendants, folderIcon(p)]);
+  // The views the sidebar shows: the ones that hold something, and the one on screen.
+  for (const [key, view] of views) {
+    const n = S.items.filter(view.has).length;
+    if (S.route.name === key || (n && (key !== 'unfiled' || S.projects.size))) rows.push(['#' + key, view.label, n, view.icon]);
+  }
+  if (S.trashCount > 0 || S.route.name === 'trash') rows.push(['#trash', 'Trash', '', 'trash']);
+  box.innerHTML = `<label class="field"><input type="search" aria-label="Search projects" placeholder="Search projects" autocomplete="off"></label>
+      <ul class="plist flat"></ul>
       <button class="btn" type="button" data-newproj="" data-close>${ic('folder-plus')}New project</button>`;
   const input = qs('input', box), list = qs('ul', box);
   function filter() {
     const query = input.value.trim().toLowerCase().replace(/\s*\/\s*/g, '/');
     list.innerHTML = rows.filter(([, name]) => name.toLowerCase().replaceAll(' / ', '/').includes(query))
-      .map(([href, name, n]) => `<li><a class="mi" title="${esc(name)}" href="${esc(href)}"${href === locKey(S.route) ? ' aria-current="page"' : ''} data-close>${ic(href === '#library' ? 'files' : href === '#trash' ? 'trash' : views.get(href.slice(1))?.icon || 'folder')}<span class="nm">${esc(name)}</span><span class="n">${n}</span></a></li>`).join('')
+      .map(([href, name, n, icon = 'files']) => `<li><a class="mi" title="${esc(name)}" href="${esc(href)}"${href === locKey(S.route) ? ' aria-current="page"' : ''} data-close>${ic(icon)}<span class="nm">${esc(name)}</span>${icon === 'folder-shared' ? '<span class="badge">Shared</span>' : ''}<span class="n">${n}</span></a></li>`).join('')
       || '<li role="status">No matches</li>';
     list.scrollTop = 0;
   }

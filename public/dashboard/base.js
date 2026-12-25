@@ -297,6 +297,7 @@ const S = {
   projects: new Map(),     // path -> {path, count, descendants, updatedAt}
   projectsApi: null,       // true once /api/projects answers; false on an older server
   localFolders: new Set(), // empty folders made on an older server, kept for this tab only
+  shared: new Set(),       // projects where opening one locked file opens the others
   baseUrl: location.origin,
   frame: { enabled: true, default: true },
   previewsAuto: false,

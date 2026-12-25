@@ -241,7 +241,7 @@ dialog:has(> #toasts .toast.on) .dlg { max-height: calc(100dvh - 2 * var(--msg-h
 /* ---- dialogs: one primitive, native modal; a bottom sheet on phones ---- */
 dialog { border: 0; padding: 0; background: transparent; color: var(--ink); max-width: calc(100vw - var(--s7)); max-height: calc(100dvh - var(--s7)); overflow: visible; border-radius: var(--r-sheet); box-shadow: var(--lift-dialog); }
 dialog::backdrop { background: var(--scrim); }
-.dlg { --ear: var(--s6); --pad: var(--s6); position: relative; width: var(--dlg); max-width: 100%; max-height: calc(100dvh - var(--s8)); overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-sheet); padding: var(--pad); clip-path: polygon(0 0, calc(100% - var(--ear)) 0, 100% var(--ear), 100% 100%, 0 100%); }
+.dlg { --ear: var(--s6); --pad: var(--s6); scroll-padding-bottom: calc(var(--s8) * 2); position: relative; width: var(--dlg); max-width: 100%; max-height: calc(100dvh - var(--s8)); overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-sheet); padding: var(--pad); clip-path: polygon(0 0, calc(100% - var(--ear)) 0, 100% var(--ear), 100% 100%, 0 100%); }
 .dlg.narrow { width: var(--dlg-narrow); }
 .dlg::after { content: ''; position: absolute; top: 0; right: 0; width: var(--ear); height: var(--ear); background: linear-gradient(to top right, var(--fold) calc(50% - .75px), var(--hair) calc(50% - .75px) 50%, transparent 50%); border-bottom-left-radius: var(--r-file); }
 .dlg-h { display: flex; align-items: flex-start; gap: var(--s3); margin-bottom: var(--s4); }
@@ -282,6 +282,13 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
 .plist .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plist .n { font: var(--t-code); color: var(--faint); }
 .plist svg.i { width: var(--i-s); height: var(--i-s); color: var(--faint); }
+
+/* A shared project can let more people in: said where one is picked. */
+.shared-note, [data-field=project] .hint:not(:empty) { margin: var(--s2) 0 var(--s3); padding: var(--s2) var(--s3); border-radius: var(--r-ctl); background: var(--warn-bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent); font: var(--t-small); color: var(--ink); overflow-wrap: anywhere; }
+.plist .badge { margin-left: auto; flex: none; }
+.plist .badge + .n { margin-left: 0; }
+/* A sheet scrolls as one: no list inside it with a scroll of its own. */
+.plist.flat { max-height: none; overflow: visible; }
 
 /* ---- panels, chips, badges, tags ---- */
 .panel { background: var(--paper); border-radius: var(--r-panel); padding: var(--s5); box-shadow: inset 0 0 0 1px var(--line), inset 0 1px 0 var(--rim); margin-bottom: var(--s4); min-width: 0; }

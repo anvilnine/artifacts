@@ -14,7 +14,7 @@ const VIS_HELP = {
   public: () => 'Anyone with the address. Never listed, and search engines are told not to index it.',
 };
 function projectOptions(sel, current, withNew) {
-  sel.innerHTML = '<option value="">No project</option>' + allPaths().map((p) => `<option value="${esc(p)}">${esc(pathLabel(p))}</option>`).join('')
+  sel.innerHTML = '<option value="">No project</option>' + allPaths().map((p) => `<option value="${esc(p)}">${esc(projectName(p))}</option>`).join('')
     + (withNew ? '<option value="__new__">New project…</option>' : '');
   sel.value = current && S.projects.has(current) ? current : '';
 }
@@ -25,9 +25,11 @@ function syncNewProject() {
   $('projectNew').hidden = !on;
   $('projectNewHint').hidden = !on;
 }
+$('projectNew').addEventListener('input', () => tellShared());
 $('project').addEventListener('change', () => {
   NEW.touched.add('project');
   syncNewProject();
+  tellShared();
   if ($('project').value === '__new__') {
     if (!$('projectNew').value) $('projectNew').value = currentProject() ? currentProject() + '/' : '';
     $('projectNew').focus();
@@ -63,6 +65,13 @@ function syncVis() {
     ? 'A private link stops working after a while, so a printed link or QR code would stop too. Pick Public for anything printed.'
     : VIS_HELP[v]();
   $('passwordWrap').hidden = v !== 'password';
+  tellShared();
+}
+// The form's own sentence about a shared project, beside who can open the file.
+function tellShared() {
+  const to = $('project').value === '__new__' ? normPath($('projectNew').value) : $('project').value;
+  const vis = (qs('input[name=vis]:checked') || {}).value || 'private';
+  sharedNote($('sharedHint'), widens([{ visibility: vis }], to));
 }
 function syncNewFields() {
   const src = srcNow();
@@ -390,7 +399,8 @@ async function replaceInstead(spec, slug, onProgress) {
   }
   const createdAt = a.createdAt;
   const guard = spec.kind === 'app' ? guardBox(spec.type, false) : null;
-  const v = await ask({ title: nameOf(a) + ' is already in your library', body: 'Publish this as a new version of it, or as a separate copy with its own link?', node: guard && !guard.el.hidden ? guard.el : undefined, choices: [
+  const moved = 'project' in meta ? widens([{ ...a, ...(vis && { visibility: vis }) }], meta.project) : '';
+  const v = await ask({ title: nameOf(a) + ' is already in your library', body: 'Publish this as a new version of it, or as a separate copy with its own link?' + (moved ? ' ' + moved : ''), node: guard && !guard.el.hidden ? guard.el : undefined, choices: [
     { value: 'replace', label: 'New version of “' + titleOf(a) + '”', desc: 'Same link, new content. ' + (changes.length ? 'Also applies the ' + changes.join(', ') + ' you set.' : 'Keeps who can open it, the project and the title.') },
     { value: 'copy', label: 'Publish a copy', desc: 'A new file with a new link. The old one stays as it is.' },
   ], current: 'replace', okText: 'Continue' });

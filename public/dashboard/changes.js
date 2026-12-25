@@ -322,9 +322,18 @@ async function restoreFiles(list) {
   return ok;
 }
 
-async function moveFiles(slugs, to) {
+// Shows the sentence about a shared project under a picker, or takes it away.
+function sharedNote(el, text) {
+  if (el.hidden === !text && el.textContent === text) return;
+  el.textContent = text;
+  el.hidden = !text;
+  if (text) el.scrollIntoView({ block: 'nearest' });
+}
+// told: the screen that picked the project has said the sentence about a shared one already.
+async function moveFiles(slugs, to, opts) {
   const list = slugs.map(bySlug).filter((a) => a && (a.project || '') !== to);
   if (!list.length) return toast('Already in ' + pathLabel(to) + '.');
+  if (!(opts && opts.told) && widens(list, to) && !(await confirmDlg('Move into a shared project?', widens(list, to), 'Move'))) return false;
   const before = new Map(list.map((a) => [a.slug, a.project || '']));
   return changeMany(list, {
     patch: () => ({ project: to }),
