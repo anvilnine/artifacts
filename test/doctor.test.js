@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { runDoctor } from '../lib/doctor.js';
 import { computer } from './helpers/computer.js';
@@ -186,6 +187,50 @@ test('an entry that looks right and does not start is a fault', async (t) => {
   }
 });
 
+// What a private certificate needs. Dropped, doctor gives the same useless advice for ever.
+test('an entry is started with the certificate setting it has', async (t) => {
+  const state = await startFakeConnect(t, { override: keyless });
+  state.decision = 'allow';
+  const pc = await computer({ agents: ['claude', 'opencode'], platform: process.platform });
+  assert.equal((await pc.run('connect', state.origin)).status, 0);
+  const copy = path.join(pc.home, 'copy');
+  await fs.mkdir(copy);
+  await fs.writeFile(path.join(copy, 'package.json'), '{"name":"artifacts-host","type":"module"}');
+  await fs.writeFile(path.join(copy, 'cli.js'), `if (!process.env.NODE_EXTRA_CA_CERTS) process.exit(1); await import(${JSON.stringify(pathToFileURL(pc.io.cli).href)});`);
+  const env = { NODE_EXTRA_CA_CERTS: path.join(pc.home, 'authority.pem') };
+  const claude = path.join(pc.home, '.claude.json');
+  const open = path.join(pc.home, '.config', 'opencode', 'opencode.jsonc');
+  const [one, two] = await Promise.all([claude, open].map(async (file) => JSON.parse(await fs.readFile(file, 'utf8'))));
+  one.mcpServers.dropkiln.args[0] = two.mcp.dropkiln.command[1] = path.join(copy, 'cli.js');
+  Object.assign(one.mcpServers.dropkiln, { env });
+  Object.assign(two.mcp.dropkiln, { environment: env });
+  await fs.writeFile(claude, JSON.stringify(one));
+  await fs.writeFile(open, JSON.stringify(two));
+  const { text } = await doctor(pc, state.origin);
+  assert.doesNotMatch(text, /FAIL/);
+});
+
+// Following the advice for one fault must not make another, or end a connection without a word.
+test('a blocked /mcp is one fault, and an entry of another server is named as such', async (t) => {
+  let blocked = true;
+  const { state, pc } = await connected(t, (seen, now, send) => {
+    if (!blocked || seen.url !== '/mcp') return keyless(seen, now, send);
+    send(403, {});
+    return true;
+  });
+  const { text } = await doctor(pc, state.origin, { opts: { json: true } });
+  assert.deepEqual(JSON.parse(text).checks.filter((check) => check.status === 'fail').map((check) => check.check), ['mcp']);
+  blocked = false;
+  const file = path.join(pc.home, '.claude.json');
+  const settings = JSON.parse(await fs.readFile(file, 'utf8'));
+  delete settings.mcpServers.dropkiln;
+  await fs.writeFile(file, JSON.stringify(settings));
+  const other = await startFakeConnect(t, { override: keyless });
+  other.decision = 'allow';
+  await pc.run('connect', other.origin);
+  assert.ok((await doctor(pc, state.origin)).text.includes(`entry belongs to ${other.origin} now`));
+});
+
 test('a full server is a fault, and room that cannot be known is said so', async (t) => {
   let full;
   const { state, pc } = await connected(t, (seen, st, send, ...rest) => {
@@ -193,7 +238,7 @@ test('a full server is a fault, and room that cannot be known is said so', async
     send(200, { ...st.keys.get(seen.key), mode: 'active', ...(full !== undefined && { full }) });
     return true;
   });
-  assert.doesNotMatch((await doctor(pc, state.origin)).text, /All is well/);
+  assert.doesNotMatch((await doctor(pc, state.origin)).text, /Every check passed/);
   full = 'files';
   const { status, text } = await doctor(pc, state.origin);
   assert.equal(status, 1);
