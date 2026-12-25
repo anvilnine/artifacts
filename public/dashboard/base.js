@@ -656,13 +656,13 @@ function copyLink(a) {
   if (expired(a)) return toast(nameOf(a) + ' has ended. Set a later end date, or remove it, before sharing it.', { error: true });
   if (a.visibility !== 'private') {
     const url = canonicalLink(a);
-    copyText(url).then((ok) => { if (!ok) return copyByHand(url); toast(copyMessage(a, url)); offerSender(); });
+    copyText(url).then((ok) => { if (!ok) return copyByHand(url); toast(copyMessage(a, url)); offerFirst(a, url); });
     return;
   }
   let minted = null;
   const p = mintLink(a).then((u) => (minted = u));
   copyText(p).then((ok) => {
-    if (ok && minted) { toast(copyMessage(a, minted)); return offerSender(); }
+    if (ok && minted) { toast(copyMessage(a, minted)); return offerFirst(a, minted); }
     if (minted) return copyByHand(minted, 'Private link');
     p.catch((err) => {
       const why = err.message.replace(/\.?$/, '.');

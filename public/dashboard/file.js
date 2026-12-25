@@ -445,7 +445,7 @@ function leftLinks(a, { says, revision, after }) {
     if (!link) return;
     revised.link = link;
     draw();
-    offerSender();
+    offerFirst(a, link.url);
     qs('[data-act=send-message]', box)?.focus({ preventScroll: true });
   });
   draw();
@@ -1485,7 +1485,7 @@ async function linkDialog(a, pin, { title, copied, had } = {}) {
     + (pin.feedback ? ' and can answer. No account needed.' : '.') + (a.visibility === 'password' ? ' This link opens without the password.' : '') + ' ' + cutoffOf(dayOf(new Date(pin.expiresAt)), { keep: pin.expiresAt }).says;
   const closed = ask({ title: title || (here ? 'Test link ready' : 'Send this to your client'), body, node: box, noOk: true, cancelText: 'Done', focus: qs('button', link) });
   // Inside the dialog, which is open by now.
-  if (copied) offerSender();
+  if (copied) offerFirst(a, pin.url);
   await closed;
   const name = input.value.trim();
   if (name !== (pin.name || '')) {
@@ -1550,7 +1550,7 @@ async function sendRevision(a, button, kind) {
   if (!link || FILE.revised !== revised) return;
   revised.link = link;
   repaint();
-  if (!qs('dialog[open]')) offerSender();
+  if (!qs('dialog[open]')) offerFirst(a, link.url);
 }
 // Copies the link of that kind, and says what it is. Null when there is none.
 async function revisionLink(a, button, kind, revision, after) {
@@ -1625,7 +1625,7 @@ async function pinChange(a, id, what) {
     if (!(await copyText(pin.url))) return copyByHand(pin.url, 'Link');
     const here = onlyHere(pin.url);
     toast(here ? 'Copied ' + called + ' for testing. ' + reachText(here) : 'Copied ' + called + '. It ends on ' + fmtFull(pin.expiresAt) + '.');
-    return offerSender();
+    return offerFirst(a, pin.url);
   }
   if (what === 'date') {
     const latest = FILE.pinList?.latestExpiry, box = document.createElement('div');

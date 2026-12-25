@@ -680,6 +680,31 @@ function offerSender() {
     $('toasts').insertBefore(row, $('toast'));
   }
 }
+// After the first link a library hands out, once: that link with the words around it. The line about
+// the sender waits for the next one.
+function offerFirst(a, url) {
+  if (hasSeen('message') || onlyHere(url)) return offerSender();
+  markSeen('message');
+  const dialog = qsa('dialog[open]').pop();
+  const row = document.createElement('div');
+  row.className = (dialog ? '' : 'toast on ready ') + 'sender-line first-message';
+  row.setAttribute('role', 'status');
+  // A review link opens without the password, so only the file's own address says there is one.
+  const asks = a.visibility === 'password' && url === canonicalLink(a) ? ' It asks for a password, which I send separately.' : '';
+  // The link ends its own line: a full stop right after it could be taken as part of it.
+  const message = 'Here is ' + titleOf(a) + ': ' + url + '\nIt opens in your browser, no account needed.' + asks;
+  row.innerHTML = `<span class="msg">Sending it to somebody?</span><button class="btn sm" type="button" data-say>${ic('note')}Copy with a message</button><button class="btn btn-ghost sm ib" type="button" data-x aria-label="Close">${ic('x')}</button>`;
+  qs('[data-say]', row).addEventListener('click', () => copyText(message).then((ok) => { if (!ok) copyByHand(message, 'Message'); else announce('Message copied.'); }));
+  row._done = () => row.remove();
+  qs('[data-x]', row).addEventListener('click', () => row.remove());
+  if (dialog) {
+    qs('.dlg', dialog).append(row);
+    dialog.addEventListener('close', () => row.remove(), { once: true });
+  } else {
+    placeToasts();
+    $('toasts').insertBefore(row, $('toast'));
+  }
+}
 // The page itself, small, drawn the way the file page draws it (file.js). `source` is what was just
 // published, when it is still at hand.
 function paintPage(box, a, source) {

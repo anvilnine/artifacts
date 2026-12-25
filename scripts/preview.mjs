@@ -525,6 +525,16 @@ const CHANGES = [
     p.done = () => api('DELETE', `/api/artifacts/${slug}`);
     await on(`#a/${slug}`, click('#vFile [data-act=revise]'), click('#dAsk .paste summary'), (q) => q.fill('#dAsk textarea', page('Autumn menu', 'Made up, second round.', ['Soup', 'Pie', 'Cake'])), click('#dAskOk'), wait('#freshResult'))(p);
   }],
+  ['first-link-message', on('#a/launch-checklist', call(() => { START.info.seen = []; offerFirst(bySlug('launch-checklist'), 'https://files.example.com/a/launch-checklist'); }), wait('.first-message'))],
+  // What a client sees: the sheet as it opens, and what they can keep after sending.
+  ['answer-sheet', (p) => clientSheet(p)],
+  ['answer-sent', async (p) => {
+    await clientSheet(p);
+    await click('[data-decision=needs-changes]')(p);
+    await p.fill('#answerNote', 'Please make it seven.');
+    await click('#answerSend')(p);
+    await wait('#receiptCopy')(p);
+  }],
   ['connect-approve', async (p) => {
     // One request serves every size: looking it up does not use it up.
     connectCode ??= (await (await fetch(`${p.base}/api/auth/connect/start`, {

@@ -369,6 +369,8 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
 .sender-line:not(.toast) { display: flex; align-items: center; gap: var(--s3); margin-top: var(--s4); padding: var(--s2) var(--s2) var(--s2) var(--s4); border-radius: var(--r-panel); background: var(--well); font: var(--t-small); }
 .sender-line .msg { flex: 1; min-width: 0; }
 .sender-line a { color: var(--acc-t); font: var(--t-label); white-space: nowrap; }
+.first-message { flex-wrap: wrap; }
+.first-message .msg { flex: 1 1 10rem; }
 .tagbox { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); width: 100%; min-height: var(--ctl); padding: var(--s-row) var(--s1); border: 1.5px solid var(--edge); border-radius: var(--r-ctl); background: var(--paper); cursor: text; }
 .tagbox:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .tagchip { display: inline-flex; align-items: center; gap: var(--s-row); height: var(--ctl-in); padding: 0 0 0 var(--s2); border-radius: var(--r-ctl); background: var(--fold); color: var(--ink); font: var(--t-code); }
