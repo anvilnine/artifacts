@@ -1286,6 +1286,8 @@ function mergeRows(rows) {
     S.items = S.items.filter((a) => here.has(a.slug));
     deskFiles = deskFiles.filter((a) => here.has(a.slug));
   }
+  // An empty library has nothing to keep still: its first files show at once.
+  if (!S.items.length && incoming.size) return firstArrivals([...incoming.values()]);
   FRESH.waiting = incoming;
   if (desk) syncWhich();
   deriveProjects();
@@ -1326,8 +1328,7 @@ function syncArrivals() {
   button.hidden = !n || !isDesk(S.route);
   if (n) qs('span', button).textContent = plural(n, 'new file');
 }
-$('arrivals').addEventListener('click', () => {
-  const fresh = [...FRESH.waiting.values()];
+function takeArrivals(fresh) {
   FRESH.waiting.clear();
   for (const a of fresh) {
     S.items.push(a);
@@ -1335,14 +1336,30 @@ $('arrivals').addEventListener('click', () => {
     S.landed.add(a.slug);
     S.rank.set(a.slug, -(++S.rankSeq));
   }
+  deriveProjects();
   renderAll();
   syncArrivals();
+  setTimeout(() => qsa('.card.landed').forEach((c) => c.classList.remove('landed')), 1700);
+}
+// The focus stays where it is, unless it was on the empty screen that just went.
+function firstArrivals(fresh) {
+  const held = $('vEmpty').contains(document.activeElement);
+  takeArrivals(fresh);
+  if (held) $('main').focus({ preventScroll: true });
+  // On a small screen the first steps fill it, and the file would be under them.
+  const card = fileElements.get(S.shown[0]);
+  if (card && card.getBoundingClientRect().bottom > innerHeight * 0.8) card.scrollIntoView({ block: 'center' });
+  // Connect says for itself that the first file arrived.
+  if (isDesk(S.route)) toast(fresh.length === 1 ? labelOf(fresh[0]) + ' is in your library.' : plural(fresh.length, 'file') + ' are in your library.', { said: true });
+}
+$('arrivals').addEventListener('click', () => {
+  const fresh = [...FRESH.waiting.values()];
+  takeArrivals(fresh);
   const first = fileElements.get(S.shown.find((s) => fresh.some((a) => a.slug === s)));
   if (first) {
     first.scrollIntoView({ block: 'nearest' });
     qs('.ttl, .t a', first)?.focus({ preventScroll: true });
   }
-  setTimeout(() => qsa('.card.landed').forEach((c) => c.classList.remove('landed')), 1700);
 });
 $('offlineRetry').addEventListener('click', async (e) => {
   const done = busy(e.currentTarget, 'Trying…');

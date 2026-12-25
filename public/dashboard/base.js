@@ -494,6 +494,13 @@ function toast(msg, opts) {
   $('toastMsg').textContent = msg;
   t.classList.toggle('err', !!opts.error);
   t.setAttribute('role', opts.error ? 'alert' : 'status');
+  t.setAttribute('aria-live', 'polite');
+  // A message that was not on screen is not always read, so `said` hands it to the standing region.
+  if (opts.said) {
+    t.removeAttribute('role');
+    t.setAttribute('aria-live', 'off');
+    announce(msg);
+  }
   t.classList.remove('on');
   void t.offsetWidth;
   t.classList.add('on');
