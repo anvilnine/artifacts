@@ -12,6 +12,7 @@
 - **Password files:** the API, MCP and CLI now give the link without the key. A script that sends that link to people who do not have the password must ask for `url_without_password`.
 - Browsers may now keep a copy of private files and ask the server before each use. Set `PRIVATE_NO_STORE=1` before the update to keep the old behaviour.
 - A file with a damaged record now takes a place under `MAX_LIVE_FILES`. A full server can refuse uploads until you repair or remove it.
+- **Docker Compose:** every setting in `.env` now reaches the server. Until now most of them, such as `CONTENT_URL`, `STORAGE_LIMIT_MB` and `STORAGE_BACKEND`, were dropped without a word. Look through your `.env` before you update: a storage backend you once wrote there now counts.
 - `/llms.txt` and `/openapi.json` answer without a key. They show your address, formats and limits. Set `AGENT_DOCS=off` to turn them off.
 - Stop the server and take a complete copy of your storage first. With SQLite copy `artifacts.db`, `artifacts.db-wal` and `artifacts.db-shm` together: the first one alone can be empty. [How to update](docs/deploy.md#update). If you go back to 1.9.2, [only read there](docs/deploy.md#go-back-to-an-older-version).
 
@@ -139,6 +140,7 @@
 
 ### Fixed
 
+- A private link that a rename had ended worked again when the file was renamed back. It stays ended now.
 - With SQLite, a copy of `artifacts.db` alone could be empty, also after a clean stop. A clean stop of this version puts everything into that file.
 - When storage did not answer while somebody opened a link, the whole server stopped. That request answers `500` now, and the server stays up.
 - **Slow, broken or full, the dashboard now says so.** It draws at once on a slow line and never takes a lost answer for being signed out or for an empty library. A React page that cannot be shown is not called live, and answers carry `shows: false` with the reason. "Make room" frees a place at the file limit. A failed change says what did not happen, a replaced zipped site warns that the old one is not kept, a closed server hands out no links, and a client whose viewer does not load can try again or take the file.

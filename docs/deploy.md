@@ -26,6 +26,8 @@ Open http://localhost:3000 and create the admin account. To start again, run
 If the very first run stopped before it saved a key, rename the new `artifacts` folder and paste the commands again.
 
 For a public host, set `BASE_URL` in `.env` to its HTTPS address and run `docker compose up -d` again.
+Every other setting below works the same way, except `PORT`, the paths `DATA_DIR`, `SQLITE_PATH` and `GIT_WORK_DIR`,
+and the ones that need more programs in the image.
 
 Next, [create a Publish key and publish a page](../README.md#3-publish-something).
 
@@ -211,10 +213,8 @@ What to know before turning it on:
   list do not resolve either, and WebRTC is held to proxied UDP, which here means none.
 - A host on the list is reached directly, not through any HTTP proxy the server itself uses.
   Behind an egress proxy, either allow those hosts through or set `PREVIEW_ALLOW_HOSTS=` (empty).
-- jsx and tsx artifacts need `cdn.jsdelivr.net` (Babel) and `esm.sh` (React), and bpmn artifacts
-  need `cdn.jsdelivr.net` (the diagram viewer). With either left out of the list, those types are
-  not rendered at all and the dashboard keeps its drawn miniature. md and html render either way;
-  they only lose web fonts or a mermaid diagram.
+- React, BPMN and Markdown pages need no host on the list. A Mermaid diagram needs `cdn.jsdelivr.net`, and a
+  React page that imports other packages needs `esm.sh`.
 - A render that drew nothing is not stored: a screenshot of one flat colour, or a page whose
   viewer shell marked itself failed (the bpmn shell when bpmn-js did not load, the jsx shell on a
   script error), counts as a failed render. A failure on a CDN that is on the list but does not

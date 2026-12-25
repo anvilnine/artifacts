@@ -70,3 +70,15 @@ test('a renamed artifact does not hand its link to a new artifact on the old slu
   assert.equal((await srv.api('POST', '/api/artifacts', { slug: 'epoch-move', content: '<p>b</p>', visibility: 'private' })).status, 201);
   assert.equal(await opens(old), false, 'the old link opened the new artifact on the reused slug');
 });
+
+test('a link that a rename ended stays ended after a rename back', async (t) => {
+  const srv = await startServer();
+  t.after(() => srv.stop());
+
+  assert.equal((await srv.api('POST', '/api/artifacts', { slug: 'epoch-there', content: '<p>a</p>', visibility: 'private' })).status, 201);
+  const old = await linkFor(srv, 'epoch-there');
+  assert.equal((await srv.api('PATCH', '/api/artifacts/epoch-there', { slug: 'epoch-away' })).status, 200);
+  assert.equal((await srv.api('PATCH', '/api/artifacts/epoch-away', { slug: 'epoch-there' })).status, 200);
+  assert.equal(await opens(old), false, 'the old link opened the file again');
+  assert.ok(await opens(await linkFor(srv, 'epoch-there')), 'a link minted now should open');
+});
