@@ -181,6 +181,11 @@
           <button class="btn ib" type="button" id="tabProjects" data-projects title="Open project picker" aria-label="Open project picker" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
         </div>
         <div class="folder" id="folder">
+          <!-- Over the files and taking no room, so nothing moves when one of these appears. -->
+          <div class="floating">
+            <button class="btn sm" type="button" id="arrivals" hidden><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span></span></button>
+            <p class="offline" id="offline" role="status" hidden><svg class="i" aria-hidden="true"><use href="#i-off"/></svg><span></span><button class="btn sm" type="button" id="offlineRetry">Try again</button></p>
+          </div>
           <div class="filters quiet" id="filters">
             <span class="fsel"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><label class="sr" for="fType">Filter by type</label><select id="fType" data-k="type"><option value="-">Type</option></select></span>
             <span class="fsel"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><label class="sr" for="fVis">Filter by access</label><select id="fVis" data-k="vis"><option value="-">Access</option></select></span>
@@ -200,11 +205,6 @@
             <button class="btn wide-only" type="button" id="bTrash"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg><span>Trash</span></button>
             <button class="btn" type="button" id="bMore" aria-label="More actions" aria-haspopup="menu" aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg><span>More</span></button>
             <button class="btn ib" type="button" id="bClear" aria-label="Clear selection"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
-          </div>
-          <!-- Over the files and taking no room, so nothing moves when one of these appears. -->
-          <div class="floating">
-            <button class="btn sm" type="button" id="arrivals" hidden><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span></span></button>
-            <p class="offline" id="offline" role="status" hidden><svg class="i" aria-hidden="true"><use href="#i-off"/></svg><span></span><button class="btn sm" type="button" id="offlineRetry">Try again</button></p>
           </div>
           <div id="items"></div>
         </div>
