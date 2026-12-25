@@ -378,6 +378,9 @@ dashboard address instead, you also get in over HTTPS. Over plain HTTP the brows
 opened the link, so the server gives no key: a private file answers 404 and a password file asks for its
 password.
 
+Signing out does not close files or pins you already opened in that browser. They can stay open there for up to
+7 days. Rotate a file's link to end that sooner.
+
 ### Limits
 
 Every setting here is optional. Leave them all unset to keep the built-in limits.
@@ -386,7 +389,7 @@ Every setting here is optional. Leave them all unset to keep the built-in limits
 |---|---|
 | `STORAGE_LIMIT_MB` | Refuses an upload that would take the total over this. Live files, old versions, [pins](api.md#private-pins), feedback, preview images and Trash all count. Each stored file counts 4 KB on top of its own size, because that is what a tiny one can take on disk. |
 | `MAX_LIVE_FILES` | Refuses a new file at this count. Disabled and expired files count, and so does a file whose stored record is damaged. Files in Trash do not, and restoring one needs a free place. |
-| `UPLOAD_MAX_MB` | Largest request body. It can only lower the built-in limits: 10 MB for JSON, 50 MB for a zip, `APP_MAX_MB` for an app build. |
+| `UPLOAD_MAX_MB` | Largest file. It can only lower the built-in limits: 10 MB for JSON, 50 MB for a zip, `APP_MAX_MB` for an app build. |
 | `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB` | Lower the zip limits of 2,000 files and 100 MB unpacked. |
 | `ALLOWED_TYPES` | Formats this server accepts, separated by commas: `html`, `jsx`, `tsx`, `md`, `pdf`, `bpmn`, `redirect`, `zip`, `apk`, `aab`, `ipa`, `dmg`, `pkg`, `msix`, `deb`. |
 | `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). A new pin, restoring an earlier version and reviewer feedback count as uploads. Pins you already shared follow the links. Signing in, downloading [live files](#what-you-can-take-out), editing details, renaming, deleting, revoking a pin and restoring from Trash work in all three. |
@@ -560,7 +563,7 @@ Files, links, keys, Trash and earlier versions still work there. Use it only to 
 - A ZIP site that an older version replaces counts as a file with no known size until you replace it again.
 - An older version ignores pins, feedback and revision checks. A change that ends pins does not end them there.
   [Revoke them again](api.md#private-pins) after the upgrade.
-- 1.9.0 does not count pins and feedback toward `STORAGE_LIMIT_MB`. Versions before it ignore the limits, the
+- 1.9.0 to 1.9.2 do not count pins and feedback toward `STORAGE_LIMIT_MB`. Versions before them ignore the limits, the
   paused modes, `CONTENT_URL` and one-time sign-in.
 - A replacement, a restore or a new history limit rewrites the list of earlier versions without their draft
   names and build file names. Restoring such a build then uses the title of the file.

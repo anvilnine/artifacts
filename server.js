@@ -804,6 +804,11 @@ async function readStoredMeta(slug, { strict = false } = {}) {
   return null;
 }
 
+// A record that names another file says nothing about the content beside it, so nothing replaces that.
+function assertOwnRecord(slug, meta) {
+  if (meta.slug !== slug) throw new ApiError(409, `The record of "${slug}" names another file. Repair or remove ${slug}/meta.json in storage.`, 'record_damaged');
+}
+
 // One 404 shape for every serve-path miss (missing, disabled, locked-private, wrong slug)
 // so an unauthenticated caller cannot distinguish them — no existence oracle.
 function notFound(res) {
@@ -1120,6 +1125,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
     if (stored && !(trashDeadline(stored.trashedAt) <= Date.now())) throw taken();
   }
   if (replace && !existing) throw await noArtifact(finalSlug);
+  if (replace) assertOwnRecord(finalSlug, existing);
   // A page that was left open can name a file that another one has replaced since.
   if (replace) checkUpdatedAt(existing, undefined, input.createdAt);
   // A new build replaces a build. Turning a page or a site into an install page through this
@@ -1310,6 +1316,8 @@ const roomFor = (content, isNew) => ({ files, record }, work) =>
 // Both addresses, because a link on the dashboard's address is sent on to the artifact address.
 const loops = (target, slug) => [ARTIFACT_URL, BASE_URL].some((base) => pointsAtOwnSlug(target, slug, base));
 
+const JSON_MAX_BYTES = 10 * 1024 * 1024;
+
 async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false } = {}) {
   const ttlMs = capLifetime(input.ttl);
   const { content, type = 'html', title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf } = input;
@@ -1339,6 +1347,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     throw new ApiError(400, `type must be one of: ${TYPES.join(', ')}`);
   }
   limits.accept(type);
+  if (type !== 'pdf') limits.acceptSize(Buffer.byteLength(content), JSON_MAX_BYTES); // a pdf has a limit of its own
   // App builds run 20 to 200 MB, past what a JSON body carries, so they have an endpoint of
   // their own that takes the raw file.
   if (isAppType(type)) {
@@ -1348,6 +1357,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     );
   }
   const existing = replace ? await readMeta(finalSlug) : await claimSlug(finalSlug);
+  if (replace && existing) assertOwnRecord(finalSlug, existing);
   if (existing && !replace) {
     throw new ApiError(409, `slug "${finalSlug}" already exists`);
   }
@@ -1657,8 +1667,9 @@ async function copyArtifact(source, sourceSlug, targetSlug, body, keyId) {
   }
   seedTokenEpoch(meta);
   await limits.write({ ...(await limits.sizeOf(source)), record: recordSize(meta), isNew: true }, async () => {
-    // Copy content first; meta.json is written LAST as the commit marker (copySlug skips it).
-    await storage.copySlug(sourceSlug, targetSlug);
+    // Copy content first; meta.json is written LAST as the commit marker (both copies skip it).
+    if (source.type === 'zip') await zipSites.copy({ ...source, slug: sourceSlug }, targetSlug);
+    else await storage.copySlug(sourceSlug, targetSlug);
     // copySlug carries every content object under the namespace and prunes nothing, so a source
     // that collected orphans before the type-change cleanup existed hands them to the copy. A
     // brand-new slug should not start life holding dead bytes, and the git backend would commit
@@ -2278,6 +2289,9 @@ app.use((req, res, next) => {
 // Sends a dashboard-address link to the artifact address. The owner's session does not go along, so
 // a signed-in owner gets a key that lasts just long enough to open the page.
 async function sendToContentHost(req, res) {
+  // Any page can have Chromium load this link ahead of time, and that looks like a typed address. An
+  // error makes the browser ask again when the owner really opens it.
+  if (/prefetch/i.test(req.get('sec-purpose') || req.get('purpose') || '')) return res.set('Cache-Control', 'no-store').status(503).end();
   const url = new URL(req.originalUrl, ARTIFACT_URL);
   const slug = req.path.split('/')[2];
   // The key is only for a click in the dashboard or a typed address. When a page on another address
@@ -2336,7 +2350,7 @@ app.use((req, res, next) => {
 // The credential test lowercases the path rather than reading it as sent. Case sensitive
 // routing means `/API/auth/login` matches no route and 404s, but this comparison runs before
 // routing, and a 404 that buffered 10 MB first is still the flood.
-const jsonPublish = express.json({ limit: limits.uploadMax(10 * 1024 * 1024) });
+const jsonPublish = express.json({ limit: limits.jsonMax(JSON_MAX_BYTES) });
 const jsonCredential = express.json({ limit: '16kb' });
 const jsonSmall = express.json({ limit: BIG_BODY_BYTES });
 app.use((req, res, next) => {
@@ -3810,7 +3824,7 @@ app.delete('/api/projects', requireAuth('publish'), async (req, res, next) => {
 // hostname). Reading it here keeps the QR dialog from calling /link, which would mint a
 // capability token just to print a URL. It is not config: PUT ignores it.
 app.get('/api/config', requireAuth('read'), (req, res) => {
-  res.json({ ...config.current, baseUrl: BASE_URL, artifactUrl: ARTIFACT_URL, previews: { auto: Boolean(PREVIEW_CHROMIUM) }, limits: limits.settings });
+  res.json({ ...config.current, baseUrl: BASE_URL, artifactUrl: ARTIFACT_URL, previews: { auto: Boolean(PREVIEW_CHROMIUM) && limits.mode !== 'closed' }, limits: limits.settings });
 });
 
 app.put('/api/config', requireAuth('full'), async (req, res, next) => {

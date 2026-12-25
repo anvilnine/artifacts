@@ -177,3 +177,24 @@ test('at start the sweep takes only folders nothing needs', async (t) => {
   assert.equal(await fs.readFile(at('album', live, 'index.html'), 'utf8'), 'live');
   assert.equal((await fetch(pin.url.replace(first.base, server.base), { redirect: 'manual' })).status, 302);
 });
+
+test('a copy takes the live site and its picture, and no replaced folder', async (t) => {
+  const s = await startServer();
+  t.after(() => s.stop());
+  const at = (...parts) => path.join(s.dataDir, 'artifacts', ...parts);
+  const files = { 'index.html': 'live', 'meta.json': 'mine', 'versions/one.html': 'one' };
+  await s.api('POST', '/api/artifacts/zip?slug=album', zip(files), { 'Content-Type': 'application/zip' });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  assert.equal((await s.api('PUT', '/api/artifacts/album/preview', png, { 'Content-Type': 'image/png' })).status, 200);
+  const live = `site-${JSON.parse(await readFile(at('album', 'meta.json'), 'utf8')).siteId}`;
+  const names = async (slug) => (await fs.readdir(at(slug), { recursive: true })).sort();
+  await s.api('POST', '/api/artifacts/album/duplicate', { slug: 'plain' });
+  for (const old of ['site', 'site-00000000-0000-4000-8000-000000000001']) {
+    await fs.mkdir(at('album', old));
+    await fs.writeFile(at('album', old, 'index.html'), 'old');
+  }
+  assert.equal((await s.api('POST', '/api/artifacts/album/duplicate', { slug: 'copy' })).status, 201);
+  assert.deepEqual(await names('copy'), await names('plain'));
+  for (const [name, body] of Object.entries(files)) assert.equal(await readFile(at('copy', live, name), 'utf8'), body);
+  assert.deepEqual(Buffer.from(await (await s.api('GET', '/api/artifacts/copy/preview')).arrayBuffer()), png);
+});

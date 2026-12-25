@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 
-import { makeIpa } from './helpers/app-builds.js';
+import { fixture, makeIpa } from './helpers/app-builds.js';
 import { startServer } from './helpers/server.js';
 
 // fetch() refuses to set Host, so these go through http.request at the server's real address.
@@ -105,9 +105,14 @@ test('only the owner\'s own click gets a key for a private link', async (t) => {
   await server.api('POST', '/api/artifacts', { slug: 'secret-page', type: 'html', content: 'x' });
   const { cookie } = await signIn(server);
   const open = async (site) => (await ask(server, 'dash', '/a/secret-page', { headers: { cookie, ...(site && { 'sec-fetch-site': site }) } })).headers.location;
-  for (const site of ['none', 'same-origin']) assert.match(await open(site), /[?&]k=/, String(site));
+  for (const site of ['none', 'same-origin']) assert.match(await open(site), /[?&]k=/, site);
   // Over plain HTTP a browser sends no Sec-Fetch-Site, also when another page asks.
   for (const site of [undefined, 'same-site', 'cross-site']) assert.doesNotMatch(await open(site), /[?&]k=/, String(site));
+  // A page can have the browser load the link early. That says "none" too.
+  for (const early of [{ 'sec-purpose': 'prefetch' }, { 'sec-purpose': 'prefetch;prerender' }, { purpose: 'prefetch' }]) {
+    const res = await ask(server, 'dash', '/a/secret-page', { headers: { cookie, 'sec-fetch-site': 'none', ...early } });
+    assert.deepEqual([res.status, res.headers.location], [503, undefined]);
+  }
 });
 
 test('a cookie another page planted does not hide the real unlock', async (t) => {
@@ -170,10 +175,11 @@ test('the dashboard session opens nothing on the files address', async (t) => {
   t.after(() => server.stop());
   const { revision } = await (await server.api('POST', '/api/artifacts', { slug: 'secret-page', type: 'md', content: 'x' })).json();
   const pin = await (await server.api('POST', '/api/artifacts/secret-page/pins', { expectedRevision: revision })).json();
+  await server.api('POST', '/api/artifacts/app?slug=secret-build', fixture('sample.apk'));
   // One host name with two ports shares its cookies, so the browser can send this one.
   const { cookie } = await signIn(server);
   const pinned = new URL(pin.url).pathname;
-  for (const route of ['/a/secret-page', '/a/secret-page?raw=1', '/a/secret-page/source', pinned, `${pinned}/view`]) {
+  for (const route of ['/a/secret-page', '/a/secret-page?raw=1', '/a/secret-page/source', '/a/secret-build', '/a/secret-build/source', pinned, `${pinned}/view`]) {
     assert.equal((await ask(server, 'files', route, { headers: { cookie } })).status, 404, route);
   }
 });

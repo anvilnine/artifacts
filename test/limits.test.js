@@ -137,6 +137,10 @@ test('formats, file count, body size and zip size are held over HTTP and MCP', a
   assert.equal((await server.api('POST', '/api/artifacts/zip?slug=site', site({ 'index.html': 'a', 'a.css': 'b', 'b.css': 'c' }), { 'Content-Type': 'application/zip' })).status, 400);
   assert.equal((await server.api('POST', '/api/artifacts/zip?slug=site', site({ 'index.html': 'a'.repeat(1.1 * MB) }), { 'Content-Type': 'application/zip' })).status, 400);
   assert.equal((await publish({ content: 'x'.repeat(1.1 * MB) })).status, 413);
+  // Quotes double in JSON. The file is what counts, and not the request around it.
+  const quoted = await publish({ slug: 'quoted', content: '"'.repeat(0.9 * MB) });
+  assert.equal(quoted.status, 201);
+  await server.api('DELETE', '/api/artifacts/quoted');
   assert.equal((await server.api('POST', '/api/artifacts/zip?slug=site', site({ 'index.html': 'a' }), { 'Content-Type': 'application/zip' })).status, 201);
 
   await t.test('at the file limit a new file is refused by every door and a replace still works', async () => {
@@ -248,6 +252,9 @@ test('no write goes over the storage limit by what it adds around its content', 
     const res = await server.api(method, `/api/artifacts/draft${route}`, { ...body, expectedRevision: old });
     assert.deepEqual([res.status, (await res.json()).currentRevision], [409, expectedRevision], 'a stale revision is named on a full server too');
   }
+  assert.equal((await server.api('PUT', '/api/artifacts/small', { type: 'md', content: 'y', title: 't'.repeat(9000) })).status, 413, 'a longer title');
+  assert.equal((await server.api('PUT', '/api/artifacts/small', { type: 'md', content: 'y' })).status, 413, 'the version it keeps');
+  assert.deepEqual((await json('GET', '/api/artifacts/small/versions')).versions, []);
   assert.equal(await free(), 8200, 'nothing refused was stored');
 
   await server.api('PATCH', '/api/artifacts/filler/versions', { limit: 1 });
@@ -304,6 +311,7 @@ test('paused uploads keep links up, and a closed server keeps only sign-in and d
       const picture = async () => Buffer.from(await (await server.api('GET', '/api/artifacts/page/preview')).arrayBuffer());
       const shown = await picture();
       assert.equal((await server.api('POST', '/api/artifacts/page/preview/refresh')).status, mode === 'closed' ? 403 : 200);
+      assert.equal((await (await server.api('GET', '/api/config')).json()).previews.auto, mode !== 'closed');
       if (mode === 'closed') assert.deepEqual(await picture(), shown, 'the picture is not replaced by the closed door');
       const source = await server.api('GET', '/api/artifacts/page/source');
       assert.equal(await source.text(), '<p>mine</p>');

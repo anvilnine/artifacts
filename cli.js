@@ -256,6 +256,15 @@ function printJson(value) {
   }
 }
 
+function isZip(bytes) {
+  try {
+    new AdmZip(bytes).getEntries();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function fail(message, status = null, detail, code = 1) {
   if (opts.json) {
     printJson({
@@ -769,7 +778,7 @@ switch (command) {
     }
     const body = Buffer.from(await res.arrayBuffer());
     if (!res.ok) fail(`${res.status} ${res.statusText}: ${body.toString('utf8').trim()}`);
-    if (/\.zip$/i.test(opts.output || '') && body.toString('latin1', 0, 2) !== 'PK') fail(`${args[0]} did not come back as a ZIP, so ${opts.output} was not written.`);
+    if (/\.zip$/i.test(opts.output || '') && !isZip(body)) fail(`${args[0]} did not come back as a ZIP, so ${opts.output} was not written.`);
     const revision = res.headers.get('X-Artifact-Revision');
     if (revision) console.error('revision:', revision);
     if (opts.output) {

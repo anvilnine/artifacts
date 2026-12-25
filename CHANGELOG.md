@@ -5,9 +5,9 @@
 ### Before you upgrade
 
 - Update the server before the CLI and your scripts. The new CLI stops when an older server cannot do what an option asks.
-- Some requests that used to succeed now return `409`: a change with an old `updatedAt`, `createdAt` or revision, and a write to a file in Trash or with a damaged record. The answer has a `reason` such as `artifact_in_trash`, `record_damaged` or `rename_unfinished`. A ZIP replacement in Trash used to return `404`. [All reasons](docs/api.md).
+- Some requests that used to succeed now return `409`: a change with an old `updatedAt`, `createdAt` or revision, a write to a file in Trash, and a delete of a file with a damaged record. The answer has a `reason` such as `artifact_in_trash`, `record_damaged` or `rename_unfinished`. A ZIP replacement in Trash used to return `404`. [All reasons](docs/api.md).
 - `artifacts publish` and `artifacts update` print the revision of a single file on stderr. The link stays alone on stdout.
-- Take a complete copy of your storage first. If you go back to 1.9.0, [only read there](docs/deploy.md#go-back-to-an-older-version).
+- Take a complete copy of your storage first. If you go back to 1.9.2, [only read there](docs/deploy.md#go-back-to-an-older-version).
 
 ### Added
 
@@ -44,21 +44,38 @@
 - With Git storage, a write whose push failed now reaches the remote on the next try, also after a restart. The next try used to report success without pushing. A working copy that is behind the remote catches up when the server starts. If the two went separate ways, every write is refused until you [reconcile them](docs/storage-github.md#when-the-copies-disagree).
 - A failed rename leaves the file at its old address. The exception is Git storage when only the push fails: the file is at the new address, and the next write sends the rename. Check both addresses before you retry. If the server stopped halfway, the next start finishes the rename or undoes it. If a restored backup brought the old address back meanwhile, a copy with newer text or feedback waits in Trash. With Git storage, a stop just before the commit can leave the file at both addresses.
 - Replacing an app build from an old dashboard tab is refused when a different file has taken the address since.
-- A file whose stored record is damaged can no longer be overwritten or deleted by a request to its address. The answer names the record to repair. Publishing to that address used to overwrite the file. Storage and file limits now count it, and **Settings → Usage** says so.
+- A file whose stored record is damaged can no longer be deleted by a request to its address. Storage and file limits now count it, and **Settings → Usage** says so.
 - After you publish a private file, the dashboard shows the date its key ends. The date was missing.
 - Details asks for a date when you enter only an expiry time.
 - Trash shows which file you are about to restore or delete when two have the same title. The buttons carry the title and slug for screen readers, and the question and the message after it show both. Questions in Details and the library do the same. Pins, versions and feedback show their ID, draft or date, projects show their full path, and API keys that share a name show their prefix.
-- With `CONTENT_URL` set, the artifact address no longer accepts your dashboard sign-in. If both addresses used one host name with two ports, an uploaded page could read your private files.
-- With `CONTENT_URL` set and plain HTTP, an uploaded page could make your browser unlock a private file for it. The dashboard now asks for a key itself. [What changes for a typed address](docs/deploy.md#a-separate-address-for-artifacts).
-- A false sign-in cookie planted by a page on a sibling host name no longer locks you out of the dashboard.
-- With `CONTENT_URL` set and `BASE_URL` on `127.0.0.1`, the dashboard address no longer serves artifacts.
-- The hourly clean-up on local storage could delete the live files of a zip site, if a hand-made copy of its folder named an older upload that was still there. It now looks only at records that name their own folder.
-- A storage limit now counts everything an upload, copy or restore adds, such as empty files, the stored record and both files of an HTML page. Uploads could go over it.
-- `artifacts source` with a read key downloads a zip site as a ZIP, also if the site has a page at `/source`. It used to save that page as the download. Without a key it saves nothing.
-- A `closed` server no longer replaces a preview image with a picture of its "unavailable" page.
 - The pull request comments in the [preview](docs/ci-preview.md) and Playwright workflows link to the artifact address when you use `CONTENT_URL`. Copy the workflow again to get this.
 - Keyboard focus moves to a neighbouring file after you restore or delete one in Trash, or move one to Trash from the library. It returns to the button you used after you replace content, repoint a redirect or upload a build. The page used to lose it.
 - Holding Enter presses a button once. Trash buttons are off while a request for that file runs.
+
+## 1.9.2
+
+This version fixes security and data-loss problems found in 1.9.0. Update if you use `CONTENT_URL`, keep zip sites on local storage or set a storage limit. Older versions have some of these problems too.
+
+### Fixed
+
+- **Private files, with `CONTENT_URL` on the dashboard's host name and another port.** The artifact address accepted your dashboard sign-in, so an uploaded page could read your private files when you opened it. It now accepts only the file's own key or password.
+- **Private files, with `CONTENT_URL` and both names under one domain, or one host name with two ports.** In Chromium, an uploaded page could make the browser load a private file's dashboard link ahead of time, and read the file. The page had to know the file's name, and you had to be signed in. The server now refuses such early loads.
+- **Private files, with `CONTENT_URL` over plain HTTP and both names under one domain.** An uploaded page could make your browser unlock a private file for it. The server gives no key any more when the browser does not say who asked. The dashboard asks for one itself. A typed dashboard address no longer opens a private file over plain HTTP. See [A separate address for artifacts](docs/deploy.md#a-separate-address-for-artifacts).
+- **Zip sites on local storage.** The hourly clean-up could delete the live files of a site for good. That needed a copy of its folder, made by hand inside `artifacts/`, that named an older upload which was still on disk. The clean-up now skips a record that names another folder.
+- **Files with a damaged record.** Publishing, copying or renaming to the address of such a file could overwrite it, and so could replacing a file whose record names another one. The server now answers 409 and names the record to repair.
+- **Shared computers.** On a server with one address, opening a private or password file from the dashboard left that file open in the browser after you signed out. Your sign-in alone now opens it, if you use the dashboard at `BASE_URL`.
+- With both names under one domain, an uploaded page could plant a false sign-in cookie and lock you out of the dashboard. The real one now counts.
+- With `CONTENT_URL` set and `BASE_URL` on `127.0.0.1`, the dashboard's address served artifacts, so an uploaded page could read private files there. It now sends them to the artifact address.
+- With `STORAGE_LIMIT_MB` set, uploads and copies could go over the limit. Empty files, the stored record and the second file of an HTML page were not counted in full, and a copy of a zip site took along replaced files that were still on disk. A server that is almost full may refuse an upload that 1.9.1 accepted.
+- With `SERVICE_MODE=closed`, refreshing a preview replaced it with a picture of the "unavailable" page. A closed server now draws no previews.
+- `artifacts source` saved a page as the download if a zip site had one at `/source`. With a read key you now get the ZIP. Without a key it saves nothing and says why.
+- With `CONTENT_URL` set, **Open what it loads** and the link after an upload led you to the 404 page or the password form of your own file. They now open it.
+
+## 1.9.1
+
+### Fixed
+
+- With `UPLOAD_MAX_MB` set, a file is measured by its own size. An HTML file with many quotes was refused below the limit, because the request around it was counted.
 
 ## 1.9.0
 

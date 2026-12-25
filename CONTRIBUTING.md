@@ -77,25 +77,25 @@ volumes and leaves images in the local cache. If a pull returns `unauthorized`, 
 Publish after the image, because the registry reads the image to check who owns the name. The
 commands below were written without access to the registry. Compare them with `mcp-publisher --help`
 and the [authentication guide](https://modelcontextprotocol.io/registry/authentication) the first time.
-Replace `1.9.0` with the release version. Do not publish from `v1.8.0` or an earlier tag, because its
+Replace `1.10.0` with the release version. Do not publish from `v1.9.2` or an earlier tag, because its
 `server.json` still has the former title and lacks the settings a client needs.
 
 1. Set the GHCR package to **Public**, as above.
 2. Make the release from a clean, up to date `main`, then wait for the `docker` job of the tag. It
-   pushes the `1.9.0` image that `server.json` names. Until then `main` names an image that does not
+   pushes the `1.10.0` image that `server.json` names. Until then `main` names an image that does not
    exist yet, so do not publish from it.
 
    ```bash
    npm version minor
-   git push origin main v1.9.0
+   git push origin main v1.10.0
    ```
 
 3. Check the image signed out, over REST and MCP, then read its ownership label.
 
    ```bash
-   scripts/check-image.sh ghcr.io/anvilnine/artifacts 1.9.0
+   scripts/check-image.sh ghcr.io/anvilnine/artifacts 1.10.0
    docker image inspect -f '{{index .Config.Labels "io.modelcontextprotocol.server.name"}}' \
-     ghcr.io/anvilnine/artifacts:1.9.0
+     ghcr.io/anvilnine/artifacts:1.10.0
    ```
 
    The label must be `io.github.anvilnine/artifacts`.
@@ -103,7 +103,7 @@ Replace `1.9.0` with the release version. Do not publish from `v1.8.0` or an ear
    `server.json` from the tag. Sign in with a GitHub account whose membership of `anvilnine` is public.
 
    ```bash
-   git switch --detach v1.9.0
+   git switch --detach v1.10.0
    mcp-publisher validate
    mcp-publisher login github
    mcp-publisher publish
@@ -129,8 +129,8 @@ Replace `1.9.0` with the release version. Do not publish from `v1.8.0` or an ear
    |---|---|
    | `server.name` | `io.github.anvilnine/artifacts` |
    | `server.title` | `Dropkiln` |
-   | `server.version` | `1.9.0` |
-   | `server.packages[0].identifier` | `ghcr.io/anvilnine/artifacts:1.9.0` |
+   | `server.version` | `1.10.0` |
+   | `server.packages[0].identifier` | `ghcr.io/anvilnine/artifacts:1.10.0` |
    | `_meta["io.modelcontextprotocol.registry/official"].status` | `active` |
 
 6. When the exact lookup matches, put the registry badge in `README.md` after the MCP one.

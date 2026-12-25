@@ -1925,7 +1925,12 @@
     const p = a.visibility === 'private' ? mintLink(a).then(send) : send(canonicalLink(a));
     p.catch((err) => { if (err.name !== 'AbortError') toast('Could not share this file. Copy its link instead.', { error: true }); });
   }
-  // Open in a new tab. Gated files open through a fresh key link, so the owner lands on the page
+  // On this page's own address the sign-in opens a gated file, and a key would leave access behind
+  // after signing out. On another address, or one this page has not heard yet, the owner needs a key.
+  const needsKey = (a) => {
+    try { return gated(a) && new URL(S.artifactUrl).origin !== location.origin; } catch { return true; }
+  };
+  // Open in a new tab. A file that needs a key gets a fresh one, so the owner lands on the page
   // rather than the door. The tab is reserved during the click, before anything is awaited.
   async function openFile(a, raw) {
     if (a.disabled || expired(a)) return toast('You cannot open expired or disabled files.', { error: true });
@@ -1933,7 +1938,7 @@
     if (!tab) return toast('Your browser blocked the popup. Allow popups and retry.', { error: true });
     tab.opener = null;
     try {
-      const url = new URL(gated(a) ? await mintLink(a, true) : canonicalLink(a));
+      const url = new URL(needsKey(a) ? await mintLink(a, true) : canonicalLink(a));
       if (raw) url.searchParams.set('raw', '1');
       if (!tab.closed) { tab.location.replace(url.href); remember(a.slug); }
     } catch {
@@ -1942,13 +1947,11 @@
     }
   }
 
-  // A plain link to a gated file leads the owner to the door. A click or a middle click on it asks
-  // for a key first. On this page's own address the sign-in opens it, and a key would leave access
-  // behind after signing out.
+  // A plain link to such a file leads the owner to the door, so a click or a middle click on it goes
+  // through openFile. That asks at the click: the server can come back with another address.
   function openWithKey(link, a, raw) {
-    if (!gated(a)) return;
     const go = (e) => {
-      if (link.origin === location.origin || (e.type === 'auxclick' && e.button !== 1)) return;
+      if (!gated(a) || (e.type === 'auxclick' && e.button !== 1)) return;
       e.preventDefault();
       openFile(a, raw);
     };
@@ -4667,7 +4670,7 @@
     if (!$('tickets').querySelector('.linkchip')) $('tickets').insertAdjacentHTML('afterbegin', linkNotice());
     t.classList.remove('err');
     t.innerHTML = `<p class="fname">${esc(fileName(a))}</p><div class="tt">${esc(titleOf(a))}${replaced ? ' <span class="badge ok">new version</span>' : ''}</div>
-      <div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button" data-tcopy>${ic('copy')}Copy</button>${navigator.share ? `<button class="btn sm" type="button" data-tshare>${ic('share')}Share</button>` : ''}<a class="btn btn-ghost sm ib" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="Open in a new tab">${ic('open')}</a></div>
+      <div class="linkchip"><code title="${esc(url)}">${linkChipText(url)}</code><button class="btn sm" type="button" data-tcopy>${ic('copy')}Copy</button>${navigator.share ? `<button class="btn sm" type="button" data-tshare>${ic('share')}Share</button>` : ''}<a class="btn btn-ghost sm ib" href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer" aria-label="Open in a new tab">${ic('open')}</a></div>
       <p class="hint" style="display:flex;gap:6px;align-items:flex-start">${accessLine(a, url)}</p>
       <p class="cstate" role="status"></p>
       <div class="pv-offer">${ic('image')}<span class="hint">${a.preview ? 'Has a preview image.' : S.previewsAuto && AUTO_PREVIEW_TYPES.has(a.type) ? 'A preview is being drawn for the desk. You can pick your own image instead.' : 'Add a preview image so this is easy to spot on the desk.'}</span><button class="btn sm" type="button" data-tpv>${a.preview ? 'Replace image' : 'Choose image'}</button></div>`;
