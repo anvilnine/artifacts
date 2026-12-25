@@ -25,6 +25,7 @@
 .cheer { position: fixed; z-index: 75; right: var(--s6); bottom: var(--s6); display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--s2) var(--s3); width: var(--side); max-width: calc(100% - var(--s7)); padding: var(--s4); border-radius: var(--r-panel); background: var(--raised); box-shadow: inset 0 0 0 2px var(--flame), var(--lift-dialog); animation: cheer-in var(--moment-land) var(--ease) 1; }
 .cheer .flame { width: var(--ctl-touch); height: var(--ctl-touch); filter: var(--glow-near); transform-origin: 50% 90%; animation: flicker var(--moment-flare) var(--ease) 1; }
 .cheer p { font: var(--t-lead); overflow-wrap: anywhere; }
+.cheer p .hint { display: block; margin-top: var(--s1); }
 .cheer a.btn { grid-column: 2 / -1; justify-self: start; }
 .cheer .ib { grid-column: 3; grid-row: 1; align-self: start; }
 @keyframes cheer-in { from { opacity: 0; transform: translateY(var(--s8)) scale(.96); } 70% { transform: translateY(calc(var(--s1) * -1)); } }

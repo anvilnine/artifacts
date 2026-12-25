@@ -3,8 +3,8 @@
     <h2 id="answerTitle">Your answer</h2>
     <button class="act" id="answerClose" type="button" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
-  <form id="answerForm" method="post" novalidate data-token="{{TOKEN}}">
-    <p class="hint terms" id="answerTerms">Editors can read this. You can’t change it after sending. It is not an approval.</p>
+  <form id="answerForm" method="post" novalidate data-token="{{TOKEN}}" data-title="{{TITLE}}">
+    <p class="hint terms" id="answerTerms">The person who sent this can read it. You can’t change it after sending.</p>
     <div class="choices" role="group" aria-label="Your decision" aria-describedby="answerTerms">
       <button class="choice" type="button" data-decision="looks-good" aria-pressed="false">Looks good</button>
       <button class="choice" type="button" data-decision="needs-changes" aria-pressed="false">Needs changes</button>
@@ -24,9 +24,11 @@
   <div class="sent" id="answerSent" hidden>
     {{KILN}}
     <h3 id="sentTitle" tabindex="-1">Sent</h3>
-    <p>Anyone who can edit this file can read your answer.</p>
+    <p>The person who sent this can read it.</p>
     <blockquote id="sentText" dir="auto"></blockquote>
+    <p class="send-state" id="receiptState" role="status"></p>
     <div class="sent-acts">
+      <button class="line-btn" id="receiptCopy" type="button">Copy my answer</button>
       <button class="line-btn" id="answerDone" type="button">Close</button>
       <button class="act" id="answerAgain" type="button">Send another</button>
     </div>
@@ -88,6 +90,8 @@
   .sent p { margin: 0; color: var(--muted); }
   .sent blockquote { margin: var(--s4) 0; max-height: 9rem; overflow: auto; padding: var(--s3); border-radius: 10px; background: var(--hover); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
   .sent-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s2); }
+  #receiptState { margin: 0 0 var(--s2); }
+  #receiptState:empty { margin: 0; }
 {{KILN_CSS}}
   @media (prefers-reduced-motion: no-preference) {
     .answer:not([hidden]) { animation: answer-in .2s var(--ease); }
@@ -113,6 +117,9 @@
   const decision = () => choices.find(c => c.getAttribute('aria-pressed') === 'true')?.dataset.decision || '';
   const choose = value => choices.forEach(c => c.setAttribute('aria-pressed', String(c.dataset.decision === value)));
   let sending = false;
+  // What the reader can keep: the work, which version of it, and what they said. No address.
+  const receipt = $('receiptCopy');
+  let kept = '';
 
   function keep() {
     const draft = { note: note.value, decision: decision(), name: name.value };
@@ -148,6 +155,8 @@
     else open.focus({ preventScroll: true });
   }
   function again() {
+    receipt.textContent = 'Copy my answer';
+    receipt.style.minWidth = $('receiptState').textContent = '';
     sent.hidden = true;
     form.hidden = false;
   }
@@ -196,6 +205,29 @@
     setTimeout(() => { copy.textContent = 'Copy your answer'; }, 2000);
   });
 
+  receipt.addEventListener('click', async () => {
+    // As wide as it was, so the other buttons stay where the thumb left them.
+    receipt.style.minWidth = receipt.offsetWidth + 'px';
+    try {
+      await navigator.clipboard.writeText(kept);
+    } catch {
+      const field = document.createElement('textarea');
+      field.value = kept;
+      panel.append(field);
+      field.select();
+      const copied = document.execCommand('copy');
+      field.remove();
+      receipt.focus();
+      if (!copied) {
+        $('sentText').textContent = kept;
+        getSelection().selectAllChildren($('sentText'));
+        $('receiptState').textContent = 'This browser blocked the copy. Your answer is selected above, so you can copy it.';
+        return;
+      }
+    }
+    receipt.textContent = 'Copied';
+  });
+
   form.addEventListener('submit', async e => {
     e.preventDefault();
     if (sending) return;
@@ -228,6 +260,9 @@
         keep();
         const word = choices.find(c => c.dataset.decision === mine.decision)?.textContent.trim();
         $('sentText').textContent = [word, mine.note.trim()].filter(Boolean).join('\n\n');
+        kept = [form.dataset.title, 'Version of ' + $('pinDate').textContent, word, mine.note.trim()].filter(Boolean).join('\n');
+        receipt.textContent = 'Copy my answer';
+        $('receiptState').textContent = '';
         form.hidden = true;
         sent.hidden = false;
         panel.scrollTop = 0;

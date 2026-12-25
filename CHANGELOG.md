@@ -30,6 +30,8 @@
 - **New version** from a button or by dropping a file on the file's page, zipped sites too. If the file changed elsewhere, what you chose is kept and you can look at the other version first.
 - Compare any earlier version line by line, see it, or bring it back.
 - **Ask for an answer** in one press, beside Copy link and in the result of a publish: a pinned copy of this version, its link already copied, saying which version, who can open it and until when. Read or delete the answers on the file's page.
+- **A client keeps their answer.** After sending, **Copy my answer** copies the title, the date of the version, the decision and the note, with no address in it. The client is told that the person who sent the link can read it, and the owner is told beside a yes to get a signature if they need one.
+- What a client or a tester reads shows dates as March 17, 2027.
 - In a hosted copy, the words about keys no longer mention a password, and the link to help is called **Common questions**.
 - A hosted copy opens light or dark as the service it came from did, until the owner chooses in the dashboard. See [sign-in from another service](docs/auth.md#sign-in-from-another-service).
 - **Undo brings everything back.** Within ten minutes of a move to Trash, Undo restores the file, the links you sent and the pinned copies. Turning a file on again within ten minutes restores its pinned copies. A later restore keeps private links dead, says so first and offers a new one.

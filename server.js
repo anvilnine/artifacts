@@ -883,8 +883,8 @@ function frameDownload(meta, pdfUrl = pdfFileUrl(meta.slug)) {
 }
 
 // The date as the server can say it; the page says it again in the reader's own time zone.
-const pinDay = (at) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-const pinCutoff = (at) => `${new Date(at).toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short', timeZone: 'UTC' })} UTC`;
+const pinDay = (at) => new Date(at).toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const pinCutoff = (at) => `${new Date(at).toLocaleString('en-US', { month: 'long', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })} UTC`;
 
 // The line that says what a reader of a pinned copy is looking at, and the page it leaves behind
 // when the link ends.
@@ -918,7 +918,7 @@ function buildFrameHtml(meta, rawUrl, revision, { pin, pdfUrl, answerToken } = {
   return fillShell(FRAME_SHELL, {
     DRAFT_NOTICE: !pin && revision ? draftNotice('') : '',
     FIXED: pin ? `\n${pinRow(pin, !!answerToken)}` : '',
-    ANSWER: answerToken ? fillShell(PIN_FEEDBACK, { TOKEN: escapeHtml(answerToken), KILN: KILN_SVG, KILN_CSS }) : '',
+    ANSWER: answerToken ? fillShell(PIN_FEEDBACK, { TOKEN: escapeHtml(answerToken), TITLE: escapeHtml(meta.title || meta.slug), KILN: KILN_SVG, KILN_CSS }) : '',
     ...frameBrandSlots(branding),
     CONTROLS_CSS,
     TITLE: escapeHtml(meta.title || meta.slug),
