@@ -594,6 +594,7 @@ Stop the server, keep a copy of the whole storage with `auth.json`, and start th
 Files, links, keys, Trash and earlier versions still work there. Use it only to read until you upgrade again:
 
 - A ZIP site that an older version replaces counts as a file with no known size until you replace it again.
+- A React page that you published or changed on this version stays blank there. It opens again after the update. Older pages open.
 - An older version ignores pins, feedback and revision checks. A change that ends pins does not end them there.
   [Revoke them again](api.md#private-pins) after the upgrade.
 - 1.9.0 to 1.9.2 do not count pins and feedback toward `STORAGE_LIMIT_MB`. Versions before them ignore the limits, the

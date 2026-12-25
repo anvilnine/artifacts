@@ -12,9 +12,9 @@
   #__loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; font: 14px/1.4 system-ui, sans-serif; color: GrayText; animation: dk-appear .3s .25s both; }
   @keyframes dk-appear { from { opacity: 0; } }
 </style>
-<script async src="https://cdn.tailwindcss.com"></script>
-<script type="importmap">{{IMPORT_MAP}}</script>
-<script defer src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.29.21/babel.min.js"></script>
+<script async crossorigin="anonymous" src="{{TAILWIND}}"></script>
+<script type="importmap" id="__import_map">{{IMPORT_MAP}}</script>
+<link rel="modulepreload" href="{{RUNTIME}}">
 </head>
 <body>
 <div id="root"></div>
@@ -24,6 +24,7 @@
     {{SENDER}}
     <h1></h1>
     <pre></pre>
+    <button type="button" hidden>Try again</button>
     <p class="lead">If someone shared this page with you, ask them for an updated link.</p>{{FOOTER}}
   </main>
 </div>
@@ -34,11 +35,11 @@
     #__artifact_error pre { margin: var(--s4) 0; font: 14px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
   </style>
 </template>
-<script type="application/json" id="__source">{{SOURCE}}</script>
+<script type="application/json" id="__page">{{PROGRAM}}</script>
 <script type="module">
-{{RUNTIME}}
+import { openReactPage } from '{{RUNTIME}}';
 openReactPage({
-  source: JSON.parse(document.getElementById('__source').textContent),
+  page: JSON.parse(document.getElementById('__page').textContent),
   errorLabel: {{ERROR_LABEL}},
 });
 </script>
