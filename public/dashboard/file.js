@@ -798,6 +798,14 @@ function guardBox(type, on) {
 function guardProblem(r) {
   return r.data.code === 'build_not_installable' ? errText(r).replace('Send it to the /app route without /installable', 'Untick “' + GUARD_LABEL + '”') : '';
 }
+// A zipped site has no versions: the next one takes its place, so the old one is offered first.
+function notKeptBox(a) {
+  const box = document.createElement('div');
+  box.className = 'not-kept';
+  box.innerHTML = `<p><b>The site there now is not kept.</b> Download it first.</p><button class="btn sm" type="button">${ic('download')}Download</button>`;
+  qs('button', box).addEventListener('click', (e) => downloadFile(a, e.currentTarget));
+  return box;
+}
 const acceptFor = (a) => APP_TYPES.has(a.type) ? [...APP_TYPES].map((t) => '.' + t).join(',')
   : a.type === 'zip' ? '.zip' : a.type === 'pdf' ? '.pdf,application/pdf' : '.html,.htm,.jsx,.tsx,.md,.markdown,.bpmn';
 // Why this file cannot be the next version of that one, or ''.
@@ -832,6 +840,7 @@ async function newVersion(a, dropped) {
   const conflict = qs('.conflict', box), progress = qs('.progress', box);
   const guard = app ? guardBox('', false) : null;
   if (guard) box.insertBefore(guard.el, qs('.kept', box));
+  if (zip) box.insertBefore(notKeptBox(a), qs('.kept', box));
   let file = null;
   const take = (next) => {
     file = next || null;

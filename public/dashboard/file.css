@@ -144,3 +144,6 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
   .go-row .btn-blue { grid-column: 1 / -1; }
   .who-can { font: var(--t-body); }
 }
+/* Said before a change that cannot be taken back, beside the way to keep a copy. */
+.not-kept { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin: 0 0 var(--s4); padding: var(--s3); border-radius: var(--r-ctl); background: var(--warn-bg); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent); }
+.not-kept p { flex: 1 1 200px; margin: 0; font: var(--t-small); }

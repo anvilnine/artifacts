@@ -390,7 +390,7 @@ async function replaceInstead(spec, slug, onProgress) {
   }
   const createdAt = a.createdAt;
   const guard = spec.kind === 'app' ? guardBox(spec.type, false) : null;
-  const v = await ask({ title: nameOf(a) + ' is already in your library', body: 'Publish this as a new version of it, or as a separate copy with its own link?', node: guard && !guard.el.hidden ? guard.el : undefined, choices: [
+  const v = await ask({ title: nameOf(a) + ' is already in your library', body: 'Publish this as a new version of it, or as a separate copy with its own link?', node: a.type === 'zip' ? notKeptBox(a) : guard && !guard.el.hidden ? guard.el : undefined, choices: [
     { value: 'replace', label: 'New version of “' + titleOf(a) + '”', desc: 'Same link, new content. ' + (changes.length ? 'Also applies the ' + changes.join(', ') + ' you set.' : 'Keeps who can open it, the project and the title.') },
     { value: 'copy', label: 'Publish a copy', desc: 'A new file with a new link. The old one stays as it is.' },
   ], current: 'replace', okText: 'Continue' });

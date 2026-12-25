@@ -495,9 +495,9 @@ function afterRender() {
 async function ownerDownload(what, name, slug) {
   const r = await api('POST', '/api/downloads', { what, slug });
   if (!r.ok) {
-    return r.data.code === 'export_running'
-      ? 'A download of everything is already running. Try again when it has finished.'
-      : errText(r);
+    if (r.data.code === 'export_running') return 'A download of everything is already running. Try again when it has finished.';
+    if (r.status === 0) return 'No answer from the server. Check your connection, then try again.';
+    return r.status >= 500 ? 'The server could not prepare it. Your files are as they were. Try again.' : errText(r);
   }
   const link = document.createElement('a');
   link.href = r.data.url;
