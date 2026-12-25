@@ -468,7 +468,8 @@ async function signOut() {
   if (!ok) return;
   // No answer means nothing was revoked; a failed answer still cleared this browser's cookie.
   const r = await api('POST', '/api/auth/logout');
-  if (r.status === 0) return toast('Sign out failed. Check your connection and try again.', { error: true });
+  if (r.status === 0) return toast(NO_CONNECTION, { error: true });
+  forgetUploads();
   SETUP = false;
   showLock(r.ok ? '' : 'Signed out here, but the other devices could not be signed out. Sign in and try again.');
 }
@@ -477,7 +478,8 @@ async function signOutHere(button) {
   const done = busy(button, 'Signing out…');
   const r = await api('POST', '/api/auth/logout', { here: true });
   done();
-  if (!r.ok) return toast('Sign out failed. Check your connection and try again.', { error: true });
+  if (!r.ok) return toast(r.status === 0 ? NO_CONNECTION : 'Sign out failed. Try again.', { error: true });
+  forgetUploads();
   SETUP = false;
   CSRF = '';
   $('pwForm').reset();

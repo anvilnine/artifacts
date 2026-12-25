@@ -147,7 +147,7 @@ function setPicked(files) {
     const size = f.size > 1048576 ? (f.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1024)) + ' KB';
     return `<li${why ? ' class="out"' : ''}><span class="nm">${esc(f.name)}</span><span class="sz">${size}</span><button class="btn btn-ghost sm ib" type="button" data-drop-file="${i}" aria-label="Remove ${esc(f.name)}">${ic('x')}</button>${why ? `<span class="why">${esc(why)}</span>` : ''}</li>`;
   }).join('');
-  $('pickHint').textContent = NEW.files.length ? 'Drop or choose again to change.' : 'Drag files here, or';
+  $('pickHint').textContent = TOUCH ? (NEW.files.length ? 'Choose again to change.' : 'One file or several.') : NEW.files.length ? 'Drop or choose again to change.' : 'Drag files here, or';
   syncNewFields();
 }
 $('picked').addEventListener('click', (e) => {
@@ -201,7 +201,7 @@ function offerVersion() {
     : src === 'paste' && $('content').value.trim() ? new File([$('content').value], slug + '.' + $('type').value) : null;
   const fits = a && (src === 'link' ? a.type === 'redirect' : file && !wrongFile(a, file));
   $('slugVersion').hidden = !fits;
-  if (fits) $('slugVersion').textContent = 'Send it as a new version of ' + titleOf(a);
+  if (fits) $('slugVersion').textContent = 'Send it as a new version of ' + labelOf(a);
   NEW.next = fits ? { a, file, to: src === 'link' ? $('target').value.trim() : '' } : null;
 }
 $('slugVersion').addEventListener('click', async () => {
@@ -258,7 +258,7 @@ $('type').addEventListener('change', () => {
     setSrc('link');
     $('target').focus();
   }
-  else if (t === 'pdf' || APP_TYPES.has(t)) { setSrc('file'); $('fileIn').accept = '.' + t; $('pickHint').textContent = 'Choose the .' + t + ' file, or drag it here.'; }
+  else if (t === 'pdf' || APP_TYPES.has(t)) { setSrc('file'); $('fileIn').accept = '.' + t; $('pickHint').textContent = 'Choose the .' + t + ' file' + (TOUCH ? '.' : ', or drag it here.'); }
 });
 qsa('[data-preset-for]').forEach((box) => box.addEventListener('click', (e) => {
   const b = e.target.closest('[data-d]');
@@ -424,7 +424,6 @@ function guessTitle(type, text) {
   if (type === 'md') m = /^\s*#\s+(.+)$/m.exec(text);
   else if (type === 'html') m = /<title[^>]*>([^<]+)<\/title>/i.exec(text) || /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(text);
   else if (type === 'bpmn') m = /<(?:\w+:)?process\b[^>]*\bname="([^"]+)"/i.exec(text);
-  else if (type === 'jsx' || type === 'tsx') { const c = /export\s+default\s+function\s+([A-Z]\w*)/.exec(text); return c ? c[1].replace(/([a-z])([A-Z])/g, '$1 $2') : ''; }
   return m ? m[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 200) : '';
 }
 function fileSpec(file, fields) {
@@ -437,8 +436,9 @@ function fileSpec(file, fields) {
   if (type === 'zip' || APP_TYPES.has(type)) delete f.frame;
   // nameTitle: the title is only the file name, so a heading inside the file may replace it.
   const nameTitle = !f.title;
-  // A desktop package gets its title from the server, which then moves it on with each version.
-  if (Object.hasOwn(DESKTOP_TYPES, type)) f.filename = file.name;
+  // The server names a desktop package, and moves that on with each version. It also names a React
+  // page, the same way for every client.
+  if (Object.hasOwn(DESKTOP_TYPES, type) || (!f.title && (type === 'jsx' || type === 'tsx'))) f.filename = file.name;
   else if (!f.title) f.title = prettyName(file.name);
   return { name: file.name, kind: type === 'zip' ? 'zip' : APP_TYPES.has(type) ? 'app' : 'inline', type, file, fields: f, slug: slugify(file.name), autoSlug: true, nameTitle };
 }
@@ -456,15 +456,20 @@ function queryOf(slug, fields, type) {
 async function sendRaw(spec, slug, onProgress) {
   const pw = spec.fields.visibility === 'password' ? spec.fields.password : '';
   const fields = pw ? { ...spec.fields, visibility: 'private' } : spec.fields;
+  // What follows the file itself. A try that got no answer does it once the file is found.
+  const after = async (r) => {
+    if (pw && r.data.slug) {
+      const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(r.data.slug), { visibility: 'password', password: pw });
+      if (!p.ok) r.warn = 'Published as Private: the password could not be set (' + errText(p) + '). Set it on the file’s page.';
+    }
+    await sendNotes(r, r.data.slug, spec.fields.releaseNotes);
+  };
+  const headers = sending(spec, slug, { after });
   const r = spec.kind === 'zip'
-    ? await upload('POST', '/api/artifacts/zip?' + queryOf(slug, fields), spec.file, 'application/zip', onProgress)
-    : await upload('POST', '/api/artifacts/app?' + queryOf(slug, fields, spec.type), spec.file, 'application/octet-stream', onProgress);
-  if (r.ok && pw && r.data.slug) {
-    const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(r.data.slug), { visibility: 'password', password: pw });
-    if (!p.ok) r.warn = 'Published as Private: the password could not be set (' + errText(p) + '). Set it on the file’s page.';
-  }
-  if (r.ok) await sendNotes(r, r.data.slug, spec.fields.releaseNotes);
-  return r;
+    ? await upload('POST', '/api/artifacts/zip?' + queryOf(slug, fields), spec.file, 'application/zip', onProgress, headers)
+    : await upload('POST', '/api/artifacts/app?' + queryOf(slug, fields, spec.type), spec.file, 'application/octet-stream', onProgress, headers);
+  if (r.ok) await after(r);
+  return heard(r);
 }
 // Release notes follow the build in a body: long ones do not fit in a URL.
 async function sendNotes(r, slug, releaseNotes) {
@@ -472,7 +477,46 @@ async function sendNotes(r, slug, releaseNotes) {
   const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), { releaseNotes });
   if (!p.ok) r.warn = [r.warn, 'The release notes were not saved (' + errText(p) + '). Add them on the file’s page.'].filter(Boolean).join(' ');
 }
-const sendJson = (method, url, body, onProgress) => upload(method, url, JSON.stringify(body), 'application/json', onProgress);
+const sendJson = (method, url, body, onProgress, headers) => upload(method, url, JSON.stringify(body), 'application/json', onProgress, headers);
+
+// One press is one file. Each upload has an id of its own and every retry sends it again, so the
+// server answers with the file it already has. getRandomValues also works over plain HTTP.
+const newUploadId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+function sending(spec, slug, rest) {
+  spec.sent = { id: spec.sent?.id || newUploadId(), slug, ...rest };
+  return { 'X-Upload-Id': spec.sent.id };
+}
+// No answer, or a server on the way that failed: the file may be there.
+const heard = (r) => Object.assign(r, { unsure: r.data.code === 'answer_lost' || r.status >= 500 });
+// The uploads that got no answer, by what was sent: the same file chosen again is the same upload.
+const UNSURE = new Map();
+const uploadKey = (spec) => JSON.stringify([spec.kind, spec.type, spec.file ? [spec.file.name, spec.file.size, spec.file.lastModified] : spec.content, spec.slug, spec.fields]);
+// Asks whether an upload that got no answer arrived. Answers as a publish does, or null when it is not there.
+async function lookForUpload(spec) {
+  const { id, slug, replacing, after } = spec.sent;
+  const unreachable = { ok: false, status: 0, unsure: true, unreachable: true, data: { code: 'answer_lost' } };
+  let found;
+  if (replacing) {
+    // A new version has no id on the server. The file says whether its content moved.
+    if (!await loadData(true)) return unreachable;
+    const live = bySlug(slug);
+    if (!live || live.contentUpdatedAt === replacing.was) return null;
+    // The private link needs its key, which only the server can make.
+    const url = live.visibility === 'private' ? await mintLink(live).catch(() => undefined) : canonicalLink(live);
+    found = { ok: true, status: 200, replaced: true, data: { slug, url } };
+  } else {
+    const r = await api('GET', '/api/uploads' + (slug ? '?slug=' + encodeURIComponent(slug) : ''), undefined, { headers: { 'X-Upload-Id': id } });
+    if (r.status === 401) return r;
+    if (!r.ok) return unreachable;
+    if (r.data.state === 'running') return { ok: false, status: 409, unsure: true, data: { code: 'upload_running' } };
+    if (r.data.state === 'trash') return { ok: false, status: 409, trash: true, data: { code: 'artifact_in_trash' } };
+    if (r.data.state !== 'published') return null;
+    found = { ok: true, status: 201, data: r.data };
+  }
+  found.found = true;
+  await after?.(found);
+  return found;
+}
 async function sendSpec(spec, slug, onProgress) {
   if (spec.kind === 'zip' || spec.kind === 'app') return sendRaw(spec, slug, onProgress);
   let content = spec.content;
@@ -480,7 +524,7 @@ async function sendSpec(spec, slug, onProgress) {
   spec.content = content;
   const body = { content, type: spec.type, ...spec.fields };
   if (slug) body.slug = slug;
-  return sendJson('POST', '/api/artifacts', body, onProgress);
+  return heard(await sendJson('POST', '/api/artifacts', body, onProgress, sending(spec, slug)));
 }
 // Same name as a file already on the desk: offer to update it in place (same link) or copy.
 // An update takes the new content plus whatever the person chose in the form (access, project,
@@ -519,9 +563,21 @@ async function replaceInstead(spec, slug, onProgress) {
   box.append(note);
   if (a.type === 'zip') box.append(notKeptBox(a));
   if (guard && !guard.el.hidden) box.append(guard.el);
-  const way = await askTwo({ title: 'A live file has this name', body: 'Is “' + spec.name + '” a newer ' + nameOf(a) + ', or something else?', node: box, first: 'Update it, same link', second: 'Publish as a new file' });
+  // Asked once: a second try of the same update goes on as chosen.
+  const way = spec.update === slug ? 'first' : await askTwo({ title: 'A live file has this name', body: 'Is “' + spec.name + '” a newer ' + nameOf(a) + ', or something else?', node: box, first: 'Update it, same link', second: 'Publish as a new file' });
   if (way === null) return { cancelled: true };
   if (way !== 'first') return null;
+  spec.update = slug;
+  const after = async (r) => {
+    if (spec.kind !== 'inline' && vis === 'password') {
+      const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), { visibility: 'password', password: f.password });
+      if (!p.ok) r.warn = 'Updated, but the password could not be set (' + errText(p) + '). Set it on the file’s page.';
+    }
+    if (spec.kind === 'app') await sendNotes(r, slug, f.releaseNotes);
+  };
+  // Read just before it goes, so that a change seen later is this one.
+  await loadData(true);
+  sending(spec, slug, { replacing: { was: (bySlug(slug) || a).contentUpdatedAt }, after });
   let r;
   if (spec.kind !== 'inline') {
     const q = queryOf(null, { ...meta, visibility: vis === 'password' ? 'private' : vis, ...(f.filename && { filename: f.filename }) }, spec.kind === 'app' ? spec.type : '');
@@ -542,13 +598,8 @@ async function replaceInstead(spec, slug, onProgress) {
       r.data = { ...r.data, error: 'This file was changed somewhere else. Check it, then publish again.' };
     }
   }
-  if (r.ok && spec.kind !== 'inline' && vis === 'password') {
-    const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), { visibility: 'password', password: f.password });
-    if (!p.ok) r.warn = 'Updated, but the password could not be set (' + errText(p) + '). Set it on the file’s page.';
-  }
-  if (r.ok && spec.kind === 'app') await sendNotes(r, slug, f.releaseNotes);
-  if (r.ok) { r.replaced = true; if (!r.data.slug) r.data.slug = slug; }
-  return r;
+  if (r.ok) { await after(r); r.replaced = true; if (!r.data.slug) r.data.slug = slug; }
+  return heard(r);
 }
 // The live file as the owner knows it: its picture, where it is, who has it and when it changed.
 async function liveFile(a) {
@@ -567,8 +618,25 @@ async function liveFile(a) {
 }
 // Slugs this run has already taken, so two files with one name in a batch never meet a 409.
 const PUBLISHED_NOW = new Set();
+async function publishOnce(spec, onProgress, single) {
+  // The last try got no answer. Look before anything is sent again.
+  if (spec.unsure) {
+    const found = await lookForUpload(spec);
+    if (found) return keep(spec, found);
+  }
+  return keep(spec, await publishSpec(spec, onProgress, single));
+}
+// What is known of the outcome stays with the upload.
+function keep(spec, r) {
+  // A session that ended says nothing about the try before it.
+  if (r.status === 401) return r;
+  spec.unsure = !!r.unsure;
+  if (r.unsure) UNSURE.set(spec.key, spec.sent); else UNSURE.delete(spec.key);
+  return r;
+}
 async function publishSpec(spec, onProgress, single) {
-  let slug = spec.slug;
+  // The address of the last try is asked again, so the server can tell that it is the same upload.
+  let slug = spec.sent ? spec.sent.slug : spec.slug;
   // A name already on the desk is known here, so ask before sending rather than after a 409.
   const taken = spec.autoSlug && (!!bySlug(slug) || PUBLISHED_NOW.has(slug));
   let r = taken ? { ok: false, status: 409, data: { code: 'name_taken' } } : await sendSpec(spec, slug, onProgress);

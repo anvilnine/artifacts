@@ -573,7 +573,7 @@ function bindKeyForm(form, { suggest, toolId, onMade }) {
     const forTool = toolId();
     const visit = CON.visit;
     const r = await api('POST', '/api/keys', { name: name.value.trim(), scopes: [scope()], expiresAt: day.value ? endOfDay(day.value) : undefined });
-    if (!r.ok || !r.data.key) return errorOf('form', null, 'Could not make the key. ' + errText(r, 'The server did not answer') + '. Try again.');
+    if (!r.ok || !r.data.key) return errorOf('form', null, r.status === 0 ? NO_CONNECTION : 'Could not make the key. ' + sentence(errText(r, 'The server did not answer')) + ' Try again.');
     onMade(r.data, forTool, visit);
   });
   return reset;

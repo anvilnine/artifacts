@@ -20,3 +20,13 @@ test('an upload is sent again under another name only when its name is taken', a
   assert.deepEqual([first, more], ['plan', []]);
   assert.match(second, /^plan-[a-z0-9]+$/);
 });
+
+// The noter of server errors once dropped the sixth argument, the upload's id, and every retry made a second file.
+test('the noter of server errors hands an upload every argument', async () => {
+  const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
+  const code = /upload = async function uploadNoted\([^]*?\n\};\n/.exec(script)[0];
+  let got;
+  const noted = new Function('uploadBase', 'noteError', `let upload; ${code}; return upload;`)(async (...args) => (got = args, { status: 201, data: {} }), () => {});
+  await noted(1, 2, 3, 4, 5, 6);
+  assert.deepEqual(got, [1, 2, 3, 4, 5, 6]);
+});

@@ -141,6 +141,7 @@
 
 ### Fixed
 
+- **One press is one file, and you see whose file you copy.** An upload that gets no answer is never called nothing: "Check the library" says whether it is there, and a second try makes no second file. Files with the same title show their project on every screen, a React page called `App` takes its file name, and Trash can be emptied in one step.
 - A private link that a rename had ended worked again when the file was renamed back. It stays ended now.
 - With SQLite, a copy of `artifacts.db` alone could be empty, also after a clean stop. A clean stop of this version puts everything into that file.
 - When storage did not answer while somebody opened a link, the whole server stopped. That request answers `500` now, and the server stays up.

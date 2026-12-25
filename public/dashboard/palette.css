@@ -25,6 +25,7 @@
 .command-list svg.i { color: var(--muted); }
 .pal-tx { flex: 1; min-width: 0; display: grid; }
 .pal-name, .pal-sub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pal-sub.which { white-space: normal; overflow-wrap: anywhere; color: var(--ink); }
 .pal-name { font: var(--t-strong); }
 .pal-sub { font: var(--t-small); line-height: 16px; color: var(--muted); }
 .pal-meta { display: flex; gap: var(--s3); flex: none; max-width: 48%; overflow: hidden; white-space: nowrap; font: var(--t-small); color: var(--muted); }

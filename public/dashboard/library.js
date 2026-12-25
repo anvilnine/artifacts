@@ -203,7 +203,8 @@ const widens = (files, to) => (isShared(to) && files.some((a) => locks(a.visibil
 const folderIcon = (p) => (isShared(p) ? 'folder-shared' : 'folder');
 const projectName = (p) => pathLabel(p) + (isShared(p) ? ' (shared)' : '');
 
-async function loadData() {
+// `quiet` leaves a failed read to the caller, which has its own words for it.
+async function loadData(quiet) {
   const [list, projs, trash] = await Promise.all([
     api('GET', '/api/artifacts'),
     S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
@@ -211,9 +212,9 @@ async function loadData() {
   ]);
   if (!list.ok) {
     if (list.status === 401) return sessionLost();
-    const why = list.status === 0 ? 'No answer from the server.' : 'The server answered with an error.';
-    if (!S.loaded) S.loadError = why + ' Nothing was changed.';
-    else toast('Could not refresh your files. ' + why, { error: true });
+    const why = list.status === 0 ? NO_CONNECTION : 'The server answered with an error. Nothing was changed.';
+    if (!S.loaded) S.loadError = why;
+    else if (quiet !== true) toast('Could not refresh your files. ' + why, { error: true });
     return false;
   }
   // Only the sidebar asks: without an answer, Trash stays in view rather than hiding files.
@@ -298,10 +299,12 @@ function trashSays(a) {
   if (left && (a.visibility === 'private' || a.pinsHeld)) return 'Undo brings back the links you sent too. ' + plural(left, 'minute') + ' left.';
   return a.visibility === 'private' ? 'Private links you sent before stay dead after a restore. You can copy a new one.' : '';
 }
-function trashRowHtml(a) {
+function trashRowHtml(a, i, rows) {
   const says = trashSays(a);
+  // Against the other files here and in the library.
+  const which = whichOf(a, [...(rows || []), ...S.items]);
   const back = undoMinutes(a) ? 'Undo' : 'Restore';
-  return `<li class="trash-row" data-at="${esc(trashKey(a))}"><div class="tr-what"><b dir="auto">${esc(titleOf(a))}</b><p class="hint"><code>${esc(fileName(a))}</code><span>Deleted for good on ${esc(fmtDate(a.purgeAt, true))}</span></p>${says ? `<p class="hint tr-says">${esc(says)}</p>` : ''}</div>
+  return `<li class="trash-row" data-at="${esc(trashKey(a))}"><div class="tr-what"><b dir="auto">${esc(titleOf(a))}</b>${which ? `<p class="which" dir="auto">${esc(which)}</p>` : ''}<p class="hint"><code>${esc(fileName(a))}</code><span>Will be deleted for good on ${esc(fmtDate(a.purgeAt, true))}</span></p>${says ? `<p class="hint tr-says">${esc(says)}</p>` : ''}</div>
     <div class="tr-acts"><button class="btn" type="button" data-download aria-label="Download ${esc(nameOf(a))}">${ic('download')}<span>Download</span></button><button class="btn" type="button" data-restore aria-label="${back} ${esc(nameOf(a))}">${ic('rotate')}<span>${back}</span></button><button class="btn btn-danger" type="button" data-purge aria-label="Delete ${esc(nameOf(a))} for good">${ic('trash')}<span>Delete for good</span></button></div></li>`;
 }
 async function purgeTrashed(a) {
@@ -312,17 +315,19 @@ async function purgeTrashed(a) {
 async function loadTrash() {
   const request = ++trashRequest;
   const box = $('trashList');
+  $('emptyTrash').hidden = !qs('.trash-row', box);
   if (!qs('.trash-row', box)) box.innerHTML = '<p class="sr" role="status">Reading Trash…</p><div aria-hidden="true"><span class="skel-line"></span><span class="skel-line"></span><span class="skel-line"></span></div>';
   const r = await api('GET', '/api/trash');
   if (request !== trashRequest || S.route.name !== 'trash') return;
   if (!r.ok || !Array.isArray(r.data)) {
-    const why = r.status === 0 ? 'There is no connection to the server.' : errText(r);
+    const why = errText(r);
     if (qs('.trash-row', box)) return toast('Could not read Trash. ' + why, { error: true });
     box.innerHTML = `<div class="empty-desk"><h2>Could not read Trash</h2><p>${esc(why)}</p><button class="btn" type="button" data-retrash>Try again</button></div>`;
     return;
   }
   S.trashCount = r.data.length;
   syncViews();
+  $('emptyTrash').hidden = !r.data.length;
   // Drawn again each minute while an Undo counts down, and once more when its time is over.
   clearTimeout(trashTick);
   if (r.data.some(undoMinutes)) trashTick = setTimeout(() => { if (S.route.name === 'trash' && !trashBusy.size) loadTrash(); }, 20000);
@@ -337,6 +342,30 @@ async function loadTrash() {
     : `<div class="empty-desk"><h2>Trash is empty</h2><p>A file you move here stays for 30 days, so you can have it back.</p><a class="btn" href="#library">${ic('back')}Back to the library</a></div>`;
   if (focused && which) qs(`.trash-row[data-at="${CSS.escape(focused)}"] [${which}]`, box)?.focus();
 }
+// Every file in Trash, one after another, through the route that takes one.
+$('emptyTrash').addEventListener('click', async (e) => {
+  const button = e.currentTarget;
+  if (button.getAttribute('aria-disabled')) return;
+  const files = trashRows.filter((a) => !trashBusy.has(a.slug));
+  if (!files.length || !await confirmDlg('Delete ' + plural(files.length, 'file') + ' for good?', 'This empties Trash. You cannot undo it.', 'Empty Trash', true)) return;
+  const done = busy(button, 'Deleting…');
+  let failed = 0, why = null;
+  for (const a of files) {
+    trashBusy.add(a.slug);
+    const r = await api('DELETE', '/api/trash/' + encodeURIComponent(a.slug) + '?trashedAt=' + encodeURIComponent(a.trashedAt));
+    trashBusy.delete(a.slug);
+    if (r.ok) forget(a.slug);
+    else { failed++; why = r; }
+    // Without an answer the rest would not arrive either.
+    if (r.status === 0 || r.status === 401) break;
+  }
+  done();
+  await loadTrash();
+  if (S.limits.limited) loadUsage();
+  if (failed) toast(why.status === 0 ? NO_CONNECTION : 'Could not delete every file. ' + whyNot(why), { error: true });
+  else toast('Deleted ' + plural(files.length, 'file') + ' for good.');
+  if (S.route.name === 'trash') (qs('#trashList a, #trashList button') || qs('#vTrash h1'))?.focus();
+});
 $('trashList').addEventListener('click', async (e) => {
   if (e.target.closest('[data-retrash]')) return loadTrash();
   const button = e.target.closest('button');
@@ -563,7 +592,7 @@ function renderTabs() {
     const library = href === '#library';
     const view = views.get(href.slice(1));
     const name = library ? 'All files' : view?.label || pathLabel(path);
-    const count = !S.loaded ? undefined : library ? S.items.length : view ? S.items.filter(view.has).length : S.projects.get(path)?.descendants;
+    const count = !S.loaded ? undefined : library ? S.items.length : view ? S.items.filter((a) => view.has(a) && (href !== '#expiring' || !SOON.week || endsThisWeek(a))).length : S.projects.get(path)?.descendants;
     const drop = href === '#unfiled' ? '' : S.projects.has(path) ? path : undefined;
     html += `<span class="tab"${drop !== undefined ? ` data-drop="${esc(drop)}"` : ''}>
         <a href="${esc(href)}" title="${esc(name)}"${href === locKey(r) ? ' aria-current="page"' : ''}><span class="nm">${esc(name)}</span>${count === undefined ? '' : `<b>${count}</b>`}</a>
@@ -724,7 +753,7 @@ function fileMenu(anchor, a, byKeys) {
   if (!a) return;
   const [, nextWords, nextIcon] = nextVersion(a);
   openMenu(anchor, [
-    { head: titleOf(a) },
+    { head: labelOf(a) },
     // No link is offered for a file nobody can open. Download stays.
     ...(shut(a) ? [] : [{ label: copyWords(canonicalLink(a)), icon: 'copy', act: () => copyLink(a) }]),
     { label: nextWords, icon: nextIcon, act: () => { anchor.focus(); newVersion(a); } },
@@ -822,28 +851,67 @@ $('items').addEventListener('keydown', (e) => {
 });
 
 function fileMenuButton(a) {
-  return `<button type="button" tabindex="-1" class="btn btn-ghost sm ib file-more" data-file-menu="${esc(a.slug)}" aria-label="File menu for ${esc(titleOf(a))}" aria-haspopup="menu" aria-expanded="false">${ic('dots')}</button>`;
+  return `<button type="button" tabindex="-1" class="btn btn-ghost sm ib file-more" data-file-menu="${esc(a.slug)}" aria-label="File menu for ${esc(labelOf(a))}" aria-haspopup="menu" aria-expanded="false">${ic('dots')}</button>`;
 }
-const pickHtml = (a) => `<label class="pick" title="Select"><input type="checkbox" tabindex="-1" data-pick="${esc(a.slug)}"${S.sel.has(a.slug) ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></label>`;
+const pickHtml = (a) => `<label class="pick" title="Select"><input type="checkbox" tabindex="-1" data-pick="${esc(a.slug)}"${S.sel.has(a.slug) ? ' checked' : ''} aria-label="Select ${esc(labelOf(a))}"></label>`;
 function actionsHtml(a, cls) {
-  return `<button class="${cls}" type="button" tabindex="-1" data-copy="${esc(a.slug)}" aria-label="${copyWords(canonicalLink(a))} to ${esc(titleOf(a))}" title="${copyWords(canonicalLink(a))}"${shut(a) ? ' disabled' : ''}>${ic('copy')}</button><button class="${cls}" type="button" tabindex="-1" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab" title="Open in new tab"${shut(a) ? ' disabled' : ''}>${ic('open')}</button>`;
+  return `<button class="${cls}" type="button" tabindex="-1" data-copy="${esc(a.slug)}" aria-label="${copyWords(canonicalLink(a))} to ${esc(labelOf(a))}" title="${copyWords(canonicalLink(a))}"${shut(a) ? ' disabled' : ''}>${ic('copy')}</button><button class="${cls}" type="button" tabindex="-1" data-open="${esc(a.slug)}" aria-label="Open ${esc(labelOf(a))} in a new tab" title="Open in new tab"${shut(a) ? ' disabled' : ''}>${ic('open')}</button>`;
 }
 // The project's own name, on any list that mixes projects: eight clients can each have a "Monthly report".
 const projectOf = (a) => (a.project && !(S.route.name === 'project' && a.project === S.route.path) ? leafOf(a.project) : '');
 const star = (a) => (stars.has(a.slug) ? '<span class="star" aria-label="Starred">★</span> ' : '');
+// Two files with one title look alike, and one tap can send a client the file of another client. There
+// this says which is which: the shortest end of the project path that no other of them has, and the
+// file name where the path is the same too. The whole library counts, not only what a search shows.
+let twins = null;
+const titleKey = (a) => titleOf(a).replace(/\s+/g, ' ').trim().toLocaleLowerCase();
+function byTitle(list) {
+  const groups = new Map();
+  for (const f of list) { const key = titleKey(f); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(f); }
+  return groups;
+}
+function whichOf(a, list) {
+  // Worked out once for each drawing.
+  if (!list && !twins) { twins = byTitle(S.items); queueMicrotask(() => { twins = null; }); }
+  const group = (list ? byTitle(list) : twins).get(titleKey(a)) || [];
+  const others = group.filter((f) => f.slug !== a.slug);
+  if (!others.length) return '';
+  const parts = (f) => (f.project ? f.project.split('/') : []);
+  const mine = parts(a);
+  const elsewhere = others.filter((f) => (f.project || '') !== (a.project || ''));
+  let n = 1;
+  while (n < mine.length && elsewhere.some((f) => parts(f).slice(-n).join('/') === mine.slice(-n).join('/'))) n++;
+  const path = mine.length ? mine.slice(-n).join(' / ') : 'No project';
+  if (elsewhere.length === others.length) return path;
+  return (elsewhere.length ? path + ' · ' : '') + fileName(a);
+}
+// The title as a button or a message names it.
+const labelOf = (a) => { const which = whichOf(a); return titleOf(a) + (which ? ', ' + which : ''); };
+// Its line under the title. A screen reader hears it with the title's link instead.
+const whichHtml = (which) => (which ? `<p class="which" dir="auto" aria-hidden="true">${esc(which)}</p>` : '');
+// A file that got or lost a namesake is drawn again.
+function syncWhich() {
+  twins = null;
+  for (const a of S.items) {
+    const el = fileElements.get(a.slug);
+    if (el && el.dataset.which !== whichOf(a)) redraw(a);
+  }
+}
 // Picture, title, file name, then who can open it and when it changed. One mark at most.
 function cardHtml(a) {
   const off = a.disabled || expired(a);
   const mark = markOf(a);
-  const project = projectOf(a);
-  const sr = ', ' + (TYPES[a.type] || a.type) + ', ' + (project ? 'in ' + project + ', ' : '') + whoText(a) + (mark ? ', ' + mark.text : '') + (a.type === 'redirect' && a.target ? ', goes to ' + a.target : '') + (isNew(a) ? ', new' : '');
+  const which = whichOf(a);
+  const project = which ? '' : projectOf(a);
+  const named = which.endsWith(fileName(a));
+  const sr = (which ? ', ' + which : '') + ', ' + (TYPES[a.type] || a.type) + ', ' + (project ? 'in ' + project + ', ' : '') + whoText(a) + (mark ? ', ' + mark.text : '') + (a.type === 'redirect' && a.target ? ', goes to ' + a.target : '') + (isNew(a) ? ', new' : '');
   const live = !a.preview && !off && PAGE_TYPES.has(a.type) ? ` data-live="${esc(a.slug)}"` : '';
-  return `<li class="card${S.sel.has(a.slug) ? ' sel' : ''}${off ? ' off' : ''}${S.landed.has(a.slug) ? ' landed' : ''}" data-s="${esc(a.slug)}" draggable="true"><div class="sheet">
+  return `<li class="card${S.sel.has(a.slug) ? ' sel' : ''}${off ? ' off' : ''}${S.landed.has(a.slug) ? ' landed' : ''}" data-s="${esc(a.slug)}" data-which="${esc(which)}" draggable="true"><div class="sheet">
       <div class="thumb"><div class="pv"${live} aria-hidden="true">${pvInner(a)}</div>
-        <button class="peek" type="button" data-inspect="${esc(a.slug)}" tabindex="-1" aria-label="Preview ${esc(titleOf(a))}" aria-haspopup="dialog">${ic('eye')}</button>
+        <button class="peek" type="button" data-inspect="${esc(a.slug)}" tabindex="-1" aria-label="Preview ${esc(labelOf(a))}" aria-haspopup="dialog">${ic('eye')}</button>
         ${markHtml(mark)}${pickHtml(a)}<span class="quick">${actionsHtml(a, 'btn')}</span></div>
       <div class="name">${star(a)}<a class="ttl" data-stop tabindex="-1" dir="auto" href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>${fileMenuButton(a)}</div>
-      <p class="fname">${project ? `<span class="cproj" dir="auto" title="${esc(pathLabel(a.project))}">${esc(project)}</span><span aria-hidden="true">·</span>` : ''}<span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>${project ? '' : tagsHtml(a, false, 1)}</p>
+      ${whichHtml(which)}<p class="fname">${project ? `<span class="cproj" dir="auto" title="${esc(pathLabel(a.project))}">${esc(project)}</span><span aria-hidden="true">·</span>` : ''}${named ? '' : `<span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>`}${project ? '' : tagsHtml(a, false, 1)}</p>
       <p class="can">${newHtml(a)}${ic(whoIcon(a))}<span class="w">${whoShort(a)}</span><span aria-hidden="true">·</span>${timeHtml(shownAt(a))}${notesLink(a)}</p>
     </div></li>`;
 }
@@ -853,20 +921,22 @@ function cardHtml(a) {
 const shownAt = (a) => a.contentUpdatedAt || a.updatedAt;
 function rowHtml(a) {
   const mark = markOf(a);
+  const which = whichOf(a);
+  const project = which ? '' : projectOf(a);
   const who = `${ic(whoIcon(a))}<span>${whoShort(a)}</span>`;
   const extra = mark && mark.text !== 'Password' ? `<span class="soft ${mark.tone}" title="${esc(mark.title)}">${esc(mark.text)}</span>` : '';
-  return `<tr class="${S.sel.has(a.slug) ? 'sel' : ''}${a.disabled || expired(a) ? ' off' : ''}" data-s="${esc(a.slug)}" draggable="true">
+  return `<tr class="${S.sel.has(a.slug) ? 'sel' : ''}${a.disabled || expired(a) ? ' off' : ''}" data-s="${esc(a.slug)}" data-which="${esc(which)}" draggable="true">
       <td class="c-pick">${pickHtml(a)}</td>
-      <td class="t"><div class="l1">${star(a)}<a data-stop tabindex="-1" dir="auto" href="#a/${encodeURIComponent(a.slug)}" title="${esc(titleOf(a))}">${esc(titleOf(a))}</a>${newHtml(a)}${notesLink(a)}</div>
-        <div class="rsub"><span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>${tagsHtml(a, false, 2)}</div>
-        <div class="line">${projectOf(a) ? `<span class="cproj" dir="auto">${esc(projectOf(a))}</span><span aria-hidden="true">·</span>` : ''}${who}${extra}<span aria-hidden="true">·</span>${timeHtml(shownAt(a))}</div></td>
+      <td class="t"><div class="l1">${star(a)}<a data-stop tabindex="-1" dir="auto" href="#a/${encodeURIComponent(a.slug)}" title="${esc(titleOf(a))}">${esc(titleOf(a))}${which ? `<span class="sr">, ${esc(which)}</span>` : ''}</a>${newHtml(a)}${notesLink(a)}</div>
+        ${whichHtml(which)}<div class="rsub">${which.endsWith(fileName(a)) ? '' : `<span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>`}${tagsHtml(a, false, 2)}</div>
+        <div class="line">${project ? `<span class="cproj" dir="auto">${esc(project)}</span><span aria-hidden="true">·</span>` : ''}${who}${extra}<span aria-hidden="true">·</span>${timeHtml(shownAt(a))}</div></td>
       <td class="c-who"><div class="who-cell">${who}</div>${extra}</td>
       <td class="c-proj" title="${esc(a.project ? pathLabel(a.project) : '')}">${esc(a.project ? pathLabel(a.project) : '')}</td>
       <td class="c-upd">${timeHtml(shownAt(a))}</td>
       <td class="act"><div>${S.route.name === 'room' ? binButton(a) : actionsHtml(a, 'btn')}${fileMenuButton(a)}</div></td>
     </tr>`;
 }
-const binButton = (a) => `<button class="btn sm bin" type="button" data-bin="${esc(a.slug)}" aria-label="Move ${esc(titleOf(a))} to Trash" title="Move to Trash">${ic('trash')}<span>Move to Trash</span></button>`;
+const binButton = (a) => `<button class="btn sm bin" type="button" data-bin="${esc(a.slug)}" aria-label="Move ${esc(labelOf(a))} to Trash" title="Move to Trash">${ic('trash')}<span>Move to Trash</span></button>`;
 const folderMeta = (p) => {
   const info = S.projects.get(p) || { descendants: 0 };
   const kids = childrenOf(p).length;
@@ -1049,6 +1119,7 @@ function applyFilter() {
     else files.insertBefore(el, at);
   }
   S.shown = shown;
+  syncWhich();
   syncStop();
   const folders = r.name === 'project' && !filt ? childrenOf(r.path) : [];
   const showSec = (n, on) => { const el = qs(`[data-sec="${n}"]`, box); if (el) el.hidden = !on; };
@@ -1174,7 +1245,7 @@ async function lookAgain(asked) {
   FRESH.busy = false;
   if (res && res.status === 401) return sessionLost();
   if (!Array.isArray(rows)) {
-    return offline((res ? 'The server did not answer.' : 'No connection.') + ' These are the files as of ' + new Date(FRESH.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '.');
+    return offline((res ? 'The server did not answer.' : 'No connection.') + ' These are the files as of ' + new Date(FRESH.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.');
   }
   FRESH.at = Date.now();
   offline('');
@@ -1213,6 +1284,7 @@ function mergeRows(rows) {
     deskFiles = deskFiles.filter((a) => here.has(a.slug));
   }
   FRESH.waiting = incoming;
+  if (desk) syncWhich();
   deriveProjects();
   renderTree();
   syncViews();
@@ -1229,6 +1301,7 @@ function mergeRows(rows) {
   renderStart();
 }
 function redraw(a) {
+  twins = null;
   const el = fileElements.get(a.slug);
   if (!el || qs('.inline-title', el)) return;
   const t = document.createElement('template');
@@ -1436,8 +1509,14 @@ $('bTrash').addEventListener('click', () => trashFiles(selected()));
 $('bMore').addEventListener('click', () => {
   const phone = matchMedia('(max-width: 760px)').matches;
   const off = selected().every((a) => a.disabled);
+  const rest = (S.shown || []).filter((s) => !S.sel.has(s));
   openMenu($('bMore'), [
     { head: plural(selected().length, 'file') },
+    ...(rest.length ? [{ label: 'Select all ' + S.shown.length + ' shown', icon: 'check', act: () => {
+      const before = S.sel.size;
+      rest.forEach((s) => { S.sel.add(s); markPicked(s); });
+      selectionChanged(before);
+    } }] : []),
     ...(phone ? [
       { label: 'Tag', icon: 'tag', act: bulkTag },
       { label: 'Who can open', icon: 'lock', act: () => askAccess(selected()) },

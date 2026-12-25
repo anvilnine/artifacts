@@ -36,6 +36,7 @@ POST   /api/artifacts/:slug/trash         [full]
 POST   /api/trash/:slug/restore           optional ?trashedAt=<ISO>, or ?undo=1&trashedAt=<ISO> to take a move back   [full]
 DELETE /api/trash/:slug?trashedAt=<ISO>   [full]
 DELETE /api/artifacts/:slug                                                  → {deleted}   [full]
+GET    /api/uploads          did an upload arrive? (?slug=, header X-Upload-Id) → {state: published|running|absent|trash, ...}   [publish]
 GET    /api/artifacts        list (?tag=, project=, descendants=1, q=, limit=) → [...]   [read]
 GET    /api/artifacts/:slug/link  optional ?ttl=90, mint a fresh share link, no mutation; ?open=1 for a key that ends in 5 minutes → {url, visibility}; a password file adds url_without_password   [read]
 POST   /api/artifacts/:slug/link/copied  {until} → 204   [dashboard only]
@@ -109,6 +110,30 @@ Semantics:
   - Created paths live in one reserved key next to `config.json` (`DATA_DIR/artifacts/projects.json` on the local backend). Nothing is written until the first project is created, and a hand-edited entry this build refuses is skipped.
   - Known limit: project writes are ordered within one process only. Two replicas creating, deleting or renaming projects at the same moment each read, change and write `projects.json`, and the last write wins, so an empty folder one of them created can disappear. Artifacts are not affected (their `project` lives on each artifact). `config.json` behaves the same way.
 
+## Sending an upload again
+
+A connection can drop after the server stored a file and before you got the answer. To send it again
+without making a second file, give each new upload an id and repeat it on every try:
+
+```
+X-Upload-Id: 9f1c2b7e4a5d4c0f8e3a6b1d2c4f5a90
+```
+
+The id is 32 to 64 letters, digits, dashes or underscores. Use a random one, one for each upload. It
+works on `POST /api/artifacts`, `/api/artifacts/zip`, `/api/artifacts/app` and `/app/installable`.
+
+- The second try answers `201` with the file of the first and writes nothing, also when the server is
+  full. It needs the same id, the same `slug` or none, and the same key.
+- Without a `slug` the server makes the address from the id, so both tries meet at one address.
+- While the first try is still running, the second one waits, or gets `409` `upload_running`.
+- If the file is in Trash by then, the answer is `409` `artifact_in_trash`.
+
+`GET /api/uploads` with the same header, and `?slug=` if you named one, asks without sending the file.
+The answer has a `state`: `published` (with the fields of the first answer), `running`, `absent` or
+`trash`. It says `absent` for every file that this key did not send with this id.
+
+An older server ignores the header and stores a second file.
+
 ## Errors
 
 A refusal is JSON with the HTTP status. MCP tools return the same fields in `structuredContent`, with the
@@ -155,6 +180,7 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `not_found` | 404 | A version, pin, key, project or preview does not exist, or the file is not in Trash. |
 | `route_not_found` | 404 | The API has no such path or method. |
 | `name_taken` | 409 | Another file, or one in Trash, has this address. Also a project path that exists. This is the only `409` that another name solves. |
+| `upload_running` | 409 | The same upload is still being stored. Send it again with the same `X-Upload-Id`, not under another name. |
 | `changed_elsewhere` | 409 | The record changed since you read it: `updatedAt`, `createdAt` or `trashedAt` does not match. Also a file that changed while its preview was drawn. |
 | `content_changed` | 409 | The content changed since you read it. The answer has `currentRevision`. |
 | `access_changed` | 409 | Somebody changed who can open the file after you picked the version to restore. |

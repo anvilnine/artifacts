@@ -1,0 +1,182 @@
+// One press is one file: an upload that is sent again, because no answer came, finds the first one.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+
+import AdmZip from 'adm-zip';
+
+import { fixture } from './helpers/app-builds.js';
+import { startS3 } from './helpers/s3.js';
+import { startServer } from './helpers/server.js';
+import { tmpDir } from './helpers/tmp.js';
+
+const skip = await import('aws4fetch').then(() => false, () => 'aws4fetch is not installed');
+const clock = { NODE_OPTIONS: `--import ${new URL('./helpers/clock.js', import.meta.url).href}` };
+
+const zipped = () => {
+  const zip = new AdmZip();
+  zip.addFile('index.html', Buffer.from('<h1>site</h1>'));
+  return zip.toBuffer();
+};
+// The three ways a new file arrives, each as [route with the query, body, headers].
+const KINDS = {
+  text: (slug) => ['/api/artifacts', { type: 'md', content: '# June report', ...(slug && { slug }) }, {}],
+  site: (slug) => [`/api/artifacts/zip${slug ? `?slug=${slug}` : ''}`, zipped(), { 'Content-Type': 'application/zip' }],
+  app: (slug) => [`/api/artifacts/app${slug ? `?slug=${slug}` : ''}`, fixture('sample.apk'), { 'Content-Type': 'application/octet-stream' }],
+};
+async function send(server, id, [route, body, headers], key) {
+  const res = await server.api('POST', route, body, { ...headers, 'X-Upload-Id': id, ...(key && { Authorization: `Bearer ${key}` }) });
+  return { status: res.status, ...(await res.json()) };
+}
+const look = async (server, id, slug, key) =>
+  (await server.api('GET', `/api/uploads${slug ? `?slug=${slug}` : ''}`, undefined, { 'X-Upload-Id': id, ...(key && { Authorization: `Bearer ${key}` }) })).json();
+const files = async (server) => (await (await server.api('GET', '/api/artifacts')).json()).map((a) => a.slug).sort();
+// A private link is made anew each time, so it is compared without its key.
+const bare = ({ url, state, status, ...answer }) => ({ ...answer, url: new URL(url).pathname });
+
+test('a second try of an upload answers as the first did and makes no file, also on a full server and after a restart', async (t) => {
+  const env = { DATA_DIR: await tmpDir('uploads-'), MAX_LIVE_FILES: '6' };
+  let server = await startServer(env);
+  t.after(() => server.stop());
+
+  const sent = [];
+  for (const [kind, make] of Object.entries(KINDS)) {
+    // With an address the client chose, and with one the server makes from the id.
+    for (const slug of [`my-${kind}`, undefined]) {
+      const id = randomUUID();
+      const request = make(slug);
+      assert.deepEqual(await look(server, id, slug), { state: 'absent' });
+      const first = await send(server, id, request);
+      assert.equal(first.status, 201, `${kind}: ${first.error}`);
+      if (slug) assert.equal(first.slug, slug);
+      const again = await send(server, id, request);
+      assert.deepEqual(bare(again), bare(first), `${kind} again`);
+      assert.deepEqual(bare(await look(server, id, slug)), bare(first), `${kind} looked up`);
+      sent.push({ id, request, first, slug });
+    }
+  }
+  const all = sent.map(({ first }) => first.slug).sort();
+  assert.deepEqual(await files(server), all);
+  // Every place is taken now, and the last one can still be asked for.
+  assert.equal((await send(server, randomUUID(), KINDS.text('one-more'))).code, 'no_room_files');
+
+  await server.stop();
+  server = await startServer(env);
+  for (const { id, request, first, slug } of sent) {
+    assert.deepEqual(bare(await send(server, id, request)), bare(first), `after a restart: ${first.slug}`);
+    assert.equal((await look(server, id, slug)).state, 'published');
+  }
+  assert.deepEqual(await files(server), all);
+});
+
+test('the same upload sent many times at once is one file', async (t) => {
+  const server = await startServer({ MAX_LIVE_FILES: '3' });
+  t.after(() => server.stop());
+  for (const make of Object.values(KINDS)) {
+    const id = randomUUID();
+    const answers = await Promise.all(Array.from({ length: 5 }, () => send(server, id, make(undefined))));
+    assert.deepEqual(answers.map((a) => a.status), [201, 201, 201, 201, 201]);
+    assert.equal(new Set(answers.map((a) => a.slug)).size, 1);
+  }
+  assert.equal((await files(server)).length, 3);
+});
+
+test('an id finds nothing that another key sent, and says nothing about a file it did not send', async (t) => {
+  const server = await startServer();
+  t.after(() => server.stop());
+  const key = async (scopes) => (await (await server.api('POST', '/api/keys', { name: scopes, scopes: [scopes] })).json()).key;
+  const [mine, theirs, reader] = [await key('publish'), await key('publish'), await key('read')];
+  assert.ok(mine && theirs && reader);
+  const id = randomUUID();
+  const first = await send(server, id, ['/api/artifacts', { slug: 'mine', type: 'md', content: 'mine', visibility: 'private' }, {}], mine);
+  assert.equal(first.status, 201);
+
+  // Another key with the same id is refused as it would be with no id, and looking tells it nothing.
+  const other = await send(server, id, ['/api/artifacts', { slug: 'mine', type: 'md', content: 'theirs' }, {}], theirs);
+  assert.equal(other.code, 'name_taken');
+  assert.equal(other.url, undefined);
+  assert.deepEqual(await look(server, id, 'mine', theirs), { state: 'absent' });
+  // A made-up id learns the same about a file that is there and about an address that is free.
+  for (const slug of ['mine', 'nothing-here']) assert.deepEqual(await look(server, randomUUID(), slug, theirs), { state: 'absent' });
+  assert.equal((await send(server, randomUUID(), KINDS.text('mine'), theirs)).code, 'name_taken');
+  // Without an address each key has its own, also with one id.
+  const a = await send(server, id, KINDS.text(), mine);
+  const b = await send(server, id, KINDS.text(), theirs);
+  assert.notEqual(a.slug, b.slug);
+  assert.equal(await (await server.api('GET', '/api/artifacts/mine/source')).text(), 'mine');
+
+  // Neither the list, a visitor nor a read key sees the id or what was kept of it.
+  const asRead = await (await server.api('GET', '/api/artifacts', undefined, { Authorization: `Bearer ${reader}` })).text();
+  const asVisitor = await (await fetch(first.url)).text();
+  for (const text of [asRead, asVisitor]) assert.ok(!text.includes(id) && !/"upload"/.test(text));
+  assert.equal((await server.api('GET', '/api/uploads?slug=mine', undefined, { 'X-Upload-Id': id, Authorization: `Bearer ${reader}` })).status, 403);
+  assert.equal((await send(server, 'short', KINDS.text('other'))).status, 400);
+
+  // A file the owner moved to Trash stays there, and no second one is made.
+  await server.api('POST', '/api/artifacts/mine/trash', {});
+  assert.equal((await send(server, id, KINDS.text('mine'), mine)).code, 'artifact_in_trash');
+  assert.deepEqual(await look(server, id, 'mine', mine), { state: 'trash', slug: 'mine' });
+});
+
+test('on S3 a second server says that the first try is still running, and never makes a second file', { skip }, async (t) => {
+  const store = await startS3();
+  t.after(() => store.stop());
+  const [a, b] = await Promise.all([startServer(store.env), startServer(store.env)]);
+  t.after(() => Promise.all([a.stop(), b.stop()]));
+
+  for (const [kind, make] of Object.entries(KINDS)) {
+    for (const slug of [`my-${kind}`, undefined]) {
+      const id = randomUUID();
+      const request = make(slug);
+      // Stopped while it writes the content, after it took the address.
+      const held = store.hold((call) => call.method === 'PUT' && /\/(source\.|site-|app\.)/.test(call.key));
+      const first = send(a, id, request);
+      await held.reached;
+      const early = await send(b, id, request);
+      assert.equal(early.code, 'upload_running', `${kind}: ${early.status} ${early.error}`);
+      assert.deepEqual(await look(b, id, slug), { state: 'running' });
+      // The same server waits its turn instead.
+      const waiting = send(a, id, request);
+      held.go();
+      const done = await first;
+      assert.equal(done.status, 201, done.error);
+      assert.deepEqual(bare(await waiting), bare(done));
+      assert.deepEqual(bare(await send(b, id, request)), bare(done));
+    }
+  }
+  assert.equal((await files(a)).length, 6);
+
+  // Both servers saw a free address. The one that writes second answers with the file of the first.
+  const id = randomUUID();
+  const held = store.hold((call) => call.method === 'PUT' && call.key === 'raced/meta.json');
+  const slow = send(a, id, KINDS.text('raced'));
+  await held.reached;
+  const fast = await send(b, id, KINDS.text('raced'));
+  held.go();
+  assert.equal(fast.status, 201, fast.error);
+  assert.deepEqual(bare(await slow), bare(fast));
+  assert.equal((await files(a)).length, 7);
+});
+
+test('on S3 an upload that died with its server is stored by a later try, once', { skip }, async (t) => {
+  const store = await startS3();
+  t.after(() => store.stop());
+  let server = await startServer(store.env);
+  t.after(() => server.stop());
+  const id = randomUUID();
+  const held = store.hold((call) => call.method === 'PUT' && call.key.endsWith('/source.md'));
+  const lost = send(server, id, KINDS.text()).catch(() => 'no answer');
+  await held.reached;
+  await server.stop();
+  held.go();
+  assert.equal(await lost, 'no answer');
+
+  server = await startServer({ ...store.env, ...clock });
+  assert.equal((await send(server, id, KINDS.text())).code, 'upload_running');
+  // Five minutes on, longer than any write may take.
+  server.signal('SIGUSR2');
+  await server.api('GET', '/healthz');
+  const after = await send(server, id, KINDS.text());
+  assert.equal(after.status, 201, after.error);
+  assert.deepEqual(await files(server), [after.slug]);
+});
