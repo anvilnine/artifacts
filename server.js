@@ -4003,6 +4003,10 @@ app.delete('/api/artifacts/:slug/preview', requireAuth('publish'), async (req, r
 app.get('/api/artifacts/:slug/preview', requireAuth('read'), async (req, res, next) => {
   try {
     const meta = await previewTarget(req.params.slug);
+    // A picture of the page shows what is on it, so the rule of /source holds here too.
+    const owner = hasScope(req.principal.scopes, 'full');
+    if (meta.disabled && !owner) return notFound(res);
+    if (isExpired(meta) && !owner) return expiredFor(req, res);
     const preview = cleanPreview(meta.preview);
     const bytes = preview ? await storage.getBuffer(previewKey(meta.slug, preview.type)) : null;
     if (!bytes) throw new ApiError(404, `"${meta.slug}" has no preview image`);

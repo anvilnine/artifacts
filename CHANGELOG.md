@@ -76,6 +76,7 @@
 
 ### Fixed
 
+- A `read` or `publish` key can no longer fetch the preview image of a turned off or expired file. It gets the answer `/source` gives it. The signed-in owner and a `full` key still see it.
 - **Videos and sound can jump back and forth behind Cloudflare or another cache.** The cache dropped the part of the request that lets a player jump. In Chrome a video could not go back, and Safari did not play it. Files you already published work too, with no new upload.
 - Claude Code gets the link back after it publishes or updates a file. It reads only the structured part of a result, and that part had no link in it since 1.8.0.
 - React files can use standard imports, named exports and TypeScript hook types. Failed pages show the missing import or source error, with a line number when available.

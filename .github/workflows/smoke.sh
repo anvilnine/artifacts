@@ -2382,6 +2382,16 @@ pvreadkey=$(printf '%s' "$resp" | node -e 'let s="";process.stdin.on("data",d=>s
 pvreadid=$(printf '%s' "$resp" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).id))')
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview" -H "Authorization: Bearer $pvreadkey")
 expect_code 200 "$code" "read key fetches a preview"
+# The picture shows the page, so a read key loses it where it loses /source. The owner keeps it.
+for state in '{"disabled":true} 404 {"disabled":false}' '{"expiresAt":"2020-01-01"} 410 {"expiresAt":null}'; do
+  read -r off refused on <<< "$state"
+  curl -sf -X PATCH "$BASE/api/artifacts/ci-pv" -H "$AUTH" -H "$JSON" -d "$off" > /dev/null
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview" -H "Authorization: Bearer $pvreadkey")
+  expect_code "$refused" "$code" "read key cannot fetch the preview after $off"
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH")
+  expect_code 200 "$code" "the owner keeps the preview after $off"
+  curl -sf -X PATCH "$BASE/api/artifacts/ci-pv" -H "$AUTH" -H "$JSON" -d "$on" > /dev/null
+done
 code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" \
   -H "Authorization: Bearer $pvreadkey" -H "Content-Type: image/png" --data-binary @"$PV_DIR/p.png")
 expect_code 403 "$code" "read key cannot upload a preview"

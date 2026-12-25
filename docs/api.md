@@ -29,7 +29,7 @@ GET    /api/artifacts/:slug/link  optional ?ttl=90, mint a fresh share link, no 
 GET    /api/artifacts/:slug/qr    QR code for the canonical URL (?format=svg|png&scale=&margin=) → image   [read]
 PUT    /api/artifacts/:slug/preview  raw PNG/JPEG/WebP body, max 2 MB         → {slug, preview}   [publish]
 DELETE /api/artifacts/:slug/preview                                          → {slug, preview: null}   [publish]
-GET    /api/artifacts/:slug/preview  the preview image                       → image   [read]
+GET    /api/artifacts/:slug/preview  the preview image                       → image   [read, full when disabled or expired]
 POST   /api/artifacts/:slug/preview/refresh  take the automatic preview again → {slug, preview}   [publish]
 GET    /api/projects                                                         → [{path, count, descendants, updatedAt}]   [read]
 POST   /api/projects         {path}                                          → 201 {path}   [publish]
