@@ -1121,7 +1121,7 @@ function trashedView(a) {
 // ---- keys ----
 function keysView() {
   return {
-    name: 'keys', title: 'Keys', placeholder: 'Search keys', load: keyList, empty: 'No keys yet. A key lets one tool publish here without your password.',
+    name: 'keys', title: 'Keys', placeholder: 'Search keys', load: keyList, empty: 'No keys yet. ' + keySays(),
     rows(text, words) {
       return [{ title: '', items: (this.data?.rows || []).filter((k) => !CON.removing.has(k.id)).map(keyRow).filter((r) => has(words, r.label, r.sub)) },
         { title: '', items: matching(words, [{ key: 'new-key', label: 'New key', icon: 'plus', stay: true, words: 'create token', run: openCommandKey }]) }];

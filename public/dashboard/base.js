@@ -643,6 +643,8 @@ async function mintLink(a, open) {
   // Opening a password file on another address needs the key, which the server names apart.
   return (open && r.data.url_without_password) || r.data.url;
 }
+// What the link out to HELP_URL leads to. A hosted copy is given the service's questions.
+const helpPageWords = () => (S.cfg && S.cfg.hosted ? 'Common questions' : 'Help page');
 const closedWhat = () => (S.cfg && S.cfg.hosted ? 'your account' : 'this server');
 // The share link for a card. Password files share the bare address: a ?k= link would walk
 // straight past the password. Private files need a minted key link.

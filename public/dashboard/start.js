@@ -1029,6 +1029,7 @@ function openHelp(opts) {
   qsa('input[name=helpKind]').forEach((r) => { r.checked = r.value === kind; });
   $('helpText').value = opts.text !== undefined ? opts.text : draft.text || '';
   $('helpGuides').href = (S.cfg && S.cfg.helpUrl) || REPO + '/tree/main/docs';
+  $('helpGuides').textContent = S.cfg && S.cfg.helpUrl ? helpPageWords() : 'Read the guides';
   $('helpMain').hidden = false;
   $('helpThanks').hidden = true;
   $('helpFail').hidden = true;

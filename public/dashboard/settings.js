@@ -84,6 +84,8 @@ async function loadConfig() {
   if (!brandDirty()) writeBrand(cfg.branding);
   renderYou();
   renderNow();
+  // The keys can arrive first, and what is said about one depends on where this copy runs.
+  if (S.route.name === 'connect') renderKeys();
   renderBanners();
   syncBlocked();
   if (S.limits.limited) loadUsage();
@@ -544,7 +546,7 @@ function renderAbout() {
   const out = (href, label) => `<a class="btn" href="${esc(href)}" target="_blank" rel="noopener">${label}${ic('open')}</a>`;
   const acts = [
     typeof openHelp === 'function' ? `<button class="btn" type="button" data-help>${ic('help')}Help and feedback</button>` : '',
-    cfg.helpUrl ? out(cfg.helpUrl, 'Help') : '',
+    cfg.helpUrl ? out(cfg.helpUrl, helpPageWords()) : '',
     cfg.hosted ? '' : out(PROJECT_URL + '#readme', 'Documentation'),
     !cfg.hosted && typeof openHelp !== 'function' ? out(PROJECT_URL + '/issues/new/choose', 'Report a problem') : '',
   ].join('');
