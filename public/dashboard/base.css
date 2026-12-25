@@ -214,6 +214,9 @@ details[open] > summary svg { transform: rotate(90deg); }
 .large-text .tbl .line { flex-wrap: wrap; }
 .large-text .tbl .line .soft { flex: 0 1 auto; }
 .large-text .topbar .wm { display: none; }
+/* The picture grows, so the badge at its top and the button at its foot do not meet. */
+.large-text :is(.thumb, #items.dense .thumb) { height: calc(var(--ctl-touch) * 2 + var(--s3)); }
+.large-text .flag { max-width: calc(100% - var(--s2)); white-space: normal; }
 /* Tabs take another row rather than scroll out of sight, and a name stays whole. */
 .large-text .tab-strip { flex-wrap: wrap; margin-bottom: 0; }
 .large-text .tabs { flex: 1 0 100%; flex-wrap: wrap; overflow: visible; }
