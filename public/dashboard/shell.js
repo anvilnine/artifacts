@@ -5,6 +5,12 @@
 // Theme
 // ---------------------------------------------------------------------------------------------
 const isDark = () => document.documentElement.dataset.theme === 'dark';
+// The look chosen here, else the one that came with the sign-in ticket, else '' for the device's.
+// "Match device" is stored as a choice of its own, so no ticket overrules it.
+function chosenTheme() {
+  const t = store.get('dk-theme', null) ?? store.get('dk-door-theme', null);
+  return t === 'light' || t === 'dark' ? t : '';
+}
 function syncTheme() {
   qsa('[data-theme-toggle]').forEach((b) => {
     b.setAttribute('aria-label', isDark() ? 'Switch to light theme' : 'Switch to dark theme');
@@ -20,7 +26,7 @@ function setTheme(t) {
 const toggleTheme = () => setTheme(isDark() ? 'light' : 'dark');
 qsa('[data-theme-toggle]').forEach((b) => b.addEventListener('click', toggleTheme));
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-  if (store.get('dk-theme', null)) return;
+  if (chosenTheme()) return;
   document.documentElement.dataset.theme = e.matches ? 'dark' : 'light';
   syncTheme();
 });

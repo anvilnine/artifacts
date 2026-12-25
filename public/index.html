@@ -20,10 +20,19 @@
 </script>
 <script>
   // Theme before first paint, so a dark-theme reader never sees a flash of paper. A stored choice
-  // wins over the OS; storage can throw (private mode, blocked cookies), which means "no choice".
+  // wins, then the look sent with the sign-in ticket, then the OS; storage can throw (private mode,
+  // blocked cookies), which means "no choice".
   (function () {
     var t = null;
-    try { t = localStorage.getItem('dk-theme'); } catch (e) {}
+    try {
+      var door = /(?:^|; )artifacts_door_theme=(light|dark|device)(?:;|$)/.exec(document.cookie);
+      if (door) {
+        document.cookie = 'artifacts_door_theme=; Max-Age=0; Path=/';
+        if (door[1] === 'device') localStorage.removeItem('dk-door-theme');
+        else localStorage.setItem('dk-door-theme', door[1]);
+      }
+      t = localStorage.getItem('dk-theme') || localStorage.getItem('dk-door-theme');
+    } catch (e) {}
     if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     document.documentElement.dataset.theme = t;
     // The sidebar as it was left, so the first drawing has it (syncRail in shell.js).

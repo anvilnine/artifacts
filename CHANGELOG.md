@@ -30,6 +30,7 @@
 - **New version** from a button or by dropping a file on the file's page, zipped sites too. If the file changed elsewhere, what you chose is kept and you can look at the other version first.
 - Compare any earlier version line by line, see it, or bring it back.
 - **Ask for an answer** in one press, beside Copy link and in the result of a publish: a pinned copy of this version, its link already copied, saying which version, who can open it and until when. Read or delete the answers on the file's page.
+- A hosted copy opens light or dark as the service it came from did, until the owner chooses in the dashboard. See [sign-in from another service](docs/auth.md#sign-in-from-another-service).
 - **Undo brings everything back.** Within ten minutes of a move to Trash, Undo restores the file, the links you sent and the pinned copies. Turning a file on again within ten minutes restores its pinned copies. A later restore keeps private links dead, says so first and offers a new one.
 - Pinned copies can have a name, such as who it is for. Only you see it, and every question about a copy uses it.
 - A private file with an end date gets links that last until that date. **File ends** and **Links you copy today end** are two things with two names.

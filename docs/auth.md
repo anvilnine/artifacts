@@ -51,7 +51,8 @@ password. Set two variables and restart:
 | `LOGIN_TICKET_URL` | Optional, and recommended. Where the sign-in screen sends people, such as the service's account page. Tickets posted from a page on any other address are refused. |
 | `LOGIN_TICKET_SUBJECT` | Optional. The one `sub` this server accepts. A ticket for anybody else is refused, also when it is signed correctly. Set it when the service signs tickets for more than one person. |
 
-The service sends the owner's browser to `POST /api/auth/ticket` with one form field, `ticket`:
+The service sends the owner's browser to `POST /api/auth/ticket` with one form field, `ticket`, and
+if it likes a second, `theme`:
 
 ```
 base64url(JSON) + "." + base64url(signature)
@@ -61,6 +62,10 @@ JSON: { "aud": "<this server's BASE_URL>", "sub": "<owner id>", "iat": 180000000
 The signature covers the encoded JSON as it is sent. `iat` and `exp` are whole seconds, at most 60
 apart. A good ticket sets the session cookie and redirects to `/`. A ticket that is expired, already used, for
 another address, badly signed or issued before this server started answers 401.
+
+`theme` is `dark` or `light`: the look the owner has at the service. The dashboard uses it until the
+owner chooses a look, or **Match device**, in the dashboard. Without the field it follows the device.
+Any other value counts as no field. Nothing else is read from the form.
 
 With the key set:
 

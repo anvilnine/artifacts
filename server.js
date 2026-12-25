@@ -5212,6 +5212,10 @@ app.post('/api/auth/ticket', express.urlencoded({ extended: false, limit: '4kb' 
     const { sub } = verifyLoginTicket(req.body?.ticket, { publicKey: ticketKey, audience: BASE_URL, subject: process.env.LOGIN_TICKET_SUBJECT, now: Date.now(), startedAt: ticketsSince, seen: usedTickets });
     await issueSession(res, sub);
     logAuth('ticket', { ip: clientIp(req), outcome: 'ok' });
+    // The one thing that may come along: the look the owner had where they signed in, `dark`,
+    // `light` or nothing for the device's. The dashboard page reads this once (public/index.html).
+    const look = req.body.theme;
+    res.cookie('artifacts_door_theme', look === 'dark' || look === 'light' ? look : 'device', { path: '/', sameSite: 'strict', secure: BASE_URL.startsWith('https'), maxAge: 60_000 });
     res.set('Cache-Control', 'no-store').redirect(303, '/');
   } catch (err) {
     if (!(err instanceof ApiError)) return next(err);

@@ -179,13 +179,12 @@ function renderYou() {
   $('youName').textContent = S.user;
   $('youAv').textContent = (S.user || 'a').slice(0, 1);
   $('youHost').textContent = 'Signed in on ' + hostOf();
-  const chosen = store.get('dk-theme', null);
-  const theme = chosen === 'light' || chosen === 'dark' ? chosen : 'auto';
+  const theme = chosenTheme() || 'auto';
   qsa('input[name=theme]').forEach((r) => { r.checked = r.value === theme; });
 }
 qsa('input[name=theme]').forEach((r) => r.addEventListener('change', () => {
   if (r.value !== 'auto') return setTheme(r.value);
-  try { localStorage.removeItem('dk-theme'); } catch {}
+  store.set('dk-theme', 'auto');
   document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   syncTheme();
 }));
