@@ -10,6 +10,12 @@
 - `GET /api/usage` says how the used room divides: current files, earlier versions, previews and Trash.
 - The owner dashboard can read server and help settings, remember visits and getting-started steps, and send feedback to a configured address.
 - GitHub issue templates for bug reports and ideas.
+- **Settings in sections.** You, Room left, What people see, Your name and logo, Your files and About, each with its own address. On a phone they open one at a time from a list.
+- **Room left** shows files and storage as two bars, what uses the storage and the largest files.
+- **Upload your logo** from your computer or phone, and see the shared page, password page and broken link as a client does.
+- **Download everything** has a button. Turned off and expired files and files in Trash have a Download button too.
+- Notices on every screen say when the account or server is closed, paused or nearly full.
+- **Sign out here** ends one browser's sign-in and leaves the others.
 
 ### Changed
 
@@ -17,6 +23,8 @@
 - Connect watches for the first page from the new key and says when it arrives.
 - Keys say what they may do and when they were last used. Removing one that was not used this week can be undone.
 - A new key has no end date unless you give it one.
+- Toolbar and Markdown settings save by themselves. Name and logo have one Save button that appears when something changed.
+- A new inline logo or icon must really be that kind of picture, and may be up to 49152 characters (was 8192).
 - **The dashboard loads far less on a repeat visit.** Its styles and scripts are separate files that your browser keeps until they change. The page itself is still fetched each time.
 - The password, not-found, Markdown, PDF, BPMN, app install and toolbar pages use the fonts your server already serves. They no longer load anything from Google Fonts, so their lettering looks a little different. Pages you upload can still load Google Fonts.
 - **The pages a recipient sees.** The password, not-found, expired and app install pages and the viewer toolbar share one new look, with your name and logo on them, on a phone too. With neither set they show a small Dropkiln mark. The headings use everyday words, and no page shows a status number.
@@ -33,6 +41,7 @@
 
 ### Fixed
 
+- React files can use standard imports, named exports and TypeScript hook types. Failed pages show the missing import or source error, with a line number when available.
 - On a full library the dashboard sent an upload twice and marked a free address as invalid.
 - New uploads without a title use the page title, heading or file name. Empty and oversized uploads explain what to change.
 - The CLI reports common errors in plain text and supports `--help` and `--version`. The quick start shows where to create an account and publish the first file.

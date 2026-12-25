@@ -153,7 +153,12 @@ the diagram. Its licence requires the mark to stay visible, so the viewer leaves
 
 ## JSX/TSX artifacts
 
-Upload a single React component with a **default export**. Imports of `react`, `react-dom`, `recharts`, `lucide-react` are pinned; any other package import resolves via `https://esm.sh/<pkg>?external=react,react-dom` automatically. Tailwind classes work out of the box.
+Upload a single `.jsx` or `.tsx` file. It can contain several components. Dropkiln opens its
+default export, or looks for `App` or a named component when there is no default. A file that
+calls `createRoot` at the top level can render itself.
+
+Use regular React imports and TypeScript syntax, including type imports and hook types such as
+`useState<number>(0)`. The browser compiles the file. Tailwind classes work without a build step.
 
 ```jsx
 import { useState } from 'react';
@@ -169,7 +174,13 @@ export default function Demo() {
 }
 ```
 
-Note: rendering uses esm.sh + Tailwind CDN, so artifacts need internet to render and take ~1–3 s on first load.
+React, React DOM, Recharts and Lucide React use pinned versions. Other package imports load from
+esm.sh when available. For a project with local files or aliases such as `@/components/ui/button`,
+build the site and [publish its output as a zip](#zip-sites).
+
+The browser needs internet access to load Babel, React and Tailwind. If the page fails, it shows
+the error and the source line when available. The API, CLI and MCP tools return source warnings
+they can find during publishing, such as a syntax error or an import using a project alias.
 
 ## PDF
 
