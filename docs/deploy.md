@@ -125,14 +125,23 @@ is disabled. Otherwise create a new one.
 
 ### Replace the key in Claude Code
 
-`claude mcp add` reports success even when the key is wrong, and it will not replace a server that
-already exists. Remove the old entry. An entry from before 1.10.0 may be called `artifacts`.
+Run `claude mcp get dropkiln` and look at what follows `Authorization: Bearer`. An entry from before 1.10.0
+may be called `artifacts`.
+
+If it shows `${ARTIFACTS_API_KEY}`, Claude Code has only the name of the variable. Set `ARTIFACTS_API_KEY`
+to the new key in your shell and start Claude Code from there. Codex works the same way when its entry has
+`bearer_token_env_var`.
+
+Otherwise the key itself is in `~/.claude.json`, as it is after the command in **Connect** or
+[step 4 of the README](../README.md#4-let-an-agent-publish). `claude mcp add` reports success even when the key
+is wrong, and it does not replace a server that already exists. Remove the old entry first:
 
 ```bash
 claude mcp remove dropkiln --scope user
 ```
 
-Paste the right key at the `Publish key:` prompt, then run [step 4](../README.md#4-let-an-agent-publish) again.
+Then make a new key in **Connect** and paste the command it shows. To keep the key out of that file, use
+[the command with the variable](mcp.md#claude-code).
 
 ## bare node
 
