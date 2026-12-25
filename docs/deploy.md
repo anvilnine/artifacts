@@ -263,6 +263,9 @@ dashboard address instead, you also get in over HTTPS. Over plain HTTP the brows
 opened the link, so the server gives no key: a private file answers 404 and a password file asks for its
 password.
 
+Signing out does not close files you already opened in that browser. They can stay open there for up to
+7 days. Rotate a file's link to end that sooner.
+
 ### Limits
 
 Every setting here is optional. Leave them all unset to keep the built-in limits.

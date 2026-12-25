@@ -33,3 +33,21 @@ test('no way in writes over a file with a damaged record', async (t) => {
   }
   assert.equal(await (await server.api('GET', '/api/artifacts/other/source')).text(), 'other');
 });
+
+test('nothing replaces a file whose record names another one', async (t) => {
+  const server = await startServer();
+  t.after(() => server.stop());
+  const at = (...parts) => path.join(server.dataDir, 'artifacts', ...parts);
+  for (const slug of ['notes', 'other']) await server.api('POST', '/api/artifacts', { slug, type: 'md', content: slug });
+  for (const slug of ['build', 'spare']) await server.api('POST', `/api/artifacts/app?slug=${slug}`, fixture('sample.apk'));
+  for (const [from, to] of [['other', 'notes'], ['spare', 'build']]) await writeFile(at(to, 'meta.json'), await readFile(at(from, 'meta.json')));
+  const before = await readFile(at('build', 'meta.json'), 'utf8');
+  const answers = [
+    await server.api('PUT', '/api/artifacts/notes', { type: 'md', content: 'new' }),
+    await server.api('PUT', '/api/artifacts/build/app', fixture('sample.apk')),
+  ];
+  assert.deepEqual(answers.map((r) => r.status), [409, 409]);
+  assert.equal(await readFile(at('notes', 'source.md'), 'utf8'), 'notes');
+  assert.equal(await readFile(at('build', 'meta.json'), 'utf8'), before);
+  assert.equal((await server.api('PUT', '/api/artifacts/other', { type: 'md', content: 'new' })).status, 200);
+});

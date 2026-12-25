@@ -180,6 +180,7 @@ test('paused uploads keep links up, and a closed server keeps only sign-in and d
       const picture = async () => Buffer.from(await (await server.api('GET', '/api/artifacts/page/preview')).arrayBuffer());
       const shown = await picture();
       assert.equal((await server.api('POST', '/api/artifacts/page/preview/refresh')).status, mode === 'closed' ? 403 : 200);
+      assert.equal((await (await server.api('GET', '/api/config')).json()).previews.auto, mode !== 'closed');
       if (mode === 'closed') assert.deepEqual(await picture(), shown, 'the picture is not replaced by the closed door');
       const source = await server.api('GET', '/api/artifacts/page/source');
       assert.equal(await source.text(), '<p>mine</p>');

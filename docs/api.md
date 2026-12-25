@@ -139,7 +139,7 @@ on as `previews: {auto: true|false}`.
 - `POST /api/artifacts/:slug/preview/refresh` takes it again and answers once the new picture is
   stored. `409` when automatic previews are off, when the artifact has an uploaded preview, when
   its type needs a CDN host the allowlist leaves out, or when it is disabled; `400` for a type with
-  no automatic preview; `410` when it has expired; `502` with the browser's reason when the render
+  no automatic preview; `403` when the server is closed; `410` when it has expired; `502` with the browser's reason when the render
   failed.
 - The browser's network is locked to the server's own loopback port and an allowlist of CDN
   hosts, so an artifact that navigates to an internal address gets an error page, not a

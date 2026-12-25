@@ -75,4 +75,7 @@ test('source gives the files of a site as a ZIP, never the page the site has at 
   await assert.rejects(run('', 'custom', '-o', join(dir, 'b.zip')));
   await assert.rejects(readFile(join(dir, 'b.zip')), { code: 'ENOENT' });
   for (const key of ['', 'wrong-key']) assert.equal((await run(key, 'plain')).stdout, '# text');
+  await srv.api('POST', '/api/artifacts', { slug: 'letters', type: 'html', content: 'PK example <h1>Title</h1>' });
+  await assert.rejects(run(TEST_KEY, 'letters', '-o', join(dir, 'c.zip')), /did not come back as a ZIP/);
+  await assert.rejects(readFile(join(dir, 'c.zip')), { code: 'ENOENT' });
 });

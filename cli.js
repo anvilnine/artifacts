@@ -164,6 +164,15 @@ async function apiJson(method, apiPath, body) {
   return JSON.parse(text);
 }
 
+function isZip(bytes) {
+  try {
+    new AdmZip(bytes).getEntries();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function fail(message) {
   console.error(`artifacts: ${message}`);
   process.exit(1);
@@ -621,7 +630,7 @@ switch (command) {
     }
     const body = Buffer.from(await res.arrayBuffer());
     if (!res.ok) fail(`${res.status} ${res.statusText}: ${body.toString('utf8').trim()}`);
-    if (/\.zip$/i.test(opts.output || '') && body.toString('latin1', 0, 2) !== 'PK') fail(`${args[0]} did not come back as a ZIP, so ${opts.output} was not written.`);
+    if (/\.zip$/i.test(opts.output || '') && !isZip(body)) fail(`${args[0]} did not come back as a ZIP, so ${opts.output} was not written.`);
     if (opts.output) {
       await fs.writeFile(opts.output, body);
       console.log(opts.output);

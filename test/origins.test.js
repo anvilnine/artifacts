@@ -108,6 +108,11 @@ test('only the owner\'s own click gets a key for a private link', async (t) => {
   for (const site of ['none', 'same-origin']) assert.match(await open(site), /[?&]k=/, site);
   // Over plain HTTP a browser sends no Sec-Fetch-Site, also when another page asks.
   for (const site of [undefined, 'same-site', 'cross-site']) assert.doesNotMatch(await open(site), /[?&]k=/, String(site));
+  // A page can have the browser load the link early. That says "none" too.
+  for (const early of [{ 'sec-purpose': 'prefetch' }, { 'sec-purpose': 'prefetch;prerender' }, { purpose: 'prefetch' }]) {
+    const res = await ask(server, 'dash', '/a/secret-page', { headers: { cookie, 'sec-fetch-site': 'none', ...early } });
+    assert.deepEqual([res.status, res.headers.location], [503, undefined]);
+  }
 });
 
 test('a cookie another page planted does not hide the real unlock', async (t) => {
