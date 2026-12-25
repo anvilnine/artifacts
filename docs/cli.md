@@ -5,14 +5,21 @@ Everything the API does, from your terminal. ([← back to README](../README.md)
 Ships with the repo (`cli.js`, no extra dependencies). Run it via `node cli.js`, or without cloning:
 
 ```bash
-npx github:anvilnine/artifacts <command>
+npx github:anvilnine/artifacts --help
 ```
 
 ## Configuration
 
+In **Connect**, create a **Publish** key. While the key is visible, **Copy** under
+**Publish with the CLI** includes it in the commands for `report.html`.
+**Copy as environment variables** copies just the two exports. After **I saved it**,
+the CLI commands use the key set in your shell.
+
+To set the key by hand, press **Copy** next to the key, then paste it at the prompt.
+
 ```bash
 export ARTIFACTS_URL=https://artifacts.example.com
-export ARTIFACTS_API_KEY=...
+printf 'Publish key: '; read -rs ARTIFACTS_API_KEY; echo; export ARTIFACTS_API_KEY
 ```
 
 `--url` and `--key` flags override the env vars per invocation. `--key` accepts a scoped [managed key](auth.md) or the bootstrap `ARTIFACTS_API_KEY`; the `keys` subcommands below require the bootstrap admin key.
@@ -23,11 +30,12 @@ Run `artifacts --help` for usage or `artifacts --version` for the installed vers
 The CLI sends errors to stderr and exits with status `1`.
 
 ```
-artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text]
+artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable]
 artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
 artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
-artifacts update <slug> <file> [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--notes text]
-artifacts list [--tag t] [--project p]
+artifacts deploy <dir|zip> --slug s --upsert [create options]
+artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--notes text] [--require-installable]
+artifacts list [--tag t] [--project p [--descendants]] [--query text] [--limit n]
 artifacts rename <slug> <new-slug>
 artifacts disable <slug> | enable <slug>
 artifacts frame <slug> <on|off|default>
@@ -60,9 +68,33 @@ Mobile builds (`.apk`, `.aab`, `.ipa`) and [desktop packages](formats.md#desktop
 artifacts update kiln-beta build/ios/ipa/Kiln.ipa
 ```
 
+For single files, `source`, `publish` and `update` print `revision: <value>` on stderr.
+The source bytes, output path or share URL stay on stdout. Keep the revision you read
+and pass it back when saving. For example, after `artifacts source plan -o plan.md`,
+edit the file and run `artifacts update plan plan.md --expected-revision "$revision"`
+with `revision` set to that value.
+
+A stale update exits with an error and shows HTTP 409 and `currentRevision`. Keep your edits,
+read the latest source into a separate file and reapply your changes before retrying.
+A successful update prints the next revision. Omit the flag to overwrite unconditionally.
+A server from 1.9.2 or before cannot check revisions. The CLI then stops before it writes.
+ZIP sites and app builds do not support [revision checks](api.md#editing-a-single-file).
+
 With a key set, `source` reads through the API, so private files work and a zip site comes back as a ZIP. Public files other than sites work without a key.
 
 `--notes` adds [release notes](formats.md#release-notes) to the build. An `update` without it clears the old ones.
+
+`--require-installable` on `publish` or `update` refuses an IPA or AAB that the server knows cannot
+install from its page, such as an IPA with an expired profile. The current build stays up. The
+command exits 1, and `--json` gives `reason: build_not_installable`:
+
+```bash
+artifacts update kiln-beta build/ios/ipa/Kiln.ipa --require-installable
+```
+
+An APK or desktop package has no such check, so it uploads with a warning. If the server is too old
+for this check, it refuses the upload and the current build stays. See
+[what the server checks](formats.md#refuse-a-build-that-cannot-install).
 
 `source` on an app artifact writes the build file. See [App builds](formats.md#app-builds-apk-aab-ipa).
 
@@ -83,14 +115,30 @@ converting artifacts since before that was fixed still has them on disk: an `ind
 are copied into every duplicate, and on the git backend they are in every commit.
 
 It is the one verb that does not talk to a running server. It opens the same store the server
-uses, so run it on the host with the server's environment:
+uses, so run it on the host with the server's environment.
+
+Preview what the sweep would remove.
 
 ```bash
-DATA_DIR=/data node cli.js sweep                     # prints what it would remove, removes nothing
-DATA_DIR=/data node cli.js sweep --apply             # removes it
-DATA_DIR=/data node cli.js sweep --apply --older-than 1   # and lower the age floor to 1 hour
-# in the container:
-docker compose exec app node cli.js sweep --apply
+DATA_DIR=/data node cli.js sweep
+```
+
+Remove those files.
+
+```bash
+DATA_DIR=/data node cli.js sweep --apply
+```
+
+To lower the age floor to one hour, use this instead.
+
+```bash
+DATA_DIR=/data node cli.js sweep --apply --older-than 1
+```
+
+Run the sweep in the container with the default age limit.
+
+```bash
+docker compose exec artifacts node cli.js sweep --apply
 ```
 
 Set `STORAGE_BACKEND` and that backend's variables the same way if you are not on the default
@@ -125,7 +173,7 @@ either one on an artifact that is already up:
 ```bash
 artifacts preview hello --description "Q3 numbers, one page"
 artifacts preview hello --og-image https://cdn.example.com/card.png
-artifacts preview hello --og-image none        # clear just the image
+artifacts preview hello --og-image none
 ```
 
 Either flag on its own leaves the other field alone. `none` clears a field, the same word `tag` and
@@ -135,8 +183,11 @@ either field is set.
 
 Setting a preview that nothing will render prints a warning to stderr:
 
+```bash
+artifacts preview hello --description "Q3 numbers, one page"
 ```
-$ artifacts preview hello --description "Q3 numbers, one page"
+
+```text
 hello description: Q3 numbers, one page
 warning: The frame is off for this artifact, so it serves its file untouched and the preview tags have nowhere to go. Turn the frame on to make the preview show.
 ```
@@ -153,8 +204,8 @@ The picture the dashboard shows on an artifact's card. Upload one with the same 
 or at publish time with `--preview`:
 
 ```bash
-artifacts preview hello shot.png       # upload or replace it
-artifacts preview hello --clear        # remove it
+artifacts preview hello shot.png
+artifacts preview hello --clear
 artifacts publish index.html --slug hello --preview shot.png
 ```
 
@@ -166,7 +217,16 @@ automatic preview right after `--clear`. See [preview images](api.md#preview-ima
 
 ## Projects
 
-A **project** groups artifacts built for the same thing (one project per artifact, distinct from tags). Set it with `publish --project acme-redesign`, change it with `artifacts project <slug> <name>` (`none` clears it), and list a project with `artifacts list --project acme-redesign`. A project can be nested as a path, `--project "Acme/Website/Q4"` (up to 4 levels); `list --project` matches the exact path only. The web UI groups the published list into collapsible sections per project, with a search box across project / title / slug / tags.
+A **project** groups artifacts built for the same thing (one project per artifact, distinct from tags). Set it with `publish --project acme-redesign`, change it with `artifacts project <slug> <name>` (`none` clears it), and list a project with `artifacts list --project acme-redesign`. A project can be nested as a path, `--project "Acme/Website/Q4"` (up to 4 levels); `list --project` matches the exact path unless you add `--descendants`. The web UI groups the published list into collapsible sections per project, with a search box across project / title / slug / tags.
+
+```bash
+artifacts list --project Acme --descendants --query "launch plan" --limit 5
+```
+
+This searches Acme and projects under it, including Acme/Web and excluding Acme2.
+Every word must match the title, slug, project path or tags. Exact titles and slugs rank first.
+A search returns up to 20 rows by default. Use `--limit` with a positive integer to change that
+or to cap a list without a query. The last line tells you if more match.
 
 ## Viewer frame
 
@@ -177,7 +237,41 @@ Artifacts can render inside a slim top **frame** (sender, title, Download, Copy 
 The same verb carries the five branding flags. A flag you leave out is not sent, so one run can set one field without disturbing the rest, and `none` clears a field. A logo or favicon has to be a path on the server or a `data:` image URI: remote URLs are refused, because the viewer pages only load images from their own origin and a hotlinked logo would be a third-party request from every page someone opens. Full field rules in [the API reference](api.md#branding).
 - **Per item** — `artifacts frame <slug> on|off|default` (`default` clears the override so the item inherits the global default). `publish --frame on|off` sets it at creation time.
 
-Add `?raw=1` to any artifact URL to view it without the frame (this is the URL the frame's iframe loads).
+Add `?raw=1` to an artifact URL to view it without the frame (this is the URL the frame's iframe loads). If the link already has `?k=…`, add `&raw=1` instead.
+
+## Scripts and CI
+
+Add `--json` to `deploy`, `publish`, `update` or `delete` for one JSON object on
+stdout. A successful upload returns the server result with `slug`, `url` and
+`visibility`. ZIP sites include `files`. Single files include `revision`. App
+builds include `type` and `app`. `disabled` or `expired` means that the upload is
+stored and its link does not open. A delete returns `deleted`. Keep the result private. The URL can contain an
+access token.
+
+Errors include `error` and the HTTP `status` (`null` for local or network
+failures). Some errors also give a `reason` or `currentRevision`. If the file was
+stored and a later step failed, such as the notes or the preview image, the error
+has `stored: true` with the `slug` and `url`. Do not upload it again as a new file.
+
+```json
+{"error":"slug \"pr-42\" not found","status":404,"reason":"artifact_not_found"}
+```
+
+Exit 0 means success. Exit 3 means the server confirmed the artifact was
+missing. Plain `update`, `delete` and `deploy --replace` use the same exit codes.
+Other failures exit 1, including a file in Trash, a damaged record and a 404 from a
+proxy or an older server that gives no reason.
+
+```sh
+result=$(artifacts deploy dist --slug pr-42 --upsert --visibility private --json)
+```
+
+`--upsert` requires a slug. It replaces a ZIP site, then tries one create
+only if the replacement returned 404 with `reason: artifact_not_found`.
+The create uses the requested visibility and other settings. Replacement
+keeps the current settings. Only `--ttl` applies to both returned links.
+A site in Trash returns 409 (`artifact_in_trash`). Restore it or choose
+another slug. See the [pull request workflow](ci-preview.md).
 
 ## Visibility
 
@@ -190,7 +284,7 @@ artifacts project-access Gallery separate
 ```
 
 Create the site once. On later uploads, `--replace` sends a directory or ZIP to
-`PUT /api/artifacts/:slug/zip`. Use only `--slug` and optional `--ttl` with
+`PUT /api/artifacts/:slug/zip`. Use `--slug` and optional `--ttl` and `--json` with
 `--replace`. The server keeps the settings, old links and cookies. A failed
 upload leaves the old files live. For gated sites, `deploy` prints just the URL
 so scripts can use it as a link. Public deploys still print the file count too.
@@ -211,27 +305,39 @@ Each artifact is `private` (the **default** — viewed through a capability `?k=
 
 ```bash
 artifacts publish page.html --slug hello
-# https://artifacts.example.com/a/hello
+```
 
+```text
+https://artifacts.example.com/a/hello?k=…
+```
+
+```bash
 artifacts deploy ./my-site --slug my-site
-# https://artifacts.example.com/a/my-site/ (12 files)
+```
 
-artifacts expire hello 2026-12-31T00:00:00Z   # auto-410 after this date
-artifacts expire hello never                  # clear expiry
+```text
+https://artifacts.example.com/a/my-site/?k=…
+```
 
-artifacts tag hello demo,report               # replace tags
-artifacts list --tag demo                     # only artifacts tagged "demo"
+An expired artifact returns HTTP 410. Use `never` to clear the expiry.
 
-artifacts project hello acme-redesign         # file it under a project
-artifacts list --project acme-redesign        # only that project's artifacts
+```bash
+artifacts expire hello 2026-12-31T00:00:00Z
+artifacts expire hello never
 
-artifacts preview hello --description "Q3 numbers, one page"   # link preview text
-artifacts preview hello --og-image none                        # drop the preview image
+artifacts tag hello demo,report
+artifacts list --tag demo
 
-artifacts config --frame-enabled true --frame-default true   # turn the frame on globally
+artifacts project hello acme-redesign
+artifacts list --project acme-redesign
+
+artifacts preview hello --description "Q3 numbers, one page"
+artifacts preview hello --og-image none
+
+artifacts config --frame-enabled true --frame-default true
 artifacts config --brand-name Dropkiln --brand-accent '#0055ff'
-artifacts config --brand-logo /a/brand-kit/logo.png          # a path here, or a data: URI
-artifacts config --brand-footer none                         # clear one field
-artifacts frame hello off                                     # no frame for this one artifact
-artifacts frame hello default                                 # back to inheriting the default
+artifacts config --brand-logo /a/brand-kit/logo.png
+artifacts config --brand-footer none
+artifacts frame hello off
+artifacts frame hello default
 ```

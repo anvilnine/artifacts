@@ -48,7 +48,7 @@ test('app builds: upload, page, private install flow, replace and refusals', asy
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /Kiln Demo/);
-  assert.match(html, /href="\/a\/kiln-apk\/Kiln-Demo-2\.3\.1\.apk" download/);
+  assert.match(html, /href="\/a\/kiln-apk\/Kiln-Demo-2\.3\.1\.apk\?build=[0-9a-f]{12}" download/);
   // Never framed, even though frames default on.
   assert.doesNotMatch(html, /\?raw=1/);
   const dl = await fetch(`${srv.base}/a/kiln-apk/Kiln-Demo-2.3.1.apk`);
@@ -69,7 +69,8 @@ test('app builds: upload, page, private install flow, replace and refusals', asy
   const exchange = await fetch(local(srv, url), { redirect: 'manual' });
   assert.equal(exchange.status, 302);
   const cookie = exchange.headers.get('set-cookie').split(';')[0];
-  const ipaPage = await (await fetch(`${srv.base}/a/kiln-ipa`, { headers: { Cookie: cookie, 'User-Agent': IPHONE } })).text();
+  const ipaRead = await fetch(`${srv.base}/a/kiln-ipa`, { headers: { Cookie: cookie, 'User-Agent': IPHONE } });
+  const ipaPage = await ipaRead.text();
   assert.match(ipaPage, /<body class="p-ios /);
   const itms = ipaPage.match(/href="(itms-services:[^"]+)"/)[1].replace(/&amp;/g, '&');
   const manifestUrl = decodeURIComponent(itms.split('url=')[1]);
@@ -123,6 +124,16 @@ test('app builds: upload, page, private install flow, replace and refusals', asy
   assert.equal(lossy.status, 400);
   assert.match((await lossy.json()).error, /PUT \/api\/artifacts\/kiln-ipa\/app/);
 
+  // An open page finds out that its build was replaced from this header, also on a link that is gone.
+  const seen = ipaRead.headers.get('x-artifact-build');
+  assert.match(seen, /^[0-9a-f]{64}$/);
+  const stale = await fetch(local(srv, epochLink), { redirect: 'manual' });
+  const reopened = { headers: { Cookie: stale.headers.get('set-cookie').split(';')[0] } };
+  for (const at of ['', '/Kiln-Demo-2.3.1.ipa']) {
+    assert.match((await fetch(`${srv.base}/a/kiln-ipa${at}`, reopened)).headers.get('x-artifact-build'), new RegExp(`^(?!${seen})[0-9a-f]{64}$`));
+  }
+  assert.equal((await fetch(`${srv.base}/a/kiln-ipa/app.apk`)).headers.get('x-artifact-build'), null);
+
   // Recovering an IPA after an APK must return the original bytes without reviving its install token.
   const history = '/api/artifacts/kiln-ipa/versions';
   const { versions } = await (await srv.api('GET', history)).json();
@@ -162,6 +173,21 @@ test('app builds: upload, page, private install flow, replace and refusals', asy
   assert.equal(overPage.status, 400);
   assert.equal((await setNotes('a-page', 'x')).status, 400);
   assert.equal((await srv.api('PUT', '/api/artifacts/nope-nope/app', fixture('sample.apk'))).status, 404);
+
+  // On the checked route, a refused build leaves the file, its notes and its history alone.
+  const guarded = (slug, build, route = 'app/installable') => srv.api('PUT', `/api/artifacts/${slug}/${route}?releaseNotes=New`, build);
+  const state = async () => JSON.stringify([(await (await srv.api('GET', '/api/artifacts')).json()).find((a) => a.slug === 'kiln-ipa'), await (await srv.api('GET', history)).json()]);
+  const kept = await state();
+  const expired = makeIpa({ profile: { kind: 'adhoc', expiresAt: '2020-01-01T00:00:00Z' } });
+  const refused = await guarded('kiln-ipa', expired);
+  assert.equal(refused.status, 422);
+  assert.equal((await refused.json()).reason, 'build_not_installable');
+  assert.equal((await guarded('kiln-ipa', expired, 'app/installed')).status, 404);
+  assert.equal((await guarded('kiln-ipa', expired, 'app/installable/')).status, 422);
+  assert.equal(await state(), kept);
+  assert.equal((await (await guarded('kiln-ipa', makeIpa())).json()).installCheck, 'no_known_blocker');
+  assert.equal((await (await guarded('kiln-ipa', fixture('sample.apk'))).json()).installCheck, 'not_checked');
+  assert.equal((await guarded('kiln-ipa', expired, 'app')).status, 200);
 
   // A copy brings the build and what was read from it.
   const dup = await srv.api('POST', '/api/artifacts/kiln-apk/duplicate', { slug: 'kiln-apk-copy' });
@@ -233,6 +259,16 @@ fs.copyFileSync(args[args.indexOf('-jar') + 1], value('--output'));
   assert.equal(failed.status, 422);
   assert.deepEqual(Buffer.from(await (await fetch(`${srv.base}${apkUrl}`)).arrayBuffer()), apk);
   assert.deepEqual(Buffer.from(await (await fetch(`${root}/source`, { headers })).arrayBuffer()), aab);
+
+  // A converter that cannot run is a 500 on its own, and a refusal with the check on.
+  const guard = '/api/artifacts/bundle/app/installable';
+  assert.equal((await srv.api('PUT', guard, rejected.toBuffer())).status, 422);
+  await rm(path.join(dir, 'password'));
+  assert.equal((await srv.api('PUT', '/api/artifacts/bundle/app', aab)).status, 500);
+  const broken = await srv.api('PUT', guard, aab);
+  assert.equal(broken.status, 422);
+  assert.equal((await broken.json()).reason, 'build_not_installable');
+  assert.deepEqual(Buffer.from(await (await fetch(`${srv.base}${apkUrl}`)).arrayBuffer()), apk);
 
   const copy = await srv.api('POST', '/api/artifacts/bundle/duplicate', { slug: 'bundle-copy', visibility: 'public' });
   assert.equal(copy.status, 201);

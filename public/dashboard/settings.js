@@ -564,7 +564,8 @@ $('useReport').addEventListener('change', async () => {
     box.checked = !box.checked;
     return sign($('useReportState'), 'bad', 'Not saved. ' + errText(r));
   }
-  usageData = r.data;
+  // Saved, but the files could not be counted just now: keep the counts already shown.
+  usageData = r.data.report ? r.data : { ...usageData, reporting: r.data.reporting };
   $('useReportState').className = 'set-state';
   renderReport();
 });

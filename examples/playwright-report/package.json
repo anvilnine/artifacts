@@ -1,0 +1,13 @@
+{
+  "name": "playwright-report-example",
+  "type": "module",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A made-up shop page with one failing Playwright test, to try publishing a report",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

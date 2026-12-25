@@ -18,7 +18,7 @@ test('CLI replaces a zip with one PUT and sends link lifetimes to the right endp
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     requests.push({ method: req.method, url: req.url, body: Buffer.concat(chunks) });
-    res.end(JSON.stringify({ url: 'https://example.test/a/demo/?k=token', visibility: 'private', files: 1 }));
+    res.end(JSON.stringify({ slug: 'demo', url: 'https://example.test/a/demo/?k=token', visibility: 'private', files: 1 }));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
@@ -57,6 +57,63 @@ test('CLI replaces a zip with one PUT and sends link lifetimes to the right endp
   assert.equal(requests[5].method, 'PUT');
   assert.equal(requests[5].url, '/api/projects/access');
   assert.deepEqual(JSON.parse(requests[5].body), { path: 'Sites/Gallery', access: 'shared' });
+});
+
+test('upsert creates only on a confirmed miss and keeps create settings off the PUT', async (t) => {
+  const requests = [];
+  let reason;
+  const server = createServer((req, res) => {
+    requests.push([req.method, req.url]);
+    req.resume();
+    if (req.method === 'PUT') {
+      res.writeHead(404);
+      res.end(JSON.stringify({ error: 'missing', reason }));
+    } else {
+      res.writeHead(201);
+      res.end(JSON.stringify({ slug: 'demo', url: 'https://example.test/a/demo/', visibility: 'public', files: 1 }));
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const dir = await tmpDir();
+  await writeFile(join(dir, 'index.html'), 'site');
+  const env = { ARTIFACTS_URL: `http://127.0.0.1:${server.address().port}`, ARTIFACTS_API_KEY: 'test' };
+  const script = fileURLToPath(new URL('../cli.js', import.meta.url));
+  const deploy = () => promisify(execFile)(process.execPath, [
+    script, 'deploy', dir, '--slug', 'demo', '--upsert', '--visibility', 'public', '--json',
+  ], { env });
+  await assert.rejects(deploy(), (err) => err.code === 1 && JSON.parse(err.stdout).status === 404);
+  const put = ['PUT', `/api/artifacts/demo/zip?filename=${basename(dir)}`];
+  assert.deepEqual(requests, [put]);
+  reason = 'artifact_not_found';
+  const { stdout } = await deploy();
+  assert.equal(JSON.parse(stdout).visibility, 'public');
+  assert.deepEqual(requests.slice(1), [
+    put,
+    ['POST', `/api/artifacts/zip?filename=${basename(dir)}&slug=demo&visibility=public`],
+  ]);
+});
+
+test('--require-installable uses a route that an older server does not have', async (t) => {
+  const requests = [];
+  let old = true;
+  const server = createServer((req, res) => {
+    requests.push(`${req.method} ${req.url}`);
+    req.resume();
+    res.statusCode = old ? 404 : 200;
+    res.end(JSON.stringify(old ? { error: 'not found' } : { slug: 'demo', url: 'https://example.test/a/demo', type: 'ipa', installCheck: 'no_known_blocker' }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const file = join(await tmpDir(), 'Kiln.ipa');
+  await writeFile(file, 'build');
+  const env = { ARTIFACTS_URL: `http://127.0.0.1:${server.address().port}`, ARTIFACTS_API_KEY: 'test' };
+  const script = fileURLToPath(new URL('../cli.js', import.meta.url));
+  const update = () => promisify(execFile)(process.execPath, [script, 'update', 'demo', file, '--require-installable'], { env });
+  await assert.rejects(update(), /Nothing was uploaded/);
+  old = false;
+  await update();
+  assert.deepEqual(new Set(requests), new Set(['PUT /api/artifacts/demo/app/installable?type=ipa&filename=Kiln.ipa']));
 });
 
 test('source gives the files of a site as a ZIP, never the page the site has at that address', async (t) => {

@@ -17,6 +17,9 @@ answers `301` with no page of its own.
 Set `width` and `height` to whatever the host page needs. Nothing here measures the artifact and
 resizes the frame for you, so a page taller than the frame scrolls inside it.
 
+[Private pins](api.md#private-pins) open in their own viewer. Share the signed link directly.
+The viewer refuses framing, including when the live file is public.
+
 ## The URL to use
 
 `/a/<slug>?raw=1` is the artifact with no viewer toolbar around it. A zip site keeps its trailing
