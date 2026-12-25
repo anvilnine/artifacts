@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.11.0
+
+Not released yet.
+
+### Added
+
+- **Sign-in for MCP clients, off by default.** With `MCP_OAUTH=1`, Claude Code, Codex, Hermes Agent and T3 Code can ask for access and you allow it once on your own dashboard, without a key. The client renews it by itself for up to 90 days. It can publish, works on `/mcp` only and is one row under **Connect**, where you can end it. See [Sign-in for MCP clients](docs/auth.md#sign-in-for-mcp-clients).
+
 ## Unreleased
 
 - **A revision reaches the client who asked for it.** "Publish a revision" under an answer shows what was asked, says what their pinned link still shows, and copies a new review link or the live one. Send stays in view on a small phone. Undo after making a private file public brings the sent links back.
@@ -18,7 +26,6 @@
 
 ### Added
 
-- **Sign-in for MCP clients, off by default.** With `MCP_OAUTH=1`, Claude Code, Codex, Hermes Agent and T3 Code can ask for access and you allow it on your own dashboard, without a key. The access lasts one hour, can publish, works on `/mcp` only and is listed under **Connect**, where you can remove it. See [Sign-in for MCP clients](docs/auth.md#sign-in-for-mcp-clients).
 - **Answers you cannot miss.** New answers from clients show in the sidebar, the tab title and the greeting, a "Looks good" arrives once with the flame, and a sent link that is about to end is named with a button that copies a new one.
 - **The command palette.** Cmd+K or Ctrl+K now searches with filters and plain sentences, previews the file you point at, and offers its actions: share, rename, move, tag, access, end date, versions and Trash, for one file or several. It manages projects and keys, restores from Trash, makes short links, publishes what you paste or drop, and walks through connecting a tool. On a phone it is a sheet from the bottom. [What it can do](docs/command-palette.md).
 - **Every server explains itself.** `/llms.txt` tells an agent how to connect and what the server accepts, and `/openapi.json` describes the routes a key can call. Both answer without a key and show only the address, the formats and the upload limits. `AGENT_DOCS=off` turns both off. `node scripts/agent-docs.mjs <folder>` writes the same answers as files, for something that answers in the server's place. `robots.txt` lets a reader fetch those two. See [what a server says about itself](docs/api.md#what-a-server-says-about-itself).

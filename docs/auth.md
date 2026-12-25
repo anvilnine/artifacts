@@ -166,17 +166,17 @@ Off by default. Set `MCP_OAUTH=1` and restart, and an MCP client that supports O
 | Hermes Agent | `hermes mcp add dropkiln --url https://artifacts.example.com/mcp --auth oauth` |
 | T3 Code | Add the server in **Settings**, **Tools**, with `t3-code` as the ID of the **OAuth client** and no secret |
 
-Claude Code 2.1.358 and Codex CLI 0.180.0 were tested up to the connection. Hermes Agent and T3 Code were not tested, their steps come from their own guides. Any other client uses a key.
+Claude Code 2.1.358 and Codex CLI 0.180.0 were tested up to the connection and through renewals. Hermes Agent and T3 Code were not tested, their steps come from their own guides. Any other client uses a key.
 
 The page names the client and the address on your computer that gets the answer. The name is not proof: any program on that computer can use it. **Only allow what you started yourself just now.** If a page or a person asks you to copy an address out of your browser, and it is not the app you started, stop.
 
 What the client gets:
 
-- **One hour.** Then it asks you again. Access that renews itself does not exist yet.
+- **Up to 90 days.** You allow it once. The client renews its access each hour by itself. It ends 90 days after you allowed it, or when the client has not renewed it for 30 days, and then you sign in again.
 - **The `publish` scope**, and never another one. It can do what a [connected terminal](#connect-a-terminal) can.
 - **`/mcp` only.** The API, the keys and your session do not accept it.
 
-It is listed under **Connect** with the name of the client. **Remove** or **Turn off** there ends it with the next request, and so does `claude mcp logout dropkiln`. `codex mcp logout` only makes Codex forget it. Signing out or changing the password ends an approval that the client has not collected yet, and leaves access it already has, as with keys. Keys and `artifacts connect` work as before, with this on or off.
+It is listed under **Connect** with the name of the client. One sign-in is one row, however often the client renews it. **Remove** or **Turn off** there ends access and renewal with the next request, and so does `claude mcp logout dropkiln`. `codex mcp logout` only makes Codex forget it. Signing out or changing the password ends an approval that the client has not collected yet. It does not end access that a client already has, as with the keys of `artifacts connect`, so remove those rows too when you think somebody got in. A new `BASE_URL` ends all of it. `SERVICE_MODE` stops new sign-ins, and access that exists goes on as a key does. Keys and `artifacts connect` work as before, with this on or off.
 
 What the server needs: `BASE_URL` as an `https` address or `localhost`, with no path after the host, or it does not start. A proxy in front must pass on the `Host` header and send `/.well-known/` and `/oauth/` to this server. Waiting sign-ins are kept in memory, so run one process. The proxy should not log the query of `/oauth/authorize`.
 
@@ -186,10 +186,12 @@ What the server needs: `BASE_URL` as an `https` address or `localhost`, with no 
 | `GET` | `/.well-known/oauth-authorization-server` | client | the addresses below and what they accept |
 | `GET` | `/oauth/authorize` | you, in a browser | the page where you allow or deny |
 | `POST` | `/api/auth/oauth/decide` | signed-in page | your answer |
-| `POST` | `/oauth/token` | client | trade the code for access, once, within a minute. PKCE with `S256` and `resource` are required |
+| `POST` | `/oauth/token` | client | trade the code for access, once, within a minute. PKCE with `S256` and `resource` are required. With `grant_type=refresh_token`, renew it |
 | `POST` | `/oauth/revoke` | client | end its own access |
 
-A code that is used twice ends the access it gave. After 30 refused calls in a minute from one address, `/oauth/token` and `/oauth/revoke` answer `429` with `Retry-After`. A refused call to `/mcp` has a `WWW-Authenticate` header that says where to sign in. A row of `GET /api/keys` for such access has `signedInApp`.
+A code that is used twice ends the access it gave. Each renewal gives the client a new renewal token and ends the old one. An old one that comes back means that two programs hold the same access, so all of it ends and you sign in again. The log then says `renewal token used twice, access ended`. There is one exception, for a client that lost the answer: for one minute, and only while nobody has used the new access, it can ask again with the old token, and what was sent the first time ends. `auth.json` keeps only hashes. An older backup of it knows only old tokens, so after you restore one, clients may have to sign in again.
+
+After 30 refused calls in a minute from one address, `/oauth/token` and `/oauth/revoke` answer `429` with `Retry-After`. A refused call to `/mcp` has a `WWW-Authenticate` header that says where to sign in. A row of `GET /api/keys` for such access has `signedInApp`.
 
 ### Redirect counts and broken keys
 

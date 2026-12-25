@@ -12,6 +12,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 import { startServer } from './helpers/server.js';
+import { tmpDir } from './helpers/tmp.js';
 
 const ON = { MCP_OAUTH: '1', ARTIFACTS_ADMIN_USERNAME: 'admin', ARTIFACTS_ADMIN_PASSWORD: 'admin-password' };
 const OPENED = { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' };
@@ -90,7 +91,9 @@ test('off, nothing answers and an MCP client is not told to sign in', async (t) 
 
 // The client of the MCP SDK does every step a real client does, from the address alone.
 test('the client of the MCP SDK signs in from the address alone, publishes, and stops when removed', async (t) => {
-  const { srv, login, open, handleOf, decide, keys } = await setup(t);
+  const tried = path.join(await tmpDir(), 'tried');
+  // Preloaded, it refuses and writes down every connection that would leave this computer.
+  const { srv, login, open, handleOf, decide, keys } = await setup(t, { NODE_OPTIONS: `--import=${new URL('./helpers/no-network.js', import.meta.url).href}`, NO_NETWORK_LOG: tried });
   const who = await login();
   const kept = {};
   let sentTo;
@@ -132,13 +135,21 @@ test('the client of the MCP SDK signs in from the address alone, publishes, and 
   assert.deepEqual(listed.map((file) => [file.slug, file.visibility]), [[structuredContent.slug, 'private']]);
   assert.equal((await client.callTool({ name: 'delete_artifact', arguments: { slug: structuredContent.slug } })).isError, true);
 
-  const [row] = await keys();
+  // Refused, the client renews by itself and repeats the call.
+  const before = kept.tokens;
+  kept.tokens = { ...before, access_token: 'ended' };
+  assert.equal((await client.callTool({ name: 'list_artifacts', arguments: {} })).isError, undefined);
+  assert.notEqual(kept.tokens.refresh_token, before.refresh_token);
+
+  const [row, ...more] = await keys();
+  assert.deepEqual(more, []);
   assert.deepEqual([row.signedInApp, row.scopes, row.connectedFrom], ['Claude Code', ['publish'], undefined]);
   assert.equal((await srv.api('DELETE', `/api/keys/${row.id}`)).status, 200);
-  await assert.rejects(client.callTool({ name: 'list_artifacts', arguments: {} }), UnauthorizedError);
+  await assert.rejects(client.callTool({ name: 'list_artifacts', arguments: {} }));
+  assert.doesNotMatch(await readFile(tried, 'utf8'), /^(?!watching )./m);
 
   const stored = srv.output() + await readFile(path.join(srv.dataDir, 'artifacts', 'auth.json'), 'utf8');
-  for (const secret of [kept.tokens.access_token, kept.verifier, back.searchParams.get('code')]) assert.ok(!stored.includes(secret));
+  for (const secret of [before.access_token, before.refresh_token, kept.verifier, back.searchParams.get('code')]) assert.ok(!stored.includes(secret));
 });
 
 test('access opens /mcp and nothing else, and keys work as before', async (t) => {
@@ -220,11 +231,47 @@ test('a wrong verifier, way back, address or client gets nothing, and a code wor
   const good = await approve(who);
   const first = await exchange(good);
   assert.equal(first.headers.get('cache-control'), 'no-store');
-  const { access_token: token, ...rest } = await first.json();
+  const { access_token: token, refresh_token: renewal, ...rest } = await first.json();
+  assert.match(renewal, /^ahr_/);
   assert.deepEqual(rest, { token_type: 'Bearer', expires_in: 3600, scope: 'publish' });
   assert.equal((await mcp(token)).status, 200);
   await said(await exchange(good), 400, 'invalid_grant');
   assert.equal((await mcp(token)).status, 401);
+});
+
+test('renewal and access end together, and not with a sign-out', async (t) => {
+  const { srv, post, login, approve, exchange, form, mcp, keys } = await setup(t);
+  let who = await login();
+  const signIn = async () => (await exchange(await approve(who))).json();
+  const renew = (token, extra) => form('/oauth/token', { grant_type: 'refresh_token', client_id: CLAUDE, refresh_token: token, ...extra });
+  const pair = await signIn();
+  for (const [extra, error] of [[{ client_id: 't3-code' }, 'invalid_grant'], [{ resource: 'https://evil.example/mcp' }, 'invalid_target'], [{ scope: 'full' }, 'invalid_scope']]) {
+    await said(await renew(pair.refresh_token, extra), 400, error);
+  }
+  await said(await renew('ahr_' + 'x'.repeat(64)), 400, 'invalid_grant');
+  // As with the keys of artifacts connect.
+  await post('/api/auth/logout', {}, who);
+  who = await login();
+  const next = await (await renew(pair.refresh_token, { resource: `${srv.base}/mcp` })).json();
+  assert.deepEqual([next.token_type, next.expires_in, next.scope], ['Bearer', 3600, 'publish']);
+  assert.equal((await mcp(next.access_token)).status, 200);
+  // It renews access to /mcp and is no access itself.
+  assert.equal((await mcp(next.refresh_token)).status, 401);
+  assert.equal((await srv.api('GET', '/api/artifacts', undefined, { Authorization: `Bearer ${next.refresh_token}` })).status, 401);
+
+  const endings = {
+    remove: (id) => srv.api('DELETE', `/api/keys/${id}`),
+    'turn off': (id) => srv.api('PATCH', `/api/keys/${id}`, { disabled: true }),
+    'the client': (id, { refresh_token: token }) => form('/oauth/revoke', { token, client_id: CLAUDE }),
+  };
+  let live = next;
+  for (const [what, end] of Object.entries(endings)) {
+    const row = (await keys()).find((k) => !k.disabled);
+    assert.ok((await end(row.id, live)).ok, what);
+    assert.equal((await mcp(live.access_token)).status, 401, what);
+    await said(await renew(live.refresh_token), 400, 'invalid_grant');
+    live = await signIn();
+  }
 });
 
 test('allowing needs the session that saw the review, its token and this exact origin', async (t) => {

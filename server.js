@@ -25,6 +25,7 @@ import {
   verifySession,
   readCookies,
   hasScope,
+  keyExpired,
   publicKey,
   validatePassword,
   validateCredentials,
@@ -3007,7 +3008,7 @@ app.use((req, res, next) => {
   // route a read key may reach with a body, POST /mcp, re-checks scope per tool below.
   //
   // Stashed for the parser pick below, which asks the same question one middleware later.
-  const who = identify(req, { resource: oauth && /^\/mcp\/?$/.test(req.path) ? oauth.resource : undefined });
+  const who = identify(req, { also: /^\/mcp\/?$/.test(req.path) ? oauth?.resolve : undefined });
   req.smallBody = !who || !hasScope(who.scopes, 'publish');
   if (!req.smallBody) return next();
   if (declaredBodySize(req) < BIG_BODY_BYTES) return next();
@@ -5237,7 +5238,8 @@ app.get('/api/keys', requireAdmin, async (req, res, next) => {
     // PATCH or DELETE, so listing it would draw a row whose buttons do nothing. Those are named
     // by position in the boot warning instead. Everything else lists, broken records included,
     // because this is the screen the operator revokes them from.
-    const rows = auth.keys.filter((k) => k && typeof k === 'object' && typeof k.id === 'string');
+    // The ended access of an MCP client goes with the next sign-in or renewal, and is no use to look at.
+    const rows = auth.keys.filter((k) => k && typeof k === 'object' && typeof k.id === 'string' && !(k.grant?.kind === 'oauth' && keyExpired(k)));
     // How many redirects each key has published. A leaked publish-scoped key that has started
     // minting phishing hops shows as a count that does not match what the key is for, which is
     // the knob a self-hoster asked for. Counted on read rather than kept as a running total on
@@ -5851,7 +5853,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
   return server;
 }
 
-app.post('/mcp', requireApiKey('read', { resource: oauth?.resource, challenge: oauth?.challenge }), async (req, res) => {
+app.post('/mcp', requireApiKey('read', { also: oauth?.resolve, challenge: oauth?.challenge }), async (req, res) => {
   try {
     const [{ McpServer }, { StreamableHTTPServerTransport }, { z }] = await Promise.all([
       import('@modelcontextprotocol/sdk/server/mcp.js'),
