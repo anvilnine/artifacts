@@ -44,6 +44,7 @@ import {
   parseReleaseNotes,
 } from './lib/app-build.js';
 import { appPageSlots, guessPlatform } from './lib/app-page.js';
+import { DOWNLOAD_TICKET_MS, issueDownloadTicket, takeDownloadTicket } from './lib/download-ticket.js';
 import { buildUniversalApk } from './lib/universal-apk.js';
 import { prepareBpmn } from './lib/bpmn.js';
 import { createZipSites, siteRoot } from './lib/zip-site.js';
@@ -201,6 +202,7 @@ const [config, {
   issueSession,
   sessionPrincipal,
   sessionCsrf,
+  liveSession,
   identify,
   requireApiKey,
   requireAuth,
@@ -2486,8 +2488,26 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
   return serveObject(req, res, `${slug}/index.html`, meta);
 });
 
+// A browser's own download sends the session cookie and no CSRF header. These routes also take a
+// one-time address from POST /api/downloads in its place. See lib/download-ticket.js.
+const spentDownloads = new Map();
+function downloadAuth(scope) {
+  const keyOrSession = requireAuth(scope);
+  return (req, res, next) => {
+    const { ticket } = req.query;
+    if (ticket === undefined) return keyOrSession(req, res, next);
+    const session = liveSession(req);
+    if (!session || req.method !== 'GET' || !takeDownloadTicket(ticket, { session, path: req.path, spent: spentDownloads })) {
+      return res.set('Cache-Control', 'no-store').status(401).json({ error: 'this download link has expired or was already used' });
+    }
+    req.principal = { admin: true, scopes: SCOPES, session: true };
+    res.set('Content-Disposition', 'attachment');
+    next();
+  };
+}
+
 app.get('/a/:slug/source', (req, res, next) => serveSource(req, res, next, false).catch(next));
-app.get('/api/artifacts/:slug/source', requireAuth('read'), zipSites.track, (req, res, next) =>
+app.get('/api/artifacts/:slug/source', downloadAuth('read'), zipSites.track, (req, res, next) =>
   serveSource(req, res, next, true).catch(next));
 
 async function serveSource(req, res, next, authenticated) {
@@ -2799,7 +2819,7 @@ function trashAction(action) {
   };
 }
 
-app.get('/api/trash/:slug/source', requireAuth('full'), async (req, res, next) => {
+app.get('/api/trash/:slug/source', downloadAuth('full'), async (req, res, next) => {
   try {
     const { slug } = req.params;
     const meta = SLUG_RE.test(slug) ? await readStoredMeta(slug) : null;
@@ -2833,7 +2853,7 @@ async function exportRecords() {
 let exporting = false;
 const EXPORT_IDLE_MS = 5 * 60 * 1000;
 
-app.get('/api/export', requireAuth('full'), async (req, res, next) => {
+app.get('/api/export', downloadAuth('full'), async (req, res, next) => {
   try {
     const date = new Date();
     res.set({
@@ -2845,7 +2865,7 @@ app.get('/api/export', requireAuth('full'), async (req, res, next) => {
     if (exporting) {
       res.removeHeader('Content-Disposition');
       res.set('Retry-After', '60');
-      throw new ApiError(429, 'a download of everything is already running on this server. Try again when it has finished.', 'export_running');
+      throw new ApiError(429, ALREADY_PACKING, 'export_running');
     }
     exporting = true;
     let records;
@@ -2869,6 +2889,30 @@ app.get('/api/export', requireAuth('full'), async (req, res, next) => {
       exporting = false;
       if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('Could not finish a download of everything', err);
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const ALREADY_PACKING = 'a download of everything is already running on this server. Try again when it has finished.';
+
+app.post('/api/downloads', requireSession, async (req, res, next) => {
+  try {
+    const { what, slug } = req.body || {};
+    let path = '/api/export';
+    if (what === 'file' || what === 'trash') {
+      const meta = SLUG_RE.test(slug) ? await readStoredMeta(slug) : null;
+      if (!meta || meta.slug !== slug || (meta.trashedAt === undefined) !== (what === 'file')) throw new ApiError(404, 'artifact not found');
+      path = what === 'file' ? `/api/artifacts/${slug}/source` : `/api/trash/${slug}/source`;
+    } else if (what !== 'everything') {
+      throw new ApiError(400, 'what must be everything, file or trash');
+    } else if (exporting) {
+      // Said here, where the dashboard can show it. The download itself would only fail.
+      res.set('Retry-After', '60');
+      throw new ApiError(429, ALREADY_PACKING, 'export_running');
+    }
+    const ticket = issueDownloadTicket(liveSession(req), path);
+    res.set('Cache-Control', 'no-store').json({ url: `${path}?ticket=${ticket}`, expiresIn: DOWNLOAD_TICKET_MS / 1000 });
   } catch (err) {
     next(err);
   }
@@ -3407,6 +3451,8 @@ app.get('/api/config', requireAuth('read'), (req, res) => {
     feedback: FEEDBACK_URL ? 'send' : 'github',
     version: VERSION,
     localOnly: LOCAL_ONLY,
+    // How long a copied private link works, for the words around Copy. Not a file's expiry.
+    linkDays: Number((capLifetime() / 86_400_000).toFixed(2)),
   } : {};
   res.set('Cache-Control', 'no-store').json({
     ...config.current, baseUrl: BASE_URL, artifactUrl: ARTIFACT_URL,
@@ -3463,7 +3509,7 @@ app.get('/api/start', requireSession, startStatus);
 app.put('/api/start', requireSession, jsonCredential, startStatus);
 
 // `limits` is null on a server without them, which then does not measure old versions and Trash.
-const usageStatus = async () => ({ ...(await usage.status()), limits: limits.limited ? await limits.usage() : null });
+const usageStatus = async () => ({ ...(await usage.status()), limits: limits.limited ? await limits.usage({ detail: true }) : null });
 
 app.get('/api/usage', requireAuth('full'), async (req, res, next) => {
   try {
@@ -3608,6 +3654,8 @@ app.post('/api/auth/logout', async (req, res, next) => {
     // exactly what logout did before this route rotated anything.
     res.clearCookie(SESSION_COOKIE, { path: '/' });
     res.set('Clear-Site-Data', '"cache"');
+    // "Sign out here" ends this browser's sign-in only. Other devices stay signed in.
+    if (req.body?.here === true) return res.json({ ok: true });
 
     // Only a caller already holding a live session triggers the rotation. An anonymous POST
     // still answers 200 and writes nothing, so the route cannot be used to sign the operator

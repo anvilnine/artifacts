@@ -382,12 +382,15 @@ function copyByHand(url, what) {
 
 // What every Copy says, by kind of link. The message is the truth about what was copied.
 function copyMessage(a, url) {
+  // A closed account answers every link as if it were not there, so nothing is promised.
+  if (S.limits.mode === 'closed') return 'Link copied, but it does not open while ' + closedWhat() + ' is closed.';
   if (a.visibility === 'private') {
     // The key outlives the file when the file expires first: say the earlier of the two.
     const exp = keyExpiry(url);
     const fileEnd = typeof a.expiresAt === 'string' ? Date.parse(a.expiresAt) : NaN;
-    if (fileEnd && (!exp || fileEnd < exp)) return 'Private link copied. It works until the file expires on ' + fmtDate(fileEnd, true) + '.';
-    return 'Private link copied.' + (exp ? ' Its key works until ' + fmtDate(exp, true) + '.' : '');
+    // Two ends that are easy to mix up: the file's own expiry, and this copy of its link.
+    if (fileEnd && (!exp || fileEnd < exp)) return 'Private link copied. The file expires on ' + fmtDate(fileEnd, true) + ', and the link stops with it.';
+    return 'Private link copied.' + (exp ? ' This link stops working on ' + fmtDate(exp, true) + '. The file stays.' : '');
   }
   if (a.visibility === 'password') return 'Link copied. It asks for the password, so send that separately.';
   return 'Public link copied.';
@@ -397,6 +400,7 @@ async function mintLink(a, open) {
   if (!r.ok || !r.data.url) throw new Error(errText(r, 'Could not mint a link'));
   return r.data.url;
 }
+const closedWhat = () => (S.cfg && S.cfg.hosted ? 'your account' : 'this server');
 // The share link for a card. Password files share the bare address: a ?k= link would walk
 // straight past the password. Private files need a minted key link.
 function copyLink(a) {
@@ -417,6 +421,7 @@ function copyLink(a) {
 }
 // The phone's own share sheet. Closing it is not a failure.
 function shareFile(a) {
+  if (S.limits.mode === 'closed') return toast('Shared links do not open while ' + closedWhat() + ' is closed.', { error: true });
   if (a.disabled || expired(a)) return toast('“' + titleOf(a) + '” is ' + (a.disabled ? 'disabled' : 'expired') + ' and cannot be shared.', { error: true });
   const send = (url) => navigator.share({ title: titleOf(a), url });
   const p = a.visibility === 'private' ? mintLink(a).then(send) : send(canonicalLink(a));
@@ -430,6 +435,7 @@ const needsKey = (a) => {
 // Open in a new tab. A file that needs a key gets a fresh one, so the owner lands on the page
 // rather than the door. The tab is reserved during the click, before anything is awaited.
 async function openFile(a, raw) {
+  if (S.limits?.mode === 'closed') return toast('Links do not open while ' + closedWhat() + ' is closed. Download the file instead.', { error: true });
   if (a.disabled || expired(a)) return toast('You cannot open expired or disabled files.', { error: true });
   const tab = window.open('about:blank', '_blank');
   if (!tab) return toast('Your browser blocked the popup. Allow popups and retry.', { error: true });
