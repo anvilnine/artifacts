@@ -522,8 +522,10 @@ function fitTabs() {
   const current = qs('[aria-current]', tabs)?.closest('.tab');
   if (!current) return;
   const link = current.getBoundingClientRect(), strip = tabs.getBoundingClientRect();
-  if (link.left < strip.left) tabs.scrollLeft += link.left - strip.left;
-  else if (link.right > strip.right) tabs.scrollLeft += link.right - strip.right;
+  // Clear of the faded edge, where the strip has room for that.
+  const room = Math.max(0, Math.min(parseFloat(getComputedStyle(tabs).scrollPaddingLeft) || 0, (strip.width - link.width) / 2));
+  if (link.left < strip.left + room) tabs.scrollLeft += link.left - strip.left - room;
+  else if (link.right > strip.right - room) tabs.scrollLeft += link.right - strip.right + room;
 }
 if ('ResizeObserver' in window) new ResizeObserver(fitTabs).observe(tabs);
 

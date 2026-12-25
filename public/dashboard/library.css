@@ -33,6 +33,16 @@
 .tab button { flex: none; margin-right: var(--s-row); }
 .tab button svg.i { width: var(--i-s); height: var(--i-s); }
 .tabs::-webkit-scrollbar { display: none; }
+/* The strip fades on the side where tabs are hidden. It follows the scroll, so it needs no script and
+   stays with reduced motion. A browser without scroll timelines shows the strip as before. */
+@property --fade-start { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@supports (animation-timeline: scroll()) {
+  .tabs { scroll-padding-inline: var(--s6); mask-image: linear-gradient(to right, transparent, var(--ink) var(--fade-start), var(--ink) calc(100% - var(--fade-end)), transparent); animation-name: fade-start, fade-end !important; animation-timing-function: linear !important; animation-fill-mode: both !important; animation-timeline: scroll(self inline), scroll(self inline) !important; animation-range: 0 var(--s6), calc(100% - var(--s6)) 100% !important; }
+  .large-text .tabs { mask-image: none; }
+}
+@keyframes fade-start { from { --fade-start: 0px; } to { --fade-start: var(--s6); } }
+@keyframes fade-end { from { --fade-end: var(--s6); } to { --fade-end: 0px; } }
 .tab, .tab:hover { flex: none; display: flex; align-items: center; gap: var(--s2); height: var(--ctl); max-width: min(var(--card-min), 100%); border: 2px solid var(--hair); border-bottom: 0; border-radius: var(--r-panel) var(--r-panel) 0 0; background: transparent; color: var(--muted); font: var(--t-strong); text-decoration: none; }
 .tab:hover { color: var(--ink); border-color: var(--edge); }
 .tab:active { background: var(--wash); }
