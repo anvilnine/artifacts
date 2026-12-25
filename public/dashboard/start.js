@@ -383,7 +383,7 @@ function problemOf(r, spec) {
   if (r.data.code === 'upload_running') return { text: 'It is still uploading. Check again in a moment.', actions: [{ label: 'Check again', check: true }] };
   if (r.unreachable) return { text: UNCONFIRMED + ' There is still no connection.', actions: [look] };
   if (r.unsure) return { text: UNCONFIRMED, actions: [look] };
-  if (r.absent) return { text: 'It is not in your library.', actions: [retry] };
+  if (r.absent) return { text: spec.sent?.replacing ? 'It still has the old version.' : 'It is not in your library.', actions: [retry] };
   if (r.trash) return { text: 'It was published, and is in Trash now.', actions: [{ label: 'Open Trash', hash: '#trash' }] };
   if (r.status === 401) return { text: `${spec.name} wasn’t uploaded. Try again.`, actions: [retry, { label: 'Cancel', cancel: true }] };
   if (r.data.code === 'react_compiler_limit' || r.status === 429) return { text: publishWhy(r), actions: r.status === 429 ? [retry] : [] };
@@ -510,7 +510,7 @@ async function finishRun() {
   const waiting = failed.filter((j) => j.signedOut && !j.unsure).length;
   const refusedCount = failed.length - unsure.length - waiting;
   const others = (refusedCount ? ', ' + refusedCount + ' didn’t' : '') + (waiting ? ', ' + waiting + ' not uploaded' : '') + (unsure.length ? ', ' + unsure.length + ' not confirmed' : '');
-  const title = !done.length ? (unsure.length ? 'Not confirmed yet' : every('signedOut') ? 'Not uploaded' : every('absent') ? 'Not in your library' : every('trash') ? 'In Trash' : 'Nothing was published')
+  const title = !done.length ? (unsure.length ? 'Not confirmed yet' : every('signedOut') ? 'Not uploaded' : every('absent') ? (failed.every((j) => j.spec.sent?.replacing) ? 'Not updated' : 'Not in your library') : every('trash') ? 'In Trash' : 'Nothing was published')
     : broken.length && done.length === 1 && !failed.length ? 'Published, but it cannot be shown yet'
       : broken.length ? done.length + ' published, ' + broken.length + ' cannot be shown yet' + others
         : failed.length ? done.length + ' published' + others

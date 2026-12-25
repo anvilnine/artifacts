@@ -79,6 +79,8 @@ function upload(method, url, file, type, onProgress, headers) {
       try { data = JSON.parse(xhr.responseText); } catch {
         if (xhr.status >= 200 && xhr.status < 300) return lost();
       }
+      // A server on the way that gave up says nothing about what arrived.
+      if (xhr.status >= 502 && !data.error) return lost();
       // A proxy in front (Cloudflare caps bodies at 100 MB on its free plan) answers 413 in HTML.
       if (xhr.status === 413 && !data.error) data.error = 'Too large for the server or a proxy in front of it.';
       if (xhr.status === 401) sessionLost();
