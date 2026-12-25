@@ -14,6 +14,7 @@
 /* Buttons that cannot work now. They stay reachable so that a press can say why. */
 .btn[aria-disabled=true]:not(.busy) { opacity: .55; cursor: not-allowed; }
 .btn[aria-disabled=true]:not(.busy):hover { transform: none; }
+.bnav [data-new][aria-disabled=true] { opacity: .45; cursor: not-allowed; }
 body[data-nopublish] .dragmask { display: none; }
 
 /* ---- layout: 200 for the sections, 720 for the one that is open ---- */

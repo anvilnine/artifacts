@@ -424,6 +424,8 @@ async function signOutHere(button) {
   if (!r.ok) return toast('Sign out failed. Check your connection and try again.', { error: true });
   SETUP = false;
   CSRF = '';
+  $('pwForm').reset();
+  $('pwFoot').hidden = true;
   showLock('');
 }
 function accountMenu(anchor) {

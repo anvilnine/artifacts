@@ -59,6 +59,8 @@ function renderNow() {
 // ---------------------------------------------------------------------------------------------
 let configError = '';
 async function loadConfig() {
+  // Until the answer is here, the forms would show defaults as if they were the owner's choices.
+  if (!S.cfg) { configError = ''; renderConfigError(); }
   const r = await api('GET', '/api/config');
   if (!r.ok) {
     configError = errText(r);
