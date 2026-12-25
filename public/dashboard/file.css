@@ -94,6 +94,8 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
 .rare .rows b, .rare .rows .hint { display: block; }
 
 /* ---- in dialogs: what a version changes, an older version, a new one ---- */
+/* Lines of a file and a page drawn small need the wider dialog. */
+#dAsk .dlg:has(.changes, .live, .nv-drop) { width: var(--dlg); }
 .changes-sum { font: var(--t-strong); }
 .changes > .hint { margin-top: var(--s1); }
 .changes-lines { max-height: 40dvh; overflow: auto; margin: var(--s3) 0; padding: var(--s2) 0; border-radius: var(--r-panel); background: var(--well); font: var(--t-code); }
