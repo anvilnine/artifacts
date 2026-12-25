@@ -400,12 +400,16 @@ async function moveFiles(slugs, to, opts) {
   if (!list.length) return toast('Already in ' + pathLabel(to) + '.');
   if (!(opts && opts.told) && widens(list, to) && !(await confirmDlg('Move into a shared project?', widens(list, to), 'Move'))) return false;
   const before = new Map(list.map((a) => [a.slug, a.project || '']));
-  return changeMany(list, {
+  // A file that moves out of the view takes the focus with it, so the next one gets it.
+  const restorePlace = keepPlace(list.map((a) => a.slug));
+  const ok = await changeMany(list, {
     patch: () => ({ project: to }),
     doing: 'Moving ' + plural(list.length, 'file') + ' to ' + pathLabel(to),
     message: (done) => 'Moved ' + fileNames(done) + ' to ' + pathLabel(to) + '.',
     undo: (done) => changeMany(done, { patch: (a) => ({ project: before.get(a.slug) }), doing: 'Moving ' + plural(done.length, 'file') + ' back', message: 'Moved back.' }),
   });
+  restorePlace();
+  return ok;
 }
 
 function tagFiles(list, tag) {

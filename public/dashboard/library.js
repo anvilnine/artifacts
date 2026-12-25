@@ -773,12 +773,14 @@ function fileMenu(anchor, a, byKeys) {
     { sep: true },
     { label: 'Rename title', icon: 'edit', act: () => renameTitle(a) },
     { label: 'Move to…', icon: 'move', act: async () => {
+      // The dialog gives the focus back to what had it, and the menu item is gone by then.
+      anchor.focus();
       const dest = await pickProject('Move ' + nameOf(a), a.project || '', { moving: [a] });
       if (dest !== null) moveFiles([a.slug], dest, { told: true });
     } },
-    a.disabled ? { label: 'Turn on', icon: 'check', act: () => turnOn([a]) } : { label: 'Turn off', icon: 'off', act: () => turnOff([a]) },
+    a.disabled ? { label: 'Turn on', icon: 'check', act: () => turnOn([a]) } : { label: 'Turn off', icon: 'off', act: () => { anchor.focus(); turnOff([a]); } },
     { sep: true },
-    { label: 'Move to Trash', icon: 'trash', danger: true, act: () => trashFiles([a]) },
+    { label: 'Move to Trash', icon: 'trash', danger: true, act: () => { anchor.focus(); trashFiles([a]); } },
   ], 'File menu');
 }
 $('items').addEventListener('contextmenu', e => {
