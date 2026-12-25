@@ -255,13 +255,13 @@ picks.onclick = (e) => {
 };
 
 // ---- preview beside or over the list ----
-// The stored picture, else the start of the text, else the drawing of its type.
+// What the file page shows: the stored picture, the page itself for HTML and Markdown, else the
+// drawing of its type. Other text files show how they start.
 function preview(a, into, signal) {
-  into.innerHTML = pvInner(a);
-  if (a.preview) return wirePreviews(into);
-  // A thumbnail is too small for words: it keeps the drawing.
-  if (a.disabled || expired(a) || !TEXT_TYPES.has(a.type) || into.clientHeight < 100) return;
-  if (CARD_PAGE.draw) return CARD_PAGE.draw(into, a);
+  into.innerHTML = pagePicture(a);
+  wirePreviews(into);
+  // A thumbnail is too small for words.
+  if (a.preview || LIVE_TYPES.has(a.type) || !TEXT_TYPES.has(a.type) || a.disabled || expired(a) || into.clientHeight < 100) return;
   fetch(slugUrl(a) + '/source', { headers: csrfHeader(), signal }).then(async (res) => {
     if (!res.ok) throw new Error();
     const reader = res.body.getReader();
