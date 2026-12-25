@@ -8,8 +8,6 @@ const main = $('commandSearch');
 const input = $('commandQuery');
 const list = $('commandList');
 const node = (html) => fromHtml(html.trim())[0];
-// A link, not go(): leaving a page with unsaved changes still asks first.
-const visit = (hash) => { location.hash = hash; };
 const slugUrl = (a) => '/api/artifacts/' + encodeURIComponent(a.slug);
 
 const trail = node(`<div class="pal-trail" hidden><button class="btn btn-ghost ib" type="button" aria-label="Back">${ic('back')}</button><h2 tabindex="-1"></h2><button class="btn btn-ghost ib pal-shut" type="button" data-close aria-label="Close">${ic('x')}</button></div>`);

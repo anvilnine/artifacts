@@ -572,7 +572,7 @@ function moveTabs(from, to) {
     S.route.path = moved(S.route.path);
     projectHistory.set(S.route.path, S.route.path);
     S.lastDesk = S.hash = projHash(S.route.path);
-    history.replaceState(null, '', S.hash);
+    history.replaceState(history.state, '', S.hash);
     for (let p = S.route.path; p; p = parentOf(p)) S.expanded.add(p);
   }
 }

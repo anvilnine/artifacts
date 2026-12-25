@@ -104,6 +104,8 @@ main { flex: 1; min-width: 0; width: 100%; max-width: var(--main-max); margin: 0
 @media (min-width: 761px) {
   #dCommands { margin: clamp(var(--s4), 50dvh - var(--card-h), 18dvh) auto auto; }
   #dCommands .dlg { width: var(--cmd); max-height: calc(82dvh - var(--s4)); }
+  #dCommands:has(> #toasts .toast.on) { margin-top: calc(var(--msg-h, 64px) + var(--s4)); }
+  #dCommands:has(> #toasts .toast.on) .dlg { max-height: min(calc(82dvh - var(--s4)), calc(100dvh - var(--msg-h, 64px) - var(--s8))); }
 }
 .command-bar { display: flex; align-items: center; gap: var(--s3); flex: none; padding: 0 var(--s6) 0 var(--s5); border-bottom: 1px solid var(--line); }
 .command-bar > svg.i { width: var(--i-l); height: var(--i-l); color: var(--acc-t); }
