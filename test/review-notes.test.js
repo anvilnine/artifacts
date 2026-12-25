@@ -40,7 +40,7 @@ test('a failed count tells the reviewer only that the note was not saved', async
 });
 
 test('a typed name is one clean line of 60 characters at most', () => {
-  const { name } = parseFeedback({ decision: 'looks-good', name: ' Ana\u0007\n' + 'x'.repeat(80) });
+  const { name } = parseFeedback({ decision: 'looks-good', name: ' \u202eAna\u0007\n' + 'x'.repeat(80) });
   assert.equal(name, 'Ana ' + 'x'.repeat(56));
   assert.throws(() => parseFeedback({ decision: 'looks-good', name: ['Ana'] }), { status: 400 });
 });
