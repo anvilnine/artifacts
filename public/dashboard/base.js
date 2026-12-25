@@ -546,7 +546,10 @@ async function writeClipboard(textOrPromise) {
       return true;
     } catch {}
   }
-  try { const t = await textOrPromise; await navigator.clipboard.writeText(t); return true; } catch { return false; }
+  let t;
+  try { t = await textOrPromise; } catch { return false; }
+  // Plain HTTP under another host name has no clipboard: the older way still works there.
+  try { await navigator.clipboard.writeText(t); return true; } catch { return fallbackCopy(t); }
 }
 // When the clipboard refuses, the link is still the user's: show it, selected, to copy by hand.
 function copyByHand(url, what) {
