@@ -71,25 +71,15 @@ async function regenPreview(a, btn) {
 const LIVE_TYPES = new Set(['html', 'md']);
 const LIVE_BYTES = 1536 * 1024;
 const FRAME_RULES = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
-const TYPE_ICONS = { html: 'code', md: 'markdown', jsx: 'code', tsx: 'code', bpmn: 'move', pdf: 'files', zip: 'folder', redirect: 'link' };
-
-// A calm drawing for what cannot be shown: the kind of thing it is, and nothing made up.
-function pageDrawing(a) {
-  let what = TYPES[a.type] || a.type;
-  if (a.type === 'redirect') what = 'Short link to ' + (a.target || 'another address');
-  else if (a.app && a.app.version) what += ' ' + a.app.version;
-  return `<span class="draw">${ic(TYPE_ICONS[a.type] || 'download')}<b>${esc(what)}</b></span>`;
+// The box a page is drawn in, around `inside`, which stays until the page is there.
+function liveBox(a, inside) {
+  const data = LIVE_TYPES.has(a.type) ? ` data-live="${esc(a.slug)}" data-type="${a.type}" data-v="${esc(a.updatedAt || '')}"${linkShut(a) ? ' data-shut' : ''}` : '';
+  return `<div class="live"${data} inert aria-hidden="true">${inside}</div>`;
 }
-// The frame for a card or a page, or '' when this file has none. wireLive() fills it in view.
-function livePicture(a) {
-  if (!LIVE_TYPES.has(a.type)) return '';
-  const shut = a.disabled || expired(a) || S.limits.mode === 'closed' ? ' data-shut' : '';
-  return `<div class="live" data-live="${esc(a.slug)}" data-type="${a.type}" data-v="${esc(a.updatedAt || '')}"${shut} inert aria-hidden="true">${pageDrawing(a)}</div>`;
-}
-// What stands for a file wherever it is shown large: the stored picture, the page itself, or a drawing.
+// What stands for a file wherever it is shown large: the stored picture, the page itself, or the
+// drawing of its type (miniature() in library.js).
 function pagePicture(a, alt) {
-  if (a.preview) return `<div class="shotwrap">${pvImg(a, 'shot', alt)}</div>`;
-  return livePicture(a) || `<div class="live">${pageDrawing(a)}</div>`;
+  return a.preview ? `<div class="shotwrap">${pvImg(a, 'shot', alt)}</div>` : liveBox(a, miniature(a));
 }
 // The frame's own rules go right after the doctype: anywhere later could be inside a comment.
 function safeFrame(html) {
@@ -154,15 +144,14 @@ function showLive(box) {
     if (liveSizer) liveSizer.observe(box);
   });
 }
-const liveSeen = 'IntersectionObserver' in window
-  ? new IntersectionObserver((entries) => { for (const e of entries) if (e.isIntersecting) { liveSeen.unobserve(e.target); showLive(e.target); } }, { rootMargin: '200px 0px' })
-  : null;
-function wireLive(root) {
-  for (const box of qsa('.live[data-live]', root)) {
-    if (qs('iframe', box)) continue;
-    liveSeen ? liveSeen.observe(box) : showLive(box);
-  }
-}
+// wirePreviews() (library.js) calls this when a `[data-live]` box, ours or a card's, comes near
+// the screen. A card keeps its drawing underneath until the page is there.
+CARD_PAGE.draw = (holder, a) => {
+  if (holder.classList.contains('live')) return showLive(holder);
+  if (!LIVE_TYPES.has(a.type) || qs('.live', holder)) return;
+  holder.insertAdjacentHTML('beforeend', liveBox(a, ''));
+  showLive(qs(':scope > .live', holder));
+};
 
 // ---------------------------------------------------------------------------------------------
 // What a version changes, from GET /versions/:id/compare. Text nodes only: it is somebody's source.
@@ -227,7 +216,7 @@ function rebuildText(live, hunks) {
 const FILE = { slug: '', key: '', versions: null, pins: null, pinEnd: '', notes: null, keyEnd: 0, fresh: '', msg: {}, titling: false, pending: '' };
 const fileApi = (a, tail = '') => '/api/artifacts/' + encodeURIComponent(a.slug) + tail;
 const current = () => bySlug(FILE.slug);
-const offline = (a) => a.disabled || expired(a) || S.limits.mode === 'closed';
+const linkShut = (a) => a.disabled || expired(a) || S.limits.mode === 'closed';
 const currentRevision = () => (FILE.versions && FILE.versions.revision);
 
 function crumbsHtml(project) {
@@ -287,7 +276,7 @@ function put(name, html) {
   return true;
 }
 // Forces a part to be drawn again, to take back a choice that was not saved.
-function redraw(name) {
+function repaintPart(name) {
   const el = qs(`#vFile [data-part="${name}"]`);
   if (el) el._html = null;
 }
@@ -359,7 +348,7 @@ function newVersionButton(a) {
 }
 function linkHtml(a) {
   const url = canonicalLink(a);
-  const off = offline(a);
+  const off = linkShut(a);
   const notes = Array.isArray(FILE.notes) ? FILE.notes.length : 0;
   const kind = a.visibility === 'private' ? 'Private link' : a.visibility === 'password' ? 'Link that asks for the password' : 'Public link';
   const here = onlyHere(url);
@@ -383,7 +372,7 @@ function freshHtml(a) {
 }
 function shotHtml(a) {
   // A code or a frame for a link that does not open would be a dead one.
-  const off = offline(a);
+  const off = linkShut(a);
   const open = !a.visibility || a.visibility === 'public';
   const qr = !off && (open || a.visibility === 'password');
   // An install page is never framed: its Install button has to move the whole window.
@@ -433,7 +422,7 @@ function notesHtml() {
     ${FILE.notes.length > 1 ? `<button class="btn btn-ghost sm" type="button" data-act="note-del-all">Delete all ${FILE.notes.length}</button>` : ''}
   </section>`;
 }
-const canPinNow = (a) => PINNABLE.has(a.type) && Array.isArray(FILE.pins) && typeof currentRevision() === 'string' && !offline(a) && (!S.limits.mode || S.limits.mode === 'active');
+const canPinNow = (a) => PINNABLE.has(a.type) && Array.isArray(FILE.pins) && typeof currentRevision() === 'string' && !linkShut(a) && (!S.limits.mode || S.limits.mode === 'active');
 function pinsHtml() {
   if (!Array.isArray(FILE.pins) || !FILE.pins.length) return '';
   const rows = [...FILE.pins].reverse().map((p) => {
@@ -548,7 +537,7 @@ function paintFile(a) {
 }
 const repaint = () => { const a = current(); if (a && !$('vFile').hidden) paintFile(a); };
 function focusPart(id) {
-  const el = $(id);
+  const el = qs('#' + id);
   if (!el) return;
   el.scrollIntoView({ block: 'start', behavior: reduced() ? 'auto' : 'smooth' });
   el.focus({ preventScroll: true });
@@ -602,7 +591,7 @@ async function loadFile(a) {
     FILE.key = fileKey(a);
     repaint();
   }));
-  if (a.visibility === 'private' && !(S.cfg && S.cfg.linkDays) && !offline(a)) {
+  if (a.visibility === 'private' && !(S.cfg && S.cfg.linkDays) && !linkShut(a)) {
     jobs.push(mintLink(a).then((url) => { if (still()) { FILE.keyEnd = keyExpiry(url) || 0; repaint(); } }, () => {}));
   }
   await Promise.all(jobs);
@@ -664,7 +653,7 @@ async function change(a, part, body, typed) {
   } else {
     FILE.msg[part] = { bad: whyFile(r, typed) };
     if (r.data.code === 'changed_elsewhere' || r.status === 404) await loadData();
-    redraw(part);
+    repaintPart(part);
   }
   deriveProjects();
   renderAll();
@@ -675,10 +664,10 @@ async function setAccess(a, vis) {
   FILE.pending = vis === 'password' && was !== 'password' ? 'password' : '';
   if (FILE.pending || vis === was) {
     repaint();
-    if (vis === 'password') $('dPassword')?.focus();
+    if (vis === 'password') qs('#dPassword')?.focus();
     return;
   }
-  const no = () => { redraw('access'); repaint(); };
+  const no = () => { repaintPart('access'); repaint(); };
   if (vis === 'public' && !(await confirmDlg('Make ' + nameOf(a) + ' public?', 'Anyone with the address can open it. Private links you sent keep working.', 'Make public'))) return no();
   if (vis === 'private' && was === 'password' && !(await confirmDlg('Stop using the password?', 'The address and password you sent stop working. Send those people a private link instead.', 'Make private'))) return no();
   const r = await change(a, 'access', { visibility: vis });
@@ -686,13 +675,13 @@ async function setAccess(a, vis) {
     toast('Now private. The plain address no longer opens.', { action: () => { const live = current(); if (live) change(live, 'access', { visibility: 'public' }); } });
   }
 }
-const underField = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+const underField = (id, text) => { const el = qs('#' + id); if (el) el.textContent = text; };
 async function setPassword(a) {
-  const input = $('dPassword');
+  const input = qs('#dPassword');
   if (!input.value) { underField('dPasswordErr', 'Type a password first.'); input.focus(); return; }
   const r = await change(a, 'access', { visibility: 'password', password: input.value }, true);
   if (!r.ok) return;
-  const next = $('dPassword');
+  const next = qs('#dPassword');
   if (next) next.value = '';
   FILE.pending = '';
   repaint();
@@ -717,7 +706,7 @@ async function setEnd(a, days) {
 }
 async function saveTitle(a, form) {
   const title = qs('input', form).value.trim();
-  const done = () => { FILE.titling = false; qs('#vFile [data-part=head] [data-f]')?.remove(); redraw('head'); repaint(); $('dTitle')?.focus(); };
+  const done = () => { FILE.titling = false; qs('#vFile [data-part=head] [data-f]')?.remove(); repaintPart('head'); repaint(); qs('#dTitle')?.focus(); };
   if (!title || title === titleOf(a)) return done();
   const r = await change(a, 'title', { title }, true);
   if (r.ok) done();
@@ -1021,7 +1010,7 @@ async function pinChange(a, id, what) {
   const pin = FILE.pins.find((p) => p.id === id);
   if (!pin) return;
   const url = fileApi(a, '/pins/' + encodeURIComponent(id));
-  const after = async (message) => { await loadFile(a); repaint(); focusPart($('pinsHead') ? 'pinsHead' : 'versionHeading'); toast(message); };
+  const after = async (message) => { await loadFile(a); repaint(); focusPart(qs('#pinsHead') ? 'pinsHead' : 'versionHeading'); toast(message); };
   if (what === 'copy') {
     if (await copyText(pin.url)) return toast('Private link copied. It ends on ' + fmtFull(pin.expiresAt) + '.');
     return copyByHand(pin.url, 'Private link');
@@ -1055,7 +1044,7 @@ async function deleteNotes(a, ids) {
   if (!r.ok) return toast(errText(r), { error: true });
   await loadFile(a);
   repaint();
-  focusPart($('notesHead') ? 'notesHead' : 'dTitle');
+  focusPart(qs('#notesHead') ? 'notesHead' : 'dTitle');
   toast(ids.length === 1 ? 'Note deleted.' : 'Notes deleted.');
 }
 
@@ -1183,7 +1172,7 @@ $('vFile').addEventListener('click', async (e) => {
     repaint();
     qs('#vFile [data-act=title]').focus();
   } else if (act === 'notes') focusPart('notesHead');
-  else if (act === 'fresh-close') { FILE.fresh = ''; repaint(); $('dTitle')?.focus(); }
+  else if (act === 'fresh-close') { FILE.fresh = ''; repaint(); qs('#dTitle')?.focus(); }
   else if (act === 'reload') reloadFile();
   else if (act === 'set-password') setPassword(a);
   else if (act === 'set-end') setEnd(a);
@@ -1254,7 +1243,7 @@ $('vFile').addEventListener('submit', async (e) => {
     if (!Object.keys(body).length) return;
     const r = await change(a, 'details', body, true);
     if (!r.ok) return;
-    for (const field of typedFields($('detailForm') || form)) field.value = field.defaultValue;
+    for (const field of typedFields(qs('#detailForm') || form)) field.value = field.defaultValue;
     syncSaves();
     toast('Changes saved.');
     qs('#vFile [data-f=description], #vFile [data-f=releaseNotes]')?.focus();
@@ -1380,7 +1369,7 @@ async function inspectFile(slug) {
   $('inspectIndex').textContent = (index + 1) + ' / ' + S.shown.length;
   $('inspectPrev').disabled = $('inspectNext').disabled = S.shown.length < 2;
   $('inspectDetails').href = '#a/' + encodeURIComponent(slug);
-  $('inspectLinks').innerHTML = fileActions(a);
+  $('inspectLinks').innerHTML = `<button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}Open</button><button class="btn btn-blue" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}">${ic('copy')}Copy link</button>`;
   const body = $('inspectBody');
   const readable = ['html', 'md', 'jsx', 'tsx', 'bpmn'].includes(a.type) && !a.disabled && !expired(a);
   body.innerHTML = `<p>${esc(pathLabel(a.project))} · ${esc(subLine(a))}</p><p class="hint">${accessHtml(a)} · ${timeHtml(a.updatedAt)}</p>

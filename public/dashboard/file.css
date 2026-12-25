@@ -37,7 +37,7 @@
 .file-status p { flex: 1 1 240px; padding-right: var(--s6); }
 
 /* ---- the page itself ---- */
-.shot { position: relative; aspect-ratio: 16 / 10; max-height: 560px; width: 100%; overflow: hidden; border-radius: var(--r-ctl); background: var(--well); box-shadow: inset 0 0 0 1px var(--line); }
+.shot { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 10; max-height: 560px; width: 100%; overflow: hidden; border-radius: var(--r-ctl); background: var(--well); box-shadow: inset 0 0 0 1px var(--line); }
 .shot > .live, .shot > .shotwrap { position: absolute; inset: 0; }
 .shot > .shotwrap img.shot, .shot > .shotwrap img { width: 100%; height: 100%; max-height: none; aspect-ratio: auto; object-fit: cover; object-position: top center; display: block; }
 .shot > .hatch { pointer-events: none; }
@@ -48,14 +48,10 @@
 .live { position: relative; width: 100%; height: 100%; overflow: hidden; display: grid; place-items: center; }
 .live iframe { position: absolute; top: 0; left: 0; width: 1000px; height: calc(100% / var(--fit, .3)); border: 0; transform: scale(var(--fit, .3)); transform-origin: 0 0; pointer-events: none; background: var(--page-raised); opacity: 0; transition: opacity var(--move) var(--ease); }
 .live.lit iframe { opacity: 1; }
-.pv > .live { position: absolute; inset: 0; border-radius: var(--r-file); box-shadow: inset 0 0 0 1px var(--line); background: var(--well); }
+.pv > .live { position: absolute; inset: 0; border-radius: var(--r-file); }
+.pv > .live.lit { box-shadow: inset 0 0 0 1px var(--line); }
 html[data-theme=dark] .live iframe { filter: brightness(.88); }
 /* art: end */
-.draw { display: grid; justify-items: center; gap: var(--s2); max-width: 100%; padding: var(--s3); color: var(--muted); font: var(--t-small); text-align: center; overflow-wrap: anywhere; }
-.draw svg.i { width: var(--s8); height: var(--s8); color: var(--faint); }
-.pv .draw svg.i { width: var(--i-l); height: var(--i-l); }
-.pv .draw { gap: var(--s1); padding: var(--s1); font: var(--t-micro); }
-
 /* ---- the side: saved words, rows, notes ---- */
 .saved { display: flex; align-items: flex-start; gap: var(--s1); margin-top: var(--s2); color: var(--ok); font: var(--t-small); }
 .saved.bad { color: var(--danger); }
