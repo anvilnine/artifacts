@@ -834,7 +834,7 @@ async function renderJsx(meta, source, revision = contentRevision(meta.type, sou
       if (reactProgramHash(revision, program) === meta.reactProgramHash) return JSON.parse(program);
     });
   } catch (err) {
-    if (err.code !== 'react_compiler_limit' && err.code !== 'too_many_requests') throw err;
+    if (err.code !== 'react_compiler_limit') throw err;
     page = { error: { message: err.message } };
   }
   return buildJsxHtml(page, meta.title || meta.slug).html;
@@ -6004,7 +6004,7 @@ app.use((err, req, res, next) => {
   const answer = clientFacingError(err);
   // A person who followed a link reads this, so no data and no words about storage.
   const visitor = req.method === 'GET' && req.path.startsWith('/a/') && wantsHtmlPage(req.headers.accept);
-  if (visitor && answer?.status === 503) return sendTrouble(res.set('Retry-After', String(answer.retryAfter)), 503);
+  if (visitor && [429, 503].includes(answer?.status) && answer.retryAfter) return sendTrouble(res.set('Retry-After', String(answer.retryAfter)), 503);
   if (answer) {
     let message = answer.message;
     if (publishing && !req.smallBody && err.type === 'entity.too.large') {
