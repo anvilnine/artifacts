@@ -1680,7 +1680,7 @@ node -e '
   const read = (name) => fs.readFileSync(`${dir}/${name}`);
   const list = JSON.parse(read("files.json")).files;
   const fail = (why) => { console.error(why); process.exit(1); };
-  const beside = list.flatMap((f) => [...(f.notes ? [f.notes.path] : []), ...(f.pinnedCopies || []).map((c) => c.path)]);
+  const beside = list.flatMap((f) => [...(f.answers ? [f.answers.path] : []), ...(f.pinnedCopies || []).map((c) => c.path)]);
   for (const f of list) {
     const held = f.type === "zip" ? names.filter((n) => n.startsWith(f.path)) : names.filter((n) => n === f.path);
     const size = held.reduce((total, n) => total + read(n).length, 0);
@@ -1695,7 +1695,7 @@ node -e '
   const noted = row("ci-own-noted");
   const [copy] = noted.pinnedCopies || [];
   if (!copy || String(read(copy.path)) !== "pinned text") fail("pinned copy: " + JSON.stringify(noted));
-  for (const f of [noted, bin]) if (!f.notes || !String(read(f.notes.path)).includes(`    note on ${f.slug}`)) fail("notes: " + JSON.stringify(f));
+  for (const f of [noted, bin]) if (!f.answers || !String(read(f.answers.path)).includes(`    note on ${f.slug}`)) fail("answers: " + JSON.stringify(f));
   if (bin.pinnedCopies) fail("a file in Trash kept a pinned copy");
 ' "$OWN/all" "$OWN/all.names" || fail "the export does not hold what files.json says"
 echo "ok: the owner downloads turned off, expired and trashed files, pinned copies and notes, one by one and all at once"
