@@ -113,18 +113,110 @@ export async function create() {
   const stamps = new Map();
   const uncertain = new Set();
   let manyAssets = false;
+  // `response` is missing when no answer came, and then the write can still land. A 412 or a 501 wrote
+  // nothing.
+  function noteWrite(key, method, response) {
+    if (!hosted || !key) return;
+    const slug = key.split('/')[0];
+    stamps.delete(slug);
+    const known = response?.ok || [412, 501].includes(response?.status) || (method === 'DELETE' && response?.status === 404);
+    if (!known) uncertain.add(slug);
+  }
+
   async function send(url, init = {}, changedKey) {
     let response;
     try {
       response = await client.fetch(url, { ...init, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) });
       return response;
+    } catch (err) {
+      err.unanswered = true; // the store may still carry it out
+      throw err;
     } finally {
-      if (hosted && changedKey) {
-        const slug = changedKey.split('/')[0];
-        stamps.delete(slug);
-        if (!response?.ok && !(init.method === 'DELETE' && response?.status === 404)) uncertain.add(slug);
+      noteWrite(changedKey, init.method, response);
+    }
+  }
+
+  // A guarded write: the store refuses it when somebody else was first. AWS, R2 and current MinIO check
+  // that in one step. Backblaze answers 501 and Google ignores the header, so there only a look before
+  // and after is left. `guards` says which it is, undefined until the store has shown it. The proof comes
+  // from an object that nobody else uses. A 409, a 503 or a lost connection on a real file proves nothing.
+  let guards;
+  let learning;
+  const guard = (onlyIf) => (onlyIf === 'new' ? { 'If-None-Match': '*' } : { 'If-Match': onlyIf });
+  const newProbe = () => `${endpoint}/${bucket}/${encodeKey(`${prefix}_boot_probe/${randomUUID()}`)}`;
+
+  // `url` is a probe object that is there already.
+  function learnGuards(url) {
+    learning ??= (async () => {
+      const probe = url ?? newProbe();
+      try {
+        if (!url) {
+          const res = await send(probe, { method: 'PUT', body: Buffer.from('ok') });
+          await drain(res);
+          if (!res.ok) return;
+        }
+        // Both must be refused. Not through send: it repeats a 501 until the time is up.
+        const answers = await Promise.all(['new', '"none"'].map(async (onlyIf) => {
+          const init = { method: 'PUT', body: Buffer.from('ok'), headers: guard(onlyIf), signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) };
+          const res = await fetch(await client.sign(probe, init));
+          await drain(res);
+          return res.status;
+        }));
+        if (answers.every((status) => status === 412)) guards = true;
+        else if (answers.some((status) => status === 501 || status < 300)) guards = false;
+      } catch {
+        // Not known yet. The next guarded write asks again.
+      } finally {
+        // A leftover probe object is harmless, so nobody waits for this.
+        send(probe, { method: 'DELETE' }).then(drain, () => {});
+        learning = undefined;
+      }
+    })();
+    return learning;
+  }
+
+  // Resolves to null when the look before the write shows that somebody else was first. A guarded write
+  // is repeated only with its guard.
+  async function sendGuarded(onlyIf, url, init, key) {
+    const since = performance.now();
+    // The caller has checked its time. Finding out what the store can do must not carry it far past that.
+    const inTime = () => {
+      if (performance.now() - since > STORAGE_TIMEOUT_MS) throw new DOMException('The storage did not answer in time', 'TimeoutError');
+    };
+    if (guards === undefined) await learnGuards();
+    inTime();
+    // This store may ignore the guard, so look first, as below.
+    if (guards === undefined) {
+      const there = await backend.head(key);
+      inTime();
+      if (onlyIf === 'new' ? there : there?.fingerprint !== onlyIf) return null;
+    }
+    if (guards !== false) {
+      const asked = { ...init, headers: { ...init.headers, ...guard(onlyIf) }, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) };
+      for (let i = 0; ; i++) {
+        let res;
+        try {
+          res = await fetch(await client.sign(url, asked));
+        } catch (err) {
+          err.unanswered = true;
+          throw err;
+        } finally {
+          noteWrite(key, init.method, res);
+        }
+        if (res.status === 501 && guards === undefined) {
+          guards = false;
+          await drain(res);
+          break;
+        }
+        if ((res.status < 500 && res.status !== 429) || res.status === 501 || i === 10) return res;
+        await drain(res);
+        await sleep(Math.random() * 50 * 2 ** i);
       }
     }
+    const there = await backend.head(key);
+    inTime();
+    if (onlyIf === 'new' ? there : there?.fingerprint !== onlyIf) return null;
+    return send(url, init, key);
   }
 
   function sendForStream(url, init = {}) {
@@ -207,18 +299,40 @@ export async function create() {
       await drain(res);
       throw new Error(`s3 copy ${srcKey} -> ${destKey}: ${res.status}`);
     }
-    await drain(res);
+    // S3 can send 200 first and the failure in the body.
+    const answer = await res.text().catch((err) => { err.unanswered = true; throw err; });
+    if (answer.includes('<Error>')) throw new Error(`s3 copy ${srcKey} -> ${destKey} failed`);
   }
 
-  async function deleteKeys(keys) {
-    for (const key of keys) {
+  // A folder holds up to thousands of objects. After a failure no new call starts, and the ones that
+  // run are waited for, so nothing lands after the caller has moved on.
+  // `before` runs ahead of each call and throws when the caller's time is up.
+  async function forEachKey(keys, before, run) {
+    const queue = keys.values();
+    let failure;
+    await Promise.all(Array.from({ length: 8 }, async () => {
+      for (const key of queue) {
+        if (failure) return;
+        try {
+          before?.();
+          await run(key);
+        } catch (err) {
+          if (!failure || err.unanswered) failure = err;
+        }
+      }
+    }));
+    if (failure) throw failure;
+  }
+
+  async function deleteKeys(keys, before) {
+    await forEachKey(keys, before, async (key) => {
       const res = await send(objectUrl(key), { method: 'DELETE' }, key);
       if (!res.ok && res.status !== 404) {
         await drain(res);
         throw new Error(`s3 delete ${key}: ${res.status}`);
       }
       await drain(res);
-    }
+    });
   }
 
   const backend = {
@@ -281,16 +395,25 @@ export async function create() {
       };
     },
 
-    async put(key, data, { contentType } = {}) {
+    async put(key, data, { contentType, onlyIf } = {}) {
       const body = typeof data === 'string' ? Buffer.from(data) : data;
       const headers = {};
       if (contentType) headers['Content-Type'] = contentType;
-      const res = await send(objectUrl(key), { method: 'PUT', headers, body }, key);
+      const init = { method: 'PUT', headers, body };
+      const res = await (onlyIf ? sendGuarded(onlyIf, objectUrl(key), init, key) : send(objectUrl(key), init, key));
+      if (!res) return false;
+      if (onlyIf && [409, 412, ...(onlyIf === 'new' ? [] : [404])].includes(res.status)) {
+        await drain(res);
+        return false;
+      }
       if (!res.ok) {
         const detail = await res.text().catch(() => '');
-        throw new Error(`s3 put ${key}: ${res.status} ${detail}`.trim());
+        const err = new Error(`s3 put ${key}: ${res.status} ${detail}`.trim());
+        if (onlyIf && res.status >= 500) err.unanswered = true;
+        throw err;
       }
       await drain(res);
+      if (onlyIf && guards) return res.headers.get('etag') || true;
     },
 
     async listMetas({ strict = false, previous, width } = {}) {
@@ -351,37 +474,15 @@ export async function create() {
       }, strict, width ?? 128);
     },
 
-    // Rename a whole namespace. No atomic multi-object rename exists on S3, so: copy every
-    // object (meta.json LAST so the destination only becomes visible once complete), then
-    // delete the source (meta.json FIRST). A crash between copy and delete leaves BOTH slugs
-    // briefly serving — a transient duplicate, never data loss. Server-side CopyObject keeps
-    // bytes off this process.
     listKeys,
 
-    async move(oldSlug, newSlug) {
-      const keys = await listKeys(oldSlug);
-      const metaLastForCopy = [...keys].sort(
-        (a, b) => (a.endsWith('/meta.json') ? 1 : 0) - (b.endsWith('/meta.json') ? 1 : 0),
-      );
-      for (const key of metaLastForCopy) {
-        const rel = key.slice(oldSlug.length + 1);
-        await copyObject(key, `${newSlug}/${rel}`);
-      }
-      const metaFirstForDelete = [...keys].sort(
-        (a, b) => (a.endsWith('/meta.json') ? -1 : 0) - (b.endsWith('/meta.json') ? -1 : 0),
-      );
-      await deleteKeys(metaFirstForDelete);
-    },
+    // There is no move: S3 cannot rename a folder. server.js copies, stores the new record, then deletes.
 
     // Copy every content object under src/ to dst/, skipping src/meta.json (the caller writes
     // the copy's meta last). Server-side CopyObject keeps bytes off this process.
-    async copySlug(srcSlug, dstSlug) {
-      const keys = await listKeys(srcSlug);
-      for (const key of keys) {
-        if (key === `${srcSlug}/meta.json` || key.startsWith(`${srcSlug}/versions/`)) continue;
-        const rel = key.slice(srcSlug.length + 1);
-        await copyObject(key, `${dstSlug}/${rel}`);
-      }
+    async copySlug(srcSlug, dstSlug, { before } = {}) {
+      const keys = (await listKeys(srcSlug)).filter((key) => key !== `${srcSlug}/meta.json` && !key.startsWith(`${srcSlug}/versions/`));
+      await forEachKey(keys, before, (key) => copyObject(key, `${dstSlug}/${key.slice(srcSlug.length + 1)}`));
     },
 
     // Remove one object. deleteKeys already treats a 404 as done, which is what a conversion
@@ -390,11 +491,13 @@ export async function create() {
       await deleteKeys([key]);
     },
 
-    async deleteSlug(slug) {
+    // The record goes last. While it is there the address is taken, so no other server can put a new
+    // file where this one is still deleting. The caller has made the record invisible before.
+    async deleteSlug(slug, { before } = {}) {
       const keys = await listKeys(slug);
       const meta = `${slug}/meta.json`;
-      if (keys.includes(meta)) await deleteKeys([meta]); // invisibility first
-      await deleteKeys(keys.filter((k) => k !== meta));
+      await deleteKeys(keys.filter((k) => k !== meta), before);
+      if (keys.includes(meta)) await deleteKeys([meta], before);
     },
 
     async init() {
@@ -402,8 +505,7 @@ export async function create() {
       // a misconfigured store crashes at startup (like the ARTIFACTS_API_KEY check) rather
       // than on first publish. The probe key is random and lives outside any slug namespace
       // (SLUG_LIKE also filters it from listings), so concurrent/rolling boots never race.
-      const probeKey = `_boot_probe/${randomUUID()}`;
-      const url = `${endpoint}/${bucket}/${encodeKey(prefix + probeKey)}`;
+      const url = newProbe();
       let lastErr;
       for (let attempt = 0; attempt < 4; attempt++) {
         try {
@@ -421,8 +523,8 @@ export async function create() {
             throw new Error(`transient S3 error ${put.status}`);
           }
           await drain(put);
-          // A leftover probe object is harmless, so the start does not wait for this.
-          send(url, { method: 'DELETE' }).then(drain, () => {});
+          // The start does not wait for this. It also removes the object.
+          learnGuards(url);
           return;
         } catch (err) {
           if (/boot probe rejected/.test(err.message)) throw err; // config error: don't retry

@@ -161,7 +161,7 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `artifact_expired` | 409, 410 | The file has expired. |
 | `artifact_in_trash` | 404, 409 | The file is in Trash and keeps its address. |
 | `record_damaged` | 404, 409 | Something is stored at the address, but its record cannot be read or names another file. |
-| `rename_unfinished` | 409 | A rename of this file stopped halfway. Try again later. |
+| `rename_unfinished` | 409 | A rename of this file is under way or stopped halfway. Try again in five minutes. |
 | `source_missing` | 404, 409 | The record is there, but the stored content cannot be read. |
 | `storage_blocked` | 409 | The address leads outside the storage folder, usually through a symlink. |
 | `expiry_passed` | 409 | The expiry of a pin passed while it was being saved. |
