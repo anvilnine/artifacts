@@ -13,7 +13,8 @@
 .notes.yes::before { display: none; }
 .notes.unread:not(.yes) svg.i { display: none; }
 /* The answer is the news: on a narrow card it takes the room of the date. */
-.card .can:has(.notes.unread) :is(time, [aria-hidden]:not(svg), .new) { display: none; }
+.card .can:has(.notes.unread) :is(.part.sep, .new) { display: none; }
+.card .can:has(.notes.unread) .part { flex: 0 1 auto; }
 .card .can:has(.notes.unread) .w { flex: 0 1 auto; min-width: 0; }
 
 .welcome a.answered { color: var(--flame-t); font: var(--t-strong); }

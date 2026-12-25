@@ -162,6 +162,8 @@
 /* Cut on the left only, so a focus ring is left whole. */
 .can { column-gap: var(--s3); clip-path: inset(-4px -4px -4px 0); }
 .card .fname { column-gap: var(--s3); }
+/* Who can open it keeps its width, or its words would cover the dot after them. */
+.can .part:not(.sep) { flex: none; max-width: 100%; }
 .can .w { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .can time { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .new { display: inline-flex; flex: none; align-items: center; gap: var(--s1); margin-right: var(--s1); color: var(--flame-t); font: var(--t-micro); }
