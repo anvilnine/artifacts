@@ -13,6 +13,10 @@
 
 ### Changed
 
+- **Connect is three steps.** Pick your tool, make a key named after it, and paste one finished command or file with your address and key in it.
+- Connect watches for the first page from the new key and says when it arrives.
+- Keys say what they may do and when they were last used. Removing one that was not used this week can be undone.
+- A new key has no end date unless you give it one.
 - **The dashboard loads far less on a repeat visit.** Its styles and scripts are separate files that your browser keeps until they change. The page itself is still fetched each time.
 - The password, not-found, Markdown, PDF, BPMN, app install and toolbar pages use the fonts your server already serves. They no longer load anything from Google Fonts, so their lettering looks a little different. Pages you upload can still load Google Fonts.
 - **The pages a recipient sees.** The password, not-found, expired and app install pages and the viewer toolbar share one new look, with your name and logo on them, on a phone too. With neither set they show a small Dropkiln mark. The headings use everyday words, and no page shows a status number.

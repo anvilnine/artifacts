@@ -208,45 +208,68 @@
 
       <!-- CONNECT -->
       <section class="view" id="vConnect" hidden aria-labelledby="conTitle">
-        <div class="page-head"><div><h1 id="conTitle">Connect</h1><p>Publish from your terminal or let an agent do it. Both use an API key from this page.</p></div></div>
-        <div class="cols">
-          <div>
-            <div class="panel"><p class="kick">Terminal</p><h2>Publish with the CLI</h2>
-              <div class="slab-wrap"><pre class="slab" id="cliSnip"></pre><button class="btn sm" type="button" data-copy-el="cliSnip"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>Copy</button></div>
-              <p class="hint" style="margin-top:10px">Prints the link on stdout. <code>artifacts update &lt;slug&gt; &lt;file&gt;</code> replaces a file and keeps its link.</p>
+        <div class="page-head"><div><h1 id="conTitle">Connect</h1><p>MCP is how AI tools talk to other apps. Paste one thing and your agent can publish here for you.</p></div></div>
+        <div class="con">
+          <div class="con-main">
+            <div class="con-phone" id="conPhone" hidden>
+              <h2>Set this up on your computer</h2>
+              <p>You paste into a tool that runs there. Send this page to your computer and sign in.</p>
+              <div class="con-acts"><button class="btn btn-blue" type="button" id="conSend"><svg class="i" aria-hidden="true"><use href="#i-share"/></svg><span>Send to my computer</span></button><button class="btn btn-ghost" type="button" id="conShow">Show the steps here</button></div>
             </div>
-            <div class="panel"><p class="kick">Agents</p><h2>Add the MCP server</h2>
-              <div class="seg" role="radiogroup" aria-label="Agent" style="margin-top:12px;flex-wrap:wrap">
-                <label><input type="radio" name="mcpKind" value="claude" checked><span>Claude Code</span></label>
-                <label><input type="radio" name="mcpKind" value="codex"><span>Codex</span></label>
-                <label><input type="radio" name="mcpKind" value="t3"><span>T3 Code</span></label>
-                <label><input type="radio" name="mcpKind" value="json"><span>JSON</span></label>
-              </div>
-              <div class="slab-wrap"><pre class="slab" id="mcpSnip"></pre><button class="btn sm" type="button" data-copy-el="mcpSnip"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>Copy</button></div>
-              <p class="hint" id="t3Hint" style="margin-top:10px" hidden>In T3 Code, open Settings → Tools and add an HTTP MCP server named Dropkiln. Paste the URL above. Mark the Authorization header as Secret and enter <code>Bearer &lt;publish key&gt;</code>. Start a new session.</p>
-              <p class="hint" id="mcpHint" style="margin-top:10px">Set <code>ARTIFACTS_API_KEY</code> in the agent's environment. Give an agent a Publish key, not Full: Publish creates and updates but never deletes.</p>
-            </div>
+            <ol class="con-steps" id="conSteps">
+              <li class="step" id="stepTool"><span class="step-n" aria-hidden="true">1</span><h2 id="toolTitle">Where do you work?</h2>
+                <div class="step-body">
+                  <div class="con-tools" role="radiogroup" aria-labelledby="toolTitle" id="conTools">
+                  <label><input type="radio" name="conTool" value="claude-code" checked><span>Claude Code</span></label>
+                  <label><input type="radio" name="conTool" value="codex"><span>Codex</span></label>
+                  <label><input type="radio" name="conTool" value="t3"><span>T3 Code</span></label>
+                  <label><input type="radio" name="conTool" value="claude"><span>Claude.ai</span></label>
+                  <label><input type="radio" name="conTool" value="cursor"><span>Cursor</span></label>
+                  <label><input type="radio" name="conTool" value="terminal"><span>Terminal</span></label>
+                  <label><input type="radio" name="conTool" value="ci"><span>CI</span></label>
+                  <label><input type="radio" name="conTool" value="other"><span>Other</span></label>
+                  </div>
+                  <p class="hint">ChatGPT on the web cannot use a key yet, so it is not listed.</p>
+                </div>
+              </li>
+              <li class="step" id="stepKey"><span class="step-n" aria-hidden="true">2</span><h2 id="keyTitle">Make a key</h2>
+                <div class="step-body">
+                  <p class="hint" id="keyNeedless" hidden></p>
+                  <form id="keyForm" class="kform" novalidate>
+                    <div class="field"><label for="keyName">Name</label><input type="text" id="keyName" data-name maxlength="64" autocomplete="off" aria-describedby="keyNameErr"><span class="err" id="keyNameErr" data-err="name"></span></div>
+                    <fieldset class="field"><legend>What it may do</legend>
+                      <div class="seg">
+                        <label><input type="radio" name="scope" value="read"><span>Only see</span></label>
+                        <label><input type="radio" name="scope" value="publish" checked><span>Add and change</span></label>
+                        <label><input type="radio" name="scope" value="full"><span>Everything</span></label>
+                      </div>
+                      <span class="hint" data-scope></span>
+                    </fieldset>
+                    <details class="kend"><summary><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>Add an end date</summary>
+                      <div class="field"><label for="keyExpiry">Stops working after</label><input type="date" id="keyExpiry" aria-describedby="keyExpiryErr">
+                        <span class="presets" role="group" aria-label="End date presets"><button type="button" data-d="30">30 days</button><button type="button" data-d="90">90 days</button><button type="button" data-d="365">1 year</button><button type="button" data-d="0">No end date</button></span>
+                        <span class="err" id="keyExpiryErr" data-err="day"></span></div>
+                    </details>
+                    <p class="err" id="keyErr" data-err="form" role="alert"></p>
+                    <div class="con-acts"><button class="btn btn-blue" type="submit" id="createKey"><svg class="i" aria-hidden="true"><use href="#i-key"/></svg><span data-submit>Make a key</span></button></div>
+                  </form>
+                  <div id="keyReveal"></div>
+                </div>
+              </li>
+              <li class="step" id="stepUse"><span class="step-n" aria-hidden="true">3</span><h2 id="useTitle">Paste it</h2>
+                <div class="step-body">
+                  <div class="con-use" id="conUse"></div>
+                  <div id="conWait" role="status"></div>
+                  <details class="con-help" id="conHelp"><summary><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>Not working?</summary><dl id="conHelpList"></dl></details>
+                </div>
+              </li>
+            </ol>
           </div>
-          <div class="panel keys-panel"><p class="kick">API keys</p>
-            <div class="panel-h"><h2>Keys</h2><span class="hint" id="keyCount"></span></div>
-            <div class="keys-wrap"><table class="keys"><caption class="sr">API keys</caption><thead><tr><th>Name</th><th>Scope</th><th>Expires</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="keyList"></tbody></table></div>
+          <section class="con-keys" aria-labelledby="keysTitle">
+            <div class="con-keys-h"><h2 id="keysTitle">Keys</h2><span class="hint" id="keyCount"></span></div>
             <p class="err" id="keyListErr" role="alert"></p>
-            <form id="keyForm" style="margin-top:22px" novalidate>
-              <h3 style="font:700 16px/1.2 var(--disp);margin-bottom:12px">Create a key</h3>
-              <label class="field"><span>Name</span><input type="text" id="keyName" placeholder="Laptop CLI" maxlength="64" autocomplete="off"></label>
-              <fieldset><legend>Scope</legend>
-                <label class="radio-card" style="margin-top:6px"><input type="radio" name="scope" value="read"><div><b>Read</b><span>List files and fetch their source.</span></div></label>
-                <label class="radio-card"><input type="radio" name="scope" value="publish" checked><div><b>Publish</b><span>Create and update files. Never deletes.</span></div></label>
-                <label class="radio-card"><input type="radio" name="scope" value="full"><div><b>Full</b><span>Everything, including delete and server settings.</span></div></label>
-              </fieldset>
-              <div class="field"><label for="keyExpiry">Expires</label><input type="date" id="keyExpiry" aria-describedby="keyExpHint">
-                <span class="presets" id="keyPresets" role="group" aria-label="Expiry presets"><button type="button" data-d="30">30 days</button><button type="button" data-d="90">90 days</button><button type="button" data-d="365">1 year</button><button type="button" data-d="0">Never</button></span>
-                <span class="hint" id="keyExpHint"></span></div>
-              <p class="err" id="keyErr" role="alert"></p>
-              <button class="btn btn-blue" type="submit" id="createKey" style="margin-top:6px"><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>Create key</button>
-            </form>
-            <div id="keyReveal" role="status"></div>
-          </div>
+            <div id="keyList"></div>
+          </section>
         </div>
       </section>
 
