@@ -37,7 +37,7 @@
 
 ## About
 
-AI assistants produce a lot of shareable output: dashboards, prototypes, reports, small apps. Claude's hosted artifacts work well, but the URLs live on someone else's infrastructure. This is the self-hosted version. You POST content, it serves the rendered result at an unguessable URL on a domain you control. The full app is free under the MIT license, and you run the server. A paid hosted version is planned: see [Self-hosted or Cloud](#self-hosted-or-cloud).
+AI assistants produce a lot of shareable output: dashboards, prototypes, reports, small apps. Claude's hosted artifacts work well, but the URLs live on someone else's infrastructure. This is the self-hosted version. You POST content, it serves the rendered result at an unguessable URL on a domain you control. The full app is free under the MIT license, and you run the server. Dropkiln Cloud hosts it for you: [dropkiln.com/cloud](https://dropkiln.com/cloud/).
 
 It runs as one container with a single admin account and, by default, no database. Each artifact is a directory of plain files under `/data`, so with this default storage, backing up that directory backs up everything. On hosts that wipe local disk on restart, point it at durable external storage instead (an S3-compatible bucket, a git remote, or Postgres) by setting `STORAGE_BACKEND`. See [deploying](docs/deploy.md#storage-backends).
 
@@ -323,11 +323,9 @@ PRs welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Self-hosted or Cloud
 
-Self-host to publish today. You get the full app and run the server yourself, with no software fee. Follow the [quick start](#quick-start).
+To self-host, follow the [quick start](#quick-start). You get the full app and run the server yourself, with no software fee.
 
-Dropkiln Cloud is a paid, invite-only pilot that [Anvil Nine](https://anvilnine.com) plans to run. It isn't open and has no price or launch date. It would accept HTML, PDF and zipped static sites only, with no Android, iOS or desktop installers and no custom domains.
-
-Read the [Cloud pilot plan](https://dropkiln.com/cloud/) before you join its email waitlist. Joining costs nothing and doesn't create an account.
+Dropkiln Cloud hosts it for you: [dropkiln.com/cloud](https://dropkiln.com/cloud/).
 
 ## Security
 
