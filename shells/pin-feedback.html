@@ -1,65 +1,242 @@
-<details id="feedback">
-  <summary>Give feedback</summary>
-  <form method="post">
-    <fieldset>
-      <legend>Decision</legend>
-      <label><input type="radio" name="decision" value="" checked> None</label>
-      <label><input type="radio" name="decision" value="looks-good"> Looks good</label>
-      <label><input type="radio" name="decision" value="needs-changes"> Needs changes</label>
-    </fieldset>
-    <label for="feedbackNote">Note</label>
-    <textarea id="feedbackNote" name="note" rows="3" aria-describedby="feedbackHint"></textarea>
-    <p id="feedbackHint">Anyone who can edit this file can read your feedback. Leave out passwords and other secrets. You cannot change it after sending.</p>
-    <button type="submit">Send feedback</button>
-    <p role="status"></p>
+<aside class="answer" id="answer" aria-labelledby="answerTitle" hidden>
+  <div class="answer-head">
+    <h2 id="answerTitle">Your answer</h2>
+    <button class="act" id="answerClose" type="button" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <form id="answerForm" method="post" novalidate data-token="{{TOKEN}}">
+    <div class="choices" role="group" aria-label="Your decision">
+      <button class="choice" type="button" data-decision="looks-good" aria-pressed="false">Looks good</button>
+      <button class="choice" type="button" data-decision="needs-changes" aria-pressed="false">Needs changes</button>
+    </div>
+    <label for="answerNote">Note</label>
+    <textarea id="answerNote" name="note" rows="3" dir="auto" aria-describedby="answerError answerCount answerHint"></textarea>
+    <p class="field-error" id="answerError" role="alert"></p>
+    <p class="count" id="answerCount" hidden></p>
+    <p class="hint" id="answerHint">Your name is not added. Anyone who can edit this file can read your answer. You cannot change it after sending, so leave out passwords and other secrets.</p>
+    <button class="main-btn" id="answerSend" type="submit">Send answer</button>
+    <p class="send-state" id="answerState" role="status"></p>
+    <button class="line-btn" id="answerCopy" type="button" hidden>Copy your note</button>
   </form>
-</details>
+  <div class="sent" id="answerSent" hidden>
+    {{KILN}}
+    <h3 id="sentTitle" tabindex="-1">Sent</h3>
+    <p>Anyone who can edit this file can read your answer.</p>
+    <blockquote id="sentText" dir="auto"></blockquote>
+    <div class="sent-acts">
+      <button class="line-btn" id="answerDone" type="button">Close</button>
+      <button class="act" id="answerAgain" type="button">Send another</button>
+    </div>
+  </div>
+</aside>
+<noscript><style>#answerOpen { display: none !important; }</style></noscript>
 <style>
-  #feedback { flex: 0 0 auto; max-height: 65vh; overflow: auto; background: var(--paper); color: var(--ink); border-bottom: 1px solid var(--hair); font-size: 14px; line-height: 1.45; }
-  #feedback summary { padding: 9px 12px; text-align: center; font-weight: 500; cursor: pointer; }
-  #feedback form { max-width: 560px; margin: 0 auto; padding: 4px 12px 14px; }
-  #feedback fieldset { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 10px; padding: 0; border: 0; }
-  #feedback legend, #feedback > form > label { padding: 0; margin-bottom: 4px; font-weight: 500; }
-  #feedback fieldset label { padding: 4px 0; }
-  #feedback textarea { display: block; width: 100%; margin-top: 4px; padding: 8px; resize: vertical; border: 1px solid var(--edge); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 16px; }
-  #feedback p { margin: 8px 0; color: var(--muted); }
-  #feedback p[role=status] { margin-bottom: 0; color: var(--ink); }
-  #feedback p[role=status]:empty { display: none; }
-  #feedback button { min-height: 36px; padding: 6px 14px; border: 1px solid var(--edge); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-weight: 500; cursor: pointer; }
-  #feedback button[aria-disabled] { opacity: .6; }
+  .answer {
+    flex: 0 0 auto; display: flex; flex-direction: column; gap: var(--s3); overflow: auto; overscroll-behavior: contain;
+    max-height: 72%; padding: var(--s2) var(--s4) max(var(--s4), env(safe-area-inset-bottom));
+    background: var(--paper); border-top: 1px solid var(--hair);
+    box-shadow: 0 -8px 24px rgb(20 14 70 / .1);
+  }
+  @media (min-width: 900px), (orientation: landscape) and (min-width: 700px) {
+    .answer { width: clamp(20rem, 30vw, 24rem); max-width: 48%; max-height: none; border-top: 0; border-left: 1px solid var(--hair); box-shadow: none; padding: var(--s3) var(--s5) var(--s5); }
+    .answer textarea { min-height: 9rem; }
+  }
+  .answer-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
+  .answer h2 { margin: 0; font: 800 1.25rem/1.2 var(--disp); letter-spacing: -.01em; }
+  .answer-head .act { margin-right: calc(var(--s2) * -1); color: var(--muted); }
+  .answer form { display: flex; flex-direction: column; flex: none; }
+  .choices { display: flex; flex-wrap: wrap; gap: var(--s2); }
+  .choice {
+    flex: 1 1 8rem; display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
+    min-height: 48px; padding: var(--s2) var(--s3); border: 0; border-radius: 10px;
+    background: var(--raised); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--edge);
+    font: 600 .9375rem/1.2 var(--sans); cursor: pointer;
+  }
+  .choice:hover { background: var(--hover); }
+  .choice[aria-pressed="true"] { box-shadow: inset 0 0 0 2.5px var(--acc-t); color: var(--acc-t); }
+  .choice[aria-pressed="true"]::before { content: '✓'; }
+  .answer label { margin: var(--s3) 0 var(--s1); font-weight: 600; }
+  /* 16px or more, or iOS zooms the page when the field takes focus. */
+  .answer textarea {
+    display: block; width: 100%; min-height: 5rem; padding: var(--s3); resize: vertical;
+    border: 1.5px solid var(--edge); border-radius: 10px; background: var(--raised); color: var(--ink);
+    font: 400 1rem/1.45 var(--sans);
+  }
+  .answer textarea:focus-visible { outline-offset: 0; border-color: var(--acc-t); }
+  .answer textarea[aria-invalid="true"] { border-color: var(--danger); }
+  .field-error { margin: var(--s2) 0 0; padding: var(--s2) var(--s3); border-radius: 8px; background: var(--danger-bg); color: var(--danger); font-weight: 600; }
+  .field-error:empty { margin: 0; padding: 0; }
+  .count { margin: var(--s1) 0 0; font-size: .8125rem; color: var(--muted); text-align: right; }
+  .hint { margin: var(--s2) 0 var(--s3); font-size: .8125rem; line-height: 1.45; color: var(--muted); }
+  .send-state { margin: var(--s3) 0 0; }
+  .send-state:empty { margin: 0; }
+  #answerCopy { margin-top: var(--s2); }
+  .sent { text-align: center; padding: var(--s3) 0; }
+  .sent h3 { margin: var(--s3) 0 var(--s1); font: 800 1.5rem/1.2 var(--disp); }
+  .sent h3:focus { outline: none; }
+  .sent p { margin: 0; color: var(--muted); }
+  .sent blockquote { margin: var(--s4) 0; max-height: 9rem; overflow: auto; padding: var(--s3); border-radius: 10px; background: var(--hover); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .sent-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s2); }
+{{KILN_CSS}}
+  @media (prefers-reduced-motion: no-preference) {
+    .answer:not([hidden]) { animation: answer-in .2s var(--ease); }
+    @keyframes answer-in { from { opacity: 0; transform: translateY(12px); } }
+  }
+  @media print { .answer, .pinrow { display: none; } }
 </style>
 <script>
 (() => {
-  const form = document.querySelector('#feedback form');
-  const status = form.querySelector('[role=status]');
-  const button = form.querySelector('button');
+  const $ = id => document.getElementById(id);
+  const panel = $('answer'), form = $('answerForm'), note = $('answerNote'), send = $('answerSend');
+  const error = $('answerError'), state = $('answerState'), count = $('answerCount'), copy = $('answerCopy');
+  const open = $('answerOpen'), sent = $('answerSent');
+  const choices = [...form.querySelectorAll('.choice')];
+  const LIMIT = 2000;
+  // Kept in this tab, so a reload or a phone that drops the page does not lose what was typed.
+  const draftKey = 'dk-answer:' + location.pathname, sentKey = 'dk-answered:' + location.pathname;
+  const store = (area, key, value) => {
+    try { value === null ? window[area].removeItem(key) : window[area].setItem(key, value); } catch {}
+  };
+  const stored = (area, key) => { try { return window[area].getItem(key); } catch { return null; } };
+  const decision = () => choices.find(c => c.getAttribute('aria-pressed') === 'true')?.dataset.decision || '';
+  const choose = value => choices.forEach(c => c.setAttribute('aria-pressed', String(c.dataset.decision === value)));
+  let sending = false;
+
+  function keep() {
+    const draft = { note: note.value, decision: decision() };
+    store('sessionStorage', draftKey, draft.note || draft.decision ? JSON.stringify(draft) : null);
+  }
+  function measure() {
+    const length = note.value.trim().length;
+    count.hidden = length < LIMIT - 200;
+    count.textContent = length + ' of ' + LIMIT + ' characters';
+  }
+  function fail(message) {
+    error.textContent = message;
+    note.setAttribute('aria-invalid', 'true');
+    note.focus();
+  }
+  function calm() {
+    error.textContent = '';
+    note.removeAttribute('aria-invalid');
+    state.textContent = '';
+    copy.hidden = true;
+  }
+  function marked() {
+    $('answered').hidden = false;
+    open.textContent = 'Send another';
+    open.classList.replace('main-btn', 'line-btn');
+  }
+  function show(on, to) {
+    panel.hidden = !on;
+    document.body.classList.toggle('answering', on);
+    open.setAttribute('aria-expanded', String(on));
+    fit();
+    if (on) (to || (form.hidden ? $('sentTitle') : choices[0])).focus({ preventScroll: true });
+    else open.focus({ preventScroll: true });
+  }
+  function again() {
+    sent.hidden = true;
+    form.hidden = false;
+  }
+
+  // A phone keyboard covers the bottom of the page without making it shorter. While it is up, the
+  // page takes the height that is left, so the work and the field both stay in view.
+  function fit() {
+    const view = window.visualViewport;
+    const covered = view && !panel.hidden && view.scale === 1 && window.innerHeight - view.height > 120;
+    document.body.style.height = covered ? view.height + 'px' : '';
+    if (covered) window.scrollTo(0, 0);
+  }
+  window.visualViewport?.addEventListener('resize', fit);
+
+  try {
+    const draft = JSON.parse(stored('sessionStorage', draftKey));
+    if (draft) { note.value = draft.note || ''; choose(draft.decision); measure(); }
+  } catch {}
+  if (stored('localStorage', sentKey)) marked();
+
+  open.addEventListener('click', () => {
+    if (!panel.hidden) return show(false);
+    again();
+    show(true);
+  });
+  $('answerClose').addEventListener('click', () => show(false));
+  $('answerDone').addEventListener('click', () => show(false));
+  $('answerAgain').addEventListener('click', () => { again(); choices[0].focus(); });
+  panel.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); show(false); } });
+  for (const c of choices) c.addEventListener('click', () => {
+    choose(c.getAttribute('aria-pressed') === 'true' ? '' : c.dataset.decision);
+    calm();
+    keep();
+  });
+  note.addEventListener('input', () => { calm(); measure(); keep(); });
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(note.value);
+      copy.textContent = 'Copied';
+    } catch {
+      note.select();
+      copy.textContent = document.execCommand('copy') ? 'Copied' : 'Select the note and copy it';
+    }
+    setTimeout(() => { copy.textContent = 'Copy your note'; }, 2000);
+  });
+
   form.addEventListener('submit', async e => {
     e.preventDefault();
-    if (button.hasAttribute('aria-disabled')) return;
-    const { note, decision } = Object.fromEntries(new FormData(form));
-    button.setAttribute('aria-disabled', 'true');
-    status.textContent = 'Sending…';
+    if (sending) return;
+    calm();
+    const mine = { note: note.value, decision: decision() };
+    const length = mine.note.trim().length;
+    if (!length && !mine.decision) return fail('Write a note, or choose Looks good or Needs changes.');
+    if (length > LIMIT) return fail('The note is ' + (length - LIMIT) + ' characters too long.');
+    sending = true;
+    send.setAttribute('aria-disabled', 'true');
+    send.textContent = 'Sending…';
+    // Refusals that leave a note with nowhere to go also offer to copy it.
+    const refuse = (message, offerCopy) => {
+      state.textContent = message;
+      copy.hidden = !offerCopy || !note.value.trim();
+    };
     try {
       const r = await fetch(location.pathname + '/feedback', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ note, decision }),
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Answer-Token': form.dataset.token },
+        body: JSON.stringify(mine), signal: AbortSignal.timeout(20000),
       });
-      if (r.status >= 500) throw new Error('unknown result');
       if (r.ok) {
-        const now = Object.fromEntries(new FormData(form));
-        if (now.note === note && now.decision === decision) form.reset();
-        status.textContent = 'Feedback sent.';
-      } else if (r.status === 404) {
-        status.textContent = 'Not sent. This link has ended.';
-        dispatchEvent(new Event('focus')); // The access check closes the copy and keeps the note.
-      } else {
-        const { error } = await r.json().catch(() => ({}));
-        status.textContent = 'Not sent. ' + (error || 'Try again.');
+        store('localStorage', sentKey, '1');
+        marked();
+        // Something typed while it was on its way stays in the form.
+        if (note.value !== mine.note || decision() !== mine.decision) return refuse('Sent. What you changed since then is still here.');
+        note.value = '';
+        choose('');
+        measure();
+        keep();
+        const word = choices.find(c => c.dataset.decision === mine.decision)?.textContent.trim();
+        $('sentText').textContent = [word, mine.note.trim()].filter(Boolean).join('\n\n');
+        form.hidden = true;
+        sent.hidden = false;
+        panel.scrollTop = 0;
+        if (!panel.hidden) $('sentTitle').focus({ preventScroll: true });
+        return;
       }
+      const body = await r.json().catch(() => ({}));
+      if (r.status === 400 && body.error) fail(body.error);
+      else if (r.status === 404) {
+        refuse('Not sent. This link has ended.', true);
+        dispatchEvent(new Event('focus')); // The access check closes the copy and hands the note back.
+      } else if (body.code === 'reload_needed') refuse('Not sent. Reload this page, then send again. Your note is kept.', true);
+      else if (r.status === 429) refuse('Not sent. Too many answers at once. Wait a minute, then send again.');
+      else if (r.status === 409) refuse('Not sent. There is no room for more answers here. Copy your note and send it to the person who shared this link.', true);
+      else if (r.status === 403) refuse('Not sent. This link is not taking answers now. Copy your note and send it to the person who shared this link.', true);
+      else throw new Error('unknown result');
     } catch {
-      status.textContent = 'The server did not confirm it. Send it again. If it already arrived, it will not be stored twice.';
+      refuse(navigator.onLine === false
+        ? 'Not sent. You are offline. Your note is kept here. Send it when you are back.'
+        : 'We could not confirm that it arrived. Your note is still here. Send it again: it will not be stored twice.');
     } finally {
-      button.removeAttribute('aria-disabled');
+      sending = false;
+      send.removeAttribute('aria-disabled');
+      send.textContent = 'Send answer';
     }
   });
 })();

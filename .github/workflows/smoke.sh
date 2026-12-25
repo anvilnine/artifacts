@@ -1446,8 +1446,11 @@ const call = (method, url, body, auth = 'Bearer ' + process.env.KEY) => fetch(ur
   method, body: JSON.stringify(body), headers: { Authorization: auth, 'Content-Type': 'application/json' },
 });
 const unlock = async url => (await fetch(url, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
-const send = (url, cookie, body, headers) => fetch(url.split('?')[0] + '/feedback', {
-  method: 'POST', body: JSON.stringify(body), headers: { cookie, 'Content-Type': 'application/json', ...headers },
+const pinPage = (url, cookie, headers) => fetch(url.split('?')[0], { headers: { cookie, ...headers } }).then(r => r.text());
+const tokenOf = async (url, cookie) => /data-token="([^"]+)"/.exec(await pinPage(url, cookie))?.[1] ?? '';
+const send = async (url, cookie, body, headers) => fetch(url.split('?')[0] + '/feedback', {
+  method: 'POST', body: JSON.stringify(body),
+  headers: { cookie, 'Content-Type': 'application/json', 'X-Answer-Token': cookie ? await tokenOf(url, cookie) : '', ...headers },
 });
 const read = async () => (await call('GET', feedback, undefined, publish)).json();
 const updatedAt = async () => (await (await call('GET', item + '/versions')).json()).updatedAt;
@@ -1464,6 +1467,14 @@ try {
   for (const other of ['', plainCookie, await unlock(live)]) assert.equal((await send(pin.url, other, { note })).status, 404);
   assert.equal((await send(live, await unlock(live), { note })).status, 404, 'an ordinary link stays read-only');
   assert.equal((await send(pin.url, cookie, { note }, { 'Sec-Fetch-Site': 'same-site' })).status, 403);
+  // Another page of this server holds the cookie too. It must get neither the form nor a send.
+  assert.ok(!(await pinPage(pin.url, cookie, { 'Sec-Fetch-Dest': 'empty' })).includes('data-token'), 'a script must not read the answer token');
+  for (const token of ['', await tokenOf(pin.url, await unlock(pin.url))]) {
+    assert.equal((await send(pin.url, cookie, { note }, { 'X-Answer-Token': token })).status, 403);
+  }
+  assert.match(await pinPage(pin.url, cookie), /<iframe [^>]*sandbox="(?![^"]*same-origin)/, 'the copy must not reach the answer form');
+  const inside = await fetch(pin.url.split('?')[0] + '/view', { headers: { cookie } });
+  assert.match(inside.headers.get('content-security-policy'), /; sandbox (?!.*same-origin)/);
   assert.equal((await send(pin.url, cookie, { note }, { 'Content-Type': 'text/plain' })).status, 400);
   assert.equal((await send(pin.url, cookie, { note: ' ' })).status, 400);
   assert.equal((await send(pin.url, cookie, { note: 'x'.repeat(2001) })).status, 400);

@@ -1,25 +1,31 @@
 <style>
-  /* Floats over the page, so showing it never moves the text or the scroll position. 48px keeps
-     it clear of the bpmn.io mark, which has to stay visible. */
+{{NOTICE_CSS}}
+  /* One line that says there is a newer version. On the viewer page it takes a row of its own at
+     the bottom, so it covers nothing and moves nothing being read. On a bare page it floats, and
+     48px keeps it clear of the bpmn.io mark, which has to stay visible. */
   #draftNotice {
     position: fixed; left: 12px; right: 12px; bottom: 48px; z-index: 20; margin: 0 auto;
     width: fit-content; max-width: calc(100% - 24px); box-sizing: border-box;
-    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
-    color: #edeae4; font: 14px/1.4 'Funnel Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px;
+    color: var(--n-ink); font: 400 .875rem/1.45 'Funnel Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
   #draftNotice.on {
-    padding: 10px 12px 10px 16px; border: 1px solid #4a545e; border-radius: 10px;
-    background: #1b2026; box-shadow: 0 6px 24px rgba(0, 0, 0, .3);
+    padding: 6px 8px 6px 16px; border: 1px solid var(--n-hair); border-radius: 12px;
+    background: var(--n-paper); box-shadow: 0 6px 24px rgb(10 6 50 / .2);
   }
+  #draftNotice.row { position: static; flex: 0 0 auto; width: auto; max-width: none; margin: 0; }
+  #draftNotice.row.on { padding: 4px 8px 4px 12px; padding-bottom: max(4px, env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 0; box-shadow: none; }
   #draftNotice span { flex: 0 1 auto; }
+  #draftNotice.on span { padding: 4px 0; }
   #draftNotice button {
-    min-height: 36px; padding: 6px 12px; border: 1px solid #6b7681; border-radius: 6px;
-    background: transparent; color: inherit; font: inherit; cursor: pointer;
+    min-height: 44px; min-width: 44px; padding: 0 12px; border: 0; border-radius: 10px;
+    background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer;
   }
   #draftNotice button[hidden] { display: none; }
-  #draftNotice button:hover { background: #333d47; }
-  #draftNotice button:focus-visible { outline: 2px solid #edeae4; outline-offset: 2px; }
-  @media (max-width: 480px) { #draftNotice span { flex-basis: 100%; } }
+  #draftNotice button:hover { background: var(--n-hover); }
+  #draftNotice button.load { background: var(--n-btn); color: var(--n-on); }
+  #draftNotice button.load:hover { filter: brightness(1.12); }
+  #draftNotice button:focus-visible { outline: 3px solid var(--n-ring); outline-offset: 2px; }
   @media print { #draftNotice { display: none; } }
 </style>
 <script data-revision="{{REVISION}}">
@@ -50,7 +56,7 @@
       state = next;
       if (!next) dismissed = '';
       var on = !!next && next !== dismissed;
-      box.className = on ? 'on' : '';
+      box.classList.toggle('on', on);
       text.textContent = on ? message : '';
       load.hidden = !on || next === 'gone' || next === 'shut';
       close.hidden = !on;
@@ -71,16 +77,16 @@
         if (turn !== asked || shown() !== revision) return;
         var latest = res.headers.get('X-Artifact-Revision');
         if (res.status === 410) {
-          show('gone', 'This draft is no longer available. This copy stays until you close or reload the page.');
+          show('gone', 'This version is no longer shared. You keep this copy until you close or reload the page.');
         } else if (res.status === 404) {
           // The server does not say whether the file or the reader's access is gone.
-          show('shut', 'You cannot open this draft right now. It may have been removed, or your access may have ended. This copy stays until you close or reload the page.');
+          show('shut', 'This page cannot be opened again right now. It may have been removed, or your access may have ended. You keep this copy until you close or reload it.');
         } else if (res.ok && !latest) {
           // An app build took its place and is sent as a file. Any other answer without a revision
           // is not about this draft, such as a proxy's sign-in page.
-          if (/^attachment/.test(res.headers.get('Content-Disposition') || '')) show('newer', 'A newer draft is available.');
+          if (/^attachment/.test(res.headers.get('Content-Disposition') || '')) show('newer', 'A newer version exists.');
         } else if (res.ok) {
-          show(latest === revision ? '' : latest, 'A newer draft is available.');
+          show(latest === revision ? '' : latest, 'A newer version exists.');
         }
       }).catch(function () {}); // unreachable: the next return asks again
     }
@@ -102,14 +108,21 @@
       text = document.createElement('span');
       text.setAttribute('role', 'status');
       box.appendChild(text);
-      load = button('Load newer draft', function () { location.reload(); });
+      load = button('Show it', function () { location.reload(); });
+      load.className = 'load';
       close = button('Dismiss', function () {
         dismissed = state;
         state = '';
         show(dismissed);
         if (frame) frame.focus();
       });
-      document.body.prepend(box);
+      // The viewer page is a column: the line takes its own row under the file.
+      if (document.getElementById('workspace')) {
+        box.className = 'row';
+        document.body.append(box);
+      } else {
+        document.body.prepend(box);
+      }
       if (!own) {
         frame = document.getElementById('frame');
         // Back in the window with the cursor inside the page, only the inner window hears it.

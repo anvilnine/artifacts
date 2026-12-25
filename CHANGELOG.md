@@ -46,17 +46,26 @@
 - Publish the Playwright HTML report of a pull request with a [ready-made GitHub Actions workflow](docs/ci-preview.md#pattern-c-playwright-report-per-pull-request). Each push updates the report at the same link, also when tests fail, and it closes 14 days after the last run. The workflow keeps traces, the author's email address and the diff out of it, unless your Playwright config turns Git capture on. A [sample project](examples/playwright-report/README.md) with one failing test lets you try it first.
 - Search drafts by title, slug, project or tag over the REST API, MCP or CLI. Exact titles and slugs come first. MCP and CLI searches return up to 20 matches by default and can include nested projects.
 - Pin a current or earlier HTML, JSX, TSX, Markdown, BPMN or PDF version with the REST API, or the current one with the `pin_artifact` MCP tool. Each private link keeps that version until it expires or you revoke it. See [Private pins](docs/api.md#private-pins).
-- A pin can accept feedback. Reviewers send a note, "Looks good" or "Needs changes" from the pinned page, and it stays with that draft after you save the next one. Read and delete responses over REST, or read them with the `get_artifact_feedback` MCP tool. It is off until you turn it on for a pin. A response shows that somebody had the link, never who. Pins and feedback count toward a [storage limit](docs/deploy.md#limits).
+- A pin can accept feedback. Reviewers press **Give your answer** on the pinned page and send a note, "Looks good" or "Needs changes", and it stays with that draft after you save the next one. Read and delete responses over REST, or read them with the `get_artifact_feedback` MCP tool. It is off until you turn it on for a pin. A response shows that somebody had the link, never who. Pins and feedback count toward a [storage limit](docs/deploy.md#limits).
 - Source reads now include a revision. Send it with an API, MCP or CLI update to catch edits made since you read the file.
 - **Every refusal says what it is and what to do next.** REST, MCP and the CLI give the same `code`, a `next_step` for an agent and, where they help, `docs_url` and `retry_after`. A missing, unknown or ended key and a missing scope each have their own code. [All codes](docs/api.md#errors).
 - **Agents know how to use the server.** The MCP server sends short instructions when a client connects, and every tool has a title and labels that say if it only reads, can end something, is safe to repeat or can open a file to more people. [What an agent is told](docs/mcp.md#what-an-agent-is-told).
 - `rotate_artifact_link`, an MCP tool that replaces the link of a private or password file.
 - The MCP guide covers OpenCode, and Claude Code and Codex without saving the key in their settings. The [publishing skill](docs/mcp.md#publishing-skill) works in every client and says what to do when a key stops working.
-- When you return to an open draft, the page tells you if a newer one was saved and offers a button to load it. Your place and anything you typed stay until you choose to load it. It also says when you can no longer open the draft. This works in the viewer frame and on Markdown, BPMN and PDF pages.
+- When you return to an open draft, one line says that a newer version exists and offers to show it. Your place and anything you typed stay until you choose to load it. It also says when you can no longer open the draft. This works in the viewer frame and on Markdown, BPMN and PDF pages.
 - `GET /api/artifacts/:slug/versions/:id/compare` shows which lines a restore would change in the current file. Send its `revision` with the restore, and the server refuses it if the file changed meanwhile.
 
 ### Changed
 
+- **The work comes first on a shared page.** The toolbar is one slim row with your name and the title. Download for a page or a document moved into its menu.
+- **A pinned copy says what it is** in plain words, with the day its version is from. It looks calm, and Download there never gives the live file.
+- **Answering takes seconds.** The answer sheet sits beside the work on a computer and under it on a phone, keeps a note through errors and reloads, and hands it back if the link ends.
+- A pinned HTML, React or Markdown copy now runs apart from the page around it. Its browser storage lasts until the page closes, and it cannot go full screen. [Private pins](docs/api.md#private-pins).
+- **App install pages** say when the link got a different build, and have **Report a problem**, which copies the build details for a tester to send you.
+- **Room left** counts pinned copies and notes, and says when a damaged record takes a place under the file limit.
+- The usage report switch shows where reports would go before you turn it on, and says when no address is set.
+- A new key leaves the screen when you leave Connect or sign out. Removing one of two keys with the same name asks first and says which.
+- The library card an agent shows has the same look as the rest, and says when more files match.
 - **A library you can read at a glance.** A card shows the picture, the title, the file name, who can open the file and when it changed. A mark appears only for a password, a file that is off, or one that ends.
 - A file with no preview picture shows a drawing of its type, not a made-up chart.
 - **The list has rows of one height** that fit from a tablet up, and a list of its own on a phone.
@@ -86,7 +95,7 @@
 - The password, not-found, Markdown, PDF, BPMN, app install and toolbar pages use the fonts your server already serves. They no longer load anything from Google Fonts, so their lettering looks a little different. Pages you upload can still load Google Fonts.
 - **The pages a recipient sees.** The password, not-found, expired and app install pages and the viewer toolbar share one new look, with your name and logo on them, on a phone too. With neither set they show a small Dropkiln mark. The headings use everyday words, and no page shows a status number.
 - **Password page.** It has Show password, keeps what was typed after a mistake, and says what went wrong under the field.
-- **Toolbar.** Download for HTML, Markdown and PDF files (not for a PDF with downloads off), Hide toolbar and Show toolbar in place of Hide and Frame, and an Appearance control in place of Auto. It never sits on top of the file.
+- **Toolbar.** Download for HTML, Markdown and PDF files (not for a PDF with downloads off), Hide toolbar and Show toolbar in place of Hide and Frame, and a light and dark button in place of Auto. It never sits on top of the file.
 - **Private links.** A browser that opened one before and returns without its key is told to reopen the original message.
 - **Link previews.** PDF, diagram and app pages name the sender too. With a product name set, a file with no description gets "From" and the name.
 - **App install pages.** They say who published the build, and warn that removing an app can delete its data.

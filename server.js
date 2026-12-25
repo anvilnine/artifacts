@@ -107,9 +107,11 @@ import {
 } from './lib/status-page.js';
 import {
   dashboardBrandSlots, dashboardFavicon,
-  appBrandSlots, frameBrandSlots, jsxBrandSlots, mdBrandSlots, notFoundBrandSlots, passwordBrandSlots,
+  accentRoles, appBrandSlots, frameBrandSlots, jsxBrandSlots, mdBrandSlots, notFoundBrandSlots, passwordBrandSlots,
   socialBranding,
 } from './lib/branding.js';
+import { CONTROLS_CSS, KILN_CSS, KILN_SVG, PAPER_CSS, noticeCss, tokenCss } from './lib/page-style.js';
+import { PIN_SANDBOX, runsApart, withStorageShim } from './lib/pin-frame.js';
 import {
   dropIfRefused, escapeHtml, parseDescription, parseOgImage, socialTags,
 } from './lib/social.js';
@@ -486,13 +488,15 @@ const MD_WIDTH_PX = { narrow: '640px', normal: '760px', wide: '900px' };
 const MD_SIZE_PX  = { small: '15px', normal: '16px', large: '18px' };
 
 // Preview tags for the pages the server builds, with the sender's name and logo when set.
+// A pinned copy names no address: the one it could name is the live file's.
 function pageSocial(meta, branding = config.current.branding) {
-  return socialTags(meta, canonicalUrl(meta), socialBranding(branding, ARTIFACT_URL));
+  return socialTags(meta, meta.pinned ? '' : canonicalUrl(meta), socialBranding(branding, ARTIFACT_URL));
 }
 
 // The script that tells a returning reader about a newer draft. `revision` is the content on the
 // page it sits in, or empty for the viewer frame, which reads it from the page it loaded.
-const draftNotice = (revision) => revision === null ? '' : fillShell(DRAFT_NOTICE, { REVISION: revision });
+const draftNotice = (revision) => revision === null ? ''
+  : fillShell(DRAFT_NOTICE, { REVISION: revision, NOTICE_CSS: noticeCss(accentRoles(config.current.branding)) });
 
 function buildMdHtml(source, revision, meta, mdCfg = config.current.md, branding = config.current.branding) {
   const { marked } = require('marked');
@@ -559,7 +563,7 @@ function buildPdfHtml(meta, revision, fileUrl = pdfFileUrl(meta.slug)) {
   // shell blanks the title too, so standard mode with downloads off drew an empty box that
   // read as a rendering fault. Nothing to hold means nothing to draw.
   const bar = flags.bar && actions.length
-    ? `<div id="bar">\n    <span id="title">${title}</span>\n    ${actions.join('\n    ')}\n  </div>`
+    ? `<div id="bar">\n    <span id="title" dir="auto">${title}</span>\n    ${actions.join('\n    ')}\n  </div>`
     : '';
 
   return fillShell(PDF_SHELL, {
@@ -784,27 +788,57 @@ function frameDownload(meta, pdfUrl = pdfFileUrl(meta.slug)) {
   return `<a class="act" id="download" href="${href}" download="${escapeHtml(`${stem}.${meta.type}`)}" title="Download">${DOWNLOAD_ICON}<span class="label">Download</span></a>`;
 }
 
-const pinDate = (at) => `${escapeHtml(String(at).slice(0, 16).replace('T', ' '))} UTC`;
+// The date as the server can say it; the page says it again in the reader's own time zone.
+const pinDay = (at) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+// The line that says what a reader of a pinned copy is looking at, and the page it leaves behind
+// when the link ends.
+function pinRow(pin, answers) {
+  const { SENDER, FOOTER } = notFoundBrandSlots(config.current.branding);
+  return fillShell(PIN_NOTICE, {
+    SAVED_ISO: escapeHtml(String(pin.savedAt)),
+    SAVED_DATE: escapeHtml(pinDay(pin.savedAt)),
+    ASK_CLASS: answers ? ' ask' : '',
+    ASK_BUTTON: answers ? '\n  <button class="main-btn" id="answerOpen" type="button" aria-expanded="false" aria-controls="answer">Give your answer</button>' : '',
+    SENDER,
+    FOOTER,
+    PAPER_CSS,
+  });
+}
+
+const MOON_ICON = '<svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>';
+const SUN_ICON = '<svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"/></svg>';
 
 // Parent "frame" page: a slim toolbar with the artifact loaded in an iframe.
-// `pin` is set for a fixed copy. Its Download must never hand out the live file, so only a PDF has one.
-function buildFrameHtml(meta, rawUrl, revision, { pin, pdfUrl, feedback } = {}) {
+// `pin` is set for a fixed copy. Its Download must never hand out the live file, so only a PDF has
+// one. `answerToken` is set when this reader may send an answer.
+function buildFrameHtml(meta, rawUrl, revision, { pin, pdfUrl, answerToken } = {}) {
   // A private file's link carries a key that has left the address bar by now, so there is
   // nothing useful to copy from here. Say what does work instead.
   const isPrivate = meta.visibility === 'private';
+  const { branding, md } = config.current;
+  const download = !pin || pin.type === 'pdf' ? frameDownload(meta, pdfUrl) : '';
   return fillShell(FRAME_SHELL, {
-    DRAFT_NOTICE: pin ? PIN_NOTICE : revision ? draftNotice('') : '',
-    FIXED: pin ? `<div class="fixed">Fixed copy · Draft from ${pinDate(pin.savedAt)} · Pinned ${pinDate(pin.createdAt)}</div>${feedback ? PIN_FEEDBACK : ''}` : '',
-    ...frameBrandSlots(config.current.branding),
+    DRAFT_NOTICE: !pin && revision ? draftNotice('') : '',
+    FIXED: pin ? `\n${pinRow(pin, !!answerToken)}` : '',
+    ANSWER: answerToken ? fillShell(PIN_FEEDBACK, { TOKEN: escapeHtml(answerToken), KILN: KILN_SVG, KILN_CSS }) : '',
+    ...frameBrandSlots(branding),
+    CONTROLS_CSS,
     TITLE: escapeHtml(meta.title || meta.slug),
     SOCIAL: pageSocial(meta),
     RAW_URL: escapeHtml(rawUrl),
-    DOWNLOAD: !pin || pin.type === 'pdf' ? frameDownload(meta, pdfUrl) : '',
-    PRIVATE: isPrivate ? `<details id="private"><summary class="act">${LOCK_ICON}Private link</summary><p>To open this on another device, use the link in the message you got. The address in your browser leaves the key out.</p></details>` : '',
+    // Full screen would let an uploaded page draw over everything, this toolbar's place included,
+    // so a pinned copy gets it only for a PDF. A copy that runs uploaded script runs apart.
+    FRAME_ATTRS: pin && runsApart(pin.type) ? ` sandbox="${PIN_SANDBOX}"` : !pin || pin.type === 'pdf' ? ' allow="fullscreen"' : '',
+    // A PDF keeps its Download in view. For a page or a document it waits in the menu.
+    BAR_DOWNLOAD: meta.type === 'pdf' ? download : '',
+    MENU_DOWNLOAD: meta.type === 'pdf' ? '' : download,
+    PRIVATE: isPrivate ? `<div class="menu-note" id="private">${LOCK_ICON}<p><strong>Private link</strong>To open this on another device, use the link in the message you got. The address in your browser leaves the key out.</p></div>` : '',
     COPY_BTN: isPrivate ? '' : `<button class="act" id="copy" type="button">${COPY_ICON}<span class="label" aria-live="polite">Copy link</span></button><button class="act" id="share" type="button" hidden>${SHARE_ICON}Share</button>`,
     THEME_BTN: meta.type === 'md' || meta.type === 'bpmn'
-      ? '<label class="act" id="theme-row"><span>Appearance</span><select id="theme"><option value="auto">Match device</option><option value="light">Light</option><option value="dark">Dark</option></select></label>'
+      ? `<button class="act" id="theme" type="button" aria-label="Dark colors" aria-pressed="false">${MOON_ICON}${SUN_ICON}</button>`
       : '',
+    DOC_THEME: meta.type === 'md' ? md.theme : 'auto',
   });
 }
 
@@ -2760,11 +2794,17 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
       // Another uploaded page must not keep a handle on this one and read the feedback form.
       res.set({ 'Content-Security-Policy': FRAME_CSP, 'Cross-Origin-Opener-Policy': 'same-origin' });
       if (req.method === 'HEAD') return res.status(200).end();
+      // The answer form and its token go out only to a browser opening the page itself. A script on
+      // another page of this server can fetch this address with the cookie, and gets neither.
+      const answers = opened && pin.feedback === true && limits.mode === 'active'
+        && (req.get('sec-fetch-dest') || 'document') === 'document';
       return res.type('html').send(buildFrameHtml(view, path + '/view', null, {
-        pin, pdfUrl: path + '/file.pdf', feedback: opened && pin.feedback === true && limits.mode === 'active',
+        pin, pdfUrl: path + '/file.pdf',
+        answerToken: answers ? signSession({ typ: 'pin-answer', slug, id, browser: opened.browser }, auth.sessionSecret) : '',
       }));
     }
-    res.set('Content-Security-Policy', ARTIFACT_CSP + "; frame-ancestors 'self'");
+    const apart = runsApart(pin.type) && part === 'view';
+    res.set('Content-Security-Policy', ARTIFACT_CSP + "; frame-ancestors 'self'" + (apart ? `; sandbox ${PIN_SANDBOX}` : ''));
     if (part === 'file.pdf' && pin.type === 'pdf') {
       if (wantsPdfDownload(req.query.download)) {
         res.set('Content-Disposition', `attachment; filename="${pdfDownloadName(view)}"`);
@@ -2780,11 +2820,11 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
     if (!source) return notFound(res);
     const text = source.toString('utf8');
     switch (pin.type) {
-      case 'md': return res.send(await renderMd(view, source, null, path));
+      case 'md': return res.send(withStorageShim(await renderMd(view, source, null, path)));
       case 'bpmn': return res.send(buildBpmnHtml(view, text, null));
-      case 'html': return res.send(text);
+      case 'html': return res.send(withStorageShim(text));
       case 'jsx':
-      case 'tsx': return res.send(await renderJsx(view, source, path));
+      case 'tsx': return res.send(withStorageShim(await renderJsx(view, source, path)));
       default: return notFound(res);
     }
   } catch (err) { next(err); }
@@ -2809,6 +2849,11 @@ app.post('/a/_pins/:slug/:id/feedback', async (req, res, next) => {
     };
     if (!(await openPin())) return notFound(res);
     if (limits.mode !== 'active') throw new ApiError(403, 'This server does not take feedback right now.');
+    // Proof that the answer comes from the page of this pin, in the browser that opened its link.
+    const token = verifySession(req.get('X-Answer-Token'), auth.sessionSecret);
+    if (!(token?.typ === 'pin-answer' && token.slug === slug && token.id === id && token.browser === grant.browser)) {
+      throw new ApiError(403, 'Reload the page, then send again.', 'reload_needed');
+    }
     const response = parseFeedback(req.body);
     // Per pin, whoever is asking. Anyone can forward the link, and an address proves nothing.
     const gate = feedbackLimiter.check(id);
@@ -4669,7 +4714,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
 
   server.registerResource('Dropkiln', CARD_URI, { mimeType: CARD_MIME }, async () => ({
     contents: [{
-      uri: CARD_URI, mimeType: CARD_MIME, text: CARD_HTML,
+      uri: CARD_URI, mimeType: CARD_MIME, text: fillShell(CARD_HTML, { TOKEN_CSS: tokenCss(accentRoles(config.current.branding)) }),
       _meta: { ui: { permissions: { clipboardWrite: {} } } },
     }],
   }));
