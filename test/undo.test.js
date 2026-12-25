@@ -27,7 +27,7 @@ test('nothing of a file in Trash or turned off opens, also after a restart and o
   const DATA_DIR = await tmpDir('undo-');
   const running = [];
   const boot = async () => {
-    const srv = await startServer({ DATA_DIR });
+    const srv = await startServer({ DATA_DIR, ARTIFACTS_ADMIN_USERNAME: 'owner', ARTIFACTS_ADMIN_PASSWORD: 'owner-password-1' });
     running.push(srv);
     return srv;
   };
@@ -140,6 +140,25 @@ test('nothing of a file in Trash or turned off opens, also after a restart and o
   for (const slug of ['paper', 'site', 'build']) await json('PATCH', `/api/artifacts/${slug}`, { disabled: false });
   await check(two, all, 'turned on again');
 
+  // ---- what only the owner is told: an answer not opened yet, and when the sent link ends ----
+  const token = /data-token="([^"]+)"/.exec(await (await get(one, copy.path, copy.cookie)).text())?.[1];
+  const sentAnswer = await fetch(`${one.base}${copy.path}/feedback`, {
+    method: 'POST', headers: { cookie: copy.cookie, 'Content-Type': 'application/json', 'X-Answer-Token': token }, body: '{"decision":"needs-changes"}',
+  });
+  assert.equal(sentAnswer.status, 201);
+  const login = await fetch(`${one.base}/api/auth/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"username":"owner","password":"owner-password-1"}',
+  });
+  const owner = { cookie: cookiesOf(login), 'X-Artifacts-Csrf': (await login.json()).csrf };
+  const told = async () => {
+    const rows = await (await fetch(`${one.base}/api/artifacts`, { headers: owner })).json();
+    const row = rows.find((a) => a.slug === 'note');
+    return { unread: row.answers?.unread, linkEndsAt: row.linkEndsAt };
+  };
+  const known = await told();
+  assert.equal(known.unread, 1);
+  assert.ok(known.linkEndsAt, 'the sent link has an end');
+
   // ---- Trash: closed everywhere, then an Undo brings everything back ----
   const moved = {};
   for (const slug of slugs) moved[slug] = await json('POST', `/api/artifacts/${slug}/trash`);
@@ -160,6 +179,8 @@ test('nothing of a file in Trash or turned off opens, also after a restart and o
     assert.equal((await res.json()).linksRestored, true);
   }
   await check(one, all, 'after Undo');
+  // The old links work again, so their end counts again, and the answer is still unread.
+  assert.deepEqual(await told(), known);
 
   // ---- an old Undo that crosses a newer move changes nothing ----
   const again = await json('POST', '/api/artifacts/note/trash');
@@ -180,6 +201,7 @@ test('nothing of a file in Trash or turned off opens, also after a restart and o
   await writeFile(file, JSON.stringify(meta));
   const late = await (await undo('note', old)).json();
   assert.equal(late.linksRestored, false);
+  assert.deepEqual(await told(), { unread: 1, linkEndsAt: undefined }, 'dead links have no end to tell of');
   await check(one, (a) => !a.route.includes('note'), 'after a late restore');
   assert.equal((await get(one, await link('note'))).status, 302, 'a new link opens it');
 

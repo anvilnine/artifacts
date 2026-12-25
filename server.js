@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { finished, pipeline, Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -68,6 +69,7 @@ import { artifactExpired } from './lib/expiry.js';
 import { contentRevision, readSource, readStored, rejectUnsupportedRevision } from './lib/revision.js';
 import { compareVersion, readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
 import { addFeedback, deleteFeedback, FEEDBACK_NOTICE, parseFeedback, readFeedback } from './lib/review-notes.js';
+import { markAnswers, noteLinkEnd, ownerSignals, tallyAnswers } from './lib/owner-signals.js';
 import { carryHeld, heldBack, heldCount, openPins, putBackPins, setHeld, undoUntil } from './lib/undo.js';
 import { activePins, cleanPins, commitPins, createPin, pinExpiry, pinKey, pinName, retirePins, suggestedPinName } from './lib/pins.js';
 import { heldAddress, purgeTrash, trashDeadline } from './lib/trash.js';
@@ -355,6 +357,30 @@ function withoutPasswordFields(meta, mint = () => keyUrl(meta)) {
     ? { url_without_password: mint(), url_without_password_note: 'Anyone with this link opens the file without typing the password.' }
     : {};
 }
+
+// What the links of a file are good for now. A new address, new links and new access all change it.
+const grantName = (meta) => `${meta.slug}:${grantEpoch(meta)}`;
+
+// A private link that ends `ttlMs` from now was given to the owner or to their tool. Call it on a
+// record that is about to be saved.
+const handOut = (meta, ttlMs) => noteLinkEnd(meta, grantName(meta), Date.now() + ttlMs);
+
+// The same for a link made from a saved record. The link is good whether or not this is saved, so
+// a failure is logged, and a long upload that holds the file does not hold the link back.
+async function saveHandOut(meta, end) {
+  if (!noteLinkEnd({ ...meta }, grantName(meta), end)) return;
+  const saved = withMetaChain(meta.slug, async () => {
+    const now = await readMeta(meta.slug);
+    if (now?.slug !== meta.slug || grantName(now) !== grantName(meta) || !noteLinkEnd(now, grantName(now), end)) return;
+    await storage.put(`${now.slug}/meta.json`, JSON.stringify(now, null, 2), { contentType: 'application/json' });
+    await storage.flush?.();
+  }).catch((err) => console.error('Could not note when a link ends', meta.slug, err));
+  await Promise.race([saved, delay(1000, undefined, { ref: false })]);
+}
+
+// A publish or a change made with a key answers with a link that goes to a person. The dashboard
+// only shows its links, and says which one was copied.
+const byKey = (req) => !req.principal.session;
 
 function projectCookieName(project) {
   return 'ap_' + crypto.createHash('sha256').update(project).digest('base64url');
@@ -1107,14 +1133,14 @@ const ZIP_TOO_BIG = `zip uncompressed size exceeds ${ZIP_MAX_UNCOMPRESSED / (102
 // Chained on the target slug like every other write: the 409 below is a read followed by a
 // write, so a zip deploy and an inline publish naming one slug both used to answer 201 and the
 // loser's bytes stayed on disk with nothing serving them.
-async function saveZipArtifact(buffer, input, replace) {
+async function saveZipArtifact(buffer, input, replace, { handsOut = false } = {}) {
   const wanted = wantedSlug(input.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) {
     throw new ApiError(400, SLUG_MESSAGE);
   }
   const finalSlug = wanted || nanoid();
   if (replace) await settleHere(finalSlug);
-  return withMetaChain(finalSlug, () => storeZipArtifact(buffer, finalSlug, input, replace));
+  return withMetaChain(finalSlug, () => storeZipArtifact(buffer, finalSlug, input, replace, { handsOut }));
 }
 
 function missingArtifact(slug) {
@@ -1145,7 +1171,7 @@ async function noArtifact(slug) {
   return new ApiError(404, `slug "${slug}" not found`, meta.trashedAt === undefined ? 'record_damaged' : 'artifact_in_trash');
 }
 
-async function storeZipArtifact(buffer, finalSlug, input, replace) {
+async function storeZipArtifact(buffer, finalSlug, input, replace, { handsOut = false } = {}) {
   limits.accept('zip');
   const ttlMs = capLifetime(input.ttl);
   const stored = replace ? await readStoredMeta(finalSlug, { strict: true }) : await claimSlug(finalSlug);
@@ -1206,6 +1232,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
   if (!existing) seedTokenEpoch(meta);
   if (meta.visibility === 'private' || meta.visibility === 'password') await ensureSessionSecret();
   const stalePreview = settleAutoPreview(meta);
+  if (handsOut) handOut(meta, ttlMs);
   const id = crypto.randomUUID(); // publish() gives the site one of the same length
   const record = recordSize({ ...meta, siteId: id, bytesOf: id }) - recordSize(existing);
   await limits.write({ bytes: meta.bytes, files: files.length + (existing ? 0 : 1), record, isNew: !existing }, () => zipSites.publish(existing, meta, files));
@@ -1225,7 +1252,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
 // The build is read before the write chain is joined. It is CPU work on the request's own bytes
 // (a zip directory walk, two small inflates, a SHA-256) and needs no lock, and a bad file should
 // be refused without holding the slug.
-async function saveAppArtifact(buffer, input, { replace = false, mustInstall = false } = {}) {
+async function saveAppArtifact(buffer, input, { replace = false, mustInstall = false, handsOut = false } = {}) {
   const wanted = wantedSlug(input.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) {
     throw new ApiError(400, SLUG_MESSAGE);
@@ -1234,7 +1261,7 @@ async function saveAppArtifact(buffer, input, { replace = false, mustInstall = f
   const { type, app } = inspectAppBuild(buffer, { expect });
   const finalSlug = wanted || nanoid();
   if (replace) await settleHere(finalSlug);
-  return withMetaChain(finalSlug, () => storeAppArtifact(buffer, finalSlug, type, app, input, { replace, mustInstall }));
+  return withMetaChain(finalSlug, () => storeAppArtifact(buffer, finalSlug, type, app, input, { replace, mustInstall, handsOut }));
 }
 
 // What the server already knows would stop this build from installing off its page, or null. Only an
@@ -1257,7 +1284,7 @@ function conversionFailed(err, replacing) {
   return notInstallable(`No APK came out of this App Bundle: ${why}`, replacing);
 }
 
-async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, restoring = false, mustInstall = false }) {
+async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, restoring = false, mustInstall = false, handsOut = false }) {
   limits.accept(type);
   const ttlMs = capLifetime(input.ttl);
   const { title, description, ogImage, expiresAt, tags, project, visibility, password, releaseNotes } = input;
@@ -1346,6 +1373,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   const files = appBuildFiles(meta);
   const stalePreview = settleAutoPreview(meta);
   if (existing) keepPinsOnReplace(existing, meta);
+  if (handsOut) handOut(meta, ttlMs);
   const stored = { bytes: buffer.length + (universal?.bytes.length ?? 0), files: universal ? 2 : 1 };
   await writeContent(storage, existing, meta, async () => {
     if (universal) await storage.put(files.universalApk, universal.bytes, { contentType: APP_MIME.apk });
@@ -1485,7 +1513,7 @@ const loops = (target, slug) => [ARTIFACT_URL, BASE_URL].some((base) => pointsAt
 
 const JSON_MAX_BYTES = 10 * 1024 * 1024;
 
-async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false } = {}) {
+async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false, handsOut = false } = {}) {
   const ttlMs = capLifetime(input.ttl);
   const { content, title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf } = input;
   const name = fileName(input.filename) || fileName(input.slug) || 'This file';
@@ -1655,6 +1683,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // An automatic preview shows the old content now; see "Preview images" for what happens to it.
   const stalePreview = settleAutoPreview(meta);
   if (existing) keepPinsOnReplace(existing, meta);
+  if (handsOut) handOut(meta, ttlMs);
   const stored = { bytes: Buffer.byteLength(body) + (html === undefined ? 0 : Buffer.byteLength(html)), files: html === undefined ? 1 : 2 };
   await writeContent(storage, existing, meta, async () => {
     if (html !== undefined) {
@@ -1693,7 +1722,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
 // the request body when provided, else inherits the source's value, so a copy keeps all of
 // the original's setup unless the caller overrides it. The view password cannot be inherited
 // (stored hashed), so a password-visibility copy requires a new password in the body.
-async function duplicateArtifact(sourceSlug, body = {}, { keyId = null } = {}) {
+async function duplicateArtifact(sourceSlug, body = {}, { keyId = null, handsOut = false } = {}) {
   if (!SLUG_RE.test(sourceSlug)) throw missingArtifact(sourceSlug);
   // Validated after the fallback, the way it always was here: an empty or absent slug on a copy
   // means "pick one", where the same value on a publish is a 400.
@@ -1709,11 +1738,11 @@ async function duplicateArtifact(sourceSlug, body = {}, { keyId = null } = {}) {
     if (!source && !(await readStoredMeta(sourceSlug))) await refuseDamaged(sourceSlug);
     if (!source) throw await notLive(sourceSlug);
     limits.accept(source.type);
-    return copyArtifact(source, sourceSlug, targetSlug, body, keyId);
+    return copyArtifact(source, sourceSlug, targetSlug, body, keyId, handsOut);
   });
 }
 
-async function copyArtifact(source, sourceSlug, targetSlug, body, keyId) {
+async function copyArtifact(source, sourceSlug, targetSlug, body, keyId, handsOut) {
   if (await claimSlug(targetSlug)) {
     throw nameTaken(targetSlug);
   }
@@ -1848,6 +1877,7 @@ async function copyArtifact(source, sourceSlug, targetSlug, body, keyId) {
     meta.visibility = 'private';
   }
   seedTokenEpoch(meta);
+  if (handsOut) handOut(meta, capLifetime());
   await limits.write({ ...(await limits.sizeOf(source)), record: recordSize(meta), isNew: true }, async () => {
     // Copy content first; meta.json is written LAST as the commit marker (both copies skip it).
     if (source.type === 'zip') await zipSites.copy({ ...source, slug: sourceSlug }, targetSlug);
@@ -1894,8 +1924,8 @@ const PUBLIC_META_FIELDS = [
   'slug', 'type', 'title', 'files', 'target', 'description', 'ogImage', 'createdAt', 'updatedAt',
   'expiresAt', 'frame', 'tags', 'project', 'visibility', 'disabled', 'pdf', 'app',
 ];
-// `feedback` only for a caller who may also read the responses.
-function publicMeta(meta, { feedback = false } = {}) {
+// `feedback` only for a caller who may also read the responses, `owner` only for the dashboard.
+function publicMeta(meta, { feedback = false, owner = false } = {}) {
   const out = {};
   for (const f of PUBLIC_META_FIELDS) if (meta[f] !== undefined) out[f] = meta[f];
   if (meta.password) out.hasPassword = true;
@@ -1906,6 +1936,7 @@ function publicMeta(meta, { feedback = false } = {}) {
   const preview = cleanPreview(meta.preview);
   if (preview) out.preview = preview;
   if (feedback && meta.feedbackCount) out.feedbackCount = meta.feedbackCount;
+  if (owner) Object.assign(out, ownerSignals(meta, grantName(meta)));
   return out;
 }
 
@@ -1946,8 +1977,8 @@ async function listForLimits(stored) {
   return [...own, ...others];
 }
 
-async function listArtifacts({ tag, project, descendants = false, feedback = false, query, limit }) {
-  let items = (await listArtifactMetas()).map((m) => ({ ...publicMeta(m, { feedback }), tags: m.tags || [] }));
+async function listArtifacts({ tag, project, descendants = false, feedback = false, owner = false, query, limit }) {
+  let items = (await listArtifactMetas()).map((m) => ({ ...publicMeta(m, { feedback, owner }), tags: m.tags || [] }));
   if (tag !== undefined) {
     const wanted = String(tag).trim().toLowerCase();
     items = items.filter((a) => a.tags.includes(wanted));
@@ -1968,7 +1999,7 @@ async function listArtifacts({ tag, project, descendants = false, feedback = fal
 // Chained per slug so the record this reads is the one the last write left, not the one the
 // request found when it arrived. Two one-field PATCHes to one artifact, which the dashboard
 // sends a lot of, used to end with only the second field set.
-async function patchArtifact(slug, patch, expected, createdAt, { card = false } = {}) {
+async function patchArtifact(slug, patch, expected, createdAt, { card = false, handsOut = false } = {}) {
   // Checked here rather than after the chain starts, so a caller-supplied path segment that is
   // not a slug never becomes a chain key.
   if (!SLUG_RE.test(slug)) throw missingArtifact(slug);
@@ -1981,7 +2012,7 @@ async function patchArtifact(slug, patch, expected, createdAt, { card = false } 
     throw new ApiError(400, SLUG_MESSAGE);
   }
   await (renaming ? settleMark(slug) : settleHere(slug));
-  const apply = () => applyPatch(slug, patch, newSlug, expected, createdAt, card);
+  const apply = () => applyPatch(slug, patch, newSlug, expected, createdAt, card, handsOut);
   return withMetaChains(renaming ? [slug, newSlug] : [slug], apply);
 }
 
@@ -2084,7 +2115,7 @@ async function parsePatch(patch, meta) {
   return changes;
 }
 
-async function applyPatch(slug, patch, newSlug, expected, createdAt, card) {
+async function applyPatch(slug, patch, newSlug, expected, createdAt, card, handsOut) {
   const ttlMs = capLifetime(patch?.ttl);
   const meta = await readMeta(slug);
   if (!meta) {
@@ -2205,6 +2236,7 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt, card) {
     setHeld(meta, 'off', undefined);
   }
   seedTokenEpoch(meta, previousVisibility);
+  if (handsOut) handOut(meta, ttlMs);
 
   const previousUpdatedAt = meta.updatedAt;
   meta.updatedAt = nextUpdatedAt(meta);
@@ -2994,10 +3026,13 @@ app.post('/a/_pins/:slug/:id/feedback', async (req, res, next) => {
     const saved = await withMetaChain(slug, async () => {
       const pin = await openPin(); // It can be revoked while this waits its turn.
       // Counted before it is stored. A failure between the two must not hide a response.
-      if (pin) await saveFeedbackCount(slug, await addFeedback(storage, slug, pin, response, grant.browser, {
-        count: n => saveFeedbackCount(slug, n, false),
-        write: limits.write,
-      }));
+      if (pin) {
+        await addFeedback(storage, slug, pin, response, grant.browser, {
+          count: (list, before) => saveFeedbackCount(slug, list, { before, flush: false }),
+          write: limits.write,
+        });
+        await recount(slug);
+      }
       return !!pin;
     });
     if (!saved) return notFound(res);
@@ -3441,7 +3476,7 @@ app.post('/a/:slug/unlock', async (req, res, next) => {
 app.post('/api/artifacts', requireAuth('publish'), async (req, res, next) => {
   try {
     const filename = req.body?.filename ?? req.query.filename;
-    res.status(201).json(await saveArtifact({ ...req.body, filename }, { keyId: req.principal.keyId }));
+    res.status(201).json(await saveArtifact({ ...req.body, filename }, { keyId: req.principal.keyId, handsOut: byKey(req) }));
   } catch (err) {
     next(err);
   }
@@ -3471,7 +3506,7 @@ async function uploadZip(req, res, next) {
     }
     const replace = req.method === 'PUT';
     const input = replace ? { slug: req.params.slug, ttl: req.query.ttl, filename: req.query.filename } : req.query;
-    res.status(replace ? 200 : 201).json(await saveZipArtifact(req.body, input, replace));
+    res.status(replace ? 200 : 201).json(await saveZipArtifact(req.body, input, replace, { handsOut: byKey(req) }));
   } catch (err) {
     next(err);
   }
@@ -3497,7 +3532,7 @@ const newBuild = (mustInstall) => async (req, res, next) => {
       const name = fileName(req.query.filename) || 'This app build';
       throw new ApiError(400, `${name} is empty. Send the app build file as the request body.`);
     }
-    res.status(201).json(await saveAppArtifact(req.body, appQuery(req.query), { mustInstall }));
+    res.status(201).json(await saveAppArtifact(req.body, appQuery(req.query), { mustInstall, handsOut: byKey(req) }));
   } catch (err) {
     next(err);
   }
@@ -3509,7 +3544,7 @@ const nextBuild = (mustInstall) => async (req, res, next) => {
       const name = fileName(req.query.filename) || req.params.slug;
       throw new ApiError(400, `${name} is empty. Send the app build file as the request body.`);
     }
-    res.json(await saveAppArtifact(req.body, { ...appQuery(req.query), slug: req.params.slug }, { replace: true, mustInstall }));
+    res.json(await saveAppArtifact(req.body, { ...appQuery(req.query), slug: req.params.slug }, { replace: true, mustInstall, handsOut: byKey(req) }));
   } catch (err) {
     next(err);
   }
@@ -3524,7 +3559,7 @@ app.put('/api/artifacts/:slug/app/installable', requireAuth('publish'), accepts(
 app.put('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next) => {
   try {
     const filename = req.body?.filename ?? req.query.filename;
-    res.json(await saveArtifact({ ...req.body, filename, slug: req.params.slug }, { replace: true, keyId: req.principal.keyId }));
+    res.json(await saveArtifact({ ...req.body, filename, slug: req.params.slug }, { replace: true, keyId: req.principal.keyId, handsOut: byKey(req) }));
   } catch (err) {
     next(err);
   }
@@ -3532,7 +3567,10 @@ app.put('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next) =
 
 app.patch('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next) => {
   try {
-    res.json(await patchArtifact(req.params.slug, req.body, req.query.updatedAt, req.query.createdAt));
+    // Only these answer with a link the caller is after. A new title is not a link being sent.
+    const { visibility, rotateToken, disabled, slug } = req.body || {};
+    const handsOut = byKey(req) && (visibility !== undefined || rotateToken === true || disabled === false || slug !== undefined);
+    res.json(await patchArtifact(req.params.slug, req.body, req.query.updatedAt, req.query.createdAt, { handsOut }));
   } catch (err) {
     next(err);
   }
@@ -3611,15 +3649,18 @@ app.get('/api/artifacts/:slug/pins', requireAuth('full'), pinAction('list'));
 app.patch('/api/artifacts/:slug/pins/:id', requireAuth('full'), pinAction('edit'));
 app.delete('/api/artifacts/:slug/pins/:id', requireAuth('full'), pinAction('revoke'));
 
-// The library shows how many responses a file has without reading each list. A new response is
-// counted before it is stored, so a stop between the two shows one too many, never one too few.
-// Opening the file or the hourly scan corrects it. updatedAt stays.
-async function saveFeedbackCount(slug, count, flush = true) {
+// The library shows how many responses a file has, and how many are new, without reading each
+// list. A new response is counted before it is stored, so a stop between the two shows one too
+// many, never one too few. Opening the file or the hourly scan corrects it. updatedAt stays.
+async function saveFeedbackCount(slug, list, { before, flush = true } = {}) {
   const meta = await readMeta(slug);
-  if (meta?.slug === slug && (meta.feedbackCount || 0) !== count) {
-    if (count) meta.feedbackCount = count;
+  if (meta?.slug === slug) {
+    const counts = () => JSON.stringify([meta.feedbackCount, meta.answers]);
+    const was = counts();
+    if (list.length) meta.feedbackCount = list.length;
     else delete meta.feedbackCount;
-    await storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
+    tallyAnswers(meta, list, before);
+    if (counts() !== was) await storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
   }
   if (flush) await storage.flush?.();
 }
@@ -3633,25 +3674,38 @@ function named(response, pins = []) {
 }
 
 async function recount(slug) {
-  await saveFeedbackCount(slug, (await readFeedback(storage, slug)).length);
+  await saveFeedbackCount(slug, await readFeedback(storage, slug));
 }
 
 // Feedback outlives its pin, so this reads it from a disabled or expired file too. It never
 // touches updatedAt.
-async function manageFeedback(slug, remove) {
+async function manageFeedback(slug, { remove, seen, owner } = {}) {
   if (!SLUG_RE.test(slug)) throw new ApiError(404, 'artifact not found', 'artifact_not_found');
   await settleHere(slug);
   return withMetaChain(slug, async () => {
     const meta = await readMeta(slug);
     if (!meta || meta.slug !== slug) throw await notLive(slug, 'artifact not found');
     if (remove) {
-      const { deleted, left } = await deleteFeedback(storage, slug, remove.ids);
-      await saveFeedbackCount(slug, left);
+      const { deleted } = await deleteFeedback(storage, slug, remove.ids);
+      await recount(slug);
       return { deleted };
     }
     const responses = await readFeedback(storage, slug);
-    if ((meta.feedbackCount || 0) !== responses.length) await saveFeedbackCount(slug, responses.length);
-    return { notice: FEEDBACK_NOTICE, responses: responses.map((response) => named(response, meta.pins)) };
+    if (seen) {
+      // Not limits.write: nothing is uploaded, so a full server can still mark them read.
+      const was = JSON.stringify(meta.answers);
+      markAnswers(meta, responses, seen);
+      if (JSON.stringify(meta.answers) !== was) {
+        await storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
+        await storage.flush?.();
+      }
+      const { unread = 0, yes = 0, fresh = 0 } = meta.answers ?? {};
+      return { unread, yes, fresh };
+    }
+    if ((meta.feedbackCount || 0) !== responses.length) await saveFeedbackCount(slug, responses);
+    // Reading here marks nothing: an agent reads this list too.
+    const unread = owner ? (await readMeta(slug))?.answers?.unread ?? 0 : undefined;
+    return { notice: FEEDBACK_NOTICE, responses: responses.map((response) => named(response, meta.pins)), unread };
   });
 }
 
@@ -3659,12 +3713,24 @@ async function manageFeedback(slug, remove) {
 // also get what reviewers wrote.
 app.get('/api/artifacts/:slug/feedback', requireAuth('publish'), async (req, res, next) => {
   try {
-    res.set('Cache-Control', 'no-store').json(await manageFeedback(req.params.slug));
+    res.set('Cache-Control', 'no-store').json(await manageFeedback(req.params.slug, { owner: Boolean(req.principal.session) }));
+  } catch (err) { next(err); }
+});
+// The owner opened the answers in the dashboard, or was told about the good ones.
+app.post('/api/artifacts/:slug/feedback/seen', requireSession, jsonCredential, async (req, res, next) => {
+  try {
+    const { read, cheered } = req.body || {};
+    for (const value of [read, cheered]) {
+      if (value !== undefined && !(typeof value === 'string' && Number.isFinite(Date.parse(value)))) {
+        throw new ApiError(400, 'read and cheered must be dates');
+      }
+    }
+    res.json(await manageFeedback(req.params.slug, { seen: { read, cheered } }));
   } catch (err) { next(err); }
 });
 app.delete('/api/artifacts/:slug/feedback', requireAuth('full'), async (req, res, next) => {
   try {
-    res.json(await manageFeedback(req.params.slug, req.body || {}));
+    res.json(await manageFeedback(req.params.slug, { remove: req.body || {} }));
   } catch (err) { next(err); }
 });
 
@@ -3894,7 +3960,24 @@ app.get('/api/artifacts/:slug/link', requireAuth('read'), async (req, res, next)
       return res.json({ url, visibility: meta.visibility, ...withoutPasswordFields(meta, () => key) });
     }
     const ttlMs = capLifetime(req.query.ttl);
-    res.json({ url: tokenedUrl(meta, ttlMs), visibility: meta.visibility || 'public', ...withoutPasswordFields(meta, () => keyUrl(meta, ttlMs)) });
+    const url = tokenedUrl(meta, ttlMs);
+    await saveHandOut(meta, Date.now() + ttlMs);
+    res.json({ url, visibility: meta.visibility || 'public', ...withoutPasswordFields(meta, () => keyUrl(meta, ttlMs)) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// The dashboard shows links that came with a publish or a change. It says here when one was copied.
+app.post('/api/artifacts/:slug/link/copied', requireSession, jsonCredential, async (req, res, next) => {
+  try {
+    const meta = SLUG_RE.test(req.params.slug) ? await readMeta(req.params.slug) : null;
+    if (!meta) throw missingArtifact(req.params.slug);
+    const end = Date.parse(req.body?.until);
+    if (!(end > Date.now())) throw new ApiError(400, 'until must be a future date');
+    // No longer than a link made now could last.
+    await saveHandOut(meta, Math.min(end, Date.now() + capLifetime('never')));
+    res.status(204).end();
   } catch (err) {
     next(err);
   }
@@ -4305,7 +4388,7 @@ app.post('/api/artifacts/:slug/preview/refresh', requireAuth('publish'), async (
 
 app.post('/api/artifacts/:slug/duplicate', requireAuth('publish'), async (req, res, next) => {
   try {
-    res.status(201).json(await duplicateArtifact(req.params.slug, req.body, { keyId: req.principal.keyId }));
+    res.status(201).json(await duplicateArtifact(req.params.slug, req.body, { keyId: req.principal.keyId, handsOut: byKey(req) }));
   } catch (err) {
     next(err);
   }
@@ -4314,7 +4397,7 @@ app.post('/api/artifacts/:slug/duplicate', requireAuth('publish'), async (req, r
 app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
   try {
     const { tag, project, descendants, q, limit } = req.query;
-    const opts = { feedback: hasScope(req.principal.scopes, 'publish') };
+    const opts = { feedback: hasScope(req.principal.scopes, 'publish'), owner: Boolean(req.principal.session) };
     if (typeof tag === 'string' && tag !== '') opts.tag = tag;
     if (typeof project === 'string' && project !== '') opts.project = project;
     if (descendants === '1' || descendants === 'true') opts.descendants = true;
@@ -4869,7 +4952,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
 
   // For a change to who can open a file, or where: the link to hand out now, then what was done.
   const patchWithLink = async (slug, patch, done) => {
-    const result = await patchArtifact(slug, patch, undefined, undefined, { card: true });
+    const result = await patchArtifact(slug, patch, undefined, undefined, { card: true, handsOut: true });
     result.content.push({ type: 'text', text: done });
     return result;
   };
@@ -4900,7 +4983,9 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
       requireScope('read');
       const meta = await openFile(slug);
       if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
-      const result = artifactCard(meta, tokenedUrl(meta));
+      const ttlMs = capLifetime();
+      const result = artifactCard(meta, tokenedUrl(meta, ttlMs));
+      await saveHandOut(meta, Date.now() + ttlMs);
       const extra = withoutPassword ? withoutPasswordFields(meta) : {};
       if (extra.url_without_password) {
         Object.assign(result.structuredContent, extra);
@@ -4970,7 +5055,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
     },
     async (args) => {
       requireScope('publish');
-      return countFailure(saveArtifact(args, { keyId, card: true }));
+      return countFailure(saveArtifact(args, { keyId, card: true, handsOut: true }));
     },
   );
 
@@ -5025,7 +5110,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
     },
     async (args) => {
       requireScope('publish');
-      return countFailure(saveArtifact(args, { replace: true, keyId, card: true }));
+      return countFailure(saveArtifact(args, { replace: true, keyId, card: true, handsOut: true }));
     },
   );
 

@@ -9,7 +9,7 @@ const mbText = (bytes) => { const mb = bytes / 1048576; return (mb >= 10 ? Math.
 const sentence = (text) => String(text || '').replace(/^./, (c) => c.toUpperCase()).replace(/([^.!?])$/, '$1.');
 
 // What the server remembers about this owner: visits, the hidden strip and the moments already seen.
-const START = { info: null, forced: false, welcomeGone: false, drawn: '' };
+const START = { info: null, forced: false, welcomeGone: -1, drawn: '' };
 let helpFrom = ''; // the screen Help was opened on
 async function loadStart() {
   const r = await api('GET', '/api/start');
@@ -445,7 +445,7 @@ async function finishRun() {
   if (done.length > 1) return readyToast(done.length + ' files are ready.', 'Show', () => openDlg($('dDone'), $('dDoneT')));
   if (done.length) {
     const a = bySlug(done[0].slug) || { slug: done[0].slug }, url = shareUrlFor(a, done[0].url);
-    readyToast('“' + titleOf(a) + '” is ready.', copyWords(url), (button) => copyInto(button, lasting(a, url), copyWords(url)));
+    readyToast('“' + titleOf(a) + '” is ready.', copyWords(url), (button) => { const ready = lasting(a, url); ready.then(noteCopied); copyInto(button, ready, copyWords(url)); });
   }
 }
 const nounOf = (type) => (['html', 'md', 'jsx', 'tsx'].includes(type) ? 'page' : type === 'zip' ? 'site' : type === 'redirect' ? 'short link' : 'file');
@@ -577,13 +577,15 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
     <p class="result-change"><a data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open</a><span aria-hidden="true"> · </span><a href="#a/${encodeURIComponent(a.slug)}" data-close>Change who can open it</a></p>
     ${here ? reachNote(here) : ''}`;
   const copy = qs('[data-tcopy]', el);
-  copy.addEventListener('click', () => copyInto(copy, ready, copyWords(url), () => copyMessage(a, url)).then((ok) => { if (ok) offerSender(); }));
+  copy.addEventListener('click', () => { ready.then(noteCopied); copyInto(copy, ready, copyWords(url), () => copyMessage(a, url)).then((ok) => { if (ok) offerSender(); }); });
   ready.then(() => { if (el.isConnected) qs('.result-who', el).textContent = whoLine(a, url); });
   const answer = qs('[data-tanswer]', el);
   if (answer) answer.addEventListener('click', () => askForAnswer(bySlug(a.slug) || a, answer));
   openWithKey(qs('[data-topen]', el), a);
   const share = qs('[data-tshare]', el);
-  if (share) share.addEventListener('click', () => navigator.share({ title: titleOf(a), url }).then(offerSender).catch(() => {}));
+  if (share) share.addEventListener('click', () => navigator.share({ title: titleOf(a), url }).then(() => { noteCopied(url); offerSender(); }, () => {}));
+  if (replaced) qs('.result-acts', el).insertAdjacentHTML('beforeend', `<button class="btn" type="button" data-tmessage>${ic('note')}Copy a message</button>`);
+  qs('[data-tmessage]', el)?.addEventListener('click', () => copyMessageFor(bySlug(a.slug) || a));
   paintPage(qs('.page', el), a, opts.source);
 }
 function fillRow(el, a, mintedUrl, replaced) {
@@ -595,14 +597,17 @@ function fillRow(el, a, mintedUrl, replaced) {
     <div class="slip-acts"><button class="btn sm" type="button" data-tcopy>${copyWords(url)}</button>${canAsk(a) ? '<button class="btn sm btn-ghost" type="button" data-tanswer>Ask for an answer</button>' : ''}<a class="btn sm btn-ghost" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open</a></div>`;
   el.dataset.url = url;
   const copy = qs('[data-tcopy]', el);
-  copy.addEventListener('click', () => copyInto(copy, ready, copyWords(url), () => copyMessage(a, url)).then((ok) => { if (ok) offerSender(); }));
+  copy.addEventListener('click', () => { ready.then(noteCopied); copyInto(copy, ready, copyWords(url), () => copyMessage(a, url)).then((ok) => { if (ok) offerSender(); }); });
   const answer = qs('[data-tanswer]', el);
   if (answer) answer.addEventListener('click', () => askForAnswer(bySlug(a.slug) || a, answer));
   openWithKey(qs('[data-topen]', el), a);
 }
 $('doneFoot').addEventListener('click', (e) => {
   const all = e.target.closest('[data-copyall]');
-  if (all) copyInto(all, qsa('#tickets [data-url]').map((el) => el.dataset.url).join('\n'), copyAllWords(), localServer() ? 'Copied for testing.' : 'Links copied.').then((ok) => { if (ok) offerSender(); });
+  if (!all) return;
+  const urls = qsa('#tickets [data-url]').map((el) => el.dataset.url);
+  urls.forEach(noteCopied);
+  copyInto(all, urls.join('\n'), copyAllWords(), localServer() ? 'Copied for testing.' : 'Links copied.').then((ok) => { if (ok) offerSender(); });
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -629,18 +634,30 @@ undoToast = function undoWithOutline(msg, action, opts) {
 // ---------------------------------------------------------------------------------------------
 // Above the first files: welcome back, and the next three things.
 // ---------------------------------------------------------------------------------------------
+// Answers first, then what ends, then what arrived. Answers and endings are said on any visit; put
+// away, the strip comes back when another answer arrives.
 function welcomeBack() {
   const since = ts(START.info && START.info.previousVisitAt);
-  if (!since || START.welcomeGone || new Date(since).toDateString() === new Date().toDateString()) return '';
+  const returned = !!since && new Date(since).toDateString() !== new Date().toDateString();
+  const answers = unreadTotal();
+  if (answers <= START.welcomeGone) return '';
   // What arrived while the owner was away, not what they publish during this visit.
-  const arrived = ts(START.info.lastVisitAt);
-  const fresh = S.items.filter((a) => ts(a.createdAt) > since && ts(a.createdAt) <= arrived).length;
-  const ending = S.items.filter((a) => !a.disabled && !expired(a) && a.expiresAt && Date.parse(a.expiresAt) - Date.now() < 7 * DAY).length;
-  if (!fresh && !ending) return '';
+  const arrived = ts(START.info && START.info.lastVisitAt);
+  const fresh = returned ? S.items.filter((a) => ts(a.createdAt) > since && ts(a.createdAt) <= arrived).length : 0;
+  const links = S.items.filter(linkEnding).sort((a, b) => ts(a.linkEndsAt) - ts(b.linkEndsAt));
+  const files = S.items.filter((a) => fileEndsThisWeek(a) && !linkEnding(a)).length;
+  if (!answers && !links.length && !files && !fresh) return '';
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(since).setHours(0, 0, 0, 0)) / DAY);
   const when = days <= 1 ? 'yesterday' : days < 7 ? new Intl.DateTimeFormat('en', { weekday: 'long' }).format(since) : longDate.format(since);
-  const parts = [fresh ? `<span>${fresh} new since ${esc(when)}</span>` : '', ending ? `<a href="#expiring">${plural(ending, 'link')} ${ending === 1 ? 'ends' : 'end'} this week</a>` : ''].filter(Boolean);
-  return `<div class="welcome"><h2>Welcome back</h2><p>${parts.join(' <span aria-hidden="true">·</span> ')}</p><button class="btn btn-ghost sm ib" type="button" data-welcome-x aria-label="Dismiss">${ic('x')}</button></div>`;
+  const soon = (words) => `<a href="#expiring" data-soon>${words}</a>`;
+  const parts = [
+    answers ? `<a class="answered" href="#answers">${plural(answers, 'answer')} from ${answers === 1 ? 'a client' : 'clients'}</a>` : '',
+    links.length === 1 ? `<span>${soon('1 link you sent ends ' + esc(dayWords(ts(links[0].linkEndsAt))))} <button class="btn sm" type="button" data-renew="${esc(links[0].slug)}" aria-label="Copy a new link of ${esc(nameOf(links[0]))}">Copy a new one</button></span>`
+      : links.length ? soon(links.length + ' links you sent end this week') : '',
+    files ? soon(plural(files, 'file') + (files === 1 ? ' ends' : ' end') + ' this week') : '',
+    fresh ? `<span>${fresh} new since ${esc(when)}</span>` : '',
+  ].filter(Boolean);
+  return `<div class="welcome"><h2${returned ? '' : ' class="sr"'}>${returned ? 'Welcome back' : 'For you'}</h2><p>${parts.join(' <span aria-hidden="true">·</span> ')}</p><button class="btn btn-ghost sm ib" type="button" data-welcome-x aria-label="Dismiss">${ic('x')}</button></div>`;
 }
 // The newest file that opens. The first two steps are about it, and name it.
 const stepFile = () => S.items.filter((a) => !a.disabled && !expired(a) && a.type !== 'redirect').sort((x, y) => ts(y.createdAt) - ts(x.createdAt))[0] || S.items[0];
@@ -697,11 +714,18 @@ function renderStart() {
   const html = S.loaded && S.items.length && S.route.name === 'library' ? welcomeBack() + nextSteps() : '';
   if (html === START.drawn) return;
   START.drawn = html;
-  $('startTop').innerHTML = html;
+  // What had the keyboard keeps it. When it is gone, the page does not lose the person.
+  const box = $('startTop'), at = box.contains(document.activeElement) ? document.activeElement : null;
+  box.innerHTML = html;
+  if (!at) return;
+  const href = at.getAttribute('href'), renew = at.dataset.renew;
+  const same = at.id ? qs('#' + CSS.escape(at.id), box) : href ? qs(`a[href="${CSS.escape(href)}"]`, box) : renew ? qs(`[data-renew="${CSS.escape(renew)}"]`, box)
+    : at.dataset.step ? qs(`[data-step="${at.dataset.step}"]`, box) : null;
+  (same || $('main')).focus({ preventScroll: true });
 }
 $('startTop').addEventListener('click', async (e) => {
   if (e.target.closest('[data-welcome-x]')) {
-    START.welcomeGone = true;
+    START.welcomeGone = unreadTotal();
     renderStart();
     $('main').focus({ preventScroll: true });
     return;
