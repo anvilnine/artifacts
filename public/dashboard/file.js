@@ -1913,7 +1913,7 @@ function openEmbed(a) {
   const snippet = '<iframe src="' + src + '" title="' + label + '" width="100%" height="600" style="border:0" loading="lazy"></iframe>';
   const box = document.createElement('div');
   const here = onlyHere(src);
-  box.innerHTML = `<label class="field"><span>Embed code</span><textarea rows="4" readonly spellcheck="false"></textarea></label>${here ? reachNote(here) : ''}<div class="acts-row"><button class="btn sm" type="button" data-c>${ic('copy')}Copy code</button><a class="btn btn-ghost sm" target="_blank" rel="noopener" data-o>${ic('open')}Open what it loads</a></div><p class="cstate" role="status"></p>`;
+  box.innerHTML = `<label class="field"><span>Embed code</span><textarea rows="6" readonly spellcheck="false"></textarea></label>${here ? reachNote(here) : ''}<div class="acts-row"><button class="btn sm" type="button" data-c>${ic('copy')}Copy code</button><a class="btn btn-ghost sm" target="_blank" rel="noopener" data-o>${ic('open')}Open what it loads</a></div><p class="cstate" role="status"></p>`;
   const ta = qs('textarea', box);
   ta.value = snippet;
   ta.addEventListener('focus', () => ta.select());
