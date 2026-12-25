@@ -417,7 +417,7 @@ async function finishRun() {
   for (const job of done) {
     const a = bySlug(job.slug) || { slug: job.slug, type: job.spec.type, title: job.spec.fields.title, visibility: job.spec.fields.visibility };
     const alone = RUN.jobs.length === 1;
-    if (alone) fillTicket(job.el, a, job.url, job.replaced, { source: job.spec.content, moment: first ? 'first' : 'done' });
+    if (alone) fillTicket(job.el, a, job.url, job.replaced, { source: job.spec.content, moment: first ? 'first' : 'done', password: job.warn ? '' : job.spec.fields.password });
     else fillRow(job.el, a, job.url, job.replaced);
     if (job.warn) job.el.insertAdjacentHTML('beforeend', `<p class="err" role="alert">${esc(job.warn)}</p>`);
   }
@@ -539,6 +539,7 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
       <button class="btn btn-blue" type="button" data-tcopy>${ic('copy')}Copy link</button>
       <a class="btn" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">${ic('open')}Open</a>
       ${navigator.share && TOUCH ? `<button class="btn" type="button" data-tshare>${ic('share')}Share</button>` : ''}
+      ${opts.password && a.visibility === 'password' ? `<button class="btn result-both" type="button" data-tboth>${ic('key')}Copy link and password</button>` : ''}
     </div>
     <p class="result-who">${esc(whoLine(a, url))}</p>
     <p class="result-change"><a href="#a/${encodeURIComponent(a.slug)}" data-close>Change who can open it</a></p>
@@ -546,6 +547,8 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
   const copy = qs('[data-tcopy]', el);
   copy.addEventListener('click', () => copyInto(copy, url, 'Copy link', copyMessage(a, url)));
   openWithKey(qs('[data-topen]', el), a);
+  const both = qs('[data-tboth]', el);
+  if (both) both.addEventListener('click', () => copyInto(both, linkAndPassword(url, opts.password), 'Copy link and password', 'Link and password copied, on two lines.'));
   const share = qs('[data-tshare]', el);
   if (share) share.addEventListener('click', () => navigator.share({ title: titleOf(a), url }).catch(() => {}));
   paintPage(qs('.page', el), a, opts.source);
@@ -555,7 +558,7 @@ function fillRow(el, a, mintedUrl, replaced) {
   el.className = 'slip done';
   el.innerHTML = `<p class="result-title" dir="auto">${esc(titleOf(a))}</p><p class="fname">${esc(fileName(a))}${replaced ? ' · new version, same link' : ''}</p>
     <p class="result-who">${esc(whoLine(a, url))}</p>
-    <div class="slip-acts"><button class="btn sm" type="button" data-tcopy>Copy link</button><a class="btn sm btn-ghost" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open it</a></div>`;
+    <div class="slip-acts"><button class="btn sm" type="button" data-tcopy>Copy link</button><a class="btn sm btn-ghost" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open</a></div>`;
   el.dataset.url = url;
   const copy = qs('[data-tcopy]', el);
   copy.addEventListener('click', () => copyInto(copy, url, 'Copy link', copyMessage(a, url)));

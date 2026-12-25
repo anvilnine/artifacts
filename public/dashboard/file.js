@@ -367,6 +367,7 @@ function linkHtml(a) {
       ${newVersionButton(a)}
     </div>
     <p class="who-can">${esc(whoSentence(a))}</p>
+    ${FILE.password && a.visibility === 'password' && !off ? `<button class="btn sm with-password" type="button" data-act="copy-both">${ic('key')}Copy link and password</button>` : ''}
     ${!a.disabled && !expired(a) && locks(a.visibility) && isShared(a.project) ? `<p class="shared-note">${esc(sharedSays(a.project))}</p>` : ''}
     ${here ? `<p class="local">${esc(reachText(here))}</p>` : ''}
     ${notes ? `<p class="waiting"><button class="linkbtn" type="button" data-act="notes">${plural(notes, 'review note')}</button> from your pinned links.</p>` : ''}
@@ -626,7 +627,7 @@ function renderDetail(slug) {
     return;
   }
   if (FILE.slug !== slug || !qs('.detail', v)) {
-    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinEnd: '', notes: null, fresh: '', msg: {}, titling: false, pending: '', fullTitle: false });
+    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinEnd: '', notes: null, fresh: '', msg: {}, titling: false, pending: '', fullTitle: false, password: '' });
     S.detailDirty = false;
     const part = (...names) => names.map((n) => `<div data-part="${n}"></div>`).join('');
     v.innerHTML = `${part('crumbs')}<div class="detail"><div class="lift"><div class="lift-in">${part('status', 'head', 'link', 'fresh', 'shot')}</div></div>
@@ -703,8 +704,11 @@ const underField = (id, text) => { const el = qs('#' + id); if (el) el.textConte
 async function setPassword(a) {
   const input = qs('#dPassword');
   if (!input.value) { underField('dPasswordErr', 'Type a password first.'); input.focus(); return; }
-  const r = await change(a, 'access', { visibility: 'password', password: input.value }, true);
+  const password = input.value;
+  const r = await change(a, 'access', { visibility: 'password', password }, true);
   if (!r.ok) return;
+  // Held in this page only, so both can be copied once while it is still known.
+  FILE.password = password;
   const next = qs('#dPassword');
   if (next) next.value = '';
   FILE.pending = '';
@@ -782,7 +786,7 @@ async function changeLink(a) {
 async function renameSlug(a) {
   if (S.detailDirty) return toast('Save or clear what you typed first.', { error: true });
   const v = await ask({ title: 'Change the address of ' + nameOf(a), body: 'Every link already sent, printed or made into a QR code stops working.' + pinsEndText(),
-    input: { label: 'New address', value: a.slug, mono: true, hint: hostOf() + '/a/…' }, okText: 'Change address', danger: true,
+    input: { label: 'New address', value: a.slug, mono: true, address: true, hint: hostOf() + '/a/…' }, okText: 'Change address', danger: true,
     validate: async (x) => {
       const s = x.trim();
       if (s === a.slug) return 'That is the current address.';
@@ -845,8 +849,9 @@ function wrongFile(a, file) {
   if (a.type === 'pdf') return type !== 'pdf' ? 'Choose a PDF.' : file.size > PDF_MAX_BYTES ? 'That PDF is over the 7 MB limit.' : '';
   return TEXT_TYPES.has(type) ? '' : 'Choose an HTML, Markdown, React or BPMN file.';
 }
-async function newVersion(a, dropped) {
-  if (a.type === 'redirect') return retarget(a);
+// Answers true once the new version is live. `to` is a redirect's new target, when it was typed already.
+async function newVersion(a, dropped, to) {
+  if (a.type === 'redirect') return retarget(a, to);
   if (S.limits.mode && S.limits.mode !== 'active') return toast(publishBlock(), { error: true });
   const app = APP_TYPES.has(a.type), zip = a.type === 'zip', text = !app && !zip && a.type !== 'pdf';
   // The version the page shows now. A new one made elsewhere since is refused, not overwritten.
@@ -947,6 +952,7 @@ async function newVersion(a, dropped) {
   $('dAskOk').disabled = false;
   if (ok === null || !result) { if (waiting) await reloadFile(); return; }
   await published(a.slug, app ? 'New build' + (result.data.app && result.data.app.version ? ' ' + result.data.app.version : '') + ' is live at the same link.' : 'New version is live at the same link.', result.warn);
+  return true;
 }
 // After the content changed: say so where it happened, and offer what comes next.
 async function published(slug, message, warn) {
@@ -962,9 +968,9 @@ async function published(slug, message, warn) {
   else announce(message);
   qs('#vFile [data-part=link] [data-act=copy]')?.focus({ preventScroll: true });
 }
-async function retarget(a) {
+async function retarget(a, to) {
   let revision = a.revision;
-  const url = await ask({ title: 'Change where ' + nameOf(a) + ' goes', body: 'The link stays the same, so links you sent, printed or made into a QR code keep working.', input: { label: 'Goes to', value: a.target || '', url: true, type: 'url', placeholder: 'https://example.com/where-it-goes' }, okText: 'Change address',
+  const url = await ask({ title: 'Change where ' + nameOf(a) + ' goes', body: 'The link stays the same, so links you sent, printed or made into a QR code keep working.', input: { label: 'Goes to', value: to || a.target || '', url: true, type: 'url', placeholder: 'https://example.com/where-it-goes' }, okText: 'Change address',
     validate: async (v) => {
       const u = v.trim();
       const why = badTarget(u);
@@ -982,6 +988,7 @@ async function retarget(a) {
   if (url === null) return;
   await reloadFile();
   toast('It now goes to ' + url.trim() + '.');
+  return true;
 }
 
 // Dropping on the page of a file means a new version of it, not a new file.
@@ -1215,6 +1222,7 @@ $('vFile').addEventListener('click', async (e) => {
     repaint();
     qs('#vFile [data-act=title]').focus();
   } else if (act === 'notes') focusPart('notesHead');
+  else if (act === 'copy-both') copyText(linkAndPassword(canonicalLink(a), FILE.password)).then((ok) => ok ? toast('Link and password copied, on two lines.') : copyByHand(linkAndPassword(canonicalLink(a), FILE.password), 'Link and password'));
   else if (act === 'title-full') { FILE.fullTitle = !FILE.fullTitle; repaint(); qs('#vFile [data-act=title-full]')?.focus(); }
   else if (act === 'fresh-close') { FILE.fresh = ''; repaint(); qs('#dTitle')?.focus(); }
   else if (act === 'reload') reloadFile();
@@ -1365,7 +1373,7 @@ async function openDuplicate(a) {
   const auto = a.app && a.app.autoTitle && a.app.autoTitle === a.title;
   const title = auto ? titleOf(a) : made.title;
   const box = document.createElement('div');
-  box.innerHTML = `<div class="row2"><label class="field"><span>Title</span><input type="text" data-k="title" maxlength="200"></label><label class="field"><span>Address</span><input type="text" data-k="slug" autocapitalize="none" spellcheck="false"></label></div>
+  box.innerHTML = `<div class="row2"><label class="field"><span>Title</span><input type="text" data-k="title" maxlength="200"></label><label class="field"><span>Address</span><input type="text" data-k="slug" data-address autocapitalize="none" spellcheck="false"></label></div>
       <label class="field"><span>Project</span><select data-k="project"></select></label>
       <p class="shared-note" role="status" hidden></p>
       <fieldset><legend>Who can open it</legend><div class="seg" role="radiogroup" aria-label="Who can open it">${Object.entries(VIS).map(([k, l]) => `<label><input type="radio" name="dupVis" value="${k}"${(a.visibility || 'public') === k ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>

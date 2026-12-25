@@ -769,6 +769,24 @@ measureText();
 addEventListener('resize', measureText);
 addEventListener('focus', measureText);
 
+// "My Report!!" becomes my-report while it is typed, so an address is not refused for its spelling.
+const addressFrom = (text) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 64);
+function tidyAddress(e) {
+  const input = e.target;
+  if (input.dataset?.address === undefined || e.isComposing) return;
+  const next = addressFrom(input.value);
+  if (next === input.value) return;
+  const at = addressFrom(input.value.slice(0, input.selectionStart)).length;
+  input.value = next;
+  input.setSelectionRange(at, at);
+}
+document.addEventListener('input', tidyAddress, true);
+document.addEventListener('compositionend', tidyAddress, true);
+document.addEventListener('change', (e) => { if (e.target.dataset?.address !== undefined) e.target.value = e.target.value.replace(/-+$/, ''); }, true);
+
+// idea 4: what to send a person who needs the password too.
+const linkAndPassword = (url, password) => url + '\nPassword: ' + password;
+
 // ask(): one dialog for confirms, prompts, choices and ready-made content.
 //   input:{label,value,type,placeholder,maxlength,hint,list} -> resolves the string
 //   node: an element to show; validate(value) may return an error string to keep it open
@@ -802,6 +820,7 @@ function ask(o) {
       if (o.input.mono) input.classList.add('mono');
       if (o.input.url || o.input.mono) { input.spellcheck = false; input.setAttribute('autocapitalize', 'none'); input.setAttribute('autocorrect', 'off'); }
       if (o.input.autocomplete) input.autocomplete = o.input.autocomplete;
+      if (o.input.address) input.dataset.address = '';
       body.appendChild(f);
       read = () => input.value;
       focus = focus || input;

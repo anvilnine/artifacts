@@ -124,6 +124,7 @@ const CHECKS = {
   target: () => ($('target').value.trim() ? badTarget($('target').value.trim()) : ''),
   slug: () => {
     const v = $('slug').value.trim();
+    if (v && !$('slug').disabled && bySlug(v)) return 'Another file has that address.';
     if (!v || $('slug').disabled || SLUG_RE.test(v)) return '';
     return 'Use 3 to 64 lowercase letters, digits and dashes, for example “' + slugify(v) + '”.';
   },
@@ -143,8 +144,27 @@ const errOf = (id) => ERR_OF[id] || id + 'Err';
 function checkField(id) {
   const why = CHECKS[id]();
   fieldError(errOf(id), why);
+  if (id === 'slug') offerVersion();
   return why;
 }
+// An address that is taken: offer to send this as the next version of the file that has it.
+function offerVersion() {
+  const slug = $('slug').value.trim(), src = srcNow();
+  const a = !$('slug').disabled && $('slugErr').textContent ? bySlug(slug) : null;
+  const file = !a ? null : src === 'file' ? NEW.files[0]
+    : src === 'paste' && $('content').value.trim() ? new File([$('content').value], slug + '.' + $('type').value) : null;
+  const fits = a && (src === 'link' ? a.type === 'redirect' : file && !wrongFile(a, file));
+  $('slugVersion').hidden = !fits;
+  if (fits) $('slugVersion').textContent = 'Send it as a new version of ' + titleOf(a);
+  NEW.next = fits ? { a, file, to: src === 'link' ? $('target').value.trim() : '' } : null;
+}
+$('slugVersion').addEventListener('click', async () => {
+  const next = NEW.next;
+  if (!next) return;
+  $('dNew').close();
+  // Kept as a draft until it went: cancelling the next dialog loses nothing.
+  if (await newVersion(next.a, next.file, next.to)) NEW.draft = false;
+});
 function checkFiles() {
   const bad = NEW.files.map((f) => fileSpec(f, {}).error).filter(Boolean);
   fieldError('fileErr', bad.join(' '));
@@ -158,7 +178,7 @@ $('expiresTime').addEventListener('input', () => fieldError('expiresErr', ''));
 $('expiresTime').addEventListener('blur', () => checkField('expires'));
 $('content').addEventListener('input', () => fieldError('contentErr', ''));
 $('password').addEventListener('input', () => fieldError('passwordErr', ''));
-$('slug').addEventListener('input', () => { $('slug').removeAttribute('aria-invalid'); });
+$('slug').addEventListener('input', () => { $('slug').removeAttribute('aria-invalid'); $('slugVersion').hidden = true; });
 
 function detectType(text) {
   const s = text.trim();
@@ -207,6 +227,7 @@ function resetNew(project) {
   $('detected').textContent = '';
   $('moreOpts').open = false;
   for (const id of ['fileErr', 'contentErr', 'targetErr', 'slugErr', 'passwordErr', 'projectErr', 'expiresErr', 'ogImageErr']) fieldError(id, '');
+  $('slugVersion').hidden = true;
   $('expires').min = isoDay(0);
   projectOptions($('project'), project !== undefined ? project : currentProject(), true);
   syncNewProject();
@@ -304,7 +325,7 @@ $('newForm').addEventListener('submit', async (e) => {
   $('dDone').close();
   const code = failure.data.code;
   const taken = { name_taken: 'Another file has that address. Choose another.', artifact_in_trash: 'A file in Trash holds that address. Choose another, or restore it.', rename_unfinished: 'A change of this address has not finished. Try again in a minute.', record_damaged: 'The record at this address is damaged and has to be repaired in storage.' }[code];
-  if (taken && !$('slug').disabled) fieldError('slugErr', taken);
+  if (taken && !$('slug').disabled) { fieldError('slugErr', taken); offerVersion(); }
   else $('newErr').textContent = errText(failure, 'Publish failed');
   openDlg($('dNew'), taken && !$('slug').disabled ? $('slug') : $('newErr'));
 });

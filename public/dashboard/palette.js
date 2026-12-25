@@ -477,6 +477,7 @@ function field(x) {
     if (x.max) control.maxLength = x.max;
     if (x.min) control.min = x.min;
   }
+  if (x.address) control.dataset.address = '';
   if (x.mono) { control.classList.add('mono'); control.spellcheck = false; control.setAttribute('autocapitalize', 'none'); control.setAttribute('autocorrect', 'off'); }
   control.name = name;
   control.value = x.value ?? '';
@@ -1288,7 +1289,7 @@ function shortLinkView(url) {
     name: 'short', title: 'New short link', ok: 'Create and copy link', focus: url ? 'address' : 'target',
     fields: [
       { name: 'target', label: 'Goes to', type: 'url', value: url, mono: true, placeholder: 'https://example.com/a/long/address' },
-      { name: 'address', label: 'Short address (optional)', value: suggested, mono: true, placeholder: 'Made up if empty', live: (v) => v.address.trim() ? canonicalLink({ slug: v.address.trim() }) : '' },
+      { name: 'address', label: 'Short address (optional)', value: suggested, mono: true, address: true, placeholder: 'Made up if empty', live: (v) => v.address.trim() ? canonicalLink({ slug: v.address.trim() }) : '' },
       { name: 'visibility', label: 'Who can open it', type: 'seg', value: 'public', options: [['public', 'Public', 'globe'], ['private', 'Private', 'lock']], live: (v) => v.visibility === 'private' ? 'A private short link carries a key that stops working. Pick Public for print and QR codes. ' + widens([v], currentProject()) : 'Anyone with the short link reaches the address.' },
     ],
     async submit(v) {

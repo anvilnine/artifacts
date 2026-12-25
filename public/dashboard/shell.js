@@ -446,8 +446,16 @@ addEventListener('keydown', e => {
   else renameTitle(a);
 });
 
+// Computers connected with `artifacts connect` hold keys of their own, so signing out leaves them.
+async function stillConnected() {
+  const r = await api('GET', '/api/keys');
+  const names = r.ok && Array.isArray(r.data) ? r.data.filter((k) => k.connectedFrom && !k.disabled && !(k.expiresAt && Date.parse(k.expiresAt) <= Date.now())).map((k) => k.connectedFrom) : [];
+  if (!names.length) return '';
+  const said = names.length > 3 ? names.length + ' computers' : names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+  return ' ' + said.replace(/^./, (c) => c.toUpperCase()) + (names.length === 1 ? ' stays' : ' stay') + ' connected. Remove a computer on Connect.';
+}
 async function signOut() {
-  const ok = await confirmDlg('Sign out everywhere?', 'This signs out every browser you are signed in on, this one too. Your links keep working.', 'Sign out');
+  const ok = await confirmDlg('Sign out everywhere?', 'This signs out every browser you are signed in on, this one too. Your links keep working.' + await stillConnected(), 'Sign out');
   if (!ok) return;
   // No answer means nothing was revoked; a failed answer still cleared this browser's cookie.
   const r = await api('POST', '/api/auth/logout');
