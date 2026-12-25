@@ -1446,8 +1446,11 @@ const call = (method, url, body, auth = 'Bearer ' + process.env.KEY) => fetch(ur
   method, body: JSON.stringify(body), headers: { Authorization: auth, 'Content-Type': 'application/json' },
 });
 const unlock = async url => (await fetch(url, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
-const send = (url, cookie, body, headers) => fetch(url.split('?')[0] + '/feedback', {
-  method: 'POST', body: JSON.stringify(body), headers: { cookie, 'Content-Type': 'application/json', ...headers },
+const pinPage = (url, cookie, headers) => fetch(url.split('?')[0], { headers: { cookie, ...headers } }).then(r => r.text());
+const tokenOf = async (url, cookie) => /data-token="([^"]+)"/.exec(await pinPage(url, cookie))?.[1] ?? '';
+const send = async (url, cookie, body, headers) => fetch(url.split('?')[0] + '/feedback', {
+  method: 'POST', body: JSON.stringify(body),
+  headers: { cookie, 'Content-Type': 'application/json', 'X-Answer-Token': cookie ? await tokenOf(url, cookie) : '', ...headers },
 });
 const read = async () => (await call('GET', feedback, undefined, publish)).json();
 const updatedAt = async () => (await (await call('GET', item + '/versions')).json()).updatedAt;
@@ -1464,6 +1467,14 @@ try {
   for (const other of ['', plainCookie, await unlock(live)]) assert.equal((await send(pin.url, other, { note })).status, 404);
   assert.equal((await send(live, await unlock(live), { note })).status, 404, 'an ordinary link stays read-only');
   assert.equal((await send(pin.url, cookie, { note }, { 'Sec-Fetch-Site': 'same-site' })).status, 403);
+  // Another page of this server holds the cookie too. It must get neither the form nor a send.
+  assert.ok(!(await pinPage(pin.url, cookie, { 'Sec-Fetch-Dest': 'empty' })).includes('data-token'), 'a script must not read the answer token');
+  for (const token of ['', await tokenOf(pin.url, await unlock(pin.url))]) {
+    assert.equal((await send(pin.url, cookie, { note }, { 'X-Answer-Token': token })).status, 403);
+  }
+  assert.match(await pinPage(pin.url, cookie), /<iframe [^>]*sandbox="(?![^"]*same-origin)/, 'the copy must not reach the answer form');
+  const inside = await fetch(pin.url.split('?')[0] + '/view', { headers: { cookie } });
+  assert.match(inside.headers.get('content-security-policy'), /; sandbox (?!.*same-origin)/);
   assert.equal((await send(pin.url, cookie, { note }, { 'Content-Type': 'text/plain' })).status, 400);
   assert.equal((await send(pin.url, cookie, { note: ' ' })).status, 400);
   assert.equal((await send(pin.url, cookie, { note: 'x'.repeat(2001) })).status, 400);
@@ -1611,10 +1622,21 @@ echo 'p{}' > "$OWN/site/css/a.css"
 (cd "$OWN/site" && zip -qr ../site.zip .)
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
   -d '{"slug":"ci-own-off","type":"md","content":"# turned off","title":"Own: notes","project":"Own/Work","visibility":"public"}' > /dev/null
-curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
-  -d '{"slug":"ci-own-trash","type":"html","content":"in the trash","title":"Own: notes","visibility":"private"}' > /dev/null
 curl -sf -X POST "$BASE/api/artifacts/zip?slug=ci-own-old&visibility=public&title=Own+site" -H "$AUTH" \
   -H "Content-Type: application/zip" --data-binary @"$OWN/site.zip" > /dev/null
+# Pins a published file and leaves a note on the pinned copy, as a reviewer would.
+noted() { # noted <slug> <body of the publish>
+  local rev pin cookie token
+  rev=$(curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$2" | sed -n 's/.*"revision":"\([^"]*\)".*/\1/p')
+  pin=$(curl -sf -X POST "$BASE/api/artifacts/$1/pins" -H "$AUTH" -H "$JSON" \
+    -d "{\"expectedRevision\":\"$rev\",\"feedback\":true}" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+  cookie=$(curl -s -D - -o /dev/null "$pin" | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p')
+  token=$(curl -s "${pin%%\?*}" -H "Cookie: $cookie" | sed -n 's/.*data-token="\([^"]*\)".*/\1/p')
+  curl -sf -X POST "${pin%%\?*}/feedback" -H "Cookie: $cookie" -H "X-Answer-Token: $token" -H "$JSON" -d "{\"note\":\"note on $1\"}" > /dev/null \
+    || fail "no note could be left on $1"
+}
+noted ci-own-trash '{"slug":"ci-own-trash","type":"html","content":"in the trash","title":"Own: notes","visibility":"private"}'
+noted ci-own-noted '{"slug":"ci-own-noted","type":"md","content":"pinned text","title":"Own noted"}'
 curl -sf -X PATCH "$BASE/api/artifacts/ci-own-off" -H "$AUTH" -H "$JSON" -d '{"disabled":true}' > /dev/null
 curl -sf -X PATCH "$BASE/api/artifacts/ci-own-old" -H "$AUTH" -H "$JSON" -d '{"expiresAt":"2020-01-01"}' > /dev/null
 curl -sf -X POST "$BASE/api/artifacts/ci-own-trash/trash" -H "$AUTH" > /dev/null
@@ -1654,21 +1676,27 @@ node -e '
   const read = (name) => fs.readFileSync(`${dir}/${name}`);
   const list = JSON.parse(read("files.json")).files;
   const fail = (why) => { console.error(why); process.exit(1); };
+  const beside = list.flatMap((f) => [...(f.notes ? [f.notes.path] : []), ...(f.pinnedCopies || []).map((c) => c.path)]);
   for (const f of list) {
     const held = f.type === "zip" ? names.filter((n) => n.startsWith(f.path)) : names.filter((n) => n === f.path);
     const size = held.reduce((total, n) => total + read(n).length, 0);
     if (!held.length || size !== f.size) fail(`${f.slug}: files.json does not match the zip`);
   }
-  if (names.length !== list.reduce((n, f) => n + (f.type === "zip" ? names.filter((x) => x.startsWith(f.path)).length : 1), 1)) fail("the zip holds a file files.json does not name");
+  if (names.length !== list.reduce((n, f) => n + (f.type === "zip" ? names.filter((x) => x.startsWith(f.path)).length : 1), 1 + beside.length)) fail("the zip holds a file files.json does not name");
   const row = (slug) => list.find((f) => f.slug === slug) || fail(`${slug} is missing`);
   const off = row("ci-own-off"), old = row("ci-own-old"), bin = row("ci-own-trash");
   if (off.state !== "turned_off" || off.path !== "Own/Work/Own- notes.md" || String(read(off.path)) !== "# turned off") fail("turned off file: " + JSON.stringify(off));
   if (old.state !== "expired" || old.path !== "Own site/" || !names.includes("Own site/css/a.css")) fail("expired site: " + JSON.stringify(old));
   if (bin.state !== "trash" || bin.path !== "Trash/Own- notes.html" || String(read(bin.path)) !== "in the trash") fail("trashed file: " + JSON.stringify(bin));
+  const noted = row("ci-own-noted");
+  const [copy] = noted.pinnedCopies || [];
+  if (!copy || String(read(copy.path)) !== "pinned text") fail("pinned copy: " + JSON.stringify(noted));
+  for (const f of [noted, bin]) if (!f.notes || !String(read(f.notes.path)).includes(`    note on ${f.slug}`)) fail("notes: " + JSON.stringify(f));
+  if (bin.pinnedCopies) fail("a file in Trash kept a pinned copy");
 ' "$OWN/all" "$OWN/all.names" || fail "the export does not hold what files.json says"
-echo "ok: the owner downloads turned off, expired and trashed files, one by one and all at once"
+echo "ok: the owner downloads turned off, expired and trashed files, pinned copies and notes, one by one and all at once"
 curl -sf -X DELETE "$BASE/api/keys/$ownkeyid" -H "$AUTH" > /dev/null
-for slug in ci-own-off ci-own-old ci-own-trash; do curl -sf -X DELETE "$BASE/api/artifacts/$slug" -H "$AUTH" > /dev/null; done
+for slug in ci-own-off ci-own-old ci-own-trash ci-own-noted; do curl -sf -X DELETE "$BASE/api/artifacts/$slug" -H "$AUTH" > /dev/null; done
 curl -sf -X DELETE "$BASE/api/projects?path=Own/Work" -H "$AUTH" > /dev/null || true
 curl -sf -X DELETE "$BASE/api/projects?path=Own" -H "$AUTH" > /dev/null || true
 rm -rf "$OWN"
@@ -2418,6 +2446,16 @@ pvreadkey=$(printf '%s' "$resp" | node -e 'let s="";process.stdin.on("data",d=>s
 pvreadid=$(printf '%s' "$resp" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).id))')
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview" -H "Authorization: Bearer $pvreadkey")
 expect_code 200 "$code" "read key fetches a preview"
+# The picture shows the page, so a read key loses it where it loses /source. The owner keeps it.
+for state in '{"disabled":true} 404 {"disabled":false}' '{"expiresAt":"2020-01-01"} 410 {"expiresAt":null}'; do
+  read -r off refused on <<< "$state"
+  curl -sf -X PATCH "$BASE/api/artifacts/ci-pv" -H "$AUTH" -H "$JSON" -d "$off" > /dev/null
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview" -H "Authorization: Bearer $pvreadkey")
+  expect_code "$refused" "$code" "read key cannot fetch the preview after $off"
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH")
+  expect_code 200 "$code" "the owner keeps the preview after $off"
+  curl -sf -X PATCH "$BASE/api/artifacts/ci-pv" -H "$AUTH" -H "$JSON" -d "$on" > /dev/null
+done
 code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" \
   -H "Authorization: Bearer $pvreadkey" -H "Content-Type: image/png" --data-binary @"$PV_DIR/p.png")
 expect_code 403 "$code" "read key cannot upload a preview"

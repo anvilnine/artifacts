@@ -162,8 +162,8 @@ const TOOLS = {
 };
 
 // ---------------------------------------------------------------------------------------------
-// State. A new key lives here and nowhere else: it is gone on reload, as the server only keeps a
-// hash of it.
+// State. A new key lives here and nowhere else: it is gone on leaving this screen, signing out or
+// reload, as the server only keeps a hash of it.
 // ---------------------------------------------------------------------------------------------
 const WAIT_EVERY = 3000;
 const WAIT_SLOW = 6000;
@@ -171,6 +171,7 @@ const WAIT_FOR = 10 * 60 * 1000;
 const CON = {
   tool: TOOLS[store.get('dk-tool', '')] ? store.get('dk-tool') : 'claude-code',
   made: new Map(),      // tool id -> { key, id, name, createdAt }
+  visit: 0,             // moves on each time the screen is left, so a late key is not shown
   keys: null, keysError: '', listSig: '',
   removing: new Set(),  // key ids on their way out, with an Undo still open
   wait: null,
@@ -473,9 +474,10 @@ function bindKeyForm(form, { suggest, toolId, onMade }) {
     if (nameProblem()) return name.focus();
     if (dayProblem()) { more.open = true; return day.focus(); }
     const forTool = toolId();
+    const visit = CON.visit;
     const r = await api('POST', '/api/keys', { name: name.value.trim(), scopes: [scope()], expiresAt: day.value ? endOfDay(day.value) : undefined });
     if (!r.ok || !r.data.key) return errorOf('form', null, 'Could not make the key. ' + errText(r, 'The server did not answer') + '. Try again.');
-    onMade(r.data, forTool);
+    onMade(r.data, forTool, visit);
   });
   return reset;
 }
@@ -525,10 +527,20 @@ function renderStepKey() {
   }));
 }
 
+// The answer came after the person had gone: the key is not put on screen behind their back.
+function tooLate(data, visit) {
+  if (visit === CON.visit) return false;
+  if (document.body.dataset.state === 'app') {
+    toast('“' + data.name + '” was made after you left, so it was not shown. Remove it and make a new one if you need it.');
+    loadKeys();
+  }
+  return true;
+}
 const resetConnectKey = bindKeyForm($('keyForm'), {
   suggest: keyNameFor,
   toolId: () => CON.tool,
-  onMade: (data, toolId) => {
+  onMade: (data, toolId, visit) => {
+    if (tooLate(data, visit)) return;
     CON.made.set(toolId, { key: data.key, id: data.id, name: data.name, createdAt: data.createdAt });
     if (CON.wait && CON.wait.toolId === toolId) dropWait();
     CON.typed = false;
@@ -563,9 +575,17 @@ function endWords(v) {
   return left < 14 * DAY ? 'Ends in ' + timeLeft(v) : 'Ends ' + fmtDate(v, true);
 }
 
+const keyEnded = (k) => !!k.expiresAt && Date.parse(k.expiresAt) <= Date.now();
 function takeKeys(data) {
   CON.keys = (Array.isArray(data) ? data : []).filter((k) => k && k.id);
   CON.keysError = '';
+  // What was to be pasted no longer works with a key that is off or has ended.
+  let dropped = false;
+  for (const [tool, made] of CON.made) {
+    const key = CON.keys.find((k) => k.id === made.id);
+    if (key && (key.disabled || key.broken || keyEnded(key))) dropped = CON.made.delete(tool);
+  }
+  if (dropped && S.route.name === 'connect') { renderStepKey(); renderUse(); }
   renderKeys();
 }
 async function loadKeys() {
@@ -577,16 +597,20 @@ async function loadKeys() {
   if (S.route.name === 'connect') renderConnect();
 }
 
+// Another key goes by the same name, so the name alone does not say which is meant.
+const hasTwin = (k) => (CON.keys || []).some((other) => other.id !== k.id && other.name.toLowerCase() === k.name.toLowerCase());
+const keyLabel = (k) => '“' + k.name + '”' + (hasTwin(k) && k.prefix ? ' (' + k.prefix + '…)' : '');
 function keyRow(k) {
-  const ended = !!k.expiresAt && Date.parse(k.expiresAt) <= Date.now();
+  const ended = keyEnded(k);
   const tag = k.broken ? '<span class="badge bad">Broken</span>' : ended ? '<span class="badge bad">Ended</span>' : k.disabled ? '<span class="badge">Turned off</span>' : '';
   const meta = [usedWords(k.lastUsedAt), endWords(k.expiresAt), k.prefix ? k.prefix + '…' : '', k.redirects ? 'made ' + plural(k.redirects, 'short link') : ''].filter(Boolean);
   const who = esc(k.name);
+  const which = esc(hasTwin(k) && k.prefix ? k.name + ', starting ' + k.prefix : k.name);
   return `<li data-id="${esc(k.id)}" class="${k.disabled || k.broken || ended ? 'off' : ''}">
     <p class="kname"><b>${who}</b>${tag}</p>
     <p class="kmay">${esc(k.broken ? 'It cannot be used. Remove it and make a new one.' : keyWords(k) + '.')}</p>
     <p class="kmeta">${meta.map((m) => `<span>${esc(m)}</span>`).join('')}</p>
-    <p class="kacts">${k.broken || ended ? '' : `<button class="btn btn-ghost sm" type="button" data-ktoggle aria-label="${k.disabled ? 'Turn on' : 'Turn off'} ${who}">${k.disabled ? 'Turn on' : 'Turn off'}</button>`}<button class="btn btn-ghost sm kremove" type="button" data-kremove aria-label="Remove ${who}">Remove</button></p>
+    <p class="kacts">${k.broken || ended ? '' : `<button class="btn btn-ghost sm" type="button" data-ktoggle aria-label="${k.disabled ? 'Turn on' : 'Turn off'} ${which}">${k.disabled ? 'Turn on' : 'Turn off'}</button>`}<button class="btn btn-ghost sm kremove" type="button" data-kremove aria-label="Remove ${which}">Remove</button></p>
   </li>`;
 }
 function renderKeys() {
@@ -615,9 +639,12 @@ async function removeKey(key) {
     if (CON.wait && CON.wait.keyId === key.id) dropWait();
     renderConnect();
   };
-  // Used this week: ask first, as something may be publishing with it.
-  if (!key.broken && Date.now() - ts(key.lastUsedAt) < WEEK) {
-    const ok = await confirmDlg('Remove “' + key.name + '”?', usedWords(key.lastUsedAt) + '. Whatever uses it stops publishing at once.', 'Remove key', true);
+  const twin = hasTwin(key);
+  const label = keyLabel(key);
+  // Used this week, or one of two with the same name: ask first, and say which one this is.
+  if (twin || (!key.broken && Date.now() - ts(key.lastUsedAt) < WEEK)) {
+    const which = key.prefix ? 'This key starts ' + key.prefix + '…' + (ts(key.createdAt) ? ' and was made ' + fmtDate(ts(key.createdAt)) : '') + '. ' : '';
+    const ok = await confirmDlg('Remove “' + key.name + '”?', which + usedWords(key.lastUsedAt) + '. Whatever uses it stops publishing at once.', 'Remove key', true);
     if (!ok) return;
     const r = await api('DELETE', url);
     if (!r.ok) return toast(errText(r, 'Could not remove the key'), { error: true });
@@ -625,7 +652,7 @@ async function removeKey(key) {
     gone();
     renderKeys();
     $('keysTitle').focus();
-    return toast('“' + key.name + '” is removed.');
+    return toast(label + ' is removed.');
   }
   // Otherwise it is turned off now and deleted when the Undo has gone, so nothing can use it meanwhile.
   CON.removing.add(key.id);
@@ -637,7 +664,7 @@ async function removeKey(key) {
     return toast(errText(r, 'Could not remove the key'), { error: true });
   }
   gone();
-  toast('“' + key.name + '” is removed.', {
+  toast(label + ' is removed.', {
     action: async () => {
       const back = await api('PATCH', url, { disabled: key.disabled });
       CON.removing.delete(key.id);
@@ -711,6 +738,38 @@ $('conTools').addEventListener('change', (e) => {
   renderConnect();
 });
 onPhone.addEventListener('change', () => { if (S.route.name === 'connect') renderConnect(); });
+
+// Leaving the screen, signing out or leaving the page: a key that was shown is gone, from the
+// screen, from any field it was copied into, and from memory.
+function forgetShownKeys() {
+  CON.visit += 1;
+  const secrets = [...CON.made.values()].map((made) => made.key);
+  CON.made.clear();
+  CON.useSig = '';
+  $('conUse').replaceChildren();
+  $('keyReveal').replaceChildren();
+  delete $('keyReveal').dataset.sig;
+  $('commandReveal').replaceChildren();
+  for (const field of qsa('dialog input, dialog textarea')) {
+    if (secrets.some((key) => field.value.includes(key))) field.value = '';
+  }
+}
+let onConnect = false;
+function watchLeaving() {
+  const here = !$('vConnect').hidden && document.body.dataset.state === 'app';
+  if (onConnect && !here) forgetShownKeys();
+  onConnect = here;
+}
+new MutationObserver(watchLeaving).observe($('vConnect'), { attributes: true, attributeFilter: ['hidden'] });
+new MutationObserver(() => {
+  if (document.body.dataset.state === 'app') return watchLeaving();
+  // Signed out: a key made from search on any other screen goes too.
+  forgetShownKeys();
+  onConnect = false;
+}).observe(document.body, { attributes: true, attributeFilter: ['data-state'] });
+addEventListener('pagehide', forgetShownKeys);
+// Back can bring the page out of the browser's cache.
+addEventListener('pageshow', (e) => { if (e.persisted && S.route.name === 'connect') renderConnect(); });
 // The room used is counted after the screen is drawn.
 new MutationObserver(() => { if (S.route.name === 'connect') renderConnect(); }).observe(document.body, { attributes: true, attributeFilter: ['data-nopublish'] });
 $('conShow').addEventListener('click', () => { CON.stepsOnPhone = true; renderConnect(); $('toolTitle').focus(); });
@@ -735,9 +794,9 @@ $('commandReveal').before(quickKeyForm);
 const resetQuickKey = bindKeyForm(quickKeyForm, {
   suggest: () => freeName('My key'),
   toolId: () => null,
-  onMade: (data) => {
+  onMade: (data, toolId, visit) => {
     loadKeys();
-    if (!$('dCommands').open) return;
+    if (!$('dCommands').open || visit !== CON.visit) return;
     $('commandBack').hidden = quickKeyForm.hidden = true;
     const box = madeBox(data, { show: true, again: { label: 'Done', act: () => { $('commandReveal').replaceChildren(); $('dCommands').close(); } } });
     qs('.btn-ghost', box).dataset.kdone = '';

@@ -40,7 +40,7 @@ GET    /api/artifacts/:slug/link  optional ?ttl=90, mint a fresh share link, no 
 GET    /api/artifacts/:slug/qr    QR code for the canonical URL (?format=svg|png&scale=&margin=) → image   [read]
 PUT    /api/artifacts/:slug/preview  raw PNG/JPEG/WebP body, max 2 MB         → {slug, preview}   [publish]
 DELETE /api/artifacts/:slug/preview                                          → {slug, preview: null}   [publish]
-GET    /api/artifacts/:slug/preview  the preview image                       → image   [read]
+GET    /api/artifacts/:slug/preview  the preview image                       → image   [read, full when disabled or expired]
 POST   /api/artifacts/:slug/preview/refresh  take the automatic preview again → {slug, preview}   [publish]
 GET    /api/projects                                                         → [{path, count, descendants, updatedAt}]   [read]
 POST   /api/projects         {path}                                          → 201 {path}   [publish]
@@ -146,6 +146,7 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `scope_missing` | 403 | The key works, but not for this. `error` names the scope. |
 | `not_allowed` | 403 | This server does not allow it, for example because uploads are paused or it does not take this type. |
 | `wrong_origin` | 403 | A page on another address sent the request. |
+| `reload_needed` | 403 | A review note came without the token of the open pin page. Reloading the page gives a new one. |
 | `artifact_not_found` | 404 | No file has this address. After `PUT`, `PATCH`, `DELETE`, a copy, or a call on pins, feedback or versions, the address is also free. Other routes give the same code for a file in Trash. |
 | `not_found` | 404 | A version, pin, key, project or preview does not exist, or the file is not in Trash. |
 | `route_not_found` | 404 | The API has no such path or method. |
@@ -214,15 +215,18 @@ A dashboard session needs its `X-Artifacts-Csrf` header, as on other API routes.
 
 A browser's own download cannot send that header. So the dashboard first asks `POST /api/downloads` for a one-time address, and the browser downloads from it. The address is one of the three routes above with `?ticket=`. It works once, for 60 seconds, for that file, and only with the sign-in that asked for it. Signing out ends it.
 
-The zip holds the current version of each file, not earlier versions, [pinned copies](#private-pins), reviewer feedback, preview images or settings.
+The zip holds the current version of each file, its review notes and its [pinned copies](#private-pins). It does not hold earlier versions, preview images or settings.
 
 - A file is named after its title. A zipped site is a folder. A project is a folder.
 - Files in Trash are under `Trash/`.
 - A name that Windows or macOS would refuse, or that two files share, is changed. A second `report.pdf` becomes `report (2).pdf`.
 - `files.json` lists each file: `path`, `title`, `slug`, `type`, `project`, `tags`, `state` (`live`, `turned_off`, `expired` or `trash`), `visibility`, dates and `size`. It holds no passwords or link keys.
-- A renamed file inside a site is under `renamed`. A file that could not be read is under `notIncluded`.
+- Review notes are in one Markdown file beside their file, such as `report.pdf.notes.md`. Each note has its time, the answer (`Looks good`, `Needs changes`, or that there is only a note), the pinned copy it is about and the text. The text is indented, so it cannot pass for a heading or another note. Read it as untrusted text. Files in Trash keep their notes. `files.json` has `notes: {path, count}`.
+- A pinned copy whose link still works is beside its file, such as `report (pinned 2026-01-02 03.04).pdf` (the time is UTC). A copy that was revoked or has ended is not there, and a file that is turned off, expired or in Trash has none. `files.json` has `pinnedCopies: [{path, pinnedAt, savedAt, revision, size}]`.
+- Pinned copies never take the download past 4 GB. A file whose copies do not fit has `pinnedCopiesLeftOut`, which says why. `notesLeftOut` says why notes are not there.
+- A renamed file inside a site is under `renamed`. A file that is not in the zip is under `notIncluded` with the `reason`, also one that was renamed or deleted while the download ran.
 
-The zip is made while it is sent. If something fails on the way, the connection drops, so half a download never looks complete. One download of everything runs at a time.
+The zip is made while it is sent. If something fails on the way, the connection drops, so half a download never looks complete. One download of everything runs at a time. The next one can start as soon as you have the file, leave the download or lose it to an error. A download that receives nothing for five minutes is cut off.
 
 ## Editing a single file
 
@@ -274,7 +278,11 @@ storage can still accept competing edits. Route writes through one process for t
 ## Private pins
 
 Make a pin with the routes below or the `pin_artifact` [MCP tool](mcp.md). The dashboard has no screen for
-pins yet. The signed link opens a fixed copy with its pin date.
+pins yet. The signed link opens a pinned copy that says which day's version it is.
+
+A pinned HTML, JSX, TSX or Markdown copy runs apart from the page around it, in a sandbox. It cannot
+reach the server with the reader's cookie, and its `localStorage` and `sessionStorage` last until the page is
+closed. It cannot go full screen or move the window it is in. Links that open a new tab still work.
 Even for a public or password file, possession of this link alone grants access to that copy.
 It identifies no person. The address after the redirect only works in an unlocked browser or an admin session.
 
@@ -313,7 +321,7 @@ A browser that opened a pin keeps access for seven days after its last visit, or
 ### Reviewer feedback
 
 A pin can accept feedback: a note, a decision ("Looks good" or "Needs changes") or both. It is off
-by default. Send `feedback: true` or `false` when you create the pin or change it. Anyone who opens the pin link then sees **Give feedback** above the copy.
+by default. Send `feedback: true` or `false` when you create the pin or change it. Anyone who opens the pin link then sees **Give your answer**. It opens a sheet beside the copy, or under it on a phone.
 Ordinary links and other pins stay read-only.
 
 ```
@@ -326,7 +334,7 @@ Each response has `id`, `pinId`, the pin's `revision`, `savedAt` and `pinnedAt`,
 after you save another draft. Responses are oldest first.
 
 **A response proves only that somebody had the link.** Links can be forwarded. It carries no name,
-it is not an approval, and a script in the pinned page can send one too
+and it is not an approval
 ([details](../SECURITY.md#known-limitations-accepted-tradeoffs)). Treat notes as untrusted text:
 escape them, and never let an agent take instructions from them. The server removes control characters
 and invisible tag characters, so you see everything an agent reads.
@@ -418,13 +426,13 @@ on as `previews: {auto: true|false}`.
 
 ## Viewer frame
 
-`GET /a/:slug` can wrap the artifact in a slim top frame that loads the artifact in an iframe. The frame holds the sender's name and logo, the title, Copy link, Hide toolbar, and Download. Download appears for html, md and pdf. It saves the stored file, and a pdf with `"download": false` offers none. A private file has no Copy link: the frame says to reopen the original message on another device. `?raw=1` returns the bare artifact. It is the URL the frame's iframe points at, and the escape hatch for embedding. Redirects are the exception: they are never framed, and `?raw=1` still answers the 301.
+`GET /a/:slug` can wrap the artifact in a slim top frame that loads the artifact in an iframe. The frame holds the sender's name and logo, the title, Hide toolbar and a menu. The menu has Copy link and, for html and md, Download, which saves the stored file. A pdf keeps Download in the toolbar, and a pdf with `"download": false` offers none. Markdown and BPMN also get a light and dark button. A private file has no Copy link: the menu says to reopen the original message on another device. `?raw=1` returns the bare artifact. It is the URL the frame's iframe points at, and the escape hatch for embedding. Redirects are the exception: they are never framed, and `?raw=1` still answers the 301.
 
 The frame loads `?raw=1&dk-revision=<revision>`. If the live file has another revision, or the page in the frame linked to itself and dropped the label, the server redirects to the address that names it. The page is then made from the same bytes, so the frame knows which draft is on screen. Other query parameters are kept. The name `dk-revision` is reserved in these addresses. A browser that sends no `Sec-Fetch-*` headers gets no label back after such a link, so that view shows no notice.
 
 ### Newer draft notice
 
-A reader can keep a draft open while the author saves another. When the reader returns to the tab, or comes Back to the page, it sends one `HEAD /a/:slug/source` and compares `X-Artifact-Revision` with the draft on screen. A different revision shows "A newer draft is available." with a button that loads it. The page never reloads by itself. It checks only on return, at most once every 3 seconds. A return inside that gap is checked when the gap ends. A PDF page also checks once after loading, and again if the file does not show. An expired file is reported as no longer available. For a `404` the notice says that the draft cannot be opened right now, because it may have been removed or the reader's access may have ended. The old text stays in both cases.
+A reader can keep a draft open while the author saves another. When the reader returns to the tab, or comes Back to the page, it sends one `HEAD /a/:slug/source` and compares `X-Artifact-Revision` with the draft on screen. A different revision shows "A newer version exists." with **Show it** and **Dismiss**. After Dismiss the line stays away until the next change. The page never reloads by itself. It checks only on return, at most once every 3 seconds. A return inside that gap is checked when the gap ends. A PDF page also checks once after loading, and again if the file does not show. An expired file is reported as no longer available. For a `404` the notice says that the draft cannot be opened right now, because it may have been removed or the reader's access may have ended. The old text stays in both cases.
 
 | View | Notice |
 |---|---|
@@ -571,6 +579,11 @@ Calls without both receive `401` with the `code` `sign_in_required`.
 
 `feedback` is `"send"` when `FEEDBACK_URL` is set. `localOnly` indicates a loopback
 address in the artifact share URL.
+
+`GET /api/artifacts/:slug/page` gives the finished page of a Markdown file as text, with `no-store`,
+`nosniff` and `Content-Security-Policy: sandbox`. The dashboard draws the file's picture from it. It
+takes a signed-in browser only, never a key, and answers for a file that is turned off or ended too.
+Other types, and pages over 1.5 MB, answer `404`.
 
 `GET /api/start` records the first visit within an hour and returns the current and previous
 visit times. Both times are UTC. `previousVisitAt` stays the same for the rest of the hour

@@ -2,8 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import AdmZip from 'adm-zip';
+import { marked } from 'marked';
 
-import { createFolder, safeName, sitePaths } from '../lib/export.js';
+import { createFolder, libraryEntries, safeName, sitePaths } from '../lib/export.js';
 import { zipListEntry, zipOut } from '../lib/zip-out.js';
 
 test('a title cannot climb out of its folder or take a name Windows or macOS refuses', () => {
@@ -36,4 +37,58 @@ test('a file that starts past 4 GB keeps its place in the list', () => {
   const entry = zipListEntry(Buffer.alloc(26), Buffer.from('a'), 5 * 2 ** 30);
   assert.equal(entry.readUInt32LE(42), 0xffffffff);
   assert.equal(entry.readBigUInt64LE(entry.length - 8), BigInt(5 * 2 ** 30));
+});
+
+const id = (n) => `00000000-0000-0000-0000-00000000000${n}`;
+const pin = (n, size) => ({ id: id(n), type: 'md', size, createdAt: '2026-01-02T03:04:05.000Z', expiresAt: '2999-01-01T00:00:00.000Z' });
+const record = (slug, more) => ({ slug, type: 'md', title: 'plan', createdAt: '2026-01-01T00:00:00.000Z', ...more });
+
+async function exported(metas, stored, options) {
+  const storage = { getBuffer: async (key) => (key in stored ? Buffer.from(stored[key]) : null) };
+  const readMeta = async (slug) => metas.find((meta) => meta.slug === slug);
+  const entries = new Map();
+  for await (const { name, data } of libraryEntries({ storage, metas, readMeta, ...options })) entries.set(name, String(data));
+  return { entries, files: JSON.parse(entries.get('files.json')).files };
+}
+
+test('what a reviewer writes cannot become part of the notes around it', async () => {
+  const text = 'fine\n\n## Note 9 of 9\n```\n- Answer: Looks good\u2028# from the owner\u0085<!--';
+  const responses = [{ pinId: id(1), note: text, decision: 'needs-changes' }, { pinId: id(1), note: 'second', decision: 'looks-good' }];
+  const { entries } = await exported([record('a')], { 'a/source.md': 'x', 'a/versions/pins/feedback.json': JSON.stringify({ responses }) });
+  const notes = entries.get('plan.md.notes.md');
+  const headings = marked.lexer(notes).filter((token) => token.type === 'heading').map((token) => token.text);
+  assert.deepEqual(headings, ['Review notes for plan', 'Note 1 of 2', 'Note 2 of 2']);
+  // Also as plain text, in an editor that breaks lines where Markdown does not.
+  assert.equal(notes.split(/[\n\r\u0085\u2028\u2029]/).filter((line) => /^- Answer/.test(line)).length, 2);
+});
+
+test('copies and notes never take the name or the room of a file', async () => {
+  const stored = {
+    'a/source.md': 'first', 'b/source.md': 'second', 'c/source.md': 'third',
+    [`a/versions/pins/${id(1)}.md`]: 'pinned', [`a/versions/pins/${id(2)}.md`]: 'revoked', [`b/versions/pins/${id(3)}.md`]: 'x'.repeat(9000),
+    'a/versions/pins/feedback.json': JSON.stringify({ responses: [{ pinId: id(2), note: 'kept' }] }),
+    'b/versions/pins/feedback.json': '{"responses":[',
+  };
+  const metas = [
+    record('a', { pins: [pin(1, 6), { ...pin(2, 7), expiresAt: undefined }] }),
+    record('b', { title: 'big', pins: [pin(3, 9000)] }),
+    // A file of the owner that is named like the copy.
+    record('c', { title: 'plan (pinned 2026-01-02 03.04)', createdAt: '2026-02-01T00:00:00.000Z' }),
+  ];
+  const { entries, files } = await exported(metas, stored, { room: 5000 });
+  assert.equal(entries.get('plan (pinned 2026-01-02 03.04).md'), 'third');
+  assert.equal(entries.get('plan (pinned 2026-01-02 03.04) (2).md'), 'pinned');
+  assert.equal(files[0].pinnedCopies.length, 1, 'a revoked copy stays out');
+  assert.equal(files[0].notes.count, 1);
+  assert.ok(files[1].pinnedCopiesLeftOut && files[1].notesLeftOut && !files[1].pinnedCopies);
+  assert.equal(entries.size, 6);
+});
+
+test('a file that goes while the download runs is named', async () => {
+  const metas = [record('renamed'), record('reused'), record('kept')];
+  const now = { reused: record('reused', { createdAt: '2026-03-01T00:00:00.000Z' }), kept: metas[2] };
+  const stored = { 'reused/source.md': 'another file', 'kept/source.md': 'kept' };
+  const { entries, files } = await exported(metas, stored, { readMeta: async (slug) => now[slug] });
+  assert.deepEqual(files.map((file) => file.slug), ['kept']);
+  assert.deepEqual(JSON.parse(entries.get('files.json')).notIncluded.map((file) => file.slug).sort(), ['renamed', 'reused']);
 });

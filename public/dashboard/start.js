@@ -505,27 +505,24 @@ function copyInto(button, url, label, message) {
     return true;
   });
 }
+// The page itself, small, drawn the way the file page draws it (file.js). `source` is what was just
+// published, when it is still at hand.
 function paintPage(box, a, source) {
-  const show = (html) => {
-    if (!box.isConnected || typeof html !== 'string' || html.length > 1500000) return;
-    const frame = document.createElement('iframe');
-    frame.setAttribute('sandbox', '');
-    frame.setAttribute('aria-hidden', 'true');
-    frame.tabIndex = -1;
-    frame.title = '';
-    box.style.setProperty('--fit', box.clientWidth / 1000);
-    frame.addEventListener('load', () => frame.classList.add('in'));
-    frame.srcdoc = html;
-    box.appendChild(frame);
-  };
   if (a.preview) {
     box.innerHTML = `<div class="shotwrap">${pvImg(a, 'shot')}</div>`;
     return wirePreviews(box);
   }
-  if (a.type === 'html' && typeof source === 'string') return show(source);
-  if (a.type !== 'html' && a.type !== 'md') return;
-  const path = a.type === 'html' ? '/api/artifacts/' + encodeURIComponent(a.slug) + '/source' : '/a/' + a.slug + '?raw=1';
-  fetch(path, { headers: csrfHeader() }).then((r) => (r.ok ? r.text() : null)).then(show).catch(() => {});
+  if (!LIVE_TYPES.has(a.type)) return;
+  const doc = a.type === 'html' && typeof source === 'string' && source.length <= LIVE_BYTES
+    ? Promise.resolve(source).then(quietPage) : pageDocument(a.slug, a.type);
+  doc.then((html) => {
+    if (!box.isConnected || html === null) return;
+    const frame = safeFrame(html);
+    frame.setAttribute('aria-hidden', 'true');
+    box.style.setProperty('--fit', box.clientWidth / 1000);
+    frame.addEventListener('load', () => frame.classList.add('in'));
+    box.appendChild(frame);
+  }).catch(() => {});
 }
 // One published file, filling the dialog. The file page uses it too, for a copy.
 function fillTicket(el, a, mintedUrl, replaced, opts) {
