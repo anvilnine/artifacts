@@ -35,6 +35,7 @@
 <link rel="stylesheet" href="/dashboard/connect.css">
 <link rel="stylesheet" href="/dashboard/settings.css">
 <link rel="stylesheet" href="/dashboard/start.css">
+<link rel="stylesheet" href="/dashboard/answers.css">
 <style>{{BRAND_STYLE}}</style>
 </head>
 <body data-state="boot">
@@ -124,6 +125,7 @@
     <a class="brand" href="#library">{{MARK}}<span class="wm" data-product>{{PRODUCT}}</span></a>
     <nav class="nav" aria-label="Sections">
       <a href="#library" data-r="library" title="Library" id="navLibrary"><svg class="i" aria-hidden="true"><use href="#i-files"/></svg><span>Library</span><b class="n" id="nLib"></b></a>
+      <a href="#answers" data-r="answers" title="Answers" id="navAnswers" hidden><svg class="i" aria-hidden="true"><use href="#i-note"/></svg><span>Answers</span><b class="n" id="nAnswers"></b></a>
       <button class="navbtn projbtn" type="button" data-projects title="Projects" aria-label="Projects"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg><span>Projects</span></button>
       <button class="navbtn" type="button" data-commands aria-label="Search or run" title="Search or run" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>Search or run</span><kbd class="n" data-key="K"></kbd></button>
     </nav>
@@ -169,6 +171,7 @@
         </div>
         <p class="lib-notice" id="libNotice" role="note" hidden></p>
         <div id="startTop"></div>
+        <div class="seg soon-pick" id="soonPick" role="radiogroup" aria-label="Which endings to show" hidden><label><input type="radio" name="soon" value="week"><span>This week</span></label><label><input type="radio" name="soon" value="month"><span>Within 30 days</span></label></div>
         <div class="tools" id="libTools">
           <div class="search" role="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
             <label class="sr" for="search">Search files</label>
@@ -709,6 +712,7 @@
 </div></dialog>
 
 <script src="/dashboard/base.js"></script>
+<script src="/dashboard/answers.js"></script>
 <script src="/dashboard/search.js"></script>
 <script src="/dashboard/shell.js"></script>
 <script src="/dashboard/changes.js"></script>

@@ -33,10 +33,11 @@ const PRODUCT = ((qs('[data-product]') || {}).textContent || '').trim() || 'Drop
 // Routes: #library  #project/<path>  #unfiled  #a/<slug>  #connect  #settings[/<section>]
 // ---------------------------------------------------------------------------------------------
 const views = new Map([
+  ['answers', { label: 'Answers', icon: 'note', hint: 'Files with answers. New ones first.', has: a => a.feedbackCount > 0 }],
   ['recent', { label: 'Recent', icon: 'history', hint: 'Last 50 files opened or previewed in this browser.', has: a => recent.includes(a.slug) }],
   ['starred', { label: 'Starred', icon: 'star', hint: 'Files starred from the file menu in this browser.', has: a => stars.has(a.slug) }],
   ['unfiled', { label: 'No project', icon: 'inbox', hint: 'Files without a project.', has: a => !a.project }],
-  ['expiring', { label: 'Ends soon', icon: 'hourglass', hint: 'Files that end within 30 days.', has: expiring }],
+  ['expiring', { label: 'Ends soon', icon: 'hourglass', hint: 'Files and sent links that end soon.', has: endsSoon }],
   ['disabled', { label: 'Turned off', icon: 'off', hint: 'Turn a file on to make its link work again.', has: a => a.disabled }],
 ]);
 let recent = [], stars = new Set();
@@ -65,7 +66,8 @@ function toggleStar(a) {
   (fileElements.get(a.slug)?.querySelector('[data-file-menu]') || $('search')).focus();
 }
 
-$('railViews').innerHTML = [...views, ['trash', { label: 'Trash', icon: 'trash' }]].map(([key, view]) =>
+// "Answers" stands by Library, not among these: it is there only while something is unread.
+$('railViews').innerHTML = [...views, ['trash', { label: 'Trash', icon: 'trash' }]].filter(([key]) => key !== 'answers').map(([key, view]) =>
   `<a href="#${key}" data-r="${key}" title="${view.label}"${key === 'unfiled' ? ' data-drop=""' : ''} hidden>${ic(view.icon)}<span>${view.label}</span></a>`).join('');
 
 // The sidebar shows only what holds something: a new owner sees Library, Connect, Help and
@@ -154,6 +156,8 @@ function route(initial) {
   if (r.name === 'project') {
     for (let p = r.path; p; p = parentOf(p)) S.expanded.add(p);
   }
+  if (r.name !== 'expiring') SOON.week = false;
+  if (r.name === 'file') endCheer();
   S.route = r;
   S.hash = location.hash;
   if (r.name === 'trash' && document.body.dataset.state === 'app') loadTrash();
@@ -226,6 +230,7 @@ function renderAll() {
   else if (r.name === 'connect') { renderConnect(); title = 'Connect'; }
   else if (r.name === 'settings') { showSettings(r.section); title = 'Settings'; }
   document.title = title + ' · ' + PRODUCT;
+  syncAnswers();
   syncBulk();
   afterRender();
   renderStart();
@@ -297,8 +302,9 @@ $('tree').addEventListener('click', (e) => {
 function openProjectsSheet() {
   const box = document.createElement('div');
   const rows = [['#library', 'All files', S.items.length]];
+  if (unreadTotal()) rows.unshift(['#answers', 'Answers', unreadTotal()]);
   for (const [p, info] of S.projects) rows.push([projHash(p), pathLabel(p), info.descendants]);
-  for (const [key, view] of views) rows.push(['#' + key, view.label, S.items.filter(view.has).length]);
+  for (const [key, view] of views) if (key !== 'answers') rows.push(['#' + key, view.label, S.items.filter(view.has).length]);
   rows.push(['#trash', 'Trash', '']);
   box.innerHTML = `<label class="field"><input type="search" aria-label="Search project paths" placeholder="Search project paths" autocomplete="off"></label>
       <ul class="plist"></ul>
