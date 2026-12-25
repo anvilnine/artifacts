@@ -25,6 +25,7 @@
     <h1></h1>
     <pre></pre>
     <button type="button" hidden>Try again</button>
+    <a class="act quiet" hidden download>Download the file</a>
     <p class="lead">If someone shared this page with you, ask them for an updated link.</p>{{FOOTER}}
   </main>
 </div>
@@ -36,7 +37,8 @@
   </style>
 </template>
 <script type="application/json" id="__page">{{PROGRAM}}</script>
-<script type="module">
+<!-- The viewer itself may not arrive; then nothing below runs, and "Opening" would stay for good. -->
+<script type="module" onerror="document.getElementById('__loading').innerHTML='<p>This page did not finish loading.<br><br><button type=button onclick=location.reload()>Try again</button></p>'">
 import { openReactPage } from '{{RUNTIME}}';
 openReactPage({
   page: JSON.parse(document.getElementById('__page').textContent),

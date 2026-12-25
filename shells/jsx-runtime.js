@@ -51,15 +51,24 @@ export async function openReactPage({ page, errorLabel }) {
     errorPanel.querySelector('h1').textContent = errorLabel.trim().replace(/:$/, '');
     errorPanel.querySelector('pre').textContent = lineMessage(message, line);
     errorPanel.querySelector('button').hidden = !retry;
+    // The reader can take the file itself, where this address serves it. A pinned copy has another
+    // address, and its file there would be the newest one, so it gets no link.
+    const file = errorPanel.querySelector('a[download]');
+    if (file && retry && /^\/a\/[a-z0-9-]+$/.test(location.pathname)) {
+      file.href = location.pathname + '/source?download=1';
+      file.hidden = false;
+    }
     errorPanel.querySelector('.lead').hidden = retry;
     errorPanel.hidden = false;
   }
   const showLibraryError = () => showError('A library this page needs could not load.', undefined, true);
   const resolve = (target) => new URL(Object.hasOwn(importMap, target) ? importMap[target] : target, document.baseURI);
-  const outside = (target) => {
+  // A library that has to arrive over the network: one from elsewhere, or one Dropkiln serves. When
+  // it does not, the page is not at fault and another try can work.
+  const fetched = (target) => {
     try {
       const url = resolve(target);
-      return ['https:', 'http:'].includes(url.protocol) && url.origin !== location.origin;
+      return ['https:', 'http:'].includes(url.protocol) && (url.origin !== location.origin || url.pathname.startsWith('/viewer-assets/'));
     } catch {
       return false;
     }
@@ -71,7 +80,7 @@ export async function openReactPage({ page, errorLabel }) {
   });
   window.addEventListener('unhandledrejection', (event) => {
     const message = event.reason?.message || String(event.reason);
-    if (moduleLoadFailed(message) && page.imports?.some(({ target }) => outside(target))) showLibraryError();
+    if (moduleLoadFailed(message) && page.imports?.some(({ target }) => fetched(target))) showLibraryError();
     else showError(message, sourceLine(event.reason));
   });
   // The preview renderer takes a picture, and a picture of "Opening" is worse than none.
@@ -123,7 +132,7 @@ export async function openReactPage({ page, errorLabel }) {
         try { return message.includes(resolve(target).href); } catch { return false; }
       });
       if (linked) {
-        if (missingModule && outside(linked.target)) showLibraryError();
+        if (missingModule && fetched(linked.target)) showLibraryError();
         else showError(importMessage(linked.name), linked.line);
         return;
       }
@@ -132,14 +141,13 @@ export async function openReactPage({ page, errorLabel }) {
         const results = await Promise.allSettled(imports.map(({ target }) => import(target)));
         const failed = imports[results.findIndex((item) => item.status === 'rejected')];
         if (failed) {
-          if (outside(failed.target)) showLibraryError();
+          if (fetched(failed.target)) showLibraryError();
           else showError(importMessage(failed.name), failed.line);
           return;
         }
-        if (page.imports.some(({ target }) => outside(target))) {
-          showLibraryError();
-          return;
-        }
+        // No import of the page's own failed, so it was one of the libraries under them.
+        showLibraryError();
+        return;
       }
     }
     showError(message, line);
