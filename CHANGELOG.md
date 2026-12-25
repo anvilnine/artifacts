@@ -86,7 +86,7 @@
 ### Fixed
 
 - **Videos and sound can jump back and forth behind Cloudflare or another cache.** The cache dropped the part of the request that lets a player jump. In Chrome a video could not go back, and Safari did not play it. Files you already published work too, with no new upload.
-- A failed storage read could let an upload exceed a file or storage limit. The server now refuses the upload with `409` and `usage_unavailable` until it can count every file. It reuses unchanged records and counts storage once for [the usage page and report](docs/api.md).
+- The server reuses unchanged records for [storage limits and usage reports](docs/deploy.md#limits). If a listing or record read fails, a limited upload answers `409` with `usage_unavailable`. A missing source counts as damaged and can still be replaced.
 - Claude Code gets the link back after it publishes or updates a file. It reads only the structured part of a result, and that part had no link in it since 1.8.0.
 - React files can use standard imports, named exports and TypeScript hook types. Failed pages show the missing import or source error, with a line number when available.
 - On a full library the dashboard sent an upload twice and marked a free address as invalid.

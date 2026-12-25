@@ -414,9 +414,14 @@ value the server cannot read stops it at start. **Settings → Room left** shows
 at a time. These limits cover one process, so replicas sharing a store can go over them together.
 
 The server checks storage for changes before each limited upload. It keeps counts in memory and
-rebuilds them after a restart or a failed count. If storage cannot supply a complete count, the upload
-answers `409` with `usage_unavailable`. Other files still open. Check that the server can list the
-store and read the records and their content, then retry the upload.
+rebuilds them after a restart or a failed count. If the server cannot list the files or read a record,
+it refuses the upload with `409` and `usage_unavailable`. Other files still open.
+
+If the record is there but the server cannot measure its content, the file still takes a place.
+The server logs the affected key and uses the best size it knows. Other uploads can continue.
+You can repair a missing source with [a replacement](api.md#editing-a-single-file), move the file to Trash
+or delete it. On local disk, replacing a file keeps its permissions. If the server cannot read it,
+check those permissions. During a long upload, the usage page shows the count from before the upload.
 
 An upload may ask for a few KB more than it ends up using, and a replacement needs room for the new file
 before the old one goes. Changes to details, such as a longer title or a move to Trash, count but are never
