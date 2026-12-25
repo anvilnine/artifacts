@@ -91,6 +91,9 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
 .rows .acts-row { gap: var(--s1); margin-top: var(--s2); }
 /* A row of quiet buttons lines its words up with the text above, also on the lines it wraps to. */
 .rows .acts-row:has(> .btn-ghost:first-child) { margin-left: calc(var(--s3) * -1); }
+/* Four buttons do not fit one line of this panel: Copy takes its own, the quiet three share the next. */
+.rows [data-act=pin-copy] { flex: 1 0 100%; }
+.rows [data-act=pin-date] { margin-left: calc(var(--s3) * -1); }
 .side .rows:has(+ .btn-ghost) { margin-bottom: 0; }
 .rows li > .btn-ghost, .panel > .btn-ghost { margin: var(--s1) 0 0 calc(var(--s3) * -1); }
 .keep .field { margin-top: var(--s2); }
