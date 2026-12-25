@@ -396,6 +396,10 @@ file asks for its password.
 Signing out does not close files or pins you already opened in that browser. They can stay open there for up to
 7 days. Rotate a file's link to end that sooner.
 
+### The agent pages as files
+
+Something that answers for a server while it sleeps needs `/llms.txt`, `/openapi.json` and `/robots.txt` as files. From a checkout or the Docker image, run `BASE_URL=https://desk.example.org node scripts/agent-docs.mjs <folder>`, with the same settings as the server (`ALLOWED_TYPES`, `UPLOAD_MAX_MB`, `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB`, `APP_MAX_MB`, `AGENT_DOCS`). The files are what that server answers, byte for byte, when `BASE_URL` is not localhost. It starts no server and opens no storage. The address stands in the files only as you gave it, so one run with a stand-in address serves many servers if each request puts its own address in its place. Give `scheme://host` or `scheme://host:port` in lower case, without a path or a default port. Write the files again after an upgrade or a change of those settings.
+
 ### Limits
 
 Every setting here is optional. Leave them all unset to keep the built-in limits.

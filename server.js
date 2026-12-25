@@ -55,7 +55,7 @@ import { createZipSites, siteRoot } from './lib/zip-site.js';
 import { readZipEntry } from './lib/zip-entry.js';
 import { libraryEntries } from './lib/export.js';
 import { zipOut } from './lib/zip-out.js';
-import { llmsTxt, openApi } from './lib/agent-docs.js';
+import { agentDocsOn, agentPages, BUILT_IN, describedServer, robotsTxt } from './lib/agent-docs.js';
 import { createConfigStore } from './lib/config.js';
 import { createConnectRoutes } from './lib/connect-routes.js';
 import { createFeedback, httpUrl } from './lib/feedback.js';
@@ -152,12 +152,13 @@ if (process.env.FEEDBACK_URL?.trim() && !FEEDBACK_URL) {
 }
 const sendFeedback = createFeedback(FEEDBACK_URL);
 // /llms.txt and /openapi.json tell a stranger how to use this server. On unless turned off.
-const AGENT_DOCS = (process.env.AGENT_DOCS || 'on').trim().toLowerCase();
-if (!['on', '1', 'true', 'off', '0', 'false'].includes(AGENT_DOCS)) {
-  console.error('AGENT_DOCS must be on or off.');
+let AGENT_DOCS_ON;
+try {
+  AGENT_DOCS_ON = agentDocsOn(process.env);
+} catch (err) {
+  console.error(err.message);
   process.exit(1);
 }
-const AGENT_DOCS_ON = ['on', '1', 'true'].includes(AGENT_DOCS);
 const OWNER_OPEN_TTL_MS = 5 * 60 * 1000;
 const TRUST_PROXY = (process.env.TRUST_PROXY || 'none').toLowerCase(); // none | cloudflare | xff
 
@@ -988,7 +989,7 @@ const ZIP_ALLOWED_EXT = new Set([
 // Files permitted by exact basename — covers extensionless/dotfile build
 // artifacts (Flutter's `NOTICES` license bundle and `.last_build_id` marker).
 const ZIP_ALLOWED_NAMES = new Set(['NOTICES', '.last_build_id']);
-const { files: ZIP_MAX_FILES, bytes: ZIP_MAX_UNCOMPRESSED } = limits.zipMax(2000, 100 * 1024 * 1024);
+const { files: ZIP_MAX_FILES, bytes: ZIP_MAX_UNCOMPRESSED } = limits.zipMax(BUILT_IN.zipFiles, BUILT_IN.zipUnpackedBytes);
 
 // Validates the archive is a hostable static site and returns {relPath, entry}
 // pairs, with a single shared top-level folder stripped if present.
@@ -1439,7 +1440,7 @@ const roomFor = (content, isNew) => ({ files, record }, work) =>
 // Both addresses, because a link on the dashboard's address is sent on to the artifact address.
 const loops = (target, slug) => [ARTIFACT_URL, BASE_URL].some((base) => pointsAtOwnSlug(target, slug, base));
 
-const JSON_MAX_BYTES = 10 * 1024 * 1024;
+const JSON_MAX_BYTES = BUILT_IN.jsonBytes;
 
 async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false } = {}) {
   const ttlMs = capLifetime(input.ttl);
@@ -3334,10 +3335,9 @@ app.post('/api/artifacts', requireAuth('publish'), async (req, res, next) => {
   }
 });
 
-const ZIP_UPLOAD_BYTES = 50 * 1024 * 1024;
 const zipBody = express.raw({
   type: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'],
-  limit: limits.uploadMax(ZIP_UPLOAD_BYTES),
+  limit: limits.uploadMax(BUILT_IN.zipBytes),
 });
 
 // Runs before the body is read, so a format this server refuses is named as the reason even when
@@ -5255,44 +5255,26 @@ app.get('/favicon.ico', (req, res) => {
 });
 
 app.get('/robots.txt', (req, res) => {
-  // An agent's page reader may obey this file, and it has to reach the two descriptions.
-  const open = AGENT_DOCS_ON && !origins.isContentHost(req) ? 'Allow: /llms.txt\nAllow: /openapi.json\n' : '';
-  res.type('text/plain').send(`User-agent: *\n${open}Disallow: /\n`);
+  res.type('text/plain').send(robotsTxt(AGENT_DOCS_ON && !origins.isContentHost(req)));
 });
 
 // With CONTENT_URL set these answer on the dashboard's address only, as servedOnContentHost leaves
 // them out. They read nothing but the settings, so they say the same while uploads are paused.
 if (AGENT_DOCS_ON) {
-  const described = {
-    baseUrl: BASE_URL,
-    types: limits.settings.types ?? [...TYPES, 'zip'],
-    limits: {
-      // With no upload limit of its own, the text limit holds the whole JSON request.
-      wholeRequest: !limits.settings.uploadBytes,
-      text: limits.uploadMax(JSON_MAX_BYTES),
-      pdf: limits.uploadMax(PDF_MAX_BYTES),
-      zip: limits.uploadMax(ZIP_UPLOAD_BYTES),
-      zipFiles: ZIP_MAX_FILES,
-      zipUnpacked: ZIP_MAX_UNCOMPRESSED,
-      app: limits.uploadMax(appMaxBytes()),
-      preview: limits.uploadMax(PREVIEW_MAX_BYTES),
-    },
-  };
+  const described = describedServer({ env: process.env, limits, baseUrl: BASE_URL });
   // A BASE_URL on localhost, which is also what an unset one says, is right for a reader on this
   // computer only. Anyone else is told that no address is set, and never to look on their own.
   const localBase = LOCAL_NAME.test(hostOf(BASE_URL));
   const elsewhere = (req) => !LOCAL_NAME.test(hostOf(`http://${req.headers.host}`)) ||
     ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'cf-connecting-ip'].some((name) => req.headers[name] !== undefined);
-  const unnamed = { ...described, baseUrl: null };
-  const answer = (type, build) => {
-    const [own, others] = [build(described), build(unnamed)];
-    return (req, res) => {
-      res.set({ 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'Content-Type': type });
-      res.send(localBase && elsewhere(req) ? others : own);
-    };
+  const own = agentPages(described);
+  const others = localBase ? agentPages({ ...described, baseUrl: null }) : own;
+  const answer = (name, type) => (req, res) => {
+    res.set({ 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'Content-Type': type });
+    res.send(localBase && elsewhere(req) ? others[name] : own[name]);
   };
-  app.get('/llms.txt', answer('text/plain; charset=utf-8', llmsTxt));
-  app.get('/openapi.json', answer('application/json; charset=utf-8', (server) => JSON.stringify(openApi(server))));
+  app.get('/llms.txt', answer('llms.txt', 'text/plain; charset=utf-8'));
+  app.get('/openapi.json', answer('openapi.json', 'application/json; charset=utf-8'));
 }
 
 app.get('/healthz', (req, res) => {
