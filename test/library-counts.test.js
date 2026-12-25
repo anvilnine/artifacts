@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, writeFile } from 'node:fs/promises';
+import { chmod, writeFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -52,7 +52,8 @@ test('a warm count notices another writer and a changed source under the same re
   await other.deleteSlug('two');
   assert.equal((await limits.usage()).files, 1);
   await other.delete('one/source.md');
-  await assert.rejects(limits.write({ bytes: 1 }, assert.fail), { code: 'usage_unavailable' });
+  await limits.write({ bytes: 1 }, async () => {});
+  assert.equal((await limits.usage()).damaged, 1);
 });
 
 test('mixed changes match a cold count after each step and across a restart', async t => {
@@ -151,4 +152,89 @@ test('the report shares one count and only reports the source of a baked page', 
   assert.deepEqual([lists, reads], [1, 2]);
   await limits.write({ bytes: 1 }, async () => {});
   assert.equal(reads, 2);
+});
+
+test('one missing source leaves room to publish, replace, trash and remove it', async t => {
+  const server = await startServer({ MAX_LIVE_FILES: '5', STORAGE_LIMIT_MB: '5' });
+  t.after(() => server.stop());
+  const publish = slug => server.api('POST', '/api/artifacts', { slug, type: 'md', content: 'abc' });
+  const usage = async () => (await (await server.api('GET', '/api/usage')).json()).limits;
+  const broken = '/api/artifacts/broken';
+  const file = path.join(server.dataDir, 'artifacts', 'broken', 'source.md');
+  await publish('broken');
+  const good = await usage();
+  await chmod(file, 0);
+  const unreadable = await usage();
+  assert.equal(unreadable.damaged, 1);
+  assert.equal(unreadable.bytes, good.bytes);
+  assert.equal((await publish('beside')).status, 201);
+  // Replacing unreadable bytes cannot save a version of them.
+  assert.equal((await server.api('PATCH', broken + '/versions', { limit: 1 })).status, 200);
+  assert.equal((await server.api('PUT', broken, { type: 'md', content: 'readable' })).status, 200);
+  // Replacing bytes preserves the operator's file permissions.
+  assert.equal((await usage()).damaged, 1);
+  await chmod(file, 0o600);
+  assert.equal(await (await server.api('GET', broken + '/source')).text(), 'readable');
+  assert.equal((await usage()).damaged, 0);
+  await unlink(file);
+  assert.equal((await publish('other')).status, 201);
+  assert.equal((await usage()).damaged, 1);
+  assert.equal((await server.api('PUT', broken, { type: 'md', content: 'new', expectedRevision: null })).status, 200);
+  assert.equal((await usage()).damaged, 0);
+  await unlink(file);
+  assert.equal((await server.api('POST', broken + '/trash')).status, 200);
+  assert.equal((await publish('more')).status, 201);
+  const [trashed] = await (await server.api('GET', '/api/trash')).json();
+  assert.equal((await server.api('DELETE', '/api/trash/broken?trashedAt=' + trashed.trashedAt)).status, 200);
+});
+
+test('old sites and damaged folders reuse their measured sizes', async () => {
+  const storage = await createAt(await tmpDir());
+  await storage.put('old/meta.json', JSON.stringify({ slug: 'old', type: 'zip' }));
+  await storage.put('old/site/index.html', 'body');
+  await storage.put('bad/meta.json', '{');
+  await storage.put('bad/source.md', 'abc');
+  let reads = 0;
+  const { head } = storage;
+  storage.head = key => { reads++; return head(key); };
+  const limits = createLimits({ storage, env: { STORAGE_LIMIT_MB: '10' },
+    listMetas: rows => rows.map(({ slug, buffer }) => slug === 'bad' ? { slug, record: '{', damaged: true } : JSON.parse(buffer)) });
+  const first = await limits.usage();
+  const cold = reads;
+  assert.ok(first.bytes >= 4 * 4096);
+  assert.deepEqual(await limits.usage(), first);
+  assert.equal(reads, cold);
+});
+
+test('a failed content HEAD keeps the stored size and logs the key once, then recovers', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const meta = { slug: 'build', type: 'apk', app: { size: 600000 } };
+  let readable = false;
+  const storage = { async head() { if (!readable) throw new Error('unavailable'); return { size: 600000 }; } };
+  const limits = createLimits({ storage, env: { STORAGE_LIMIT_MB: '1' }, listMetas: async () => [meta] });
+  const broken = await limits.usage();
+  assert.equal(broken.damaged, 1);
+  await assert.rejects(limits.write({ bytes: 500000 }, assert.fail), { code: 'no_room_storage' });
+  await limits.write({ bytes: 1 }, async () => {});
+  assert.equal(warn.mock.calls.length, 1);
+  assert.ok(warn.mock.calls[0].arguments.includes('build/source.apk'));
+  readable = true;
+  assert.deepEqual(await limits.usage(), { ...broken, damaged: 0 });
+});
+
+test('usage can finish while an upload waits on storage', async () => {
+  const limits = createLimits({ env: { MAX_LIVE_FILES: '2' }, storage: {}, listMetas: async () => [] });
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  const upload = limits.write({ isNew: true }, () => {
+    started.resolve();
+    return finish.promise;
+  });
+  await started.promise;
+  try {
+    const result = await Promise.race([limits.usage({ detail: true }), new Promise(resolve => setImmediate(resolve))]);
+    assert.equal(result?.files, 0);
+  } finally {
+    finish.resolve();
+    await upload;
+  }
 });

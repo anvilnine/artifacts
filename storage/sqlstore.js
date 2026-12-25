@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 
 import { assertSafeKey } from './index.js';
-import { reuseRecord } from './read-many.js';
+import { checkRecord, reuseRecord } from './read-many.js';
 
 function toBuffer(data) {
   return typeof data === 'string' ? Buffer.from(data) : Buffer.from(data);
@@ -103,10 +103,7 @@ export function makeSqlStore(driver) {
       if (needed.length) {
         for (const { slug, buffer } of await driver.listMetas(needed)) rows.get(slug).buffer = buffer;
       }
-      for (const row of records) {
-        if (row.buffer?.length !== row.sizes.get(`${row.slug}/meta.json`)) throw new Error('Record changed during count');
-      }
-      return records;
+      return records.map(row => checkRecord(row, row.sizes.get(`${row.slug}/meta.json`)));
     },
 
     async listKeys(folder) {

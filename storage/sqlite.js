@@ -94,7 +94,10 @@ export async function create() {
     },
 
     listMetas(keys) {
-      if (keys) return keys.map(key => ({ slug: slugFromMetaKey(key), buffer: Buffer.from(getStmt.get(key).data) }));
+      if (keys) return keys.flatMap(key => {
+        const row = getStmt.get(key);
+        return row ? [{ slug: slugFromMetaKey(key), buffer: Buffer.from(row.data) }] : [];
+      });
       const out = [];
       for (const row of listStmt.all()) {
         const slug = slugFromMetaKey(row.key);

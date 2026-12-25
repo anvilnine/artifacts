@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto';
 
 import { AwsClient } from 'aws4fetch';
 
-import { readRecords, reuseRecord } from './read-many.js';
+import { checkRecord, readRecords, reuseRecord } from './read-many.js';
 import { assertSafeKey, STORAGE_TIMEOUT_MS } from './index.js';
 
 // Mirror of server.js SLUG_RE — used to skip anything in a bucket that is not an artifact
@@ -107,15 +107,23 @@ export async function create() {
   // slow reader holds the response open and a deadline here would cut a healthy download in
   // half. It gets sendForStream below, which puts the same deadline on the wait for the
   // response headers and none on the body.
-  // The hosted store has one writer and returns sizes without ETags. Forget its
-  // copy on every attempted change, even if the reply was lost.
+  // Older hosted stores have no ETags in LIST. A failed write can still land
+  // after the next GET, so that slug needs fresh reads for the rest of this run.
   const hosted = process.env.HOSTED === '1';
   const stamps = new Map();
+  const uncertain = new Set();
+  let manyAssets = false;
   async function send(url, init = {}, changedKey) {
+    let response;
     try {
-      return await client.fetch(url, { ...init, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) });
+      response = await client.fetch(url, { ...init, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) });
+      return response;
     } finally {
-      if (stamps.size && changedKey) stamps.delete(changedKey.split('/')[0]);
+      if (hosted && changedKey) {
+        const slug = changedKey.split('/')[0];
+        stamps.delete(slug);
+        if (!response?.ok && !(init.method === 'DELETE' && response?.status === 404)) uncertain.add(slug);
+      }
     }
   }
 
@@ -285,44 +293,61 @@ export async function create() {
       await drain(res);
     },
 
-    async listMetas({ strict = false, previous } = {}) {
-      if (!previous) {
-        return readRecords(await listSlugs(), async slug => {
+    async listMetas({ strict = false, previous, width } = {}) {
+      // Keep the original one-round list without limits. For an asset-heavy
+      // store, a normal list can also skip walking every site directory.
+      if (!previous || (!strict && (!previous.size || manyAssets))) {
+        const slugs = await listSlugs();
+        return readRecords(slugs, async slug => {
           const buffer = await this.getBuffer(`${slug}/meta.json`);
           return buffer && { slug, buffer };
-        }, strict);
+        }, strict, width ?? (previous ? 128 : slugs.length));
       }
       // One paged LIST supplies both record validators and content lengths.
       // Keep only the keys needed for counting, even on a site with many assets.
       const rows = new Map();
+      let assets = 0;
       for await (const xml of listPages(prefix, undefined, true)) {
         for (const [, block] of xml.matchAll(/<Contents>(.*?)<\/Contents>/gs)) {
           const key = decodeXml(block.match(/<Key>(.*?)<\/Key>/s)?.[1] ?? '');
           if (!key || !key.startsWith(prefix)) throw new Error('Missing storage key');
           const relative = key.slice(prefix.length);
           const [slug, file] = relative.split('/', 2);
-          if (!SLUG_LIKE.test(slug) || !file || file.startsWith('site')) continue;
+          if (!SLUG_LIKE.test(slug) || !file) continue;
           const size = Number(block.match(/<Size>(\d+)<\/Size>/)?.[1]);
           if (!Number.isSafeInteger(size)) throw new Error('Missing storage size');
-          if (!rows.has(slug)) rows.set(slug, { slug, sizes: new Map() });
+          if (!rows.has(slug)) rows.set(slug, { slug, sizes: new Map(), sites: new Map(), total: 0, objects: 0 });
           const row = rows.get(slug);
+          row.total += size;
+          row.objects++;
+          // Keep a total per site, not a key for every asset.
+          if (file === 'site' || file.startsWith('site-')) {
+            assets++;
+            const folder = `${slug}/${file}`;
+            if (!row.sites.has(folder)) row.sites.set(folder, { size: 0, files: 0 });
+            const site = row.sites.get(folder);
+            site.size += size;
+            site.files++;
+            continue;
+          }
           row.sizes.set(relative, size);
           if (relative !== `${slug}/meta.json`) continue;
           row.size = size;
           row.stamp = block.match(/<ETag>(.+?)<\/ETag>/s)?.[1];
-          if (!row.stamp && hosted) {
+          if (!row.stamp && hosted && !uncertain.has(slug)) {
             if (!stamps.has(slug)) stamps.set(slug, {});
             row.stamp = stamps.get(slug);
           }
         }
       }
+      manyAssets = assets > 1000;
       for (const slug of stamps.keys()) if (!rows.has(slug)) stamps.delete(slug);
       return readRecords([...rows.values()].filter(row => row.size !== undefined), async row => {
         const cached = reuseRecord(row, previous.get(row.slug));
         if (cached.buffer) return cached;
         row.buffer = await this.getBuffer(`${row.slug}/meta.json`);
-        if (row.buffer?.length !== row.size) throw new Error('Record changed during count');
-        return row;
+        const fresh = checkRecord(row, row.size);
+        return fresh.changing ? fresh : reuseRecord(fresh, previous.get(row.slug));
       }, strict);
     },
 
