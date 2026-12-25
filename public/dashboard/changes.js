@@ -210,7 +210,7 @@ function reportChanges(left, changed, undoable, op) {
   $('batchList').innerHTML = left.map((item) => reportRow(op.rename ? { ...item, hint: '' } : item)).join('');
   $('batchList').scrollTop = 0;
   undo.hidden = !undoable;
-  undo.textContent = 'Undo ' + plural(undoable, 'change');
+  undo.textContent = 'Undo the ' + (undoable === 1 ? 'one change' : undoable);
   again.hidden = !unknown && !retry;
   again.textContent = unknown ? 'Check again' : retry === left.length ? 'Try again' : 'Try ' + retry + ' again';
   again.className = 'btn ' + (op.remove && !unknown ? 'btn-danger solid' : 'btn-blue');
@@ -249,18 +249,22 @@ function changeMany(list, op) {
       deriveProjects();
       renderAll();
       const done = items.filter((item) => item.done && item.saved).map((item) => item.saved);
-      const undo = op.undo && done.length && (!op.canUndo || op.canUndo(done))
-        ? () => op.undo(done.map((a) => ({ ...a, updatedAt: latestStamp(a) }))) : null;
+      const back = op.undoable ? op.undoable(done) : done;
+      const undo = op.undo && back.length && (!op.canUndo || op.canUndo(done))
+        ? () => op.undo(back.map((a) => ({ ...a, updatedAt: latestStamp(a) }))) : null;
       if (!left.length) {
         const message = typeof op.message === 'function' ? op.message(done) : op.message;
         if (message) toast(message, undo ? { action: undo } : undefined);
         return true;
       }
       changeStatus('', 0, 0);
-      const choice = await reportChanges(left, items.filter((item) => item.done).length, undo ? done.length : 0, op);
+      const choice = await reportChanges(left, items.filter((item) => item.done).length, undo ? back.length : 0, op);
       if (choice !== 'retry') {
+        // What did change is let go, so the next press acts on what did not.
+        for (const item of items) if (item.done && S.sel.delete(item.a.slug)) markPicked(item.a.slug);
+        syncBulk();
         if (choice === 'undo') undo();
-        else if (undo) toast(plural(done.length, 'file') + ' changed.', { action: undo });
+        else if (undo) toast(plural(back.length, 'file') + ' changed.', { action: undo });
         return false;
       }
       checking = left.some((item) => item.unknown);
@@ -356,18 +360,31 @@ function tagFiles(list, tag) {
   });
 }
 
-// Who can open them. Undo only when every one of them was public: a password cannot be read back,
-// and a private link that was sent before does not come back.
+// Who can open them. Closing them has an Undo only when every one was public, since a password
+// cannot be read back. Opening them to everyone always has one.
 async function changeAccess(list, visibility, password) {
-  const wasPublic = new Set(list.filter((a) => (a.visibility || 'public') === 'public').map((a) => a.slug));
+  const before = new Map(list.map((a) => [a.slug, a.visibility || 'public']));
   const words = { private: 'private', password: 'protected with a password', public: 'public' }[visibility];
   return changeMany(list, {
     visibility,
     patch: () => (password ? { visibility, password } : { visibility }),
     doing: 'Making ' + plural(list.length, 'file') + ' ' + words,
     message: (done) => fileNames(done) + (done.length === 1 ? ' is' : ' are') + ' now ' + words + '.',
-    canUndo: (done) => visibility !== 'public' && done.every((a) => wasPublic.has(a.slug)),
-    undo: (done) => changeAccess(done, 'public'),
+    canUndo: (done) => visibility === 'public' || done.every((a) => before.get(a.slug) === 'public'),
+    undoable: (done) => (visibility === 'public' ? done.filter((a) => before.get(a.slug) !== 'public') : done),
+    undo: (done) => (visibility === 'public' ? closeAgain(done, before) : changeAccess(done, 'public')),
+  });
+}
+// Takes back a change to public. A password is gone, so those files become private; and a private
+// link sent before stays off (the server ends it when a file leaves private).
+function closeAgain(list, before) {
+  const had = list.filter((a) => before.get(a.slug) === 'password').length;
+  return changeMany(list, {
+    visibility: 'private',
+    patch: () => ({ visibility: 'private' }),
+    doing: 'Making ' + plural(list.length, 'file') + ' private',
+    message: (done) => fileNames(done) + (done.length === 1 ? ' is' : ' are') + ' private again. Copy new links: the ones sent before stay off.'
+      + (had ? ' ' + plural(had, 'file') + ' had a password, so set it again.' : ''),
   });
 }
 async function askAccess(list) {
