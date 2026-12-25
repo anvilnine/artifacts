@@ -13,13 +13,27 @@ import { brandingPatchFromFlags } from './lib/branding.js';
 import { previewReach } from './lib/social.js';
 import { PREVIEW_MAX_BYTES, sniffImageType } from './lib/preview.js';
 import { artifactExpired } from './lib/expiry.js';
+import { KEY_IS_DEAD, savedConnection } from './lib/profiles.js';
+import { safeLine, safeText } from './lib/safe-text.js';
 import { createStorage } from './storage/index.js';
+
+// Set once it is known, so that no answer that repeats it can bring it to the screen.
+let key;
+// Every command prints through these: most lines hold something a server wrote.
+const console = {
+  log: (...parts) => globalThis.console.log(...parts.map((part) => safeLine(part, key))),
+  error: (...parts) => globalThis.console.error(...parts.map((part) => safeLine(part, key))),
+  // For a text of several lines.
+  block: (text) => globalThis.console.log(safeText(text, key)),
+};
 
 const USAGE = `Publish to a self-hosted Dropkiln instance.
 
 Usage:
   artifacts --help
   artifacts --version
+  artifacts connect <address> [--only agent] [--expires 30d] [--no-browser] [--dry-run]
+  artifacts disconnect <address> [--local-only] [--dry-run]
   artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable]
   artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
   artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
@@ -51,6 +65,9 @@ Usage:
 
 Maintenance (runs on the server host against its own storage, not over HTTP):
   artifacts sweep [--apply] [--older-than <hours>]
+
+connect lets Claude Code, Codex and OpenCode on this computer publish to your server. You allow it
+once in the browser and never handle a key. disconnect undoes all of it.
 
 --json on deploy, publish, update and delete prints one result or error. With or
 without it, exit 3 means the server confirmed a missing artifact. --upsert creates only on that response.
@@ -145,6 +162,10 @@ const parser = {
     notes: { type: 'string' },
     'require-installable': { type: 'boolean' },
     clear: { type: 'boolean' },
+    only: { type: 'string' },
+    'no-browser': { type: 'boolean' },
+    'dry-run': { type: 'boolean' },
+    'local-only': { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
     version: { type: 'boolean' },
   },
@@ -167,7 +188,7 @@ if (opts.json && !JSON_COMMANDS.includes(command)) {
 }
 
 if (opts.help) {
-  console.log(opts.json ? JSON.stringify({ usage: USAGE }) : USAGE);
+  console.block(opts.json ? JSON.stringify({ usage: USAGE }) : USAGE);
   process.exit(0);
 }
 if (opts.version) {
@@ -176,9 +197,18 @@ if (opts.version) {
   process.exit(0);
 }
 if (!command) {
-  console.log(USAGE);
+  console.block(USAGE);
   process.exit(1);
 }
+
+// These use the saved connection only, never --key or ARTIFACTS_API_KEY.
+if (['connect', 'disconnect', 'mcp-stdio'].includes(command)) {
+  const { runConnect } = await import('./lib/connect-cli.js');
+  process.exit(await runConnect(command, args, opts));
+}
+// Otherwise `delete x --dry-run` would delete.
+const connectOnly = ['only', 'no-browser', 'dry-run', 'local-only'].find((name) => opts[name] !== undefined);
+if (connectOnly) fail(`--${connectOnly} requires connect or disconnect`);
 
 const expectedRevision = opts['expected-revision'];
 if (expectedRevision !== undefined && command !== 'update') fail('--expected-revision requires update of a single file');
@@ -191,13 +221,22 @@ if (opts.ttl !== undefined) {
   if (!opts.ttl) fail('--ttl requires a number of days or never');
 }
 
-const url = (opts.url || process.env.ARTIFACTS_URL || '').replace(/\/$/, '');
-const key = opts.key || process.env.ARTIFACTS_API_KEY;
+let url = (opts.url || process.env.ARTIFACTS_URL || '').replace(/\/$/, '');
+key = opts.key || process.env.ARTIFACTS_API_KEY;
+// Without a key of its own, a command uses the connection `artifacts connect` saved for this address.
+let saved = null;
+if (!key && command !== 'sweep') {
+  saved = await savedConnection(url).catch((err) => fail(err.message));
+  if (saved) ({ origin: url, key } = saved);
+  // This switch would send the saved key to a server with a false certificate, as connect never does.
+  if (saved) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+}
 
 async function request(apiPath, options) {
   if (!url) fail('Pass --url or set ARTIFACTS_URL to the server address.');
   try {
-    return await fetch(url + apiPath, options);
+    // A saved key goes to its own server only.
+    return await fetch(url + apiPath, saved ? { ...options, redirect: 'manual' } : options);
   } catch {
     fail(`Check ARTIFACTS_URL because the server at ${url} could not be reached.`);
   }
@@ -209,14 +248,25 @@ function failResponse(res, body, exitCode = 1) {
   let detail;
   try { detail = JSON.parse(body); } catch {}
   let message = `${res.status} ${res.statusText}: ${installHint(detail?.error || body.trim())}`;
-  if (res.status === 401) message = 'Check ARTIFACTS_API_KEY because the server refused your key.';
+  if (res.status === 401) message = refusedKey(detail);
   const scope = res.status === 403 && /requires (".+" scope)/.exec(detail?.error)?.[1];
   if (scope) message = `This command needs an API key with ${scope}.`;
   fail(message, res.status, detail, exitCode);
 }
 
+// A 401 from this server says why. Without its code, something in front of the server answered.
+function refusedKey(detail) {
+  if (detail?.code === 'admin_required') {
+    return `This command needs the admin key of the server.${saved ? ' Your saved connection is fine and stays.' : ''} Pass the admin key with --key, or do this in the dashboard.`;
+  }
+  if (!saved) return 'Check ARTIFACTS_API_KEY because the server refused your key.';
+  return KEY_IS_DEAD.includes(detail?.code)
+    ? `The saved connection to ${url} no longer works. Run: artifacts connect ${url}`
+    : `Something in front of ${url} asks for a sign-in (401). Your saved connection was not used up. Tell the person who runs the server.`;
+}
+
 async function api(method, apiPath, { body, contentType, auth = true, onHeaders, allowMissing = false } = {}) {
-  if (auth && !key) fail('API key required: pass --key or set ARTIFACTS_API_KEY');
+  if (auth && !key) fail('API key required: run artifacts connect, pass --key or set ARTIFACTS_API_KEY');
   const headers = {};
   if (auth) headers.authorization = `Bearer ${key}`;
   if (contentType) headers['content-type'] = contentType;
@@ -238,7 +288,7 @@ async function api(method, apiPath, { body, contentType, auth = true, onHeaders,
       fail('this server is too old to check --require-installable. Nothing was uploaded. Update the server, or upload without the option.', 404);
     }
     if (!opts.json) failResponse(res, text, missing ? 3 : 1);
-    let message = detail?.error || `${res.status} ${res.statusText}`;
+    let message = saved && res.status === 401 ? refusedKey(detail) : detail?.error || `${res.status} ${res.statusText}`;
     if (detail?.code === 'build_not_installable') message = installHint(message);
     fail(message, res.status, detail, missing ? 3 : 1);
   }
@@ -274,7 +324,8 @@ function parse(text) {
 
 // Written before exit, also to a slow reader. process.exit drops what console.log still holds.
 function printJson(value) {
-  let data = Buffer.from(JSON.stringify(value) + '\n');
+  const safe = (name, part) => (typeof part === 'string' ? safeText(part, key) : part);
+  let data = Buffer.from(safeText(JSON.stringify(value, safe), key) + '\n');
   while (data.length) {
     try {
       data = data.subarray(writeSync(1, data));
@@ -283,6 +334,11 @@ function printJson(value) {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
   }
+}
+
+// A pipe gets the file as it is. A screen gets it without the characters that would steer it.
+function printFile(bytes) {
+  process.stdout.write(process.stdout.isTTY ? safeText(bytes.toString('utf8'), key) : bytes);
 }
 
 function isZip(bytes) {
@@ -303,10 +359,10 @@ function fail(message, status = null, detail, code = 1) {
     });
     process.exit(code);
   }
-  console.error(`artifacts: ${message.replace(/[\r\n]+/g, ' ')}`);
+  console.error(`artifacts: ${message}`);
   if (typeof detail?.next_step === 'string') {
     const wait = Number.isFinite(detail.retry_after) ? ` (retry_after: ${detail.retry_after} seconds)` : '';
-    console.error(`next: ${detail.next_step.replace(/[\r\n]+/g, ' ')}${wait}`);
+    console.error(`next: ${detail.next_step}${wait}`);
   }
   process.exit(code);
 }
@@ -545,7 +601,7 @@ switch (command) {
     if (opts.limit !== undefined || opts.query) params.set('limit', opts.limit ?? '20');
     const qs = params.size ? `?${params}` : '';
     let more;
-    const artifacts = JSON.parse(await api('GET', `/api/artifacts${qs}`, {
+    const artifacts = parse(await api('GET', `/api/artifacts${qs}`, {
       onHeaders: headers => { more = headers.get('x-more-matches'); },
     }));
     // An older server ignores both options and returns every file.
@@ -649,7 +705,7 @@ switch (command) {
     const out = Object.keys(patch).length
       ? await apiJson('PUT', '/api/config', patch)
       : await apiJson('GET', '/api/config');
-    console.log(JSON.stringify(out, null, 2));
+    console.block(JSON.stringify(out, null, 2));
     break;
   }
 
@@ -831,14 +887,14 @@ switch (command) {
       await fs.writeFile(opts.output, body);
       console.log(opts.output);
     } else {
-      process.stdout.write(body);
+      printFile(body);
     }
     break;
   }
 
   case 'qr': {
     need(1, '<slug> [--png] [--scale n] [--margin n] [-o file]');
-    if (!key) fail('API key required: pass --key or set ARTIFACTS_API_KEY');
+    if (!key) fail('API key required: run artifacts connect, pass --key or set ARTIFACTS_API_KEY');
     // `-o out.png` means a PNG, the same way publish infers the type from the extension.
     const png = opts.png || /\.png$/i.test(opts.output || '');
     // A PNG on a terminal is noise, so refuse before spending the request.
@@ -858,7 +914,7 @@ switch (command) {
       await fs.writeFile(opts.output, body);
       console.log(opts.output);
     } else {
-      process.stdout.write(body.toString('utf8'));
+      printFile(body);
     }
     break;
   }
@@ -867,7 +923,6 @@ switch (command) {
     fail(`Unknown command "${command}".`);
 }
 } catch (err) {
-  if (!opts.json) throw err;
   fail(err.message);
 }
 if (opts.json) {

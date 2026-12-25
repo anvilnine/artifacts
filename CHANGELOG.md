@@ -11,6 +11,7 @@
 
 ### Added
 
+- **`artifacts connect <address>`** sets up Claude Code, Codex and OpenCode on macOS and Linux. You allow it once in the browser and never copy a key. `artifacts disconnect <address>` removes the entries and the key. See [Connect your agents](docs/cli.md#connect-your-agents).
 - `node scripts/preview.mjs` starts a throwaway server with made-up files, for working on the design. It can also take screenshots of every screen.
 - **Download everything.** `GET /api/export` sends one zip with the original of every file: projects and zipped sites as folders, Trash in its own folder, and `files.json` that lists what each path is. It works with every storage backend and on a `closed` server. See [Getting your files back](docs/api.md#getting-your-files-back).
 - `GET /api/trash/:slug/source` downloads a file that is in Trash.
@@ -18,6 +19,7 @@
 - `GET /api/usage` says how the used room divides: current files, earlier versions, previews, pinned copies with their feedback, and Trash. It still answers when the files cannot be counted.
 - The owner dashboard can read server and help settings, remember visits and getting-started steps, and send feedback to a configured address.
 - GitHub issue templates for bug reports and ideas.
+- **Approve a terminal in the browser.** `artifacts connect` asks your server for a key, you enter its code at `/connect` and approve, and the terminal collects a `publish` key once. No key to copy. See [Connect a terminal](docs/auth.md#connect-a-terminal).
 - **A first run that says what to do.** An empty library is one sheet: choose a file, paste text, or publish a sample page about private links. It lists only the formats your server takes.
 - **The result shows your page.** After a publish you see it small, with Copy link, Open it, who can open it, until when, and a way to change that.
 - **Getting started.** Three next steps sit above your first files. Hide them with one press, or bring them back from Help.
@@ -85,6 +87,7 @@
 
 ### Fixed
 
+- The CLI no longer prints control characters from a server's answer, and replaces your key with `[key]` when a server or proxy repeats it. This includes `--json`. Files you write or pipe stay as they are.
 - **Videos and sound can jump back and forth behind Cloudflare or another cache.** The cache dropped the part of the request that lets a player jump. In Chrome a video could not go back, and Safari did not play it. Files you already published work too, with no new upload.
 - Claude Code gets the link back after it publishes or updates a file. It reads only the structured part of a result, and that part had no link in it since 1.8.0.
 - React files can use standard imports, named exports and TypeScript hook types. Failed pages show the missing import or source error, with a line number when available.

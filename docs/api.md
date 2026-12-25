@@ -167,6 +167,24 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `preview_failed` | 502 | The browser on the server could not draw the preview. |
 | `storage_timeout` | 503 | The storage did not answer in time. The change may still have been saved. |
 
+These come only from [`artifacts connect`](auth.md#connect-a-terminal), its page and its routes under `/api/auth/connect`:
+
+| `code` | Status | Meaning |
+|---|---|---|
+| `wrong_address` | 403 | The request did not use the address in `BASE_URL`. |
+| `https_required` | 403 | `BASE_URL` is plain http and not localhost. |
+| `browser_refused` | 403 | A browser called a route that is only for the command. |
+| `not_connected` | 403 | The key works, but `artifacts connect` did not make it. |
+| `unavailable` | 403 | The server takes no uploads now, so it takes no new connection. |
+| `code_not_found` | 404 | No waiting request has this code. |
+| `review_expired` | 409 | The review ended, or somebody else decided first. |
+| `rate_limited` | 429 | Too many requests or wrong codes. |
+| `authorization_pending` | 400 | Nobody has allowed the request yet. |
+| `slow_down` | 400, 429 | The command asks too often. |
+| `access_denied` | 400 | The request was denied, or a sign-out or a pause ended it. |
+| `expired_token` | 400 | The five minutes are over. |
+| `invalid_grant` | 400, 500 | The request is unknown or was used. With 500, the key could not be saved. |
+
 ## Getting your files back
 
 The signed-in owner and a key with `full` scope can download the original of every file, whatever its state. This also works when `SERVICE_MODE` is `closed`. What a visitor can open does not change, and a `read` or `publish` key can read no more than before.

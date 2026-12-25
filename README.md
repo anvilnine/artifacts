@@ -182,7 +182,15 @@ If the response says `unauthorized`, [check the key](docs/deploy.md#unauthorized
 
 ### 4. Let an agent publish
 
-**Connect** has a finished command for each tool. To add the MCP server to Claude Code by hand, use the same shell. Codex and other clients are in [docs/mcp.md](docs/mcp.md).
+On macOS and Linux, one command sets up Claude Code, Codex and OpenCode:
+
+```bash
+npm i -g github:anvilnine/artifacts && artifacts connect http://localhost:3000
+```
+
+It shows a code. Type it on your dashboard and press **Allow publishing**. You never copy a key. `artifacts disconnect http://localhost:3000` undoes it. See [Connect your agents](docs/cli.md#connect-your-agents).
+
+For any other tool, **Connect** in the dashboard has a finished command. To add the MCP server to Claude Code by hand, use the same shell. Codex and other clients are in [docs/mcp.md](docs/mcp.md).
 
 ```bash
 claude mcp add --transport http dropkiln http://localhost:3000/mcp \
