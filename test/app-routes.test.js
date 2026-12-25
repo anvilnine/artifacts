@@ -75,15 +75,16 @@ test('app builds: upload, page, private install flow, replace and refusals', asy
   const manifestUrl = decodeURIComponent(itms.split('url=')[1]);
   assert.match(manifestUrl, /^https:\/\/dk\.test\/a\/kiln-ipa\/manifest\.plist\?t=/);
 
-  const manifestRes = await fetch(local(srv, manifestUrl));
+  const manifestRes = await fetch(local(srv, manifestUrl), { headers: { 'If-None-Match': '*' } });
   assert.equal(manifestRes.status, 200);
+  assert.equal(manifestRes.headers.get('cache-control'), 'no-store');
   const manifest = parsePlist(Buffer.from(await manifestRes.arrayBuffer()));
   assert.equal(manifest.items[0].metadata['bundle-identifier'], 'com.example.kiln');
   const ipaUrl = manifest.items[0].assets[0].url;
   assert.match(ipaUrl, /^https:\/\/dk\.test\/a\/kiln-ipa\/Kiln-Demo-2\.3\.1\.ipa\?t=/);
   const ipaRes = await fetch(local(srv, ipaUrl));
   assert.equal(ipaRes.status, 200);
-  assert.equal(ipaRes.headers.get('cache-control'), 'private, no-store');
+  assert.equal(ipaRes.headers.get('cache-control'), 'private, no-cache');
   assert.deepEqual(Buffer.from(await ipaRes.arrayBuffer()), ipaBytes);
 
   // Without a token or a cookie, a gated build answers like a missing slug.
@@ -221,7 +222,7 @@ fs.copyFileSync(args[args.indexOf('-jar') + 1], value('--output'));
   assert.ok(apkUrl);
   const download = await fetch(`${srv.base}${apkUrl}`);
   assert.equal(download.headers.get('content-type'), 'application/vnd.android.package-archive');
-  assert.equal(download.headers.get('cache-control'), 'private, no-store');
+  assert.equal(download.headers.get('cache-control'), 'private, no-cache');
   assert.deepEqual(Buffer.from(await download.arrayBuffer()), apk);
   assert.deepEqual(Buffer.from(await (await fetch(`${root}/source`, { headers })).arrayBuffer()), aab);
   assert.deepEqual(Buffer.from(await (await fetch(`${root}/app.aab`, { headers })).arrayBuffer()), aab);

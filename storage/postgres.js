@@ -36,6 +36,11 @@ export async function create() {
       return rows.length ? Number(rows[0].n) : null;
     },
 
+    async fingerprint(key) {
+      const { rows } = await q("SELECT length(data) AS size, encode(sha256(data), 'hex') AS fingerprint FROM artifacts WHERE key = $1", [key]);
+      return rows[0] || null;
+    },
+
     async put(key, buf, contentType) {
       await q(
         'INSERT INTO artifacts (key, data, content_type) VALUES ($1, $2, $3) ' +

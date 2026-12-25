@@ -37,7 +37,7 @@ test('only a live dashboard session can open private views without an unlock', a
     }
     const open = await view(path, { cookie });
     assert.equal(open.status, 200, path);
-    assert.equal(open.headers.get('cache-control'), 'private, no-store', path);
+    assert.equal(open.headers.get('cache-control'), 'private, no-cache', path);
     if (path === '/a/page') assert.match(await open.text(), /<iframe/);
     if (path === '/a/page?raw=1') assert.equal(await open.text(), 'private page');
     if (path === '/a/site/assets/data.txt') assert.equal(await open.text(), 'private data');
