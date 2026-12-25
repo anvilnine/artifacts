@@ -142,6 +142,7 @@
 ### Fixed
 
 - **A password says what it does not cover before you set it.** With pinned links on a file, the form says they keep opening without the password, and shows them.
+- A card says "Needs changes" when the newest unread answer asks for them, instead of "1 new answer".
 - On a file's page each change is said once: a typed end date and a change of who can open it no longer add "Saved" to their message, and the Undo of Turn off sits in the warning itself.
 - Undo after "Now private" says that the file is public again.
 - A file that is too big for the server says so and names the limit, instead of asking you to empty a Trash that holds nothing.

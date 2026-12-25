@@ -134,3 +134,12 @@ test('a client is named only when everyone being reported typed the same name', 
   tallyAnswers(meta, [yes(1, 'Blue'), yes(2, 'Amber')]);
   assert.equal(meta.answers.by, undefined, 'one of the two would be named for both');
 });
+
+test('the newest unread answer decides whether a card says changes are needed', () => {
+  const at = (n) => `2030-01-0${n}T00:00:00.000Z`;
+  const meta = { answers: {} };
+  tallyAnswers(meta, [{ createdAt: at(1), decision: 'looks-good' }, { createdAt: at(2), decision: 'needs-changes' }]);
+  assert.equal(meta.answers.no, true);
+  tallyAnswers(meta, [{ createdAt: at(2), decision: 'needs-changes' }, { createdAt: at(3), decision: 'looks-good' }]);
+  assert.equal(meta.answers.no, undefined, 'a later yes clears it');
+});
