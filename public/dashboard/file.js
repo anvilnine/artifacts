@@ -951,13 +951,14 @@ function endFileDrag() {
   fileDrag = 0;
   document.body.classList.remove('dk-drag');
   $('dragmask').classList.remove('on');
-  qs('#dragmask b').textContent = 'Drop to publish';
 }
 addEventListener('dragenter', (e) => {
-  if (!dropsOnFile(e)) return;
+  // Set as a drag begins, never as it ends: the words would change while the overlay fades.
+  const here = dropsOnFile(e);
+  if (hasFiles(e)) qs('#dragmask b').textContent = here ? 'Drop to send a new version' : 'Drop to publish';
+  if (!here) return;
   e.stopPropagation();
   fileDrag++;
-  qs('#dragmask b').textContent = 'Drop to send a new version';
   $('dragWhere').textContent = titleOf(current()) + '. The link stays the same.';
   document.body.classList.add('dk-drag');
   $('dragmask').classList.add('on');
