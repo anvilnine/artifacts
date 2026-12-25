@@ -1026,9 +1026,8 @@ function compareView(a, v, listed) {
     into.innerHTML = '<div class="pal-diff"><p class="hint" role="status">Comparing…</p></div>';
     const box = into.firstElementChild;
     const now = bySlug(a.slug) || a;
-    // Nothing to compare with when the link is shut or the stored file is gone; it can still come back.
-    const why = now.disabled || expired(now) ? 'The changes cannot be shown while the file is ' + (now.disabled ? 'turned off.' : 'ended.')
-      : listed === null ? 'The stored file is missing. Bringing this version back repairs it.' : '';
+    // Nothing to compare with when the stored file is gone; a version can still come back.
+    const why = listed === null ? 'The stored file is missing. Bringing this version back repairs it.' : '';
     const done = (c) => {
       if (!still()) return;
       box.replaceChildren();

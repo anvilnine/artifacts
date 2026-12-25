@@ -453,14 +453,13 @@ function versionsHtml(a) {
   if (FILE.versions.error) return `<section class="panel">${head}<p class="err" id="versions">${esc(FILE.versions.error)}</p><button class="btn sm" type="button" data-act="reload">Try again</button></section>`;
   const { limit, versions } = FILE.versions;
   const keep = (id, label) => canPinNow(a) ? `<button class="btn btn-ghost sm" type="button" data-act="pin-new" data-id="${esc(id)}">${ic('pin')}${label}</button>` : '';
-  const shut = a.disabled || expired(a) ? ' disabled' : '';
   const note = (text) => text ? `<p class="note" dir="auto">${esc(text)}</p>` : '';
   const rows = versions.map((v) => {
     const comparable = TEXT_TYPES.has(v.type) && TEXT_TYPES.has(a.type);
     return `<li><p class="row-top"><b>${esc(fmtFull(v.updatedAt))}</b><span>${esc(v.type !== a.type ? (TYPES[v.type] || v.type) + ', ' : '')}${bytesText(v.size)}</span></p>${note(v.releaseNotes)}
       <div class="acts-row">
-        <button class="btn btn-ghost sm" type="button" data-version-preview data-act="v-see" data-id="${esc(v.id)}"${shut}>See it</button>
-        ${comparable ? `<button class="btn btn-ghost sm" type="button" data-act="v-compare" data-id="${esc(v.id)}"${shut}>Compare</button>` : ''}
+        <button class="btn btn-ghost sm" type="button" data-version-preview data-act="v-see" data-id="${esc(v.id)}">See it</button>
+        ${comparable ? `<button class="btn btn-ghost sm" type="button" data-act="v-compare" data-id="${esc(v.id)}">Compare</button>` : ''}
         <button class="btn btn-ghost sm" type="button" data-version-restore data-act="v-restore" data-id="${esc(v.id)}">Bring back</button>
         ${PINNABLE.has(v.type) ? keep(v.id, 'Keep a copy') : ''}
       </div></li>`;
@@ -1118,8 +1117,7 @@ async function bringBack(a, id, button, looking) {
   const url = fileApi(a, '/versions/' + encodeURIComponent(id));
   let revision = currentRevision(), node = null, live = null;
   const plain = (words) => { const p = document.createElement('p'); p.className = 'hint'; p.textContent = words; return p; };
-  if (a.disabled || expired(a)) node = plain('The changes cannot be shown while the file is ' + (a.disabled ? 'turned off.' : 'ended.'));
-  else if (revision === null) node = plain('The stored file is missing. Bringing this version back repairs it.');
+  if (revision === null) node = plain('The stored file is missing. Bringing this version back repairs it.');
   else {
     const done = busy(button, 'Comparing…');
     const c = await api('GET', url + '/compare');

@@ -3547,9 +3547,8 @@ function versionAction(action) {
           return info;
         }
         if (action === 'limit') return setVersionLimit(storage, meta, req.body?.limit);
+        // The owner reads old versions of a turned off or ended file too: they may bring one back.
         if (action === 'preview' || action === 'compare') {
-          if (meta.disabled) throw new ApiError(404, 'artifact not found', 'artifact_disabled');
-          if (isExpired(meta)) throw new ApiError(410, 'artifact expired');
           return action === 'compare' ? compareVersion(storage, meta, id) : readVersion(storage, meta, id, true);
         }
         if (req.body?.visibility !== undefined && req.body.visibility !== (meta.visibility || 'public')) {

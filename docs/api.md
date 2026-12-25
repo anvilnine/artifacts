@@ -249,8 +249,8 @@ app builds have no revision. Their raw upload routes reject `?expectedRevision=`
 
 `GET /api/artifacts/:slug/versions/:id/compare` shows what restoring that version would change in
 the live file. It writes nothing. Send the returned `revision` as `expectedRevision` when you
-restore, and the server answers `409` if the live file changed after the comparison. Disabled and
-expired files answer `404` and `410`, as they do for a version preview.
+restore, and the server answers `409` if the live file changed after the comparison. Comparing and
+previewing work for turned off and ended files too: they are still the owner's.
 
 `hunks` is a list of `{line, lines}`. `line` is the line number in the live file. Each entry in
 `lines` starts with `-` (restoring removes it), `+` (restoring adds it) or a space (unchanged).
