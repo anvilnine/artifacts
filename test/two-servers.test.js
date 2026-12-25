@@ -61,6 +61,18 @@ test('an export while the original is removed keeps the file', { skip }, async (
   assert.equal(await text(b, 'two'), 'ONLY COPY');
 });
 
+test('a file that is renamed while an export lists the files is in it', { skip }, async (t) => {
+  const { store, a, b } = await twoServers(t);
+  // The list of names is there, and the record is read next.
+  const held = store.hold(({ method, key }) => method === 'GET' && key === 'one/meta.json');
+  const exported = b.api('GET', '/api/export');
+  await held.reached;
+  assert.equal((await a.api('PATCH', '/api/artifacts/one', { slug: 'two' })).status, 200);
+  held.go();
+  const list = JSON.parse(new AdmZip(Buffer.from(await (await exported).arrayBuffer())).readAsText('files.json'));
+  assert.deepEqual([list.files.map(({ slug }) => slug), list.notIncluded ?? []], [['two'], []]);
+});
+
 // Copying a link and opening the answers note something on the record. That must not end a rename.
 test('a link and the answers can be read during a rename', { skip }, async (t) => {
   const { store, a, b } = await twoServers(t);
