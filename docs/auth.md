@@ -86,7 +86,7 @@ A key carries one or more scopes; its effective level is the highest. Minting, l
 
 ## Managing keys
 
-**Dashboard:** Press **Cmd+K** (**Ctrl+K** on Windows or Linux), type `token`, and select **New API key** to create a key without leaving the current view. You can also open **Connect** in the sidebar.
+**Dashboard:** Press **Cmd+K** (**Ctrl+K** on Windows or Linux), type `key`, and select **New key** to create a key without leaving the current view. You can also open **Connect** in the sidebar.
 
 In **Connect**, pick your tool, name the key and select **Make a key**. A key can add and change files unless you choose another scope, and it has no end date unless you set one. The dashboard shows it only once, inside the command to paste. You can turn off or remove keys in **Connect**.
 
