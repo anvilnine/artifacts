@@ -687,9 +687,8 @@ function addressRows(address) {
 }
 
 // ---- one file ----
-// The page of a file has these once it is rebuilt. Until then their rows stay away.
-const canPin = (a) => typeof pinNew === 'function' && PINNABLE.has(a.type) && !shut(a) && !publishBlock();
-const hasNotes = (a) => typeof notesHtml === 'function' && !!a.feedbackCount;
+// Pinned copies and review notes live on the page of a file; these rows go there.
+const canPin = (a) => PINNABLE.has(a.type) && !shut(a) && (!S.limits.mode || S.limits.mode === 'active');
 function keepCopy(a) {
   visit('#a/' + encodeURIComponent(a.slug));
   const press = () => { const b = qs('#vFile [data-act=pin-new][data-id=""]'); if (b) { seen.disconnect(); b.click(); } return !!b; };
@@ -713,7 +712,7 @@ function fileView(a, message) {
           !off && link('as', 'Copy as', 'code', () => copyView(f), { words: 'markdown html iframe embed qr code direct download link' }),
           !off && !!navigator.share && { key: 'share', label: 'Share…', icon: 'share', run: () => shareFile(f) },
           canPin(f) && { key: 'pin-copy', label: 'Keep a copy for review', icon: 'pin', words: 'pinned copy give version reviewer client', run: () => keepCopy(f) },
-          hasNotes(f) && { key: 'notes', label: 'Read ' + count(f.feedbackCount, 'review note'), icon: 'note', words: 'feedback answers', run: () => { S.showFeedback = slug; visit('#a/' + encodeURIComponent(slug)); } },
+          !!f.feedbackCount && { key: 'notes', label: 'Read ' + count(f.feedbackCount, 'review note'), icon: 'note', words: 'feedback answers', run: () => { S.showFeedback = slug; visit('#a/' + encodeURIComponent(slug)); } },
         ]),
         group('Open', [
           { key: 'details', label: 'Open details', icon: 'files', run: () => visit('#a/' + encodeURIComponent(slug)) },
@@ -962,9 +961,10 @@ function copy(text, message) {
 function copyView(a) {
   const title = titleOf(a), open = !gated(a);
   const as = (format, message) => () => copy(linkOf(a).then((url) => copyAs(format, { title, url, embed: canonicalLink(a) + '?raw=1' })), message);
+  const here = onlyHere(canonicalLink(a));
   return {
     name: 'copy', title: 'Copy ' + nameOf(a), placeholder: 'Search formats', about: a.slug,
-    note: a.visibility === 'private' ? 'A private link carries a key, and stops working after a while.' : '',
+    note: [a.visibility === 'private' ? 'A private link carries a key, and stops working after a while.' : '', here && reachText(here)].filter(Boolean).join(' '),
     rows: (text, words) => [{ title: '', items: matching(words, [
       { key: 'link', label: 'Link', icon: 'link', run: () => copyLink(a) },
       { key: 'markdown', label: 'Markdown', sub: '[title](link)', icon: 'markdown', run: as('markdown', 'Markdown link copied.') },
@@ -977,7 +977,8 @@ function copyView(a) {
 }
 function qrView(a) {
   const src = (format) => slugUrl(a) + '/qr?' + (format === 'png' ? 'format=png&scale=12' : 'scale=8');
-  const message = a.visibility === 'private' ? 'This file is private, so the code opens nothing. Make the file public first.' : a.visibility === 'password' ? 'A scan opens the password page.' : '';
+  const here = onlyHere(canonicalLink(a));
+  const message = [a.visibility === 'private' ? 'This file is private, so the code opens nothing. Make the file public first.' : a.visibility === 'password' ? 'A scan opens the password page.' : '', here && reachText(here)].filter(Boolean).join(' ');
   return { name: 'qr', title: 'QR code for ' + nameOf(a), about: a.slug, note: message, body(into) {
     into.innerHTML = `<div class="pal-qr"><img alt="QR code for ${esc(titleOf(a))}" src="${esc(src('svg'))}"><p class="mono">${esc(canonicalLink(a))}</p><div class="dlg-f"><button class="btn btn-blue" type="button">${ic('copy')}Copy image</button><a class="btn" href="${esc(src('png'))}" download="${esc(a.slug)}.png">PNG</a><a class="btn" href="${esc(src('svg'))}" download="${esc(a.slug)}.svg">SVG</a></div></div>`;
     qs('img', into).onerror = () => { qs('img', into).replaceWith(node('<p class="err" role="alert">The QR code could not be loaded. Go back and try again.</p>')); };
@@ -1007,28 +1008,6 @@ function versionsView(a) {
     },
   };
 }
-// The file page draws the changes once it is rebuilt; until then the lines are drawn here.
-function changesNode(c) {
-  if (typeof versionDiffNode === 'function') return versionDiffNode(c);
-  const box = node('<div></div>');
-  const line = (tag, text) => { const el = document.createElement(tag); el.textContent = text; box.append(el); return el; };
-  if (c.identical) line('p', 'This version is the same as the current one.');
-  else if (!c.hunks) line('p', 'These two cannot be compared line by line.');
-  else {
-    line('p', 'Red lines are in the current version and would go. Green lines would come back.' + (c.cut ? ' Only the first part is shown.' : ''));
-    const pre = line('div', '');
-    pre.className = 'pal-lines';
-    pre.tabIndex = 0;
-    pre.setAttribute('role', 'region');
-    pre.setAttribute('aria-label', 'Changed lines');
-    for (const hunk of c.hunks) for (const text of hunk.lines) {
-      const el = document.createElement(text[0] === '-' ? 'del' : text[0] === '+' ? 'ins' : 'span');
-      el.textContent = (text[0] === '-' ? '−' : text[0]) + ' ' + text.slice(1);
-      pre.append(el);
-    }
-  }
-  return box;
-}
 function compareView(a, v, listed) {
   const when = fmtFull(v.updatedAt);
   return { name: 'compare', title: 'Version from ' + when, about: a.slug, body(into) {
@@ -1047,7 +1026,7 @@ function compareView(a, v, listed) {
         qs('button', box).onclick = () => show(false);
         return qs('button', box).focus();
       }
-      box.append(c.note ? node(`<p class="hint">${esc(c.note)}</p>`) : changesNode(c));
+      box.append(c.note ? node(`<p class="hint">${esc(c.note)}</p>`) : versionDiffNode(c));
       if (c.identical) return;
       const acts = node('<div class="dlg-f"><button class="btn" type="button">Back</button><button class="btn btn-blue" type="button">Bring back…</button></div>');
       acts.firstElementChild.onclick = () => pop();

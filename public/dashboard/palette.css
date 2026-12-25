@@ -68,10 +68,6 @@
 .pal-connect .kick { margin: 0; }
 .pal-connect > .btn-ghost { justify-self: start; }
 .pal-diff > * + * { margin-top: var(--s2); }
-.pal-lines { max-height: 320px; overflow: auto; padding: var(--s3); border-radius: var(--r-ctl); background: var(--well); font: var(--t-code); white-space: pre-wrap; overflow-wrap: anywhere; }
-.pal-lines > * { display: block; text-decoration: none; }
-.pal-lines del { background: var(--danger-bg); color: var(--danger); }
-.pal-lines ins { background: var(--ok-bg); color: var(--ok); }
 
 /* ---- the new key form of Connect, in this dialog ---- */
 #commandKey { padding: var(--s5) var(--s6) var(--s6); }
