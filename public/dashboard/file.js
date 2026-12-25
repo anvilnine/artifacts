@@ -34,7 +34,7 @@ function pickPreview(a, after) {
     if (!PREVIEW_TYPES.includes(f.type)) return toast('Use a PNG, JPEG or WebP image. SVG is not accepted.', { error: true });
     if (f.size > PREVIEW_MAX_BYTES) return toast('That image is ' + (f.size / 1048576).toFixed(1) + ' MB; the limit is 2 MB.', { error: true });
     const r = await api('PUT', '/api/artifacts/' + encodeURIComponent(a.slug) + '/preview', undefined, { raw: f, type: f.type });
-    if (!r.ok) return toast(r.status === 404 ? 'This server does not take preview images yet.' : errText(r, 'Could not set the picture'), { error: true });
+    if (!r.ok) return toast(errText(r, 'Could not set the picture'), { error: true });
     const live = bySlug(a.slug);
     if (live) live.preview = r.data.preview;
     toast('Picture set.');
