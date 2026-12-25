@@ -2986,7 +2986,7 @@ app.use((req, res, next) => {
   // route a read key may reach with a body, POST /mcp, re-checks scope per tool below.
   //
   // Stashed for the parser pick below, which asks the same question one middleware later.
-  const who = identify(req);
+  const who = identify(req, { resource: oauth && /^\/mcp\/?$/.test(req.path) ? oauth.resource : undefined });
   req.smallBody = !who || !hasScope(who.scopes, 'publish');
   if (!req.smallBody) return next();
   if (declaredBodySize(req) < BIG_BODY_BYTES) return next();
@@ -5113,6 +5113,7 @@ app.post('/api/auth/logout', async (req, res, next) => {
     res.clearCookie(SESSION_COOKIE, { path: '/' });
     res.set('Clear-Site-Data', '"cache"');
     connect.forgetSession(liveSession(req));
+    oauth?.forgetSession(liveSession(req));
     // "Sign out here" ends this browser's sign-in only. Other devices stay signed in.
     if (req.body?.here === true) return res.json({ ok: true });
 
@@ -5188,6 +5189,28 @@ const connect = createConnectRoutes({
   headers: APP_HEADERS,
 });
 app.use(connect.router);
+
+// Sign-in for MCP clients. See lib/oauth-routes.js. Off, not one line of it is loaded.
+let oauth = null;
+if (/^(1|true)$/i.test(process.env.MCP_OAUTH || '')) {
+  const { createOAuthRoutes } = await import('./lib/oauth-routes.js');
+  try {
+    oauth = createOAuthRoutes({
+      store: { auth, update, createKey, liveSession, sessionPrincipal, sessionCsrf },
+      baseUrl: BASE_URL,
+      mode: () => limits.mode,
+      elsewhere: ticketKey ? { url: LOGIN_TICKET_URL } : null,
+      branding: () => config.current.branding,
+      clientIp,
+      log: logAuth,
+      headers: APP_HEADERS,
+    });
+  } catch (err) {
+    console.error(err.message);
+    process.exit(1);
+  }
+  app.use(oauth.router);
+}
 
 // Managed API keys — admin session or bootstrap admin bearer only.
 app.get('/api/keys', requireAdmin, async (req, res, next) => {
@@ -5810,7 +5833,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
   return server;
 }
 
-app.post('/mcp', requireApiKey('read'), async (req, res) => {
+app.post('/mcp', requireApiKey('read', { resource: oauth?.resource, challenge: oauth?.challenge }), async (req, res) => {
   try {
     const [{ McpServer }, { StreamableHTTPServerTransport }, { z }] = await Promise.all([
       import('@modelcontextprotocol/sdk/server/mcp.js'),
