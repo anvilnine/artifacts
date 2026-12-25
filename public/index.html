@@ -1800,7 +1800,9 @@
   }
   // On this page's own address the sign-in opens a gated file, and a key would leave access behind
   // after signing out. On another address, or one this page has not heard yet, the owner needs a key.
-  const needsKey = (a) => gated(a) && (!S.artifactUrl || new URL(S.artifactUrl).origin !== location.origin);
+  const needsKey = (a) => {
+    try { return gated(a) && new URL(S.artifactUrl).origin !== location.origin; } catch { return true; }
+  };
   // Open in a new tab. A file that needs a key gets a fresh one, so the owner lands on the page
   // rather than the door. The tab is reserved during the click, before anything is awaited.
   async function openFile(a, raw) {
