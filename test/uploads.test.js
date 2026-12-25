@@ -1,4 +1,5 @@
-// One press is one file: an upload that is sent again, because no answer came, finds the first one.
+// One press is one file or one new version: an upload that is sent again, because no answer came, finds
+// the first one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -35,6 +36,160 @@ const look = async (server, id, slug, key) =>
 const files = async (server) => (await (await server.api('GET', '/api/artifacts')).json()).map((a) => a.slug).sort();
 // A private link is made anew each time, so it is compared without its key.
 const bare = ({ url, state, status, ...answer }) => ({ ...answer, url: new URL(url).pathname });
+
+const siteOf = (text) => {
+  const zip = new AdmZip();
+  zip.addFile('index.html', Buffer.from(text));
+  return zip.toBuffer();
+};
+// The three ways a new version arrives. `n` makes the content of one unlike the next.
+const VERSIONS = {
+  text: (slug, n, revision) => [`/api/artifacts/${slug}`, { type: 'md', content: `# version ${n}`, ...(revision && { expectedRevision: revision }) }, {}],
+  site: (slug, n) => [`/api/artifacts/${slug}/zip`, siteOf(`<h1>version ${n}</h1>`), { 'Content-Type': 'application/zip' }],
+  app: (slug) => [`/api/artifacts/${slug}/app`, fixture('sample.apk'), { 'Content-Type': 'application/octet-stream' }],
+};
+async function put(server, id, [route, body, headers]) {
+  const res = await server.api('PUT', route, body, { ...headers, ...(id && { 'X-Upload-Id': id }) });
+  return { status: res.status, ...(await res.json()) };
+}
+const lookVersion = async (server, id, slug) =>
+  (await server.api('GET', `/api/uploads?of=version&slug=${slug}`, undefined, { 'X-Upload-Id': id })).json();
+const history = async (server, slug) => (await (await server.api('GET', `/api/artifacts/${slug}/versions`)).json());
+const contentAt = async (server, slug) => (await (await server.api('GET', '/api/artifacts')).json()).find((a) => a.slug === slug).contentUpdatedAt;
+const source = async (server, slug) => (await server.api('GET', `/api/artifacts/${slug}/source`)).text();
+const STORES = {
+  local: async () => ({ env: { DATA_DIR: await tmpDir('uploads-') } }),
+  S3: async (t) => {
+    const store = await startS3();
+    t.after(() => store.stop());
+    return { env: store.env };
+  },
+};
+
+for (const [name, make] of Object.entries(STORES)) {
+  test(`a second try of a new version answers as the first did and adds no version, on ${name}`, { skip: name === 'S3' && skip }, async (t) => {
+    const { env } = await make(t);
+    const server = await startServer(env);
+    t.after(() => server.stop());
+    for (const [kind, version] of Object.entries(VERSIONS)) {
+      const slug = `my-${kind}`;
+      assert.equal((await send(server, randomUUID(), KINDS[kind](slug))).status, 201);
+      const id = randomUUID();
+      const request = version(slug, 1, kind === 'text' && (await history(server, slug)).revision);
+      const first = await put(server, id, request);
+      assert.equal(first.status, 200, `${kind}: ${first.error}`);
+      const at = await contentAt(server, slug);
+      // The revision in the request is the old one by now.
+      assert.deepEqual(bare(await put(server, id, request)), bare(first), `${kind} again`);
+      assert.deepEqual(bare(await lookVersion(server, id, slug)), bare(first), `${kind} looked up`);
+      assert.equal(await contentAt(server, slug), at);
+      if (kind !== 'site') assert.equal((await history(server, slug)).versions.length, 1);
+      // An id of a version says nothing about a new file.
+      assert.deepEqual(await look(server, id, slug), { state: 'absent' });
+      assert.deepEqual(await lookVersion(server, randomUUID(), slug), { state: 'absent' });
+
+      // Somebody else writes. The upload arrived, and a second try must not put it back.
+      assert.equal((await put(server, undefined, version(slug, 2))).status, 200);
+      const late = await put(server, id, request);
+      assert.deepEqual([late.status, late.newer], [200, true], `${kind} after another writer`);
+      assert.equal((await lookVersion(server, id, slug)).state, 'newer');
+      if (kind === 'text') assert.equal(await source(server, slug), '# version 2');
+      if (kind !== 'site') assert.equal((await history(server, slug)).versions.length, 2);
+    }
+  });
+
+  test(`a second try of a first upload makes no second file once new versions replaced it, on ${name}`, { skip: name === 'S3' && skip }, async (t) => {
+    const { env } = await make(t);
+    const server = await startServer(env);
+    t.after(() => server.stop());
+    // With an address the client chose, and with one the server makes from the id.
+    for (const chosen of ['report', undefined]) {
+      const id = randomUUID();
+      const request = KINDS.text(chosen);
+      const { slug } = await send(server, id, request);
+      // The same id on a new version writes it: the new file does not answer for a version.
+      const ids = [id, ...Array.from({ length: 11 }, () => randomUUID())];
+      for (const [n, each] of ids.entries()) assert.equal((await put(server, each, VERSIONS.text(slug, n))).newer, undefined);
+      const again = await send(server, id, request);
+      assert.deepEqual([again.status, again.slug, again.newer, again.revision], [201, slug, true, undefined]);
+      assert.equal((await look(server, id, chosen)).state, 'newer');
+      assert.equal(await source(server, slug), '# version 11');
+      assert.equal((await lookVersion(server, ids.at(-2), slug)).state, 'newer');
+      // Too many versions ago to tell from one that never arrived.
+      assert.equal((await lookVersion(server, ids[0], slug)).state, 'unknown');
+      assert.equal((await lookVersion(server, randomUUID(), slug)).state, 'unknown');
+    }
+    assert.equal((await files(server)).length, 2);
+  });
+}
+
+test('a new version that was renamed away is still found, and writes on no other file', async (t) => {
+  const server = await startServer();
+  t.after(() => server.stop());
+  await send(server, randomUUID(), KINDS.text('draft'));
+  const id = randomUUID();
+  await put(server, id, VERSIONS.text('draft', 1));
+  await server.api('PATCH', '/api/artifacts/draft', { slug: 'final' });
+  assert.deepEqual([(await put(server, id, VERSIONS.text('draft', 1))).slug, (await lookVersion(server, id, 'draft')).state], ['final', 'published']);
+  assert.deepEqual(await files(server), ['final']);
+});
+
+test('on S3 a second server waits for a new version that is being written, and it stays one version', { skip }, async (t) => {
+  const store = await startS3();
+  t.after(() => store.stop());
+  const [a, b] = await Promise.all([startServer(store.env), startServer(store.env)]);
+  t.after(() => Promise.all([a.stop(), b.stop()]));
+  for (const [kind, version] of Object.entries(VERSIONS)) {
+    const slug = `my-${kind}`;
+    await send(a, randomUUID(), KINDS[kind](slug));
+    const id = randomUUID();
+    const request = version(slug, 1);
+    const held = store.hold((call) => call.method === 'PUT' && /\/(source\.|site-|app\.)/.test(call.key));
+    const first = put(a, id, request);
+    await held.reached;
+    assert.equal((await put(b, id, request)).code, 'upload_running', kind);
+    assert.deepEqual(await lookVersion(b, id, slug), { state: 'running' });
+    held.go();
+    const done = await first;
+    assert.equal(done.status, 200, done.error);
+    assert.deepEqual(bare(await put(b, id, request)), bare(done));
+    if (kind !== 'site') assert.equal((await history(a, slug)).versions.length, 1);
+  }
+});
+
+test('on S3 a new version whose server stopped is never called the old one, and a later try makes one version', { skip }, async (t) => {
+  const store = await startS3();
+  t.after(() => store.stop());
+  let server = await startServer(store.env);
+  t.after(() => server.stop());
+  for (const [slug, landed] of [['arrived', true], ['never-arrived', false]]) {
+    await send(server, randomUUID(), KINDS.text(slug));
+    const id = randomUUID();
+    const request = VERSIONS.text(slug, 1, (await history(server, slug)).revision);
+    const held = store.hold((call) => call.method === 'PUT' && call.key === `${slug}/source.md`);
+    const lost = put(server, id, request).catch(() => 'no answer');
+    await held.reached;
+    await server.stop();
+    // The write that was on its way lands after its server is gone, or is lost with it.
+    if (landed) held.go();
+    else store.drop();
+    assert.equal(await lost, 'no answer');
+
+    server = await startServer({ ...store.env, ...clock });
+    assert.deepEqual(await lookVersion(server, id, slug), { state: 'running' });
+    server.signal('SIGUSR2');
+    await server.api('GET', '/healthz');
+    assert.equal((await lookVersion(server, id, slug)).state, landed ? 'unknown' : 'absent', slug);
+    const after = await put(server, id, request);
+    assert.equal(after.status, 200, after.error);
+    assert.equal((await lookVersion(server, id, slug)).state, 'published');
+    const { versions } = await history(server, slug);
+    assert.equal(versions.length, 1);
+    const kept = await (await server.api('GET', `/api/artifacts/${slug}/versions/${versions[0].id}`)).json();
+    assert.equal(kept.excerpt, '# June report');
+    assert.equal(await source(server, slug), '# version 1');
+  }
+});
 
 test('a second try of an upload answers as the first did and makes no file, also on a full server and after a restart', async (t) => {
   const env = { DATA_DIR: await tmpDir('uploads-'), MAX_LIVE_FILES: '6' };
@@ -142,7 +297,7 @@ test('what the owner did between the two tries stays, and a paused server still 
     const { state, slug, revision } = await look(server, sent[name].id);
     return [state, slug, revision];
   }));
-  assert.deepEqual(states, [['published', 'new-name', states[0][2]], ['trash', sent.trashed.slug, undefined], ['published', sent.changed.slug, undefined]]);
+  assert.deepEqual(states, [['published', 'new-name', states[0][2]], ['trash', sent.trashed.slug, undefined], ['newer', sent.changed.slug, undefined]]);
   assert.equal(await (await server.api('GET', `/api/artifacts/${sent.changed.slug}/source`)).text(), '# Newer');
   assert.equal((await server.api('GET', '/api/uploads?slug=X', undefined, { 'X-Upload-Id': randomUUID() })).status, 400);
 });

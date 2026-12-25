@@ -34,8 +34,9 @@ node --test --test-name-pattern="<name>" test/<file>.test.js   # one test
 node scripts/preview.mjs               # throwaway server with made-up files, for design work
 node scripts/preview.mjs --shots .tmp/shots   # screenshots of every screen; lists overflows and console errors
 node scripts/design-check.mjs   # dashboard values outside the system at the top of base.css
-npm run clean          # kill this repo's servers, delete .tmp/ and merged worktrees/branches
+npm run clean          # stop this checkout's servers and delete its .tmp/
 npm run clean -- -n    # dry run
+npm run clean -- --all # every checkout on the machine, also merged worktrees/branches. Never while others work.
 ```
 
 Do not start `node server.js` by hand to test. `npm run check` picks a free port, uses `.tmp/`, and
@@ -46,7 +47,7 @@ always tears the server down. If you do run one (to screenshot, say), kill it be
 A task is done when all of these hold. Not before. "I made the change" is not done.
 
 1. **Branch.** Work on a branch, never on `main`. Running in parallel with other agents? Use a worktree
-   under `.worktrees/<branch>` (gitignored) so `npm run clean` can find it later.
+   under `.worktrees/<branch>` (gitignored).
 2. **Change + the right tests.** See the test policy below. Usually that means one smoke check or
    one unit test, or none.
 3. **`npm run check` passes**, run after your last edit. A red test you did not cause is still yours
@@ -59,7 +60,8 @@ A task is done when all of these hold. Not before. "I made the change" is not do
 6. **Merge-ready.** Rebased on (or merged with) current `origin/main`, no conflicts, CI green. If CI
    fails, read the failing step's log and fix it; do not hand back a red PR. Open the PR and merge
    only when the person asked for that.
-7. **Cleaned up.** `npm run clean`. No server left listening, no temp data, no worktree for merged work.
+7. **Cleaned up.** `npm run clean`. No server of yours left listening, no temp data. Remove your own worktree and
+   branch once they are merged, and nobody else's. Never add `--all` unless the person asked for it.
 8. **Reported.** Say what changed, paste the last line of `npm run check`, link the PR, and list
    anything you did not do. Leftover work goes in the report, not in a `TODO` comment.
 

@@ -36,7 +36,7 @@ POST   /api/artifacts/:slug/trash         [full]
 POST   /api/trash/:slug/restore           optional ?trashedAt=<ISO>, or ?undo=1&trashedAt=<ISO> to take a move back   [full]
 DELETE /api/trash/:slug?trashedAt=<ISO>   [full]
 DELETE /api/artifacts/:slug                                                  → {deleted}   [full]
-GET    /api/uploads          did an upload arrive? (?slug=, header X-Upload-Id) → {state: published|running|absent|trash, ...}   [publish]
+GET    /api/uploads          did an upload arrive? (?slug=, ?of=version, header X-Upload-Id) → {state: published|newer|running|absent|unknown|trash, ...}   [publish]
 GET    /api/artifacts        list (?tag=, project=, descendants=1, q=, limit=) → [...]   [read]
 GET    /api/artifacts/:slug/link  optional ?ttl=90, mint a fresh share link, no mutation; ?open=1 for a key that ends in 5 minutes → {url, visibility}; a password file adds url_without_password   [read]
 POST   /api/artifacts/:slug/link/copied  {until} → 204   [dashboard only]
@@ -112,30 +112,46 @@ Semantics:
 
 ## Sending an upload again
 
-A connection can drop after the server stored a file and before you got the answer. To send it again
-without making a second file, give each new upload an id and repeat it on every try:
+A connection can drop after the server stored your upload and before you got the answer. To send it
+again without making a second file or a second version, give each upload an id and repeat it on every
+try:
 
 ```
 X-Upload-Id: 9f1c2b7e4a5d4c0f8e3a6b1d2c4f5a90
 ```
 
 The id is 32 to 64 letters, digits, dashes or underscores. Use a random one, one for each upload. It
-works on `POST /api/artifacts`, `/api/artifacts/zip`, `/api/artifacts/app` and `/app/installable`.
+works on a new file (`POST /api/artifacts`, `/api/artifacts/zip`, `/api/artifacts/app` and
+`/app/installable`) and on a new version (`PUT` on the same routes under a `slug`).
 
-- The second try answers `201` with the file of the first and writes nothing, also when the server is
-  full. It needs the same id, the same `slug` or none, and the same key.
-- Without a `slug` the server makes the address from the id, so both tries meet at one address.
+- The second try answers as the first did, with `201` for a new file and `200` for a new version, and
+  writes nothing, also when the server is full. It needs the same id, the same `slug` or none, and the
+  same key.
+- A second try of a new version does this also when its `expectedRevision` is old by then.
+- If something newer is live by then, the answer has `newer: true` and the link, and nothing about the
+  content. The newer content stays.
+- The id of a new file never answers for a new version, and the other way round.
+- Without a `slug` the server makes the address of a new file from the id, so both tries meet there.
 - While the first try is still running, the second one waits, or gets `409` `upload_running`.
 - If the file is in Trash by then, the answer is `409` `artifact_in_trash`.
 
-`GET /api/uploads` with the same header, and `?slug=` if you named one, asks without sending the file.
-The answer has a `state`: `published` (with the fields of the first answer), `running`, `absent` or
-`trash`. It says `absent` for every file that this key did not send with this id.
+`GET /api/uploads` with the same header asks without sending the file. For a new file add `?slug=` if
+you named one. For a new version add `?of=version&slug=`. The answer has a `state`:
 
-Ask this first when you do not know what happened. It also finds a file that was renamed since, and it works while
-uploads are paused. A second try finds a renamed file only when its old address is taken again.
+| `state` | What it says |
+| --- | --- |
+| `published` | What this upload sent is what the file holds. The fields of the first answer come with it. |
+| `newer` | It arrived, and something newer is live now. |
+| `running` | It is still being stored. |
+| `absent` | No file of this key holds it. |
+| `unknown` | The server cannot tell. This happens to a version after more than ten later ones with an id, or after a server stopped while it wrote one. |
+| `trash` | It arrived, and the file is in Trash now. |
 
-An older server ignores the header and stores a second file.
+Ask this first when you do not know what happened. It also finds a file that was renamed since, and it
+works while uploads are paused. A second try of a new file finds a renamed one only when its old
+address is taken again.
+
+An older server ignores the header: it stores a second file or a second version.
 
 ## Errors
 
