@@ -437,7 +437,10 @@ async function check(w) {
       if (CON.wait !== w) return;
       w.failed = !list.ok;
       const fresh = list.ok && Array.isArray(list.data) ? list.data.filter((a) => a && a.slug && fileTime(a) >= w.since).sort((a, b) => fileTime(b) - fileTime(a))[0] : null;
-      if (fresh) { w.phase = 'arrived'; w.file = fresh; refresh(); }
+      // A page that cannot be shown yet is not "It works": the check goes on until one can.
+      w.broken = fresh && fresh.shows === false ? fresh : null;
+      if (fresh && !w.broken) { w.phase = 'arrived'; w.file = fresh; refresh(); }
+      else if (w.broken) refresh();
     }
   } finally {
     w.busy = false;
@@ -466,7 +469,8 @@ function renderWait() {
   if (cmd && box.parentNode !== home) home.append(box);
   if (!cmd && box.previousElementSibling !== home) home.after(box);
   const blocked = !!w && !!publishBlock();
-  const sig = w ? [w.phase, w.failed, w.keyId, w.cmd, blocked].join('|') : '';
+  const broken = !!w && w.phase === 'connected' && w.broken;
+  const sig = w ? [w.phase, w.failed, w.keyId, w.cmd, blocked, broken && broken.slug + broken.updatedAt].join('|') : '';
   const arrived = !!w && w.phase === 'arrived';
   $('stepUse').classList.toggle('done', arrived);
   $('stepRun').classList.toggle('done', arrived);
@@ -486,7 +490,15 @@ function renderWait() {
   row.append(w.phase === 'arrived' ? svgIcon('check') : el('span', 'wait-dot'), words);
   const say = (head, sub) => { words.append(el('p', 'wait-h', head)); if (sub) words.append(el('p', 'wait-s', sub)); };
   const sub = (usual) => (w.failed ? 'Cannot check right now. Trying again.' : blocked ? 'No page can arrive until uploads work again.' : usual);
-  if (w.phase === 'waiting') say('Waiting for the first page from ' + tool.from, sub('This line changes by itself. Keep this page open.'));
+  if (broken) {
+    say('The page arrived, but it cannot be shown yet', broken.problem);
+    words.append(el('p', 'wait-s', 'This line changes when a fixed version arrives.'));
+    const link = el('a', 'btn', 'See its page');
+    link.href = '#a/' + encodeURIComponent(broken.slug);
+    const acts = el('div', 'con-acts');
+    acts.append(link);
+    words.append(acts);
+  } else if (w.phase === 'waiting') say('Waiting for the first page from ' + tool.from, sub('This line changes by itself. Keep this page open.'));
   else if (w.phase === 'connected') say(w.cmd ? '“' + w.computer + '” is connected' : tool.from.replace(/^./, (ch) => ch.toUpperCase()) + ' is connected', sub(w.cmd ? 'Waiting for its first page. Ask ' + tool.from + ' for one.' : 'Waiting for its first page.'));
   else if (w.phase === 'stopped') {
     say('Stopped checking after 10 minutes', w.cmd ? 'Nothing is lost. Check again when you have run it.' : 'Your key still works.');

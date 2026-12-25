@@ -295,9 +295,12 @@ $('newForm').addEventListener('submit', async (e) => {
   $('dDone').close();
   const code = failure.data.code;
   const taken = { name_taken: 'Another file has that address. Choose another.', artifact_in_trash: 'A file in Trash holds that address. Choose another, or restore it.', rename_unfinished: 'A change of this address has not finished. Try again in a minute.', record_damaged: 'The record at this address is damaged and has to be repaired in storage.' }[code];
+  // A refusal of the file itself is said under the file, not at the foot of the form.
+  const aboutFile = !taken && src === 'file' && specs.length === 1 && [400, 413, 415, 422].includes(failure.status);
   if (taken && !$('slug').disabled) fieldError('slugErr', taken);
-  else $('newErr').textContent = errText(failure, 'Publish failed');
-  openDlg($('dNew'), taken && !$('slug').disabled ? $('slug') : $('newErr'));
+  else if (aboutFile) fieldError('fileErr', sentence(publishWhy(failure)));
+  else $('newErr').textContent = publishWhy(failure);
+  openDlg($('dNew'), taken && !$('slug').disabled ? $('slug') : aboutFile ? $('fileIn') : $('newErr'));
 });
 
 function guessTitle(type, text) {

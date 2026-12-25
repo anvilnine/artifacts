@@ -115,6 +115,7 @@ const whoIcon = (a) => (shut(a) ? 'off' : a.visibility === 'private' ? 'lock' : 
 function markOf(a) {
   if (expired(a)) return { tone: 'bad', icon: 'hourglass', text: 'Ended', title: 'Ended ' + fmtDate(a.expiresAt) };
   if (a.disabled) return { tone: 'bad', icon: 'off', text: 'Turned off', title: 'Turned off. Its link shows nothing.' };
+  if (a.shows === false) return { tone: 'bad', icon: 'off', text: 'Cannot be shown', title: a.problem };
   if (expiring(a)) return { tone: 'warn', icon: 'hourglass', text: 'Ends in ' + timeLeft(a.expiresAt), title: 'Ends ' + fmtDate(a.expiresAt) };
   if (a.visibility === 'password') return { tone: '', icon: 'key', text: 'Password', title: 'It asks for a password.' };
   return null;
@@ -734,6 +735,8 @@ function cardHtml(a) {
     </div></li>`;
 }
 // A row says the same things in one line each. The phone line under the name stands in for the columns.
+// "Make room" is ordered by when the content changed, so that is the time it shows.
+const shownAt = (a) => (S.route.name === 'room' ? a.contentUpdatedAt || a.updatedAt : a.updatedAt);
 function rowHtml(a) {
   const mark = markOf(a);
   const who = `${ic(whoIcon(a))}<span>${whoShort(a)}</span>`;
@@ -742,10 +745,10 @@ function rowHtml(a) {
       <td class="c-pick">${pickHtml(a)}</td>
       <td class="t"><div class="l1">${star(a)}<a href="#a/${encodeURIComponent(a.slug)}" title="${esc(titleOf(a))}">${esc(titleOf(a))}</a>${newHtml(a)}${notesLink(a)}</div>
         <div class="rsub"><span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>${tagsHtml(a, true, 2)}</div>
-        <div class="line">${who}${extra}<span aria-hidden="true">·</span>${timeHtml(a.updatedAt)}</div></td>
+        <div class="line">${who}${extra}<span aria-hidden="true">·</span>${timeHtml(shownAt(a))}</div></td>
       <td class="c-who"><div class="who-cell">${who}</div>${extra}</td>
       <td class="c-proj" title="${esc(a.project ? pathLabel(a.project) : '')}">${esc(a.project ? pathLabel(a.project) : '')}</td>
-      <td class="c-upd">${timeHtml(a.updatedAt)}</td>
+      <td class="c-upd">${timeHtml(shownAt(a))}</td>
       <td class="act"><div>${S.route.name === 'room' ? binButton(a) : actionsHtml(a, 'btn')}${fileMenuButton(a)}</div></td>
     </tr>`;
 }

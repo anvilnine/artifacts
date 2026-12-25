@@ -337,6 +337,7 @@ function statusHtml(a) {
   if (a.disabled) return box('warn', 'Turned off. Its link shows nothing until you turn it on. You can still download the file.', `<button class="btn sm" type="button" data-act="toggle">Turn on</button>` + download);
   if (expired(a)) return box('warn', 'Remove the end date, or set a later one, to open the link again. You can still download the file.', `<button class="btn sm" type="button" data-act="end" data-ed="0">Remove the end date</button>` + download);
   if (FILE.versions && FILE.versions.revision === null) return box('bad', 'The stored file is missing. Send a new version to repair it. The link stays the same.', `<button class="btn sm" type="button" data-act="replace">${ic('upload')}Send the file again</button>`);
+  if (a.shows === false) return box('bad', 'This page cannot be shown yet. ' + a.problem, `<button class="btn btn-blue sm" type="button" data-act="replace">${ic('upload')}Send a fixed version</button>`);
   return '';
 }
 function headHtml(a) {
@@ -344,7 +345,7 @@ function headHtml(a) {
   const title = FILE.titling
     ? `<form class="title-form" data-title novalidate><input type="text" data-f="title" maxlength="200" aria-label="Title" value="${esc(titleOf(a))}"><button class="btn sm" type="submit">Save</button><button class="btn btn-ghost sm" type="button" data-act="title-cancel">Cancel</button></form>`
     : `<div class="title-row"><h1 id="dTitle" tabindex="-1">${esc(titleOf(a))}</h1><button class="btn btn-ghost sm ib" type="button" data-act="title" aria-label="Edit the title" title="Edit the title">${ic('edit')}</button></div>`;
-  return `<div>${title}<p class="file-line"><code>${stars.has(a.slug) ? '★ ' : ''}${esc(fileName(a))}</code><span>${esc(TYPES[a.type] || a.type)}${appLine ? ' · ' + esc(appLine) : ''} · updated ${timeHtml(a.updatedAt)}</span></p>${said('title')}</div>`;
+  return `<div>${title}<p class="file-line"><code>${stars.has(a.slug) ? '★ ' : ''}${esc(fileName(a))}</code><span>${esc(TYPES[a.type] || a.type)}${appLine ? ' · ' + esc(appLine) : ''} · updated ${timeHtml(a.contentUpdatedAt || a.updatedAt)}</span></p>${said('title')}</div>`;
 }
 function newVersionButton(a) {
   const [act, words, icon] = a.type === 'redirect' ? ['retarget', 'Change where it goes', 'link'] : APP_TYPES.has(a.type) ? ['rebuild', 'New build', 'upload'] : ['replace', 'New version', 'upload'];
@@ -359,7 +360,7 @@ function linkHtml(a) {
   return `<div class="linkbox">
     <div class="linkchip big"><code title="${esc(url)}" aria-label="${kind}">${linkChipText(url)}${a.visibility === 'private' ? '<span class="k">?k=…</span>' : ''}</code></div>
     <div class="go-row">
-      <button class="btn btn-blue" type="button" data-act="copy"${off ? ' disabled' : ''}>${ic('copy')}Copy link</button>
+      <button class="btn${a.shows === false && !off ? '' : ' btn-blue'}" type="button" data-act="copy"${off ? ' disabled' : ''}>${ic('copy')}Copy link</button>
       <button class="btn" type="button" data-act="open"${off ? ' disabled' : ''}>${ic('open')}Open</button>
       ${navigator.share && TOUCH && !off ? `<button class="btn" type="button" data-act="share">${ic('share')}Share</button>` : ''}
       ${newVersionButton(a)}
@@ -465,7 +466,7 @@ function versionsHtml(a) {
   }).join('');
   return `<section class="panel" aria-labelledby="versionHeading">${head}
     <ul class="rows" id="versions">
-      <li class="now"><p class="row-top"><b>Current version</b><span>${timeHtml(a.updatedAt)}</span></p>${note(a.app && a.app.releaseNotes)}
+      <li class="now"><p class="row-top"><b>Current version</b><span>${timeHtml(a.contentUpdatedAt || a.updatedAt)}</span></p>${note(a.app && a.app.releaseNotes)}
         <div class="acts-row">${keep('', 'Keep a copy for review')}</div></li>
       ${rows}
     </ul>
@@ -500,7 +501,7 @@ function detailsHtml(a) {
         ${canRegen ? `<button class="btn sm" type="button" data-act="pv-regen">${ic('refresh')}${a.preview ? 'Draw again' : 'Draw one'}</button>` : ''}
         ${a.preview ? `<button class="btn btn-ghost sm" type="button" data-act="pv-rm">Remove</button>` : ''}
       </div><span class="hint">PNG, JPEG or WebP, up to 2 MB.</span></div>
-      <p class="hint">Made ${esc(fmtFull(a.createdAt))}.</p>
+      <p class="hint">Made ${esc(fmtFull(a.createdAt))}.${a.contentUpdatedAt && a.contentUpdatedAt !== a.updatedAt ? ' Settings changed ' + esc(fmtFull(a.updatedAt)) + '.' : ''}</p>
       </div>
     </details>
     <p class="err" data-ferr role="alert"></p>
@@ -949,7 +950,7 @@ async function newVersion(a, dropped) {
       return 'Nothing was sent.';
     }
     if (r.data.code === 'changed_elsewhere') return 'This address holds another file now. Nothing was sent. Close this and look.';
-    return (app && guardProblem(r)) || errText(r, 'Could not publish it');
+    return (app && guardProblem(r)) || publishWhy(r);
   };
   $('dAskOk').disabled = false;
   const answer = ask({ title: (app ? 'New build of ' : 'New version of ') + nameOf(a), node: box, okText: 'Publish new version', focus: dropped ? $('dAskOk') : input,
@@ -959,18 +960,20 @@ async function newVersion(a, dropped) {
   const ok = await answer;
   $('dAskOk').disabled = false;
   if (ok === null || !result) { if (waiting) await reloadFile(); return; }
-  await published(a.slug, app ? 'New build' + (result.data.app && result.data.app.version ? ' ' + result.data.app.version : '') + ' is live at the same link.' : 'New version is live at the same link.', result.warn);
+  await published(a.slug, app ? 'New build' + (result.data.app && result.data.app.version ? ' ' + result.data.app.version : '') + ' is live at the same link.' : 'New version is live at the same link.', result.warn, result.data);
 }
-// After the content changed: say so where it happened, and offer what comes next.
-async function published(slug, message, warn) {
+// After the content changed: say so where it happened, and offer what comes next. A page that cannot
+// be shown is not "live": the box at the top of its page says why.
+async function published(slug, message, warn, answer) {
+  if (answer && answer.shows === false) { message = ''; warn = 'Published, but it cannot be shown yet.' + (warn ? ' ' + warn : ''); }
   await loadData();
   const live = bySlug(slug);
   if (live && S.previewsAuto) pollPreviews([slug], 0);
   FILE.key = '';
   if (FILE.slug === slug) { FILE.fresh = message; FILE.pins = null; }
   renderAll();
-  toast(warn ? message + ' ' + warn : message, warn ? { error: true } : undefined);
-  qs('#vFile [data-part=link] [data-act=copy]')?.focus({ preventScroll: true });
+  toast([message, warn].filter(Boolean).join(' '), warn ? { error: true } : undefined);
+  qs(answer && answer.shows === false ? '#vFile [data-part=status] [data-act=replace]' : '#vFile [data-part=link] [data-act=copy]')?.focus({ preventScroll: true });
 }
 async function retarget(a) {
   let revision = a.revision;
@@ -1167,7 +1170,7 @@ async function bringBack(a, id, button, looking) {
     else return toast(errText(c, 'Could not compare the versions'), { error: true });
   }
   const kept = FILE.versions.limit > 1 ? 'The version there now is kept under Versions.' : 'Only 1 version is kept, so the current one is deleted.';
-  let done = false;
+  let done = null;
   await ask({ title: (looking ? 'What changed since ' : 'Bring back the version from ') + fmtFull(version.updatedAt) + (looking ? '' : '?'),
     body: 'Bringing it back keeps the same link and the same people. ' + kept, node, okText: 'Bring back', focus: looking ? $('dAskCancel') : $('dAskOk'),
     validate: async () => {
@@ -1175,14 +1178,14 @@ async function bringBack(a, id, button, looking) {
       if (APP_TYPES.has(version.type)) body.updatedAt = (live || a).updatedAt;
       else if (revision !== undefined) body.expectedRevision = revision;
       const r = await api('POST', url + '/restore', body);
-      if (r.ok) { done = true; return ''; }
+      if (r.ok) { done = r.data; return ''; }
       if (r.data.code === 'content_changed' || r.data.code === 'changed_elsewhere') {
         await reloadFile();
         return 'Not brought back. The file was changed somewhere else after you opened this. Close this and compare again.';
       }
       return errText(r, 'Could not bring it back');
     } });
-  if (done) await published(a.slug, 'The version from ' + fmtFull(version.updatedAt) + ' is back, at the same link.');
+  if (done) await published(a.slug, 'The version from ' + fmtFull(version.updatedAt) + ' is back, at the same link.', '', done);
 }
 async function keepVersions(a, select) {
   const limit = FILE.versions.limit, next = Number(select.value);

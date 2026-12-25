@@ -2235,6 +2235,23 @@ rm -r "$jsx_input"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-react-warning" -H "$AUTH" >/dev/null
 echo "ok: React source warnings match in the CLI and MCP"
 
+# A page that cannot be shown says so, in the answer and in the list, until new content replaces it.
+# A change of settings moves updatedAt and leaves the time of the content.
+row() { curl -sf -H "$AUTH" "$BASE/api/artifacts" | node -e 'const a = JSON.parse(require("fs").readFileSync(0, "utf8")).find((x) => x.slug === "ci-broken"); console.log([a.shows !== false, a.contentUpdatedAt, a.updatedAt].join(" "))'; }
+broken=$(curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H 'Content-Type: application/json' -d '{"slug":"ci-broken","type":"jsx","content":"export default () => <div>"}')
+printf '%s' "$broken" | grepq '"shows":false,"problem":"Line 1' || fail "a broken React page did not say it cannot be shown: $broken"
+read -r shows content updated <<<"$(row)"
+curl -sf -X PATCH "$BASE/api/artifacts/ci-broken" -H "$AUTH" -H 'Content-Type: application/json' -d '{"title":"Renamed"}' >/dev/null
+read -r shows2 content2 updated2 <<<"$(row)"
+[ "$shows $shows2" = 'false false' ] && [ "$content" = "$content2" ] && [ "$updated" != "$updated2" ] || fail "a settings change moved the content time: $content $content2 $updated $updated2"
+fixed=$(curl -sf -X PUT "$BASE/api/artifacts/ci-broken" -H "$AUTH" -H 'Content-Type: application/json' -d '{"type":"jsx","content":"export default () => <div/>"}')
+read -r shows3 content3 updated3 <<<"$(row)"
+printf '%s' "$fixed" | grepq '"shows"' && fail "a fixed page still says it cannot be shown"
+[ "$shows3" = true ] || fail "the list still marks a fixed page"
+[ "$content3" != "$content" ] || fail "a new version kept the old content time"
+curl -sf -X DELETE "$BASE/api/artifacts/ci-broken" -H "$AUTH" >/dev/null
+echo "ok: a page that cannot be shown says so, and content keeps its own time"
+
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
   -d '{"content":"https://example.com/mcp-target","type":"redirect","slug":"ci-redir-mcp","visibility":"public"}' \
   > /dev/null || fail "could not publish the redirect the list_artifacts field check reads"

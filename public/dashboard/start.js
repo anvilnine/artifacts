@@ -329,7 +329,7 @@ async function drainRun(fromForm) {
     }
     if (r.ok && r.data.slug) {
       PUBLISHED_NOW.add(r.data.slug);
-      Object.assign(job, { state: 'done', slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn });
+      Object.assign(job, { state: 'done', slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
       const bar = qs('.prog i', job.el);
       if (bar) bar.style.width = '100%';
     } else if (fromForm && RUN.jobs.length === 1) {
@@ -346,12 +346,19 @@ async function drainRun(fromForm) {
   await finishRun();
 }
 
+// The compiler's two refusals, and too many at once, in the owner's words.
+function publishWhy(r) {
+  if (r.data.code === 'react_compiler_limit') return 'This page is too large to build here. Build it as a site and publish it as a zip.';
+  if (r.status === 429) return 'The server is busy right now. Wait a moment, then try again.';
+  return errText(r, 'Could not publish it');
+}
 // What went wrong, in words, and what to do about it.
 function problemOf(r, spec) {
   const text = errText(r, 'Publish failed');
   const account = hosted() && S.cfg.accountUrl ? [{ label: 'See plans', href: S.cfg.accountUrl }] : [];
   const retry = { label: 'Try again', retry: true };
   if (r.cancelled) return { text: 'Not published.', actions: [] };
+  if (r.data.code === 'react_compiler_limit' || r.status === 429) return { text: publishWhy(r), actions: r.status === 429 ? [retry] : [] };
   if (r.status === 0) return { text: 'Couldn’t reach Dropkiln. Check your connection, then try again.', actions: [retry] };
   if (r.data.code === 'no_room_files') {
     const max = /holds (\d+) files/.exec(text);
@@ -410,32 +417,39 @@ async function finishRun() {
   }
   // Another file may have joined while the list loaded.
   if (RUN.busy || RUN.jobs.some((j) => j.state === 'wait' || j.state === 'up')) return;
-  const first = RUN.first && done.length === 1 && !done[0].replaced;
+  // A page that cannot be shown gets no "live" and no flame.
+  const broken = done.filter((j) => j.problem);
+  const first = RUN.first && done.length === 1 && !done[0].replaced && !broken.length;
   for (const job of done) {
     const a = bySlug(job.slug) || { slug: job.slug, type: job.spec.type, title: job.spec.fields.title, visibility: job.spec.fields.visibility };
     const alone = RUN.jobs.length === 1;
-    if (alone) fillTicket(job.el, a, job.url, job.replaced, { source: job.spec.content, moment: first ? 'first' : 'done' });
+    if (job.problem) fillBroken(job.el, a, job.url, job.problem, alone);
+    else if (alone) fillTicket(job.el, a, job.url, job.replaced, { source: job.spec.content, moment: first ? 'first' : 'done' });
     else fillRow(job.el, a, job.url, job.replaced);
+    const loads = !job.problem && loadsLine(job.loads);
+    if (loads) job.el.insertAdjacentHTML('beforeend', `<p class="result-loads">${esc(loads)}</p>`);
     if (job.warn) job.el.insertAdjacentHTML('beforeend', `<p class="err" role="alert">${esc(job.warn)}</p>`);
   }
   const title = !done.length ? 'Nothing was published'
-    : failed.length ? done.length + ' published, ' + failed.length + ' didn’t'
-      : done.length > 1 ? done.length + ' files are live'
-        : done[0].replaced ? 'Updated. Same link.'
-          : first ? 'Your first ' + nounOf(done[0].spec.type) + ' is live' : 'Your ' + nounOf(done[0].spec.type) + ' is live';
+    : broken.length && done.length === 1 && !failed.length ? 'Published, but it cannot be shown yet'
+      : broken.length ? done.length + ' published, ' + broken.length + ' cannot be shown yet' + (failed.length ? ', ' + failed.length + ' didn’t' : '')
+        : failed.length ? done.length + ' published, ' + failed.length + ' didn’t'
+          : done.length > 1 ? done.length + ' files are live'
+            : done[0].replaced ? 'Updated. Same link.'
+              : first ? 'Your first ' + nounOf(done[0].spec.type) + ' is live' : 'Your ' + nounOf(done[0].spec.type) + ' is live';
   runTitle(title);
-  if (done.length === 1 && !done[0].replaced) $('dDoneT').insertAdjacentHTML('afterbegin', flameSvg);
-  setFoot(done.length > 1 ? `<button class="btn btn-blue" type="button" data-copyall>${ic('copy')}Copy all links</button>` : '');
+  if (done.length === 1 && !done[0].replaced && !broken.length) $('dDoneT').insertAdjacentHTML('afterbegin', flameSvg);
+  setFoot(done.length - broken.length > 1 ? `<button class="btn btn-blue" type="button" data-copyall>${ic('copy')}Copy all links</button>` : '');
   if (done.length) {
     RUN.landing.push(...done.map((j) => j.slug));
-    markSeen('first');
-    const drawn = done.filter((d) => AUTO_PREVIEW_TYPES.has(d.spec.type)).map((d) => d.slug);
+    if (done.length > broken.length) markSeen('first');
+    const drawn = done.filter((d) => !d.problem && AUTO_PREVIEW_TYPES.has(d.spec.type)).map((d) => d.slug);
     if (S.previewsAuto && drawn.length) pollPreviews(drawn, 0);
   }
   if (open()) {
     if (first && !reduced()) $('dDone').classList.add('flare');
     // After the dialog has placed its own first focus, which a quick publish can still be waiting for.
-    const copy = qs('[data-tcopy]', $('tickets'));
+    const copy = qs('[data-tfix], [data-tcopy]', $('tickets'));
     if (copy) setTimeout(() => { if ($('dDone').contains(document.activeElement)) copy.focus({ preventScroll: true }); }, 60);
     return;
   }
@@ -443,6 +457,7 @@ async function finishRun() {
   land();
   if (failed.length) return readyToast(failed.length === 1 ? failed[0].spec.name + ' was not published.' : failed.length + ' files were not published.', 'Show', () => openDlg($('dDone'), $('dDoneT')));
   if (done.length > 1) return readyToast(done.length + ' files are ready.', 'Show', () => openDlg($('dDone'), $('dDoneT')));
+  if (broken.length) return readyToast(broken.length === 1 ? '“' + broken[0].spec.name + '” was published, but it cannot be shown yet.' : broken.length + ' pages cannot be shown yet.', 'Show', () => openDlg($('dDone'), $('dDoneT')));
   if (done.length) {
     const a = bySlug(done[0].slug), url = shareUrlFor(a || { slug: done[0].slug }, done[0].url);
     readyToast('“' + titleOf(a || { slug: done[0].slug }) + '” is ready.', 'Copy link', (button) => copyInto(button, url, 'Copy link'));
@@ -558,6 +573,33 @@ function fillRow(el, a, mintedUrl, replaced) {
   copy.addEventListener('click', () => copyInto(copy, url, 'Copy link', copyMessage(a, url)));
   openWithKey(qs('[data-topen]', el), a);
 }
+// A published page that cannot be shown: what is wrong, and the way to put it right.
+function fillBroken(el, a, mintedUrl, problem, alone) {
+  const url = shareUrlFor(a, mintedUrl);
+  el.className = alone ? 'result broken' : 'slip err';
+  el.innerHTML = `<div class="result-name"><p class="result-title">${esc(titleOf(a))}</p><p class="result-file">${esc(fileName(a))}</p></div>
+    <p class="result-problem" role="alert">${esc(problem)}</p>
+    <div class="${alone ? 'result-acts' : 'slip-acts'}">
+      <button class="btn ${alone ? 'btn-blue' : 'sm'}" type="button" data-tfix>${ic('upload')}Send a fixed version</button>
+      <a class="btn ${alone ? '' : 'sm btn-ghost'}" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">${ic('open')}Open it</a>
+    </div>
+    ${alone ? '<p class="result-who">The link stays the same when you send it.</p>' : ''}`;
+  openWithKey(qs('[data-topen]', el), a);
+  qs('[data-tfix]', el).addEventListener('click', () => {
+    $('dDone').close();
+    go('#a/' + encodeURIComponent(a.slug));
+    setTimeout(() => { const file = bySlug(a.slug); if (file) newVersion(file); }, 60);
+  });
+}
+// Libraries a page fetches from elsewhere, as the server names them. It works for most readers.
+function loadsLine(loads) {
+  if (!loads || !loads.length) return '';
+  const names = [...new Set(loads.map((l) => l.name).filter((n) => !/^[a-z]+:/i.test(n)))];
+  const hosts = [...new Set(loads.map((l) => l.host))];
+  const list = (items) => (items.length > 1 ? items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1] : items[0]);
+  const what = !names.length ? 'code' : names.length > 3 ? plural(names.length, 'library', 'libraries') : list(names);
+  return 'This page loads ' + what + ' from ' + list(hosts) + '. A reader whose network blocks it sees “Try again”.';
+}
 $('doneFoot').addEventListener('click', (e) => {
   const all = e.target.closest('[data-copyall]');
   if (all) copyInto(all, qsa('#tickets [data-url]').map((el) => el.dataset.url).join('\n'), 'Copy all links', 'Links copied.');
@@ -625,7 +667,7 @@ function renderStart() {
   START.drawn = html;
   $('startTop').innerHTML = html;
 }
-const newestPage = () => S.items.filter((a) => !APP_TYPES.has(a.type) && !a.disabled && !expired(a)).sort((x, y) => ts(y.createdAt) - ts(x.createdAt))[0] || S.items[0];
+const newestPage = () => S.items.filter((a) => !APP_TYPES.has(a.type) && !a.disabled && !expired(a) && a.shows !== false).sort((x, y) => ts(y.createdAt) - ts(x.createdAt))[0] || S.items[0];
 $('startTop').addEventListener('click', async (e) => {
   if (e.target.closest('[data-welcome-x]')) {
     START.welcomeGone = true;

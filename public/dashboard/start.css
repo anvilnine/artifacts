@@ -174,3 +174,6 @@ dialog.flare { animation: round-flare var(--moment-first) var(--ease); }
   .result-change a { display: inline-flex; align-items: center; }
   .kinds span { height: var(--ctl-touch); }
 }
+/* Published, but it cannot be shown yet: the error in the page's own words, and no celebration. */
+.result-problem { margin: var(--s3) 0; padding: var(--s3); border-radius: var(--r-ctl); background: var(--danger-bg); color: var(--ink); font: var(--t-code); line-height: 20px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.result-loads { margin: var(--s2) 0 0; color: var(--muted); font: var(--t-small); text-align: center; overflow-wrap: anywhere; }
