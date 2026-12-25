@@ -538,8 +538,11 @@ async function writeClipboard(textOrPromise) {
     try { await navigator.clipboard.writeText(textOrPromise); return true; } catch { return fallbackCopy(textOrPromise); }
   }
   if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+    const blob = textOrPromise.then((t) => new Blob([t], { type: 'text/plain' }));
+    // A browser that refuses before reading it would leave a failed link with nobody listening.
+    blob.catch(() => {});
     try {
-      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': textOrPromise.then((t) => new Blob([t], { type: 'text/plain' })) })]);
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
       return true;
     } catch {}
   }
@@ -594,7 +597,10 @@ function copyLink(a) {
   copyText(p).then((ok) => {
     if (ok && minted) return toast(copyMessage(a, minted));
     if (minted) return copyByHand(minted, 'Private link');
-    p.catch((err) => toast(err.message + '. Reload and try again.', { error: true }));
+    p.catch((err) => {
+      const why = err.message.replace(/\.?$/, '.');
+      toast(/try again\.$/i.test(why) ? why : why + ' Try again.', { error: true });
+    });
   });
 }
 // The phone's own share sheet. Closing it is not a failure.
