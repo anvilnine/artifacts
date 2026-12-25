@@ -29,6 +29,15 @@ function dayWords(at) {
 // Short, for the mark on a card: "Link ends Fri".
 const shortDay = (at) => (dayWords(at) === 'today' ? 'today' : new Intl.DateTimeFormat('en', { weekday: 'short' }).format(at));
 
+// Arriving at Answers from outside, such as from an email: when one answer waits, its file opens, as the
+// link in the greeting does. Back then shows the answers.
+function openOnlyAnswer() {
+  if (S.route.name !== 'answers' || unreadTotal() !== 1) return;
+  const { slug } = S.items.find(unreadOf);
+  S.showFeedback = slug;
+  location.hash = '#a/' + encodeURIComponent(slug);
+}
+
 // ---------------------------------------------------------------------------------------------
 // The sidebar, the phone's bar and the tab's title.
 // ---------------------------------------------------------------------------------------------
