@@ -2,12 +2,20 @@
 
 ## Unreleased
 
+### Before you upgrade
+
+- Update the server before the CLI and your scripts. The new CLI stops when an older server cannot do what an option asks.
+- Some requests that used to succeed now return `409`: a change with an old `updatedAt`, `createdAt` or revision, a ZIP replacement of a site in Trash, and a delete of a file with a damaged record. The answer has a `code` such as `changed_elsewhere`, `content_changed`, `artifact_in_trash` or `record_damaged`. [All codes](docs/api.md).
+- `artifacts publish` and `artifacts update` print the revision of a single file on stderr. The link stays alone on stdout.
+- Take a complete copy of your storage first. If you go back to 1.9.2, [only read there](docs/deploy.md#go-back-to-an-older-version).
+
 ### Added
 
 - `node scripts/preview.mjs` starts a throwaway server with made-up files, for working on the design. It can also take screenshots of every screen.
 - **Download everything.** `GET /api/export` sends one zip with the original of every file: projects and zipped sites as folders, Trash in its own folder, and `files.json` that lists what each path is. It works with every storage backend and on a `closed` server. See [Getting your files back](docs/api.md#getting-your-files-back).
 - `GET /api/trash/:slug/source` downloads a file that is in Trash.
-- `GET /api/usage` says how the used room divides: current files, earlier versions, previews and Trash.
+- `?download=1` on `/a/:slug/source` sends the source as an attachment.
+- `GET /api/usage` says how the used room divides: current files, earlier versions, previews, pinned copies with their feedback, and Trash. It still answers when the files cannot be counted.
 - The owner dashboard can read server and help settings, remember visits and getting-started steps, and send feedback to a configured address.
 - GitHub issue templates for bug reports and ideas.
 - **A first run that says what to do.** An empty library is one sheet: choose a file, paste text, or publish a sample page about private links. It lists only the formats your server takes.
@@ -22,6 +30,17 @@
 - **Download everything** has a button. Turned off and expired files and files in Trash have a Download button too.
 - Notices on every screen say when the account or server is closed, paused or nearly full.
 - **Sign out here** ends one browser's sign-in and leaves the others.
+- Try the server on your own computer with one command. The [local demo](examples/local-demo/README.md) has three sample files, a private link and a pinned draft. It leaves an existing install alone, and a second command removes everything it made.
+- Try a [private handoff between two MCP clients](docs/mcp.md#hand-a-private-draft-to-another-agent) with a sample print queue. Keep both edits, check the original link and rotate it after review.
+- Keep a working tester link when a new build cannot install. Pass `--require-installable` in the CLI, or send the build to the `/app/installable` routes. An expired, missing or App Store profile, a server on plain HTTP, or a bundle that gives no APK is refused, and the current build stays. APK and desktop files have no such check. [What the server checks](docs/formats.md#refuse-a-build-that-cannot-install).
+- `artifacts deploy --upsert` creates a preview only when the server confirms the slug is free. Use `--json` with deploy, publish, update or delete in scripts. Exit code 3 means the server confirmed that the file does not exist, also without `--json`. The [PR workflow](docs/ci-preview.md) updates one comment and keeps private links out of logs and comments.
+- Publish the Playwright HTML report of a pull request with a [ready-made GitHub Actions workflow](docs/ci-preview.md#pattern-c-playwright-report-per-pull-request). Each push updates the report at the same link, also when tests fail, and it closes 14 days after the last run. The workflow keeps traces, the author's email address and the diff out of it, unless your Playwright config turns Git capture on. A [sample project](examples/playwright-report/README.md) with one failing test lets you try it first.
+- Search drafts by title, slug, project or tag over the REST API, MCP or CLI. Exact titles and slugs come first. MCP and CLI searches return up to 20 matches by default and can include nested projects.
+- Pin a current or earlier HTML, JSX, TSX, Markdown, BPMN or PDF version with the REST API, or the current one with the `pin_artifact` MCP tool. Each private link keeps that version until it expires or you revoke it. See [Private pins](docs/api.md#private-pins).
+- A pin can accept feedback. Reviewers send a note, "Looks good" or "Needs changes" from the pinned page, and it stays with that draft after you save the next one. Read and delete responses over REST, or read them with the `get_artifact_feedback` MCP tool. It is off until you turn it on for a pin. A response shows that somebody had the link, never who. Pins and feedback count toward a [storage limit](docs/deploy.md#limits).
+- Source reads now include a revision. Send it with an API, MCP or CLI update to catch edits made since you read the file.
+- When you return to an open draft, the page tells you if a newer one was saved and offers a button to load it. Your place and anything you typed stay until you choose to load it. It also says when you can no longer open the draft. This works in the viewer frame and on Markdown, BPMN and PDF pages.
+- `GET /api/artifacts/:slug/versions/:id/compare` shows which lines a restore would change in the current file. Send its `revision` with the restore, and the server refuses it if the file changed meanwhile.
 
 ### Changed
 
@@ -58,9 +77,15 @@
 - The signed-in owner and a `full` key can now download a file that is turned off or expired, with `GET /api/artifacts/:slug/source`. Visitors and `read` or `publish` keys see no change.
 - A full library and a taken address are now different errors. The answer has a `code`: `no_room_files`, `no_room_storage` or `name_taken`. The status codes are the same as before.
 - The server starts faster, so a sleeping copy answers sooner. The Docker image prepares Node's compiled code while it is built, and MCP and the zip, markdown and BPMN readers load on first use.
+- Installing the CLI from GitHub now leaves docs, screenshots, tests, examples, scripts and CI files out of the installed package. Git still downloads the repository.
+- The Docker quick start builds from source with Compose. After each image push, CI tests a signed-out pull and fails if the image is private.
+- The quick start runs on localhost from start to finish. It uses a Publish key and shows the complete private link. The prebuilt image example also starts on localhost.
+- `server.json`, the entry for the MCP registry, now carries the Dropkiln name and the image of its own release. It lists the port, storage volume and key header a client needs to start the server and connect. The server name stays `io.github.anvilnine/artifacts`. The README drops its registry badge until a lookup shows the entry. [What the entry starts](docs/mcp.md#start-from-the-registry-entry).
+- The README compares free self-hosting with the planned paid Cloud pilot and links to the pilot plan. It no longer promises custom domains or managed backups. It also lists the desktop packages that 1.8.0 added.
 
 ### Fixed
 
+- **Videos and sound can jump back and forth behind Cloudflare or another cache.** The cache dropped the part of the request that lets a player jump. In Chrome a video could not go back, and Safari did not play it. Files you already published work too, with no new upload.
 - Claude Code gets the link back after it publishes or updates a file. It reads only the structured part of a result, and that part had no link in it since 1.8.0.
 - React files can use standard imports, named exports and TypeScript hook types. Failed pages show the missing import or source error, with a line number when available.
 - On a full library the dashboard sent an upload twice and marked a free address as invalid.
@@ -68,8 +93,14 @@
 - Every upload shows real progress, not only zips and app builds.
 - Closing the dialog during an upload no longer loses the result.
 - A refused file says why and which formats work. A full library says what frees room.
-- New uploads without a title use the page title, heading or file name. Empty and oversized uploads explain what to change.
+- New uploads without a title use the page title, heading or file name. App builds use the name inside the build first. Empty and oversized uploads explain what to change.
 - The CLI reports common errors in plain text and supports `--help` and `--version`. The quick start shows where to create an account and publish the first file.
+- The Android bundle commands use the name your browser saves. When you replace or restore a [desktop package](docs/formats.md#desktop-packages), its automatic title and download name follow the file. Custom titles stay in place, and so do the titles of files published before this version. The new CLI needs a server of this version for automatic titles. A download link with an older version in its name now leads to the current build.
+- An install page that was open while you uploaded another build no longer downloads that build under the old details. A download or install brings the build shown on the page or fails.
+- With Git storage, a write whose push failed now reaches the remote on the next try, also after a restart. The next try used to report success without pushing. A working copy that is behind the remote catches up when the server starts. If the two went separate ways, every write is refused until you [reconcile them](docs/storage-github.md#when-the-copies-disagree).
+- A failed rename leaves the file at its old address. The exception is Git storage when only the push fails: the file is at the new address, and the next write sends the rename. Check both addresses before you retry. If the server stopped halfway, the next start finishes the rename or undoes it. If a restored backup brought the old address back meanwhile, a copy with newer text or feedback waits in Trash. With Git storage, a stop just before the commit can leave the file at both addresses.
+- A file whose stored record is damaged can no longer be deleted by a request to its address. Storage and file limits now count it, and `GET /api/usage` says how many there are.
+- The pull request comments in the [preview](docs/ci-preview.md) and Playwright workflows link to the artifact address when you use `CONTENT_URL`. Copy the workflow again to get this.
 
 ## 1.9.2
 

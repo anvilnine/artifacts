@@ -154,6 +154,9 @@ test('at start the sweep takes only folders nothing needs', async (t) => {
     await first.api('POST', `/api/artifacts/zip?slug=${slug}`, zip({ 'index.html': 'live' }), { 'Content-Type': 'application/zip' });
     await fs.cp(at(slug, `site-${(await read(slug)).siteId}`), at(slug, 'site'), { recursive: true });
   }
+  const { revision: expectedRevision } = await (await first.api('POST', '/api/artifacts', { slug: 'page', type: 'md', content: 'A' })).json();
+  const pin = await (await first.api('POST', '/api/artifacts/page/pins', { expectedRevision })).json();
+  await first.api('PUT', '/api/artifacts/page', { type: 'md', content: 'B' });
   const live = `site-${(await read('album')).siteId}`;
   // A folder copied by hand names the album and an older site of it. That says nothing about the album.
   await fs.mkdir(at('a-copy'));
@@ -172,6 +175,7 @@ test('at start the sweep takes only folders nothing needs', async (t) => {
   assert.deepEqual([await gone('album'), await gone('done')], [true, true]);
   assert.deepEqual(await kept(), before);
   assert.equal(await fs.readFile(at('album', live, 'index.html'), 'utf8'), 'live');
+  assert.equal((await fetch(pin.url.replace(first.base, server.base), { redirect: 'manual' })).status, 302);
 });
 
 test('a copy takes the live site and its picture, and no replaced folder', async (t) => {

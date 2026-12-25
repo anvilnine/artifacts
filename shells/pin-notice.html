@@ -1,0 +1,41 @@
+<style>
+  .fixed { flex: 0 0 auto; padding: 6px 12px; text-align: center; background: var(--paper); color: var(--muted); font-size: 13px; border-bottom: 1px solid var(--hair); }
+</style>
+<script>
+(() => {
+  let checking = false, ended = false;
+  async function check() {
+    if (checking || ended) return;
+    checking = true;
+    try {
+      const r = await fetch(location.pathname, { method: 'HEAD', cache: 'no-store' });
+      if (r.status === 404) {
+        ended = true; // Checking again would replace the note below.
+        document.title = 'Link unavailable';
+        const message = document.createElement('main');
+        message.textContent = 'This fixed copy is no longer available.';
+        message.style.cssText = 'margin:auto;padding:2rem;line-height:1.5;text-align:center';
+        const typed = document.querySelector('#feedback textarea')?.value.trim();
+        if (typed) {
+          const kept = document.createElement('textarea');
+          kept.readOnly = true;
+          kept.value = typed;
+          kept.rows = 8;
+          kept.style.cssText = 'display:block;width:min(560px,100%);margin:.5rem auto 0;padding:.5rem;font:inherit';
+          const label = document.createElement('label');
+          label.append('This note was still in the form. Copy it if you need it.', kept);
+          label.style.cssText = 'display:block;margin-top:1.5rem';
+          message.append(label);
+        }
+        document.body.replaceChildren(message);
+        clearInterval(timer);
+      }
+    } catch { /* Retry after a network interruption. */ }
+    finally { checking = false; }
+  }
+  const timer = setInterval(check, 10000);
+  addEventListener('pageshow', check);
+  addEventListener('focus', check);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+})();
+</script>

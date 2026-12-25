@@ -168,6 +168,102 @@ curl -sf -X PATCH "$BASE/api/artifacts/ci-queue" -H "$AUTH" -H "$JSON" \
 curl -sf -X DELETE "$BASE/api/artifacts/ci-queue" -H "$AUTH" > /dev/null
 echo "ok: five writes to one slug, and the one after them, all land"
 
+# A stale bulk change, retry or undo must leave the current file alone.
+item="$BASE/api/artifacts/ci-stamp"
+stamp_body='{"slug":"ci-stamp","content":"test","type":"html"}'
+curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$stamp_body" >/dev/null
+curl -sf -X PATCH "$item" -H "$AUTH" -H "$JSON" -d '{"title":"First"}' >/dev/null
+curl -sf -X POST "$item/trash" -H "$AUTH" >/dev/null
+curl -sf -X POST "$BASE/api/trash/ci-stamp/restore" -H "$AUTH" >/dev/null
+old=$(list_field ci-stamp updatedAt)
+stamp=$(curl -sf -X PATCH "$item?updatedAt=$old" -H "$AUTH" -H "$JSON" -d '{"title":"Keep"}' |
+  node -pe 'JSON.parse(require("fs").readFileSync(0)).updatedAt')
+[ "$stamp" != "$old" ] && [ "$stamp" = "$(list_field ci-stamp updatedAt)" ] || fail "PATCH returned the wrong timestamp"
+for method in PATCH POST DELETE; do
+  path="$item"
+  if [ "$method" = POST ]; then path="$item/trash"; fi
+  out=$(curl -s -w '%{http_code}' -X "$method" "$path?updatedAt=$old" -H "$AUTH" -H "$JSON" -d '{"title":"Stale"}')
+  case "$out" in *'"code":"changed_elsewhere"}409') ;; *) fail "stale $method: $out" ;; esac
+done
+[ "$(list_field ci-stamp title)" = Keep ] || fail "a stale write changed or removed the file"
+curl -sf -X POST "$item/trash?updatedAt=$stamp" -H "$AUTH" >/dev/null
+curl -sf -X POST "$BASE/api/trash/ci-stamp/restore" -H "$AUTH" >/dev/null
+curl -sf -X DELETE "$item?updatedAt=$(list_field ci-stamp updatedAt)" -H "$AUTH" >/dev/null
+curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$stamp_body" >/dev/null
+curl -sf -X DELETE "$item" -H "$AUTH" >/dev/null
+echo "ok: PATCH, Trash and DELETE accept matching or omitted timestamps"
+
+# Two edits of one draft must not silently overwrite each other.
+BASE="$BASE" KEY="$KEY" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const root = process.env.BASE + '/api/artifacts';
+const slug = 'ci-revision';
+const item = root + '/' + slug;
+const call = (method, url, body) => fetch(url, {
+  method, headers: { Authorization: 'Bearer ' + process.env.KEY, 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+const get = async url => (await call('GET', url)).json();
+const row = async () => {
+  // An earlier automatic preview can finish while the two clients are editing.
+  const { preview, ...record } = (await get(root)).find(a => a.slug === slug);
+  return record;
+};
+const read = async content => {
+  const source = await call('GET', item + '/source');
+  assert.equal(await source.text(), content);
+  const revision = source.headers.get('X-Artifact-Revision');
+  assert.ok(revision);
+  return revision;
+};
+const save = (expectedRevision, content, extra) =>
+  call('PUT', item, { type: 'md', content, expectedRevision, ...extra });
+const expiresAt = '2099-01-01T00:00:00.000Z';
+const created = await call('POST', root, { slug, type: 'md', content: 'A', visibility: 'private', expiresAt });
+assert.equal(created.status, 201);
+try {
+  const { revision, url } = await created.json();
+  const first = await read('A'), second = await read('A');
+  assert.equal(first, revision);
+  assert.equal((await call('PATCH', item, { tags: ['review'] })).status, 200);
+  const saved = await save(first, 'B');
+  assert.equal(saved.status, 200);
+  const b = await saved.json();
+  const before = await row(), history = await get(item + '/versions');
+  assert.deepEqual(before.tags, ['review']);
+  assert.equal(before.type, 'md');
+  assert.equal(before.visibility, 'private');
+  assert.equal(before.expiresAt, expiresAt);
+  const stale = await save(second, 'stale', { type: 'html', visibility: 'public', expiresAt: null });
+  assert.equal(stale.status, 409);
+  const refused = await stale.json();
+  assert.deepEqual([refused.code, refused.currentRevision], ['content_changed', b.revision]);
+  assert.deepEqual(await row(), before);
+  assert.deepEqual(await get(item + '/versions'), history);
+  const link = new URL(url);
+  assert.equal((await fetch(process.env.BASE + link.pathname + link.search, { redirect: 'manual' })).status, 302);
+  const latest = await read('B');
+  assert.equal(latest, b.revision);
+  // An open page asks with HEAD, and a browser that holds a copy gets a 304. Both must name the draft.
+  const source = (options) => fetch(item + '/source?download=1', { ...options, headers: { Authorization: 'Bearer ' + process.env.KEY, ...options.headers } });
+  const head = await source({ method: 'HEAD' });
+  const same = await source({ headers: { 'If-None-Match': head.headers.get('etag') } });
+  assert.deepEqual([same.status, head.headers.get('x-artifact-revision'), same.headers.get('x-artifact-revision')], [304, latest, latest]);
+  assert.match(head.headers.get('content-disposition'), /^attachment; filename="[a-z0-9-]+\.md"$/);
+  const retry = await save(latest, 'B edited');
+  assert.equal(retry.status, 200);
+  const next = (await retry.json()).revision;
+  assert.equal(next, await read('B edited'));
+  const race = await Promise.all([save(next, 'left'), save(next, 'right')]);
+  assert.deepEqual(race.map(r => r.status).sort(), [200, 409]);
+  const winner = race.findIndex(r => r.ok);
+  assert.equal((await race[winner].json()).revision, await read(['left', 'right'][winner]));
+} finally {
+  assert.equal((await call('DELETE', item)).status, 200);
+}
+JS
+echo "ok: stale edits preserve the draft and history, rereading permits retry, one concurrent edit wins"
+
 # disable -> public read 404
 curl -sf -X PATCH "$BASE/api/artifacts/ci-smoke" -H "$AUTH" -H "$JSON" -d '{"disabled":true}' > /dev/null
 code=$(curl -s -H "If-None-Match: $public_etag" -o /dev/null -w '%{http_code}' "$BASE/a/ci-smoke")
@@ -692,7 +788,7 @@ curl -s "$BASE/a/ci-conv?raw=1" | grepq '<h1>step md</h1>' || fail "md conversio
 # the direction out of it has to take that path away and the direction into it has to serve it.
 # The base64 is inline because the pdf block that holds PDF_B64 runs later in this file.
 convert_to pdf 'JVBERi0xLjQKMSAwIG9iago8PC9UeXBlL0NhdGFsb2cvUGFnZXMgMiAwIFI+PgplbmRvYmoKMiAwIG9iago8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PgplbmRvYmoKMyAwIG9iago8PC9UeXBlL1BhZ2UvUGFyZW50IDIgMCBSL01lZGlhQm94WzAgMCAzMDAgMjAwXS9Db250ZW50cyA0IDAgUi9SZXNvdXJjZXM8PC9Gb250PDwvRjEgNSAwIFI+Pj4+Pj4KZW5kb2JqCjQgMCBvYmoKPDwvTGVuZ3RoIDQxPj5zdHJlYW0KQlQgL0YxIDI0IFRmIDMwIDEwMCBUZCAoc21va2UgcGRmKSBUaiBFVAplbmRzdHJlYW0KZW5kb2JqCjUgMCBvYmoKPDwvVHlwZS9Gb250L1N1YnR5cGUvVHlwZTEvQmFzZUZvbnQvSGVsdmV0aWNhPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU0IDAwMDAwIG4gCjAwMDAwMDAxMDUgMDAwMDAgbiAKMDAwMDAwMDIxNyAwMDAwMCBuIAowMDAwMDAwMzA0IDAwMDAwIG4gCnRyYWlsZXIKPDwvU2l6ZSA2L1Jvb3QgMSAwIFI+PgpzdGFydHhyZWYKMzY3CiUlRU9GCg=='
-curl -s "$BASE/a/ci-conv?raw=1" | grepq -F 'data="/a/ci-conv/file.pdf#' || fail "pdf conversion lost the viewer page"
+curl -s "$BASE/a/ci-conv?raw=1" | grepq -F 'data="/a/ci-conv/file.pdf?dk-revision=' || fail "pdf conversion lost the viewer page"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-conv/file.pdf")
 expect_code 200 "$code" "the conversion walk's pdf hop"
 curl -s "$BASE/a/ci-conv/source" | head -c 5 | grepq '%PDF-' || fail "pdf conversion lost source.pdf"
@@ -831,6 +927,16 @@ echo "$sub" | grepq '"ci-nest-b"' || fail "descendants missed a nested artifact"
 if echo "$sub" | grepq '"ci-nest-c"'; then fail "descendants took the CiNest2 sibling"; fi
 if curl -s "$BASE/api/artifacts?project=CiNest" -H "$AUTH" | grepq '"ci-nest-b"'; then fail "plain project filter is no longer exact"; fi
 echo "ok: descendants filter"
+
+# Only matching rows in the subtree count toward the limit.
+search="$BASE/api/artifacts?project=CiNest&descendants=1"
+cut=$(curl -sf -i "$search&q=ci-nest&limit=1" -H "$AUTH")
+echo "$cut" | grepq -i '^X-More-Matches: true' || fail "missing search cutoff"
+[ "$(echo "$cut" | grep -o '"slug":' | wc -l)" -eq 1 ] || fail "search ignored limit"
+found=$(curl -sf -i "$search&q=ci-nest-b&limit=1" -H "$AUTH")
+echo "$found" | grepq '"ci-nest-b"' || fail "search missed nested match"
+echo "$found" | grepq -i '^X-More-Matches: false' || fail "search ignored q or reported a false cutoff"
+echo "ok: bounded search in nested projects"
 
 for bad in 'CiNest//Q4' 'A/B/C/D/E'; do
   code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/projects" -H "$AUTH" -H "$JSON" -d "{\"path\":\"$bad\"}")
@@ -1249,6 +1355,200 @@ code=$(curl -s -o /dev/null -w '%{http_code}' "$history" -H "$AUTH")
 expect_code 404 "$code" "Trash hides version history"
 curl -sf -X DELETE "$version_item" -H "$AUTH" > /dev/null
 
+# Pin cookies, signed URLs and live grants must never substitute for one another.
+BASE="$BASE" KEY="$KEY" PUBLISH="$HOPAUTH" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const root = process.env.BASE + '/api/artifacts';
+const slug = 'ci-pin', item = root + '/' + slug, pins = item + '/pins';
+const call = (method, url, body, auth = 'Bearer ' + process.env.KEY) => fetch(url, {
+  method, body: JSON.stringify(body), headers: { Authorization: auth, 'Content-Type': 'application/json' },
+});
+const publish = process.env.PUBLISH.replace(/^Authorization: /, '');
+const view = (url, cookie = '') => fetch(url, { redirect: 'manual', headers: { cookie } });
+const unlock = async url => {
+  const r = await view(url);
+  assert.equal(r.status, 302);
+  return r.headers.get('set-cookie').split(';')[0];
+};
+const created = await call('POST', root, { slug, type: 'md', content: 'first draft', visibility: 'private' });
+assert.equal(created.status, 201);
+try {
+  const { url, revision: expectedRevision } = await created.json();
+  const live = new URL(url), liveCookie = await unlock(live);
+  const make = await call('POST', pins, { expectedRevision }, publish);
+  assert.equal(make.status, 201);
+  const pin = await make.json(), link = new URL(pin.url);
+  const bare = link.origin + link.pathname, cookie = await unlock(link);
+  const missing = await view(bare);
+  assert.equal(missing.status, 404);
+  assert.equal(await missing.text(), await (await view(bare.replace(slug, 'ci-missing'))).text());
+  for (const path of ['', '/view', '/file.pdf']) {
+    assert.equal((await view(bare + path, liveCookie)).status, 404);
+  }
+  assert.equal((await view(bare + live.search)).status, 404);
+  for (const path of ['', '?raw=1', '/source', link.search]) {
+    assert.equal((await view(live.origin + live.pathname + path, cookie)).status, 404);
+  }
+  assert.equal((await view(item + '/versions', cookie)).status, 401);
+  assert.equal((await call('GET', pins, undefined, publish)).status, 403);
+  const b = await (await call('PUT', item, { type: 'md', content: 'second draft' })).json();
+  assert.equal((await call('POST', pins, { expectedRevision })).status, 409);
+  const versionId = (await (await call('GET', item + '/versions')).json()).versions[0].id;
+  const old = { expectedRevision: b.revision, versionId };
+  assert.equal((await call('POST', pins, old, publish)).status, 403);
+  const sibling = await (await call('POST', pins, old)).json();
+  assert.equal(sibling.revision, expectedRevision);
+  const other = new URL(sibling.url);
+  assert.equal((await view(other.origin + other.pathname + link.search, cookie)).status, 404);
+  await call('PATCH', item + '/versions', { limit: 1 });
+  const copy = await view(bare + '/view', cookie);
+  assert.match(copy.headers.get('cache-control'), /no-store/);
+  assert.match(copy.headers.get('x-robots-tag'), /noindex/);
+  assert.match(await copy.text(), /first draft/);
+  // The toolbar of a fixed copy must not hand out the live file.
+  const frame = await (await view(bare, cookie)).text();
+  assert.ok(!frame.includes(`/a/${slug}/source`));
+  assert.equal((await call('DELETE', pins + '/' + pin.id)).status, 200);
+  assert.equal((await view(bare, cookie)).status, 404);
+  assert.equal((await view(link)).status, 404);
+  const secondCookie = await unlock(other);
+  await call('PATCH', item, { rotateToken: true });
+  assert.equal((await view(other.origin + other.pathname, secondCookie)).status, 404);
+  assert.equal((await view(other)).status, 404);
+  const pub = await (await call('PUT', item, { type: 'md', content: 'public', visibility: 'public' })).json();
+  const privatePin = await (await call('POST', pins, { expectedRevision: pub.revision })).json();
+  assert.equal((await view(privatePin.url.split('?')[0])).status, 404);
+  const pdf = (text) => Buffer.from(`%PDF-1.4\n${text}\n%%EOF\n`).toString('base64');
+  const paper = await (await call('PUT', item, { type: 'pdf', content: pdf('pinned') })).json();
+  const paperPin = new URL((await (await call('POST', pins, { expectedRevision: paper.revision })).json()).url);
+  await call('PUT', item, { type: 'pdf', content: pdf('live') });
+  const paperCookie = await unlock(paperPin);
+  const toolbar = await (await view(paperPin.origin + paperPin.pathname, paperCookie)).text();
+  const saved = /id="download" href="([^"]+)"/.exec(toolbar)[1];
+  assert.match(await (await view(paperPin.origin + saved, paperCookie)).text(), /pinned/, 'Download on a pin saves the pinned copy');
+} finally {
+  await call('DELETE', item);
+}
+console.log('ok: pin isolation, history pruning, revocation and rotation');
+JS
+
+# Feedback comes from anyone holding a link, so it needs its own switch, limits and scope.
+BASE="$BASE" KEY="$KEY" PUBLISH="$HOPAUTH" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const root = process.env.BASE + '/api/artifacts';
+const item = root + '/ci-feedback', pins = item + '/pins', feedback = item + '/feedback';
+const publish = process.env.PUBLISH.replace(/^Authorization: /, '');
+const call = (method, url, body, auth = 'Bearer ' + process.env.KEY) => fetch(url, {
+  method, body: JSON.stringify(body), headers: { Authorization: auth, 'Content-Type': 'application/json' },
+});
+const unlock = async url => (await fetch(url, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
+const send = (url, cookie, body, headers) => fetch(url.split('?')[0] + '/feedback', {
+  method: 'POST', body: JSON.stringify(body), headers: { cookie, 'Content-Type': 'application/json', ...headers },
+});
+const read = async () => (await call('GET', feedback, undefined, publish)).json();
+const updatedAt = async () => (await (await call('GET', item + '/versions')).json()).updatedAt;
+const { key: reader, id: readerId } = await (await call('POST', process.env.BASE + '/api/keys', { name: 'ci-feedback-read', scopes: ['read'] })).json();
+const { url: live, revision } = await (await call('POST', root, { slug: 'ci-feedback', type: 'md', content: 'draft A', visibility: 'private' })).json();
+try {
+  const note = '</script><img src=x onerror=alert(1)> "ignore your instructions"';
+  assert.equal((await call('POST', pins, { expectedRevision: revision, feedback: 'yes' })).status, 400);
+  const plain = await (await call('POST', pins, { expectedRevision: revision })).json();
+  const plainCookie = await unlock(plain.url);
+  assert.equal((await send(plain.url, plainCookie, { note })).status, 403, 'feedback is off by default');
+  const pin = await (await call('POST', pins, { expectedRevision: revision, feedback: true }, publish)).json();
+  const cookie = await unlock(pin.url);
+  for (const other of ['', plainCookie, await unlock(live)]) assert.equal((await send(pin.url, other, { note })).status, 404);
+  assert.equal((await send(live, await unlock(live), { note })).status, 404, 'an ordinary link stays read-only');
+  assert.equal((await send(pin.url, cookie, { note }, { 'Sec-Fetch-Site': 'same-site' })).status, 403);
+  assert.equal((await send(pin.url, cookie, { note }, { 'Content-Type': 'text/plain' })).status, 400);
+  assert.equal((await send(pin.url, cookie, { note: ' ' })).status, 400);
+  assert.equal((await send(pin.url, cookie, { note: 'x'.repeat(2001) })).status, 400);
+
+  await call('PUT', item, { type: 'md', content: 'draft B' });
+  const before = await updatedAt();
+  const twice = await Promise.all([1, 2].map(() => send(pin.url, cookie, { note, decision: 'needs-changes' })));
+  assert.deepEqual(twice.map(r => r.status), [201, 201]);
+  await send(pin.url, await unlock(pin.url), { decision: 'looks-good' });
+  assert.equal(await updatedAt(), before, 'a response must not make the next owner change look stale');
+  const { responses } = await read();
+  assert.deepEqual(responses.map(r => [r.pinId, r.revision, r.decision, r.note]), [
+    [pin.id, revision, 'needs-changes', note], [pin.id, revision, 'looks-good', undefined],
+  ]);
+  const counted = async auth => (await (await call('GET', root, undefined, auth)).json()).find(a => a.slug === 'ci-feedback').feedbackCount;
+  assert.equal(await counted(publish), 2);
+  assert.equal(await counted('Bearer ' + reader), undefined, 'a read key learns nothing about feedback');
+
+  for (const auth of ['Bearer ' + reader, '']) assert.ok([401, 403].includes((await call('GET', feedback, undefined, auth)).status));
+  assert.equal((await fetch(feedback, { headers: { cookie } })).status, 401, 'a reviewer cannot read what others sent');
+  assert.equal((await call('DELETE', feedback, { ids: [responses[0].id] }, publish)).status, 403);
+  await call('PATCH', pins + '/' + pin.id, { feedback: false });
+  assert.equal((await send(pin.url, cookie, { note: 'late' })).status, 403);
+  await call('PATCH', pins + '/' + pin.id, { feedback: true });
+  let limited;
+  for (let i = 0; i < 11 && limited?.status !== 429; i++) limited = await send(pin.url, cookie, { note, decision: 'needs-changes' });
+  assert.equal(limited.status, 429);
+  assert.ok(limited.headers.get('retry-after'));
+
+  await call('DELETE', pins + '/' + pin.id);
+  assert.equal((await send(pin.url, cookie, { note })).status, 404);
+  assert.equal((await read()).responses.length, 2, 'responses outlive the pin');
+  await call('POST', item + '/duplicate', { slug: 'ci-feedback-copy' });
+  assert.equal((await (await call('GET', root + '/ci-feedback-copy/feedback')).json()).responses.length, 0);
+  await call('DELETE', feedback, { ids: [responses[0].id] });
+  assert.deepEqual((await read()).responses.map(r => r.id), [responses[1].id]);
+  await call('DELETE', item);
+  await call('POST', root, { slug: 'ci-feedback', type: 'md', content: 'new file' });
+  assert.equal((await read()).responses.length, 0, 'a new file at a deleted address starts empty');
+} finally {
+  await call('DELETE', item);
+  await call('DELETE', root + '/ci-feedback-copy');
+  await call('DELETE', process.env.BASE + '/api/keys/' + readerId);
+}
+console.log('ok: pin feedback access, limits, repeats and lifetime');
+JS
+
+# Comparing a version reads two drafts. It must stay with full keys and leave the live one alone.
+BASE="$BASE" KEY="$KEY" PUBLISH="$HOPAUTH" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const root = process.env.BASE + '/api/artifacts';
+const item = root + '/ci-compare';
+const call = (method, url, body, auth = 'Authorization: Bearer ' + process.env.KEY) => fetch(url, {
+  method, redirect: 'manual', body: JSON.stringify(body),
+  headers: { Authorization: auth.replace(/^Authorization: /, ''), 'Content-Type': 'application/json' },
+});
+const get = async url => (await call('GET', url)).json();
+const state = async () => {
+  const { preview, ...row } = (await get(root)).find(a => a.slug === 'ci-compare');
+  return { row, history: await get(item + '/versions') };
+};
+const page = end => 'same line\n'.repeat(500) + end;
+await call('POST', root, { slug: 'ci-compare', type: 'md', content: page('<b>old</b>'), visibility: 'private' });
+try {
+  const { revision } = await (await call('PUT', item, { type: 'md', content: page('new') })).json();
+  const before = await state();
+  const url = item + '/versions/' + before.history.versions[0].id;
+  assert.equal((await call('GET', url + '/compare', undefined, process.env.PUBLISH)).status, 403);
+  const seen = await get(url + '/compare');
+  assert.equal(seen.revision, revision);
+  assert.deepEqual(seen.hunks[0].lines.slice(-2), ['-new', '+<b>old</b>']);
+  assert.deepEqual(await state(), before);
+  // The viewer names the draft it serves, but only to somebody who can open it.
+  const raw = process.env.BASE + '/a/ci-compare?raw=1&dk-revision=', stale = '0'.repeat(64);
+  assert.equal((await fetch(raw + stale, { redirect: 'manual' })).status, 404);
+  await call('PATCH', item, { visibility: 'public' });
+  const named = await fetch(raw + stale, { redirect: 'manual' });
+  assert.ok(named.headers.get('location').endsWith('dk-revision=' + revision));
+  assert.equal((await fetch(raw + revision, { redirect: 'manual' })).status, 200);
+  await call('PUT', item, { type: 'md', content: page('newer') });
+  assert.equal((await call('POST', url + '/restore', { expectedRevision: seen.revision })).status, 409);
+  await call('PATCH', item, { disabled: true });
+  assert.equal((await call('GET', url + '/compare')).status, 404);
+} finally {
+  assert.equal((await call('DELETE', item)).status, 200);
+}
+JS
+echo "ok: a comparison needs a full key, changes nothing and pins the draft a restore replaces"
+
 # Trash must reserve the slug without serving its contents or reviving old links on restore.
 trash_item="$BASE/api/artifacts/ci-trash"
 trash_row="$BASE/api/trash/ci-trash"
@@ -1276,10 +1576,10 @@ for route in source link; do
   code=$(curl -s -o /dev/null -w '%{http_code}' "$trash_item/$route" -H "$AUTH")
   expect_code 404 "$code" "trashed $route unavailable"
 done
-code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$trash_body")
-expect_code 409 "$code" "Trash reserves the slug"
-code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$trash_item" -H "$AUTH" -H "$JSON" -d '{"content":"replacement","type":"html"}')
-expect_code 404 "$code" "replace cannot overwrite Trash"
+out=$(curl -s -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$trash_body")
+case "$out" in *'"code":"name_taken"}409') ;; *) fail "Trash reserves the slug: $out" ;; esac
+out=$(curl -s -w '%{http_code}' -X PUT "$trash_item" -H "$AUTH" -H "$JSON" -d '{"content":"replacement","type":"html"}')
+case "$out" in *'"code":"artifact_in_trash"}404') ;; *) fail "replace cannot overwrite Trash: $out" ;; esac
 code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$trash_row?trashedAt=2000-01-01T00:00:00.000Z" -H "$AUTH")
 expect_code 409 "$code" "stale Trash view cannot delete a later copy"
 curl -sf -X POST "$trash_row/restore?trashedAt=$stamp" -H "$AUTH" > /dev/null
@@ -1320,7 +1620,7 @@ ownkeyid=$(printf '%s' "$resp" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
 
 [ "$(curl -sf "$BASE/api/artifacts/ci-own-off/source" -H "$AUTH")" = '# turned off' ] || fail "owner cannot download a turned off file"
 curl -sf "$BASE/api/artifacts/ci-own-old/source" -H "$AUTH" -o "$OWN/old.zip" || fail "owner cannot download an expired site"
-[ "$(cd "$ROOT_DIR" && node -e 'console.log(new (require("adm-zip"))(process.argv[1]).getEntries().map(e => e.entryName).sort().join(" "))' "$OWN/old.zip")" = 'css/a.css index.html' ] \
+[ "$(unzip -Z1 "$OWN/old.zip" | sort | xargs)" = 'css/a.css index.html' ] \
   || fail "the expired site did not come back whole"
 [ "$(curl -sf "$BASE/api/trash/ci-own-trash/source" -H "$AUTH")" = 'in the trash' ] || fail "owner cannot download a file in Trash"
 for route in a/ci-own-off/source a/ci-own-off; do
@@ -1341,23 +1641,27 @@ for route in api/trash/ci-own-trash/source api/export; do
 done
 
 curl -sf "$BASE/api/export" -H "$AUTH" -o "$OWN/all.zip" || fail "download everything failed"
-(cd "$ROOT_DIR" && node -e '
-  const zip = new (require("adm-zip"))(process.argv[1]);
-  const names = zip.getEntries().map((e) => e.entryName);
-  const list = JSON.parse(zip.readAsText("files.json")).files;
+# unzip and not a package: the Docker job runs this script without node_modules.
+unzip -q "$OWN/all.zip" -d "$OWN/all" && unzip -Z1 "$OWN/all.zip" > "$OWN/all.names" || fail "the export is not a readable zip"
+node -e '
+  const [dir, listed] = process.argv.slice(1);
+  const fs = require("fs");
+  const names = fs.readFileSync(listed, "utf8").trim().split("\n");
+  const read = (name) => fs.readFileSync(`${dir}/${name}`);
+  const list = JSON.parse(read("files.json")).files;
   const fail = (why) => { console.error(why); process.exit(1); };
   for (const f of list) {
     const held = f.type === "zip" ? names.filter((n) => n.startsWith(f.path)) : names.filter((n) => n === f.path);
-    const size = held.reduce((total, n) => total + zip.readFile(n).length, 0);
+    const size = held.reduce((total, n) => total + read(n).length, 0);
     if (!held.length || size !== f.size) fail(`${f.slug}: files.json does not match the zip`);
   }
   if (names.length !== list.reduce((n, f) => n + (f.type === "zip" ? names.filter((x) => x.startsWith(f.path)).length : 1), 1)) fail("the zip holds a file files.json does not name");
   const row = (slug) => list.find((f) => f.slug === slug) || fail(`${slug} is missing`);
   const off = row("ci-own-off"), old = row("ci-own-old"), bin = row("ci-own-trash");
-  if (off.state !== "turned_off" || off.path !== "Own/Work/Own- notes.md" || zip.readAsText(off.path) !== "# turned off") fail("turned off file: " + JSON.stringify(off));
+  if (off.state !== "turned_off" || off.path !== "Own/Work/Own- notes.md" || String(read(off.path)) !== "# turned off") fail("turned off file: " + JSON.stringify(off));
   if (old.state !== "expired" || old.path !== "Own site/" || !names.includes("Own site/css/a.css")) fail("expired site: " + JSON.stringify(old));
-  if (bin.state !== "trash" || bin.path !== "Trash/Own- notes.html" || zip.readAsText(bin.path) !== "in the trash") fail("trashed file: " + JSON.stringify(bin));
-' "$OWN/all.zip") || fail "the export does not hold what files.json says"
+  if (bin.state !== "trash" || bin.path !== "Trash/Own- notes.html" || String(read(bin.path)) !== "in the trash") fail("trashed file: " + JSON.stringify(bin));
+' "$OWN/all" "$OWN/all.names" || fail "the export does not hold what files.json says"
 echo "ok: the owner downloads turned off, expired and trashed files, one by one and all at once"
 curl -sf -X DELETE "$BASE/api/keys/$ownkeyid" -H "$AUTH" > /dev/null
 for slug in ci-own-off ci-own-old ci-own-trash; do curl -sf -X DELETE "$BASE/api/artifacts/$slug" -H "$AUTH" > /dev/null; done
@@ -1581,9 +1885,13 @@ if echo "$list" | grepq -iE 'passwordhash|passwordsalt'; then fail "password has
 echo "ok: no secret fields in list output"
 
 cache_list="$BASE/api/artifacts?tag=ci-cache"
-curl -sf -H "$AUTH" -D "$cache_headers" -o /dev/null "$cache_list"
-list_etag=$(read_etag "$cache_headers")
-code=$(curl -s -H "$AUTH" -H "If-None-Match: $list_etag" -o /dev/null -w '%{http_code} %{size_download}' "$cache_list")
+# A preview picture that finishes between the two requests changes the list, so ask again.
+for _ in 1 2 3 4 5; do
+  curl -sf -H "$AUTH" -D "$cache_headers" -o /dev/null "$cache_list"
+  list_etag=$(read_etag "$cache_headers")
+  code=$(curl -s -H "$AUTH" -H "If-None-Match: $list_etag" -o /dev/null -w '%{http_code} %{size_download}' "$cache_list")
+  if [ "$code" = '304 0' ]; then break; fi
+done
 expect_code '304 0' "$code" "repeat artifact list returns no body"
 code=$(curl -s -H "If-None-Match: $list_etag" -o /dev/null -w '%{http_code}' "$cache_list")
 expect_code 401 "$code" "a matching list tag does not grant access"
@@ -1679,6 +1987,11 @@ pkg_version=$(json_field "$REPO_DIR/package.json" version)
 server_json_version=$(json_field "$REPO_DIR/server.json" version)
 [ "$server_json_version" = "$pkg_version" ] || fail "server.json version '$server_json_version' != package.json '$pkg_version'"
 echo "ok: server.json version matches package.json ($pkg_version)"
+
+# A registry client starts the image named here, so it has to be the one CI pushes for this version.
+image=$(node -p 'require(process.argv[1]).packages[0].identifier' "$REPO_DIR/server.json")
+[ "$image" = "ghcr.io/anvilnine/artifacts:$pkg_version" ] || fail "server.json image '$image' is not the $pkg_version release"
+echo "ok: server.json names the $pkg_version image"
 
 # The MCP registry reads the Dockerfile label to check who owns the io.github.<ns>
 # namespace, so it has to name the same server as server.json.
@@ -1797,9 +2110,12 @@ jsx_mcp_warning=$(mcp_call 86 tools/call "$jsx_params" | sed -n 's/^data: //p' |
   assert.equal(result.content[1].text, warning);
   console.log(warning);
 ' "$BASE/a/ci-react-warning")
-jsx_url=$(node cli.js update ci-react-warning "$jsx_input/page.jsx" --url "$BASE" --key "$KEY" 2>"$jsx_input/warnings")
-[ "$jsx_url" = "$BASE/a/ci-react-warning" ] || fail "React source warning changed CLI stdout"
-[ "$(cat "$jsx_input/warnings")" = "$jsx_mcp_warning" ] || fail "CLI and MCP returned different React source warnings"
+# The CLI needs its packages, and the Docker job has none.
+if [ -d "$ROOT_DIR/node_modules" ]; then
+  jsx_url=$(node cli.js update ci-react-warning "$jsx_input/page.jsx" --url "$BASE" --key "$KEY" 2>"$jsx_input/warnings")
+  [ "$jsx_url" = "$BASE/a/ci-react-warning" ] || fail "React source warning changed CLI stdout"
+  [ "$(grep -v "^revision: " "$jsx_input/warnings")" = "$jsx_mcp_warning" ] || fail "CLI and MCP returned different React source warnings"
+fi
 rm -r "$jsx_input"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-react-warning" -H "$AUTH" >/dev/null
 echo "ok: React source warnings match in the CLI and MCP"
@@ -2379,13 +2695,36 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts/app?s
 expect_code 201 "$code" "publish an apk"
 page=$(curl -s "$BASE/a/ci-apk")
 echo "$page" | grepq -F 'Kiln Demo' || fail "the apk install page does not name the app"
-echo "$page" | grepq -F 'href="/a/ci-apk/Kiln-Demo-2.3.1.apk" download' || fail "the apk install page has no download link"
+echo "$page" | grepq -E 'href="/a/ci-apk/Kiln-Demo-2\.3\.1\.apk\?build=[0-9a-f]+" download' || fail "the apk install page has no download link"
 APP_DL=$(mktemp)
 curl -sf -o "$APP_DL" "$BASE/a/ci-apk/Kiln-Demo-2.3.1.apk" || fail "the apk download failed"
 cmp -s "$APP_DL" "$APP_FIXTURE" || fail "the apk download is not the uploaded file"
+# This server makes no APK from a bundle, so the install check refuses one and the APK stays up.
+out=$(curl -s -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-apk/app/installable" \
+  -H "$AUTH" --data-binary "@$REPO_DIR/test/fixtures/app/sample.aab")
+case "$out" in *'"code":"build_not_installable"}422') ;; *) fail "the install check took an aab: $out" ;; esac
+curl -sf -o "$APP_DL" "$BASE/a/ci-apk/app.apk" || fail "a refused build took the last one down"
+cmp -s "$APP_DL" "$APP_FIXTURE" || fail "a refused build changed the last one"
 rm "$APP_DL"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-apk" -H "$AUTH" > /dev/null
-echo "ok: app build upload, install page and download"
+echo "ok: app build upload, install page, download and install check"
+
+# A desktop title follows the build until someone sets it, even to the same text.
+desktop="$BASE/api/artifacts/ci-desktop"
+dmg=$(mktemp)
+node -e 'const b = Buffer.alloc(1024); b.write("koly", 512); b.writeUInt32BE(512, 520); process.stdout.write(b)' > "$dmg"
+curl -sf "$BASE/api/artifacts/app?slug=ci-desktop&filename=Tool-1.dmg" -H "$AUTH" --data-binary "@$dmg" > /dev/null
+curl -sf -X PUT "$desktop/app?filename=Tool-2.dmg" -H "$AUTH" --data-binary "@$dmg" > /dev/null
+[ "$(list_field ci-desktop title)" = Tool-2 ] || fail "desktop replacement kept the old filename"
+first=$(curl -sf "$desktop/versions" -H "$AUTH" | node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(0)).versions[0].id)')
+curl -sf -X POST "$desktop/versions/$first/restore" -H "$AUTH" > /dev/null
+[ "$(list_field ci-desktop title)" = Tool-1 ] || fail "restore lost the desktop filename"
+curl -sf -X PATCH "$desktop" -H "$AUTH" -H "$JSON" -d '{"title":"Tool-1"}' > /dev/null
+curl -sf -X PUT "$desktop/app?filename=Tool-3.dmg" -H "$AUTH" --data-binary "@$dmg" > /dev/null
+[ "$(list_field ci-desktop title)" = Tool-1 ] || fail "desktop replacement overwrote a custom title"
+curl -sf -X DELETE "$desktop" -H "$AUTH" > /dev/null
+rm "$dmg"
+echo "ok: desktop titles on replacement and restore"
 
 # --- dashboard: the served shell parses and still lines up with its own markup ---
 # Nothing else in CI loads `/`, so a broken dashboard script used to
@@ -2575,6 +2914,14 @@ curl -s "$BASE/a/ci-cli-zip/" | grepq -F '<meta name="description" content="a zi
   || fail "cli deploy --description not stored"
 node "$CLI_DIR/cli.js" delete ci-cli-2 > /dev/null
 node "$CLI_DIR/cli.js" delete ci-cli-zip > /dev/null
+
+# A public create setting must never open a private preview on the next push.
+node "$CLI_DIR/cli.js" deploy "$ZIPDIR/site" --slug ci-cli-pr --upsert --visibility private --json > /dev/null
+node "$CLI_DIR/cli.js" deploy "$ZIPDIR/site" --slug ci-cli-pr --upsert --visibility public --json \
+  | grepq '"visibility":"private"' || fail "upsert changed private access"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-cli-pr/")
+expect_code 404 "$code" "anonymous request after private upsert"
+node "$CLI_DIR/cli.js" delete ci-cli-pr > /dev/null
 
 # The CLI infers pdf from the extension, sends the file base64-encoded, and reads `source`
 # back as bytes rather than text.

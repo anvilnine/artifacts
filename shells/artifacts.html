@@ -106,11 +106,11 @@
       params: { height: document.body.offsetHeight } })).observe(document.body);
   }).catch(() => statusLine('Open the link in the conversation.'));
 
-  let library;
+  let library, more;
   function showList() {
     el('library').hidden = false;
     el('card').hidden = el('manual').hidden = true;
-    el('access').textContent = 'Library';
+    el('access').textContent = more ? 'Library · More match' : 'Library';
     const query = el('search').value.toLowerCase().trim();
     const rows = el('rows');
     rows.replaceChildren();
@@ -159,6 +159,7 @@
     const text = result.content?.[0]?.text;
     if (text?.startsWith('[')) {
       library = JSON.parse(text);
+      more = !!result.content[1]?.text;
       return showList();
     }
     const item = result.structuredContent;

@@ -2,28 +2,137 @@
 
 How to run artifacts on your own infrastructure. ([← back to README](../README.md))
 
-## docker compose (recommended)
+## Docker Compose (recommended)
+
+Build from source with Docker Compose. You need Git and OpenSSL.
+If your shell exports `ARTIFACTS_API_KEY`, run `unset ARTIFACTS_API_KEY` before any `docker compose` command.
+Compose would use that value instead of the key in `.env`.
 
 ```bash
-git clone https://github.com/anvilnine/artifacts && cd artifacts
-cp .env.example .env   # set ARTIFACTS_API_KEY and BASE_URL
-docker compose up -d
+( set -eC
+  git clone \
+    https://github.com/anvilnine/artifacts
+  cd artifacts
+  umask 077
+  key=$(openssl rand -hex 32)
+  sed "s/^ARTIFACTS_API_KEY=$/&$key/" \
+    .env.example > .env
+  docker compose up -d --build
+)
 ```
 
-Compose reads `.env` from the project directory. You can also pass the variables inline instead:
+Open http://localhost:3000 and create the admin account. To start again, run
+`docker compose up -d --build` inside `artifacts` to reuse your saved key in `.env`.
+If the very first run stopped before it saved a key, rename the new `artifacts` folder and paste the commands again.
+
+For a public host, set `BASE_URL` in `.env` to its HTTPS address and run `docker compose up -d` again.
+
+Next, [create a Publish key and publish a page](../README.md#3-publish-something).
+
+<a id="docker"></a>
+
+## Prebuilt image
+
+Use this option only after the [signed-out image check](../CONTRIBUTING.md#check-the-docker-image)
+passes for your tag. For a new install, use Compose above if the pull fails.
+
+**Already running the prebuilt image?** Build a replacement from source and keep your data, key and
+address. Find the container's name with `docker ps`, then read its settings while it still exists:
 
 ```bash
-ARTIFACTS_API_KEY=$(openssl rand -hex 32) BASE_URL=https://artifacts.example.com docker compose up -d
+docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' CONTAINER
+docker inspect -f '{{range .Mounts}}{{or .Name .Source}}:{{.Destination}}{{println}}{{end}}' CONTAINER
 ```
 
-## docker
+The first command prints your API key, including one that `openssl` generated in the original
+command. The second prints each volume name or host folder in the form `-v` takes. Build the image:
+
+```bash
+git clone https://github.com/anvilnine/artifacts artifacts-source
+docker build -t artifacts-local artifacts-source
+```
+
+Stop the old container. Start `artifacts-local` with the same `-v` value, `ARTIFACTS_API_KEY`,
+`BASE_URL` and any other settings you had. Remove the old container once your files open.
+
+The example below is for a new installation. It generates a new key and uses `artifacts-data`.
+A fresh Compose install in `artifacts` uses a different volume, `artifacts_artifacts-data`.
 
 ```bash
 docker run -d -p 3000:3000 -v artifacts-data:/data \
   -e ARTIFACTS_API_KEY=$(openssl rand -hex 32) \
-  -e BASE_URL=https://artifacts.example.com \
+  -e BASE_URL=http://localhost:3000 \
   ghcr.io/anvilnine/artifacts:latest
 ```
+
+Open http://localhost:3000 and create the admin account. Then
+[create a Publish key and publish a page](../README.md#3-publish-something).
+
+For a public host, set `BASE_URL` to its HTTPS address in the command above. If the container already
+exists, run the two `docker inspect` commands above and save what they print. Remove it with
+`docker rm -f CONTAINER`, then start it again with the same key, `-v` value and any other settings you
+had, plus the new `BASE_URL`. If you see the setup screen, a setting is missing: stop the container and
+check the list before you create an account.
+
+## Quick start troubleshooting
+
+### Links point to localhost
+
+Keep the quick start settings if you only use this computer. On another device, `localhost`
+points to that device. If you open the dashboard through a network address while the server
+still uses localhost, the links you copy do not work there.
+
+Set `BASE_URL` to the address people use to reach the server, including the scheme and any
+port. For example, behind an HTTPS proxy, use `BASE_URL=https://artifacts.example.com`.
+Leave off the path, query and fragment.
+
+With Compose, edit `.env` and run `docker compose up -d` again. For a
+[prebuilt image](#prebuilt-image), recreate the container with the new value.
+For Node, restart the server with the updated environment.
+
+Reload the dashboard, copy fresh links and replace any QR codes you shared. Update the
+CLI and MCP addresses from **Connect**. Claude Code keeps an entry it already has, so
+[remove the old one](#replace-the-key-in-claude-code) first. The CLI and MCP also return links
+built from `BASE_URL`.
+
+If you set [`CONTENT_URL`](#a-separate-address-for-artifacts), links to files use that address. Set it
+to one other devices can reach too.
+
+### Port 3000 is taken
+
+Docker says `port is already allocated`, or http://localhost:3000 opens another app. To use port 3001
+with Compose, save this as `docker-compose.override.yml` inside `artifacts`:
+
+```yaml
+services:
+  artifacts:
+    ports: !override
+      - "3001:3000"
+```
+
+Set `BASE_URL=http://localhost:3001` in `.env` so new links use the same port. Leave `PORT` alone.
+Then run `docker compose up -d`. This was tested with Docker Compose 2.40.
+
+With the prebuilt image, change the command to `-p 3001:3000` and `BASE_URL=http://localhost:3001`.
+
+Use `http://localhost:3001` in the rest of the quick start.
+
+### `unauthorized`
+
+The key is empty, wrong, expired, disabled or revoked. Run the `Publish key:` command again in the
+shell you publish from and paste the key. If that fails, look at the key in **Connect**. Enable it if it
+is disabled. Otherwise create a new one.
+
+### Replace the key in Claude Code
+
+`claude mcp add` reports success even when the key is wrong, and it will not replace a server that
+already exists. Remove the old entry. An entry from before 1.10.0 may be called `artifacts`.
+
+```bash
+claude mcp remove dropkiln --scope user
+```
+
+Paste the right key at the `Publish key:` prompt, then run [step 4](../README.md#4-let-an-agent-publish) again.
 
 ## bare node
 
@@ -101,7 +210,7 @@ What to know before turning it on:
   script error), counts as a failed render. A failure on a CDN that is on the list but does not
   answer (an air-gapped host) is caught the same way only when it leaves one of those two signs;
   a page that half-draws without its CDN is stored as drawn.
-- Nothing phones home. Network time, sync, component updates, crash reports, pings and the
+- The browser does not phone home. Network time, sync, component updates, crash reports, pings and the
   other background requests Chromium makes on its own are off, and the browser's HOME and XDG
   directories point into the render's temp directory, so it writes nothing under the server's HOME.
 - A render's browser runs in its own process group. The server kills every live one, and
@@ -154,12 +263,16 @@ Keeping them apart is what lets a password change sign out every admin session w
 
 ### Usage reports
 
-**Settings → Usage** counts what this server holds: files by format, sizes and how many were added in
-the last day. The counts stay on the server.
+**Settings → About** counts what this server holds: files by format, sizes and how many were added in
+the last day. Pins, earlier versions and Trash are not counted. The counts stay on the server.
 
-An admin can also send Anvil Nine one report a day, which helps decide what to support next. Reports
-are off by default. Two things turn them on: `USAGE_REPORT_URL` on the server, and the switch in
-**Settings → Usage**. The same page shows the exact report before you turn it on.
+An admin can also have the server send reports to Anvil Nine, which helps decide what to support next.
+Reports are off by default. Two things turn them on: `USAGE_REPORT_URL` on the server, and the switch in
+**Settings → About**. Only the admin login or the bootstrap key can use the switch. The same page shows
+the address and the exact report before you turn it on.
+
+The first report goes out when you turn them on. After that the server sends one a minute after each start
+and then every 24 hours. With several replicas, each one sends its own.
 
 A report looks like this, and holds no other field:
 
@@ -260,15 +373,16 @@ artifact that the same visitor has already unlocked, so do not publish pages you
 private ones.
 
 New links use that address. Links you already shared on the dashboard's address redirect to it and keep
-their key. The dashboard, the API and MCP stop answering on the artifact address, and your sign-in
-counts for nothing there. Leave `CONTENT_URL` unset to keep one address for everything.
+their key. Pins, their feedback form and app installs use it too. The dashboard, the API and MCP stop
+answering on the artifact address, and your sign-in counts for nothing there. Leave `CONTENT_URL` unset
+to keep one address for everything.
 
 Open private and password files from the dashboard, which asks for a key first. If you type a file's
 dashboard address instead, you also get in over HTTPS. Over plain HTTP most browsers do not say who opened
 the link, except on `localhost`. The server then gives no key: a private file answers 404 and a password
 file asks for its password.
 
-Signing out does not close files you already opened in that browser. They can stay open there for up to
+Signing out does not close files or pins you already opened in that browser. They can stay open there for up to
 7 days. Rotate a file's link to end that sooner.
 
 ### Limits
@@ -277,16 +391,16 @@ Every setting here is optional. Leave them all unset to keep the built-in limits
 
 | Env | What it does |
 |---|---|
-| `STORAGE_LIMIT_MB` | Refuses an upload that would take the total over this. Live files, old versions, preview images and Trash all count. Each stored file counts 4 KB on top of its own size, because that is what a tiny one can take on disk. |
-| `MAX_LIVE_FILES` | Refuses a new file at this count. Disabled and expired files count. Files in Trash do not, and restoring one needs a free place. |
+| `STORAGE_LIMIT_MB` | Refuses an upload that would take the total over this. Live files, old versions, [pins](api.md#private-pins), feedback, preview images and Trash all count. Each stored file counts 4 KB on top of its own size, because that is what a tiny one can take on disk. |
+| `MAX_LIVE_FILES` | Refuses a new file at this count. Disabled and expired files count, and so does a file whose stored record is damaged. Files in Trash do not, and restoring one needs a free place. |
 | `UPLOAD_MAX_MB` | Largest file. It can only lower the built-in limits: 10 MB for JSON, 50 MB for a zip, `APP_MAX_MB` for an app build. |
 | `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB` | Lower the zip limits of 2,000 files and 100 MB unpacked. |
 | `ALLOWED_TYPES` | Formats this server accepts, separated by commas: `html`, `jsx`, `tsx`, `md`, `pdf`, `bpmn`, `redirect`, `zip`, `apk`, `aab`, `ipa`, `dmg`, `pkg`, `msix`, `deb`. |
-| `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). Signing in, downloading, editing details, renaming, deleting and restoring from Trash work in all three. The owner can [download every file](api.md#getting-your-files-back) in all three. |
+| `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). A new pin, restoring an earlier version and reviewer feedback count as uploads. Pins you already shared follow the links. Signing in, editing details, renaming, deleting, revoking a pin and restoring from Trash work in all three. The owner can [download every file](api.md#getting-your-files-back) in all three. |
 
 A refused upload answers 403 for a format or a paused server, 409 at the file limit and 413 when it is
 too big or does not fit. A full server answers with the `code` `no_room_files` or `no_room_storage`. A
-value the server cannot read stops it at start. **Settings → Usage** shows what is used and what is left. With `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` set, uploads are written one
+value the server cannot read stops it at start. **Settings → Room left** shows what is used and what is left. With `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` set, uploads are written one
 at a time. These limits cover one process, so replicas sharing a store can go over them together.
 
 An upload may ask for a few KB more than it ends up using, and a replacement needs room for the new file
@@ -297,6 +411,20 @@ Automatic preview images count toward storage but are never refused. A `closed` 
 
 Files that no record names, such as a site folder left by a crash, do not count. On local storage an hourly
 clean-up removes such site folders once they are an hour old.
+
+#### What you can take out
+
+| | `active` | `no_uploads` | `closed` |
+|---|---|---|---|
+| Live files, zip sites and builds | yes | yes | yes |
+| Disabled or expired files | yes | yes | yes |
+| Files in Trash | yes | yes | yes |
+| Reviewer feedback | yes | yes | yes |
+| Earlier versions | restore one, then download it | first 4,096 bytes of a text file and the changed lines that [a comparison](api.md#comparing-a-version) shows, nothing of a PDF or build | same as `no_uploads` |
+| Pinned copies | open the pin link | open the pin link | no |
+
+The owner or a `full` key can also take [every file in one zip](api.md#getting-your-files-back). To get the
+rest, set `SERVICE_MODE=active` and restart, or copy the storage.
 
 ## Storage backends
 
@@ -435,15 +563,30 @@ SQLite file is only as durable as the disk it sits on: it does **not** by itself
 that wipes local storage on restart (use s3 / git / postgres for that, or replicate the file
 with e.g. [Litestream](https://litestream.io)).
 
+### Go back to an older version
+
+Stop the server, keep a copy of the whole storage with `auth.json`, and start the older version on it.
+Files, links, keys, Trash and earlier versions still work there. Use it only to read until you upgrade again:
+
+- A ZIP site that an older version replaces counts as a file with no known size until you replace it again.
+- An older version ignores pins, feedback and revision checks. A change that ends pins does not end them there.
+  [Revoke them again](api.md#private-pins) after the upgrade.
+- 1.9.0 to 1.9.2 do not count pins and feedback toward `STORAGE_LIMIT_MB`. Versions before them ignore the limits, the
+  paused modes, `CONTENT_URL` and one-time sign-in.
+- A replacement, a restore or a new history limit rewrites the list of earlier versions without their draft
+  names and build file names. Restoring such a build then uses the title of the file.
+- Do not run two versions on one storage at the same time.
+
 ### Migrating local → S3
 
 Because S3 object keys mirror the on-disk layout, no special tooling is needed — copy the
 existing files up, then switch the backend:
 
 ```bash
-aws s3 sync ./data/artifacts s3://my-artifacts        # or: rclone sync, for R2/B2/etc.
-# then set STORAGE_BACKEND=s3 and the S3_* vars and restart
+aws s3 sync ./data/artifacts s3://my-artifacts
 ```
+
+For R2 or B2, use `rclone sync`. Then set `STORAGE_BACKEND=s3` and the `S3_*` variables and restart.
 
 ## Any Dockerfile PaaS
 
