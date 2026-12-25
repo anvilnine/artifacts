@@ -928,7 +928,7 @@ function previewNote(a, frame) {
   if (a.type === 'md' || a.type === 'pdf' || a.type === 'bpmn' || APP_TYPES.has(a.type)) return 'Shows wherever the link is pasted.';
   const own = frame === undefined ? a.frame : frame;
   const framed = S.frame.enabled && (typeof own === 'boolean' ? own : S.frame.default);
-  if (framed) return 'Shows while this file has the viewer frame on, which is where the tags live.';
-  if (!S.frame.enabled) return 'Frames are off for the whole server, so this will not show until you turn them on in Settings.';
-  return 'The frame is off for this file, so this will not show. Turn the frame on to make it show.';
+  if (framed) return 'Shows in chat apps while the toolbar is on for this file.';
+  if (!S.frame.enabled) return 'The toolbar is turned off for every file, so this will not show until you turn it on in Settings.';
+  return 'The toolbar is off for this file, so this will not show. Turn it on to show it.';
 }

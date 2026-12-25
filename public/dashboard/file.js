@@ -83,7 +83,8 @@ function pageDrawing(a) {
 // The frame for a card or a page, or '' when this file has none. wireLive() fills it in view.
 function livePicture(a) {
   if (!LIVE_TYPES.has(a.type)) return '';
-  return `<div class="live" data-live="${esc(a.slug)}" data-type="${a.type}" data-v="${esc(a.updatedAt || '')}" inert aria-hidden="true">${pageDrawing(a)}</div>`;
+  const shut = a.disabled || expired(a) || S.limits.mode === 'closed' ? ' data-shut' : '';
+  return `<div class="live" data-live="${esc(a.slug)}" data-type="${a.type}" data-v="${esc(a.updatedAt || '')}"${shut} inert aria-hidden="true">${pageDrawing(a)}</div>`;
 }
 // What stands for a file wherever it is shown large: the stored picture, the page itself, or a drawing.
 function pagePicture(a, alt) {
@@ -116,13 +117,16 @@ async function readSome(res) {
   return new Blob(parts).text();
 }
 const liveDocs = new Map(); // slug + version -> promise of the document, or null
-async function liveDocument(slug, type) {
+// Our own Markdown page asks for its scripts and fonts, which the frame refuses anyway: leave them
+// out so the refusals do not fill the console. A published page is drawn exactly as it is.
+const trimmed = (page) => page && page.replace(/<script\b[\s\S]*?<\/script>|<link\b[^>]*>|@font-face\s*\{[^}]*\}/gi, '');
+async function liveDocument(slug, type, shut) {
   const get = (url, more) => fetch(url, { headers: csrfHeader(), credentials: 'same-origin', ...more }).then(readSome);
-  if (type === 'md') {
-    // The page as a visitor gets it. A file that is off, or whose links answer on another address,
-    // has no such page here: then its text is shown instead.
+  if (type === 'md' && !shut) {
+    // The page as a visitor gets it. A file whose links answer on another address has no such page
+    // here: then its text is shown instead, as for one that is turned off or ended.
     const page = await get('/a/' + slug + '?raw=1', { redirect: 'error' }).catch(() => null);
-    if (page !== null) return page;
+    if (page !== null) return trimmed(page);
   }
   const source = await get('/api/artifacts/' + encodeURIComponent(slug) + '/source');
   if (source === null || type === 'html') return source;
@@ -135,7 +139,7 @@ function showLive(box) {
   const key = slug + ' ' + v;
   let doc = liveDocs.get(key);
   if (!doc) {
-    doc = liveDocument(slug, type).catch(() => null);
+    doc = liveDocument(slug, type, 'shut' in box.dataset).catch(() => null);
     liveDocs.set(key, doc);
     if (liveDocs.size > 60) liveDocs.delete(liveDocs.keys().next().value);
   }
@@ -335,10 +339,10 @@ function statusHtml(a) {
   const download = `<button class="btn sm" type="button" data-act="download">${ic('download')}Download</button>`;
   if (S.limits.mode === 'closed') {
     const account = S.cfg && S.cfg.hosted && S.cfg.accountUrl ? `<a class="btn sm" href="${esc(S.cfg.accountUrl)}" target="_blank" rel="noopener">Go to your account${ic('open')}</a>` : '';
-    return box('bad', 'The link does not open while ' + closedWhat() + ' is closed. You can still download the file.', download + account);
+    return box('bad', 'You can still download the file.', download + account);
   }
-  if (a.disabled) return box('warn', 'Turned off. The link shows nothing until you turn it on. You can still download the file.', `<button class="btn sm" type="button" data-act="toggle">Turn on</button>` + download);
-  if (expired(a)) return box('warn', 'The link has ended. Remove the end date, or set a later one, to open it again. You can still download the file.', `<button class="btn sm" type="button" data-act="end" data-ed="0">Remove the end date</button>` + download);
+  if (a.disabled) return box('warn', 'Turned off. Turn it on to open the link again. You can still download the file.', `<button class="btn sm" type="button" data-act="toggle">Turn on</button>` + download);
+  if (expired(a)) return box('warn', 'Remove the end date, or set a later one, to open the link again. You can still download the file.', `<button class="btn sm" type="button" data-act="end" data-ed="0">Remove the end date</button>` + download);
   if (FILE.versions && FILE.versions.revision === null) return box('bad', 'The stored file is missing. Send a new version to repair it. The link stays the same.', `<button class="btn sm" type="button" data-act="replace">${ic('upload')}Send the file again</button>`);
   return '';
 }
@@ -367,7 +371,7 @@ function linkHtml(a) {
       ${navigator.share && TOUCH && !off ? `<button class="btn" type="button" data-act="share">${ic('share')}Share</button>` : ''}
       ${newVersionButton(a)}
     </div>
-    <p class="who">${esc(whoSentence(a))}</p>
+    <p class="who-can">${esc(whoSentence(a))}</p>
     ${here ? `<p class="local">${esc(reachText(here))}</p>` : ''}
     ${notes ? `<p class="waiting"><button class="linkbtn" type="button" data-act="notes">${plural(notes, 'review note')}</button> from your pinned links.</p>` : ''}
   </div>`;
@@ -378,9 +382,12 @@ function freshHtml(a) {
   return `<div class="fresh" role="status"><p>${ic('check')}<b>${esc(FILE.fresh)}</b></p><div class="acts-row">${pin}<button class="btn btn-ghost sm ib" type="button" data-act="fresh-close" aria-label="Dismiss">${ic('x')}</button></div></div>`;
 }
 function shotHtml(a) {
+  // A code or a frame for a link that does not open would be a dead one.
+  const off = offline(a);
   const open = !a.visibility || a.visibility === 'public';
-  const qr = open || a.visibility === 'password';
-  const embed = open && a.type !== 'redirect';
+  const qr = !off && (open || a.visibility === 'password');
+  // An install page is never framed: its Install button has to move the whole window.
+  const embed = !off && open && a.type !== 'redirect' && !APP_TYPES.has(a.type);
   const dropHint = a.type === 'redirect' ? '' : TOUCH ? 'A new version keeps the link.' : 'Drop a file anywhere on this page to send a new version. The link stays the same.';
   return `<div class="shot">${pagePicture(a, 'Picture of ' + titleOf(a))}${a.disabled ? '<span class="hatch"></span>' : ''}</div>
     <div class="under">
@@ -388,10 +395,10 @@ function shotHtml(a) {
       <div class="acts-row">
         ${qr ? `<button class="btn btn-ghost sm" type="button" data-act="qr">${ic('qr')}QR code</button>` : ''}
         ${embed ? `<button class="btn btn-ghost sm" type="button" data-act="embed">${ic('code')}Embed</button>` : ''}
-        <button class="btn btn-ghost sm" type="button" data-act="download">${ic('download')}Download</button>
+        ${off ? '' : `<button class="btn btn-ghost sm" type="button" data-act="download">${ic('download')}Download</button>`}
       </div>
     </div>
-    ${qr && embed || a.type === 'redirect' ? '' : `<p class="hint">${qr ? 'Embeds need a public link.' : 'QR codes need a public or password link. Embeds need a public one.'}</p>`}`;
+    ${off || qr && embed || a.type === 'redirect' || APP_TYPES.has(a.type) ? '' : `<p class="hint">${qr ? 'Embeds need a public link.' : 'QR codes need a public or password link. Embeds need a public one.'}</p>`}`;
 }
 function accessHtmlOf(a) {
   const vis = FILE.pending || a.visibility || 'public';
@@ -403,7 +410,7 @@ function accessHtmlOf(a) {
     <p class="hint vis-words">${VIS_WORDS[vis]}</p>
     ${asking ? `<div class="field"><label for="dPassword">${hasPassword ? 'New password' : 'Password'}</label><input type="password" id="dPassword" data-f="password" autocomplete="new-password" aria-describedby="dPasswordErr"><span class="hint">${hasPassword ? 'Leave it empty to keep the current one.' : 'People need it to open the file. Nothing changes until you save it.'}</span><span class="err" id="dPasswordErr" role="alert"></span></div>
     <button class="btn sm" type="button" data-act="set-password" hidden>${hasPassword ? 'Change password' : 'Protect with this password'}</button>` : ''}
-    <div class="field ends"><label for="dExpires">Ends</label>
+    <div class="field end-date"><label for="dExpires">Ends</label>
       <span class="colorrow"><input type="date" id="dExpires" data-f="expires" value="${esc(exp.day === '?' ? '' : exp.day)}" min="${isoDay(0)}" aria-describedby="dEndErr"><input type="time" data-f="expTime" value="${esc(exp.time)}" aria-label="End time (optional)" title="Time of day, optional. Empty means the end of the day."></span>
       <span class="presets" role="group" aria-label="End date presets">${[['7', '1 week'], ['30', '30 days'], ['90', '90 days'], ['0', 'Never']].map(([d, l]) => `<button type="button" data-act="end" data-ed="${d}">${l}</button>`).join('')}</span>
       <span class="err" id="dEndErr" role="alert"></span></div>
@@ -430,12 +437,12 @@ const canPinNow = (a) => PINNABLE.has(a.type) && Array.isArray(FILE.pins) && typ
 function pinsHtml() {
   if (!Array.isArray(FILE.pins) || !FILE.pins.length) return '';
   const rows = [...FILE.pins].reverse().map((p) => {
-    const what = versionWords(p.revision, p.savedAt).replace(/^the/, 'The');
+    const what = versionWords(p.revision, p.savedAt).replace(/^the (.)/, (_, c) => c.toUpperCase());
     return `<li><p class="row-top"><b>${esc(what)}</b>${shortId(p.revision)}</p>
     <p class="hint">Ends ${esc(fmtFull(p.expiresAt))}. ${p.feedback ? 'The reader can send a note.' : 'The reader can only look.'}</p>
     <div class="acts-row">
       <button class="btn sm" type="button" data-act="pin-copy" data-id="${esc(p.id)}">${ic('copy')}Copy link</button>
-      <button class="btn btn-ghost sm" type="button" data-act="pin-date" data-id="${esc(p.id)}">Change end date</button>
+      <button class="btn btn-ghost sm" type="button" data-act="pin-date" data-id="${esc(p.id)}">Change date</button>
       <button class="btn btn-ghost sm" type="button" data-act="pin-answers" data-id="${esc(p.id)}">${p.feedback ? 'Stop notes' : 'Allow notes'}</button>
       <button class="btn btn-ghost sm" type="button" data-act="pin-end" data-id="${esc(p.id)}">End it</button>
     </div></li>`;
@@ -679,10 +686,10 @@ async function setAccess(a, vis) {
     toast('Now private. The plain address no longer opens.', { action: () => { const live = current(); if (live) change(live, 'access', { visibility: 'public' }); } });
   }
 }
-const fieldError = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+const underField = (id, text) => { const el = $(id); if (el) el.textContent = text; };
 async function setPassword(a) {
   const input = $('dPassword');
-  if (!input.value) { fieldError('dPasswordErr', 'Type a password first.'); input.focus(); return; }
+  if (!input.value) { underField('dPasswordErr', 'Type a password first.'); input.focus(); return; }
   const r = await change(a, 'access', { visibility: 'password', password: input.value }, true);
   if (!r.ok) return;
   const next = $('dPassword');
@@ -696,9 +703,9 @@ async function setEnd(a, days) {
   let iso;
   if (days !== undefined) iso = days ? endOfDay(isoDay(days)) : null;
   else {
-    if (!day.value && time.value) { fieldError('dEndErr', 'Choose a date for this time, or press Never.'); day.focus(); return; }
+    if (!day.value && time.value) { underField('dEndErr', 'Choose a date for this time, or press Never.'); day.focus(); return; }
     iso = day.value ? endOfDay(day.value, time.value) : null;
-    if (iso && Date.parse(iso) <= Date.now()) { fieldError('dEndErr', 'That has already passed. Pick a later day or time.'); day.focus(); return; }
+    if (iso && Date.parse(iso) <= Date.now()) { underField('dEndErr', 'That has already passed. Pick a later day or time.'); day.focus(); return; }
   }
   // What was typed is dropped only once it is saved, or when a preset takes its place.
   const fields = [day, time].filter(Boolean);
@@ -901,10 +908,12 @@ async function newVersion(a, dropped) {
     if (r.data.code === 'changed_elsewhere') return 'This address holds another file now. Nothing was sent. Close this and look.';
     return (app && guardProblem(r)) || errText(r, 'Could not publish it');
   };
-  setTimeout(() => take(dropped));
   $('dAskOk').disabled = false;
-  const ok = await ask({ title: (app ? 'New build of ' : 'New version of ') + nameOf(a), node: box, okText: 'Publish new version', focus: dropped ? $('dAskOk') : input,
+  const answer = ask({ title: (app ? 'New build of ' : 'New version of ') + nameOf(a), node: box, okText: 'Publish new version', focus: dropped ? $('dAskOk') : input,
     validate: async () => (waiting ? 'Look at the other version first.' : send()) });
+  // Once the dialog is up, so its opening does not clear what this says about the file.
+  if (dropped) take(dropped);
+  const ok = await answer;
   $('dAskOk').disabled = false;
   if (ok === null || !result) { if (waiting) await reloadFile(); return; }
   await published(a.slug, app ? 'New build' + (result.data.app && result.data.app.version ? ' ' + result.data.app.version : '') + ' is live at the same link.' : 'New version is live at the same link.', result.warn);
