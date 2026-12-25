@@ -56,7 +56,8 @@ body.dk-drag:has(#vEmpty:not([hidden])) .dragmask div { display: none; }
 .slip .prog { margin-top: var(--s2); height: 8px; border-radius: var(--r-pill); background: var(--fold); overflow: hidden; }
 .slip .prog i { display: block; width: 0; height: 100%; background: var(--acc); transition: width var(--move) var(--ease); }
 .slip.err { box-shadow: inset 0 0 0 1.5px var(--danger); }
-.slip-why { margin-top: var(--s2); font: var(--t-body); color: var(--danger); overflow-wrap: anywhere; }
+.slip-why { margin-top: var(--s2); font: var(--t-body); overflow-wrap: anywhere; }
+.slip.err .slip-why { color: var(--danger); }
 .slip-acts { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
 .slip-acts:empty { display: none; }
 .slip.done .result-title { padding-right: var(--s5); text-align: left; }
