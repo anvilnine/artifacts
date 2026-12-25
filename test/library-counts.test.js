@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, writeFile, unlink } from 'node:fs/promises';
+import { chmod, mkdir, writeFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -237,4 +237,38 @@ test('usage can finish while an upload waits on storage', async () => {
     finish.resolve();
     await upload;
   }
+});
+
+test('a record that is a folder counts as a damaged file and stops nothing', async t => {
+  const server = await startServer({ MAX_LIVE_FILES: '9' });
+  t.after(() => server.stop());
+  const publish = slug => server.api('POST', '/api/artifacts', { slug, type: 'md', content: slug });
+  assert.equal((await publish('odd')).status, 201);
+  const file = path.join(server.dataDir, 'artifacts', 'odd', 'meta.json');
+  await unlink(file);
+  await mkdir(file);
+  assert.equal((await publish('other')).status, 201);
+  assert.equal((await (await server.api('GET', '/api/usage')).json()).limits.damaged, 1);
+});
+
+test('a file that cannot be measured keeps its size after another write failed', async () => {
+  const root = await tmpDir();
+  const storage = await createAt(root);
+  await storage.put('big/source.md', 'x'.repeat(700_000));
+  await storage.put('big/meta.json', JSON.stringify({ slug: 'big', type: 'md' }));
+  let broken = false;
+  const limits = createLimits({
+    env: { STORAGE_LIMIT_MB: '1' },
+    storage: {
+      ...storage,
+      // A disk that still lists the record and no longer gives the size of the source.
+      listMetas: async options => (await storage.listMetas(options)).map(row => (broken ? { ...row, sizes: new Map() } : row)),
+      head: async key => { if (broken) throw new Error('EIO'); return storage.head(key); },
+    },
+    listMetas: rows => rows.map(row => JSON.parse(row.buffer)),
+  });
+  await limits.usage();
+  broken = true;
+  await assert.rejects(limits.write({ bytes: 1 }, async () => { throw new Error('disk full'); }), /disk full/);
+  await assert.rejects(limits.write({ bytes: 500_000 }, assert.fail), { code: 'no_room_storage' });
 });

@@ -350,7 +350,8 @@ async function projectGrant(meta) {
   const id = (await registry.sharedProjects()).get(meta.project);
   if (!id) return null;
   // Access depends on the latest token epochs, even after an uncertain write.
-  const stored = await storage.listMetas({ strict: true, width: limits.limited ? 128 : undefined });
+  // A record that cannot be read is left out. Its file loses the grant and no other file does.
+  const stored = await storage.listMetas({ width: limits.limited ? 128 : undefined });
   const members = (await listArtifactMetas({}, stored))
     .filter((m) => m.project === meta.project && !m.disabled && !isExpired(m) &&
       (m.visibility === 'private' || m.visibility === 'password'))
@@ -1884,7 +1885,7 @@ async function patchArtifact(slug, patch, expected, createdAt, { card = false } 
   }
   await (renaming ? settleMark(slug) : settleHere(slug));
   const apply = () => applyPatch(slug, patch, newSlug, expected, createdAt, card);
-  return withMetaChains(renaming ? [slug, newSlug] : [slug], renaming ? () => limits.rename(apply) : apply);
+  return withMetaChains(renaming ? [slug, newSlug] : [slug], apply);
 }
 
 // Reads a patch and returns the values to write, or throws on the first one the server refuses.

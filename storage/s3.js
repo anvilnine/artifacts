@@ -348,7 +348,7 @@ export async function create() {
         row.buffer = await this.getBuffer(`${row.slug}/meta.json`);
         const fresh = checkRecord(row, row.size);
         return fresh.changing ? fresh : reuseRecord(fresh, previous.get(row.slug));
-      }, strict);
+      }, strict, width ?? 128);
     },
 
     // Rename a whole namespace. No atomic multi-object rename exists on S3, so: copy every

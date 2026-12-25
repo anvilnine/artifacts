@@ -281,7 +281,8 @@ export async function createAt(root) {
           }
           return null;
         }
-        if (!st.isFile()) throw new Error('Invalid record file');
+        // A folder or a link in its place holds no record. It counts as a damaged file.
+        if (!st.isFile()) return { slug, buffer: Buffer.alloc(0), stamp: fingerprint(st), sizes: new Map() };
         const stamp = fingerprint(st);
         const known = previous.get(slug);
         if (known?.stamp === stamp) {
