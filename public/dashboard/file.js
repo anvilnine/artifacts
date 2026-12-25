@@ -572,8 +572,6 @@ function wireTags(a) {
 async function loadFile(a) {
   const key = FILE.key;
   const still = () => FILE.key === key && FILE.slug === a.slug;
-  // A server from before these has no such address: it answers 404 with nothing to say.
-  const missing = (r) => r.status === 404 && !r.data.code && !r.data.error;
   const jobs = [];
   if (a.type !== 'zip') jobs.push(api('GET', fileApi(a, '/versions')).then((r) => {
     if (!still()) return;
@@ -584,13 +582,14 @@ async function loadFile(a) {
     if (!still()) return;
     FILE.pins = r.ok ? r.data.pins : null;
     FILE.pinEnd = r.ok ? r.data.defaultExpiry : '';
-    if (!r.ok && !missing(r)) say('versions', 'Could not read the pinned copies: ' + errText(r), true);
+    if (!r.ok) say('versions', 'Could not read the pinned copies: ' + errText(r), true);
     repaint();
   }));
   else FILE.pins = null;
   jobs.push(api('GET', fileApi(a, '/feedback')).then((r) => {
     if (!still()) return;
-    FILE.notes = r.ok ? r.data.responses : missing(r) || !a.feedbackCount ? [] : { error: errText(r, 'Could not read the review notes') };
+    // With no notes on record there is nothing to say about a list that did not arrive.
+    FILE.notes = r.ok ? r.data.responses : !a.feedbackCount ? [] : { error: errText(r, 'Could not read the review notes') };
     if (r.ok) a.feedbackCount = r.data.responses.length;
     FILE.key = fileKey(a);
     repaint();
@@ -798,9 +797,7 @@ function guardBox(type, on) {
 }
 // The server names a route; a person has a box to untick.
 function guardProblem(r) {
-  if (r.data.code === 'build_not_installable') return errText(r).replace('Send it to the /app route without /installable', 'Untick “' + GUARD_LABEL + '”');
-  if (r.status === 404 && !r.data.code) return 'This server cannot check builds. The current build stays. Reload the page.';
-  return '';
+  return r.data.code === 'build_not_installable' ? errText(r).replace('Send it to the /app route without /installable', 'Untick “' + GUARD_LABEL + '”') : '';
 }
 const acceptFor = (a) => APP_TYPES.has(a.type) ? [...APP_TYPES].map((t) => '.' + t).join(',')
   : a.type === 'zip' ? '.zip' : a.type === 'pdf' ? '.pdf,application/pdf' : '.html,.htm,.jsx,.tsx,.md,.markdown,.bpmn';
@@ -894,7 +891,7 @@ async function newVersion(a, dropped) {
     }
     progress.textContent = '';
     if (r.ok) { result = r; if (app) await sendNotes(r, a.slug, notes.value.trim()); return ''; }
-    if (r.data.code === 'content_changed' || 'currentRevision' in r.data) {
+    if (r.data.code === 'content_changed') {
       waiting = true;
       conflict.hidden = false;
       qs('.theirs', conflict).textContent = '';
@@ -935,7 +932,7 @@ async function retarget(a) {
       // A PUT, not a PATCH: the target is the content, validated like a publish.
       const r = await api('PUT', fileApi(a), { content: u, type: 'redirect', ...(revision !== undefined && { expectedRevision: revision }) });
       if (r.ok) return '';
-      if (r.data.code === 'content_changed' || 'currentRevision' in r.data) {
+      if (r.data.code === 'content_changed') {
         revision = r.data.currentRevision;
         await loadData();
         return 'This file was changed somewhere else. It goes to ' + (bySlug(a.slug)?.target || 'another address') + ' now. Press again to use yours.';
@@ -987,7 +984,7 @@ function endFrom(box, date) {
   const at = day === dayOf(date) ? date : new Date(day + 'T' + pad2(date.getHours()) + ':' + pad2(date.getMinutes()) + ':00');
   return Date.parse(at) > Date.now() ? { iso: at.toISOString() } : { error: 'Choose a later date.' };
 }
-const pinWhy = (r) => r.data.code === 'content_changed' || 'currentRevision' in r.data
+const pinWhy = (r) => r.data.code === 'content_changed'
   ? 'This file was changed somewhere else. Close this and look before you keep a copy.' : errText(r, 'Could not keep a copy');
 async function pinNew(a, versionId) {
   const revision = currentRevision(), start = new Date(FILE.pinEnd || Date.now() + 7 * DAY);
@@ -1116,7 +1113,6 @@ async function bringBack(a, id, button, looking) {
     // Something else opened while this loaded. Leave it alone.
     if (S.route.slug !== a.slug || qs('dialog[open]')) return;
     if (c.ok) { node = versionDiffNode(c.data); revision = c.data.revision; live = c.data.live; }
-    else if (c.status === 404 && !c.data.code && !c.data.error) node = plain('This server cannot compare versions.');
     else return toast(errText(c, 'Could not compare the versions'), { error: true });
   }
   const kept = FILE.versions.limit > 1 ? 'The version there now is kept under Versions.' : 'Only 1 version is kept, so the current one is deleted.';
@@ -1129,7 +1125,7 @@ async function bringBack(a, id, button, looking) {
       else if (revision !== undefined) body.expectedRevision = revision;
       const r = await api('POST', url + '/restore', body);
       if (r.ok) { done = true; return ''; }
-      if (r.data.code === 'content_changed' || r.data.code === 'changed_elsewhere' || 'currentRevision' in r.data) {
+      if (r.data.code === 'content_changed' || r.data.code === 'changed_elsewhere') {
         await reloadFile();
         return 'Not brought back. The file was changed somewhere else after you opened this. Close this and compare again.';
       }

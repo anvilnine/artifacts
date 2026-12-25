@@ -410,7 +410,7 @@ async function replaceInstead(spec, slug, onProgress) {
     if (revision !== undefined) body.expectedRevision = revision;
     if (vis) { body.visibility = vis; if (vis === 'password') body.password = f.password; }
     r = await sendJson('PUT', '/api/artifacts/' + encodeURIComponent(slug), body, onProgress);
-    if (r.data.code === 'content_changed' || (!r.ok && 'currentRevision' in r.data)) {
+    if (r.data.code === 'content_changed') {
       await loadData();
       renderAll();
       r.data = { ...r.data, error: 'This file was changed somewhere else. Check it, then publish again.' };
