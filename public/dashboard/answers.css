@@ -44,6 +44,11 @@
 .nv-words { display: grid; align-content: start; gap: var(--s2); min-width: 0; max-height: 40vh; overflow: auto; padding: var(--s3); border-radius: var(--r-panel); background: var(--warn-bg); }
 .nv-words h3 { font: var(--t-strong); }
 .nv-words blockquote { margin: 0; font: var(--t-lead); white-space: pre-wrap; overflow-wrap: anywhere; }
+.nv-words ul { display: grid; gap: var(--s3); list-style: none; margin: 0; padding: 0; }
+.nv-words li { display: grid; gap: var(--s1); }
+.nv-words h3 ~ h3 { padding-top: var(--s2); border-top: 1px solid var(--line); }
+.nv-who { font: var(--t-small); overflow-wrap: anywhere; }
+.nv-who:empty { display: none; }
 .nv-mine { min-width: 0; }
 .nv-split { display: grid; gap: var(--s4); }
 @media (min-width: 761px) {

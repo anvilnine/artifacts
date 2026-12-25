@@ -105,10 +105,27 @@
     } catch { /* Try again after a network break. */ }
     finally { checking = false; }
   }
-  const timer = setInterval(check, 10000);
-  addEventListener('pageshow', check);
-  addEventListener('focus', check);
-  addEventListener('online', check);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  // A server may sleep when nobody needs it, and every question keeps it awake. So this page asks when somebody
+  // comes back to it, at the time the link ends, and now and then while somebody uses it. Never in a hidden tab.
+  const AWAY = 5 * 60000;
+  let used = Date.now();
+  function here() {
+    const back = Date.now() - used > AWAY;
+    used = Date.now();
+    if (back) check();
+  }
+  function returned() {
+    if (document.hidden) return;
+    used = Date.now();
+    check();
+  }
+  for (const event of ['pointermove', 'pointerdown', 'keydown', 'scroll']) addEventListener(event, here, { passive: true, capture: true });
+  const timer = setInterval(() => { if (!document.hidden && Date.now() - used < AWAY) check(); }, 60000);
+  const left = cutoff.getTime() - Date.now();
+  if (left > 0 && left < 2 ** 31 - 2000) setTimeout(check, left + 1000);
+  addEventListener('pageshow', returned);
+  addEventListener('focus', returned);
+  addEventListener('online', returned);
+  document.addEventListener('visibilitychange', returned);
 })();
 </script>

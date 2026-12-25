@@ -864,7 +864,7 @@ function accessView(files) {
       }))),
       option('public', 'Public', 'globe', 'Anyone with the address. Never listed or indexed', async () => {
         if (same('public')) return pop();
-        if (await askFirst({ title: 'Make ' + namesOf(files) + ' public?', body: 'Anyone with the address can open ' + (one ? 'it' : 'them') + '.' + (now.includes('private') ? ' Private links you sent keep working.' : ''), ok: 'Make public', files })) set('public');
+        if (await askFirst({ title: 'Make ' + namesOf(files) + ' public?', body: 'Anyone with the address can open ' + (one ? 'it' : 'them') + '.' + (now.includes('private') ? publicAgain(files) : ''), ok: 'Make public', files })) set('public');
       }),
     ]) }],
   };
@@ -1043,7 +1043,7 @@ function compareView(a, v, listed) {
         qs('button', box).onclick = () => show(false);
         return qs('button', box).focus();
       }
-      box.append(c.note ? node(`<p class="hint">${esc(c.note)}</p>`) : versionDiffNode(c));
+      box.append(c.note ? node(`<p class="hint">${esc(c.note)}</p>`) : versionDiffNode(c, true));
       if (c.identical) return;
       const acts = node('<div class="dlg-f"><button class="btn" type="button">Back</button><button class="btn btn-blue" type="button">Bring back…</button></div>');
       acts.firstElementChild.onclick = () => pop();
@@ -1096,8 +1096,10 @@ function trashedView(a) {
   return { name: 'actions', title: nameOf(a), label: 'Actions for ' + titleOf(a), placeholder: 'Search actions', note: 'In Trash. Deleted for good on ' + fmtDate(a.purgeAt, true) + '.', rows: (text, words) => [{ title: '', items: matching(words, [
     { key: 'restore', label: undoMinutes(a) ? 'Undo the move…' : 'Restore…', icon: 'rotate', stay: true, run: async () => {
       const keep = undoMinutes(a) > 0;
-      const links = keep ? ' The links you sent and its pinned copies work again.' : a.visibility === 'private' ? ' Private links you sent before stay dead. You can copy a new one.' : '';
-      if (await askFirst({ title: 'Restore ' + nameOf(a) + '?', body: 'It returns to the same address, for the same people as before.' + links, ok: keep ? 'Undo' : 'Restore' })) after(restoreFiles([a], keep));
+      // A late restore does not bring private links back, so it does not promise the same people.
+      const body = !keep && a.visibility === 'private' ? 'The file returns to its old address. Send a new private link to anyone who needs it.'
+        : 'It returns to the same address, for the same people as before.' + (keep ? ' The links you sent and its pinned copies work again.' : '');
+      if (await askFirst({ title: 'Restore ' + nameOf(a) + '?', body, ok: keep ? 'Undo' : 'Restore' })) after(restoreFiles([a], keep));
     } },
     { key: 'download', label: 'Download', icon: 'download', stay: true, run: async () => {
       const problem = await ownerDownload('trash', a.type === 'zip' ? a.slug + '.zip' : a.type === 'redirect' ? a.slug + '.txt' : fileName(a), a.slug);

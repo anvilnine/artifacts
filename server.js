@@ -83,7 +83,7 @@ import { qrPng, qrSvg } from './lib/qr.js';
 import {
   AUTO_PREVIEW_TYPES, PREVIEW_MAX_BYTES, PREVIEW_TYPES, RENDER_TIMEOUT_MS,
   cleanPreview, createSerialQueue, findChromium, isFlatPng, killRenderers, mediaType, parseAllowHosts, previewKey,
-  renderScreenshot, renderWithFallback, shellCanRender, sniffImageType, sweepRenderDirs,
+  renderScreenshot, renderWithFallback, sniffImageType, sweepRenderDirs,
 } from './lib/preview.js';
 import {
   PDF_MAX_BYTES,
@@ -2049,7 +2049,10 @@ async function copyArtifact(source, sourceSlug, targetSlug, body, keyId, handsOu
 // publicMeta never returns it, so keeping it on a public record exposes nothing. Idempotent,
 // so every write path can call it.
 function seedTokenEpoch(meta, previousVisibility) {
-  if (previousVisibility && previousVisibility !== meta.visibility) meta.visibilityId = crypto.randomUUID();
+  if (previousVisibility && previousVisibility !== meta.visibility) {
+    meta.visibilityId = crypto.randomUUID();
+    setHeld(meta, 'public', undefined);
+  }
   if (meta.tokenEpoch !== undefined) return;
   if (meta.visibility === 'private' || meta.visibility === 'password') {
     meta.tokenEpoch = crypto.randomInt(1, 2 ** 47);
@@ -2263,6 +2266,8 @@ async function parsePatch(patch, meta) {
     changes.rotateToken = true;
   }
 
+  if (patch.undo === true) changes.undo = true;
+
   return changes;
 }
 
@@ -2346,7 +2351,8 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt, card, hands
     if (changes.password === null) delete meta.password;
     else meta.password = changes.password;
   }
-  if (changes.rotateToken) meta.tokenEpoch = (meta.tokenEpoch ?? 0) + 1;
+  // A rename ends the links as well. Without this they would work again after a rename back.
+  if (changes.rotateToken || (renaming && meta.tokenEpoch !== undefined)) meta.tokenEpoch = (meta.tokenEpoch ?? 0) + 1;
 
   // A new address, a new link and an expiry end the pinned copies for good. Turning the file off
   // ends them too, and turning it on again within ten minutes brings them back.
@@ -2363,7 +2369,21 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt, card, hands
     if (off) pinsBack = putBackPins(meta, off);
     setHeld(meta, 'off', undefined);
   }
+  // Making a private file public and private again ends the links sent before. An Undo of the first
+  // step, asked for as one within ten minutes, keeps the id those links were made with. A rotation,
+  // a rename or any other change of who can open it drops the hold.
+  const from = before.visibility || 'public';
+  const to = meta.visibility || 'public';
+  const back = changes.undo && from === 'public' && to === 'private' ? heldBack(before, 'public') : null;
   seedTokenEpoch(meta, previousVisibility);
+  if (from === 'private' && to === 'public' && !renaming && !changes.rotateToken) {
+    setHeld(meta, 'public', { at: new Date().toISOString(), stamp: was.updatedAt, visibilityId: before.visibilityId ?? null });
+  }
+  if (back) {
+    if (back.visibilityId) meta.visibilityId = back.visibilityId;
+    else delete meta.visibilityId;
+    setHeld(meta, 'public', undefined);
+  }
   if (handsOut) handOut(meta, ttlMs);
 
   const previousUpdatedAt = meta.updatedAt;
@@ -2396,6 +2416,7 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt, card, hands
     ...(note && { note }),
     ...(heldCount(off) && { pinsHeld: heldCount(off), undoUntil: undoUntil(off) }),
     ...(pinsBack && { pinsRestored: pinsBack }),
+    ...(back && { linksRestored: true }),
   };
 }
 
@@ -4496,7 +4517,7 @@ function fromLoopback(req) {
 
 function autoPreviewable(meta) {
   return Boolean(PREVIEW_CHROMIUM) && AUTO_PREVIEW_TYPES.has(meta.type)
-    && shellCanRender(meta.type, PREVIEW_ALLOW.hosts) && meta.preview?.source !== 'upload';
+    && meta.preview?.source !== 'upload';
 }
 
 // Called on a content write, before meta.json is written. Keeps an uploaded preview. Marks an
@@ -4757,9 +4778,6 @@ app.post('/api/artifacts/:slug/preview/refresh', requireAuth('publish'), async (
     const meta = await previewTarget(slug);
     if (!AUTO_PREVIEW_TYPES.has(meta.type)) {
       throw new ApiError(400, `a ${meta.type} artifact has no automatic preview; upload one instead`);
-    }
-    if (!shellCanRender(meta.type, PREVIEW_ALLOW.hosts)) {
-      throw new ApiError(409, `a ${meta.type} artifact needs a CDN host PREVIEW_ALLOW_HOSTS leaves out, so it is not rendered; upload a preview instead`, 'preview_blocked');
     }
     if (meta.preview?.source === 'upload') {
       throw new ApiError(409, 'this artifact has an uploaded preview; delete it first to use an automatic one', 'preview_blocked');

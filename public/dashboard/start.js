@@ -703,8 +703,10 @@ function welcomeBack() {
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(since).setHours(0, 0, 0, 0)) / DAY);
   const when = days <= 1 ? 'yesterday' : days < 7 ? new Intl.DateTimeFormat('en', { weekday: 'long' }).format(since) : longDate.format(since);
   const soon = (words) => `<a href="#expiring" data-soon>${words}</a>`;
+  // One answer is waiting: go to it, not to a list with one card.
+  const one = answers === 1 && S.items.find(unreadOf);
   const parts = [
-    answers ? `<a class="answered" href="#answers">${plural(answers, 'answer')} from ${answers === 1 ? 'a client' : 'clients'}</a>` : '',
+    answers ? `<a class="answered" ${one ? `href="#a/${encodeURIComponent(one.slug)}" data-notes="${esc(one.slug)}"` : 'href="#answers"'}>${plural(answers, 'answer')} from ${answers === 1 ? 'a client' : 'clients'}</a>` : '',
     links.length === 1 ? `<span>${soon('1 link you sent ends ' + esc(dayWords(ts(links[0].linkEndsAt))))} <button class="btn sm" type="button" data-renew="${esc(links[0].slug)}" aria-label="Copy a new link of ${esc(nameOf(links[0]))}">Copy a new one</button></span>`
       : links.length ? soon(links.length + ' links you sent end this week') : '',
     files ? soon(plural(files, 'file') + (files === 1 ? ' ends' : ' end') + ' this week') : '',
