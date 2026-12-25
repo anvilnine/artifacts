@@ -354,7 +354,7 @@ A browser that opened a pin keeps access for seven days after its last visit, or
   it is [taken back within ten minutes](#trash-and-turning-off).
 - A version from before pins ignores them. If you go back to one and rotate a file, or turn it off and on,
   or trash and restore it there, its pins open again after you upgrade. Revoke them again then.
-- The viewer checks access every 10 seconds and on return. A refusal removes the copy from the tab.
+- The page checks access when the reader comes back to it, when the link ends, and once a minute while somebody uses it. After five minutes without use it stops asking, so that a server can rest. A refusal removes the copy from the tab.
   Background tabs can delay checks. The server cannot recall downloads, screenshots or offline copies.
 - The server stores each copy under `versions/pins/`. It clears expired and unfinished writes on startup,
   hourly and before creating another pin. The CLI sweep leaves these objects alone. Git history retains old bytes.
