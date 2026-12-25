@@ -1620,7 +1620,7 @@ ownkeyid=$(printf '%s' "$resp" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
 
 [ "$(curl -sf "$BASE/api/artifacts/ci-own-off/source" -H "$AUTH")" = '# turned off' ] || fail "owner cannot download a turned off file"
 curl -sf "$BASE/api/artifacts/ci-own-old/source" -H "$AUTH" -o "$OWN/old.zip" || fail "owner cannot download an expired site"
-[ "$(cd "$ROOT_DIR" && node -e 'console.log(new (require("adm-zip"))(process.argv[1]).getEntries().map(e => e.entryName).sort().join(" "))' "$OWN/old.zip")" = 'css/a.css index.html' ] \
+[ "$(unzip -Z1 "$OWN/old.zip" | sort | xargs)" = 'css/a.css index.html' ] \
   || fail "the expired site did not come back whole"
 [ "$(curl -sf "$BASE/api/trash/ci-own-trash/source" -H "$AUTH")" = 'in the trash' ] || fail "owner cannot download a file in Trash"
 for route in a/ci-own-off/source a/ci-own-off; do
@@ -1641,23 +1641,27 @@ for route in api/trash/ci-own-trash/source api/export; do
 done
 
 curl -sf "$BASE/api/export" -H "$AUTH" -o "$OWN/all.zip" || fail "download everything failed"
-(cd "$ROOT_DIR" && node -e '
-  const zip = new (require("adm-zip"))(process.argv[1]);
-  const names = zip.getEntries().map((e) => e.entryName);
-  const list = JSON.parse(zip.readAsText("files.json")).files;
+# unzip and not a package: the Docker job runs this script without node_modules.
+unzip -q "$OWN/all.zip" -d "$OWN/all" && unzip -Z1 "$OWN/all.zip" > "$OWN/all.names" || fail "the export is not a readable zip"
+node -e '
+  const [dir, listed] = process.argv.slice(1);
+  const fs = require("fs");
+  const names = fs.readFileSync(listed, "utf8").trim().split("\n");
+  const read = (name) => fs.readFileSync(`${dir}/${name}`);
+  const list = JSON.parse(read("files.json")).files;
   const fail = (why) => { console.error(why); process.exit(1); };
   for (const f of list) {
     const held = f.type === "zip" ? names.filter((n) => n.startsWith(f.path)) : names.filter((n) => n === f.path);
-    const size = held.reduce((total, n) => total + zip.readFile(n).length, 0);
+    const size = held.reduce((total, n) => total + read(n).length, 0);
     if (!held.length || size !== f.size) fail(`${f.slug}: files.json does not match the zip`);
   }
   if (names.length !== list.reduce((n, f) => n + (f.type === "zip" ? names.filter((x) => x.startsWith(f.path)).length : 1), 1)) fail("the zip holds a file files.json does not name");
   const row = (slug) => list.find((f) => f.slug === slug) || fail(`${slug} is missing`);
   const off = row("ci-own-off"), old = row("ci-own-old"), bin = row("ci-own-trash");
-  if (off.state !== "turned_off" || off.path !== "Own/Work/Own- notes.md" || zip.readAsText(off.path) !== "# turned off") fail("turned off file: " + JSON.stringify(off));
+  if (off.state !== "turned_off" || off.path !== "Own/Work/Own- notes.md" || String(read(off.path)) !== "# turned off") fail("turned off file: " + JSON.stringify(off));
   if (old.state !== "expired" || old.path !== "Own site/" || !names.includes("Own site/css/a.css")) fail("expired site: " + JSON.stringify(old));
-  if (bin.state !== "trash" || bin.path !== "Trash/Own- notes.html" || zip.readAsText(bin.path) !== "in the trash") fail("trashed file: " + JSON.stringify(bin));
-' "$OWN/all.zip") || fail "the export does not hold what files.json says"
+  if (bin.state !== "trash" || bin.path !== "Trash/Own- notes.html" || String(read(bin.path)) !== "in the trash") fail("trashed file: " + JSON.stringify(bin));
+' "$OWN/all" "$OWN/all.names" || fail "the export does not hold what files.json says"
 echo "ok: the owner downloads turned off, expired and trashed files, one by one and all at once"
 curl -sf -X DELETE "$BASE/api/keys/$ownkeyid" -H "$AUTH" > /dev/null
 for slug in ci-own-off ci-own-old ci-own-trash; do curl -sf -X DELETE "$BASE/api/artifacts/$slug" -H "$AUTH" > /dev/null; done
@@ -2102,9 +2106,12 @@ jsx_mcp_warning=$(mcp_call 86 tools/call "$jsx_params" | sed -n 's/^data: //p' |
   assert.equal(result.content[1].text, warning);
   console.log(warning);
 ' "$BASE/a/ci-react-warning")
-jsx_url=$(node cli.js update ci-react-warning "$jsx_input/page.jsx" --url "$BASE" --key "$KEY" 2>"$jsx_input/warnings")
-[ "$jsx_url" = "$BASE/a/ci-react-warning" ] || fail "React source warning changed CLI stdout"
-[ "$(grep -v "^revision: " "$jsx_input/warnings")" = "$jsx_mcp_warning" ] || fail "CLI and MCP returned different React source warnings"
+# The CLI needs its packages, and the Docker job has none.
+if [ -d "$ROOT_DIR/node_modules" ]; then
+  jsx_url=$(node cli.js update ci-react-warning "$jsx_input/page.jsx" --url "$BASE" --key "$KEY" 2>"$jsx_input/warnings")
+  [ "$jsx_url" = "$BASE/a/ci-react-warning" ] || fail "React source warning changed CLI stdout"
+  [ "$(grep -v "^revision: " "$jsx_input/warnings")" = "$jsx_mcp_warning" ] || fail "CLI and MCP returned different React source warnings"
+fi
 rm -r "$jsx_input"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-react-warning" -H "$AUTH" >/dev/null
 echo "ok: React source warnings match in the CLI and MCP"
