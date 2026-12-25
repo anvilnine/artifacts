@@ -593,7 +593,7 @@ function subLine(a) {
   return fileName(a);
 }
 const noteCount = (a) => a.feedbackCount || 0;
-const notesLink = (a) => noteCount(a) ? `<a class="notes" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${plural(noteCount(a), 'review note')} on ${esc(nameOf(a))}">${ic('note')}${plural(noteCount(a), 'note')}</a>` : '';
+const notesLink = (a) => noteCount(a) ? `<a class="notes" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${plural(noteCount(a), 'review note')} on ${esc(nameOf(a))}">${ic('note')}${noteCount(a)}<span class="word">${noteCount(a) === 1 ? 'note' : 'notes'}</span></a>` : '';
 // The file page moves focus to its list of notes.
 addEventListener('click', (e) => { const link = e.target.closest?.('[data-notes]'); if (link) S.showFeedback = link.dataset.notes; });
 // New since the last visit, or arrived while this page was open, and not opened here yet.

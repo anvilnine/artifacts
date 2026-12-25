@@ -221,7 +221,9 @@ function reportChanges(left, changed, undoable, op) {
 
 // A project rename that stopped: the files still in the old one.
 function reportStopped(left, from, r) {
-  const rows = left.map((a) => ({ a, current: a, done: false, retry: false, unknown: false, state: 'Still in ' + pathLabel(a.project), why: whyNot(r) }));
+  // The one refusal without a code here: files kept arriving in the old project.
+  const why = r.status === 409 && !r.data.code ? 'Files were still arriving there while it was renamed.' : whyNot(r);
+  const rows = left.map((a) => ({ a, current: a, done: false, retry: false, unknown: false, state: 'Still in ' + pathLabel(a.project), why }));
   reportChanges(rows, 0, 0, { rename: true });
 }
 
@@ -338,7 +340,7 @@ function tagFiles(list, tag) {
     tag,
     patch: (a) => ({ tags: [...(a.tags || []), tag] }),
     doing: 'Tagging ' + plural(adding.length, 'file'),
-    message: (done) => 'Tagged ' + fileNames(done) + ' “' + tag + '”.',
+    message: (done) => 'Added the tag “' + tag + '” to ' + fileNames(done) + '.',
     undo: (done) => changeMany(done, { patch: (a) => ({ tags: before.get(a.slug) }), doing: 'Removing the tag', message: 'Removed the tag “' + tag + '”.' }),
   });
 }

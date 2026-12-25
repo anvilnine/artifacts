@@ -54,8 +54,9 @@
 .chip button, .chip button:hover { display: grid; place-items: center; width: var(--ctl-in); height: var(--ctl-in); flex: none; border: 0; border-radius: var(--r-pill); background: transparent; color: var(--ink); padding: 0; }
 .chip button:hover { background: color-mix(in srgb, var(--acc-t) 16%, transparent); }
 .count { margin-left: auto; color: var(--muted); font: var(--t-small); white-space: nowrap; }
-/* Over the files and taking no room, so nothing moves when one of these appears. */
-.floating { position: sticky; top: var(--s3); z-index: 20; height: 0; display: flex; flex-direction: column; align-items: center; gap: var(--s2); }
+/* On the folder's top edge and taking no room: nothing moves when one of these appears, and no card is covered. */
+.floating { position: sticky; top: var(--s3); z-index: 20; height: 0; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s2); }
+.floating > * { position: relative; top: calc(var(--s8) * -1); }
 .floating > * { flex: none; box-shadow: var(--lift-menu), inset 0 0 0 1px var(--edge); background: var(--paper); }
 #arrivals:hover { background: var(--hover); }
 .offline { display: flex; align-items: center; gap: var(--s2); max-width: 100%; padding: var(--s1) var(--s1) var(--s1) var(--s3); border-radius: var(--r-panel); font: var(--t-small); color: var(--ink); }
@@ -134,7 +135,8 @@
 .ctags .more { color: var(--muted); }
 .can { display: flex; align-items: center; gap: var(--s1); margin-top: var(--s1); min-height: var(--s5); min-width: 0; color: var(--muted); font: var(--t-small); white-space: nowrap; }
 .can svg.i { width: var(--i-s); height: var(--i-s); }
-.can .w { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.can .w { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.can time { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .new { display: inline-flex; flex: none; align-items: center; gap: var(--s1); margin-right: var(--s1); color: var(--flame-t); font: var(--t-micro); }
 .new::before { content: ''; width: var(--s2); height: var(--s2); border-radius: var(--r-pill); background: var(--flame); }
 .notes { position: relative; z-index: 2; display: inline-flex; flex: none; align-items: center; gap: var(--s1); margin-left: auto; font: var(--t-label); color: var(--acc-t); text-decoration: none; white-space: nowrap; }
@@ -298,14 +300,15 @@ body.has-bulk main { padding-bottom: calc(var(--bulk-h, 56px) + var(--s8) + var(
   .filters.quiet, .filters .fsel { display: none; }
   .chip { height: var(--ctl); }
   .count { white-space: normal; }
-  .floating { top: calc(var(--topbar) + var(--s2)); }
+  .floating { top: calc(var(--topbar) + var(--s8)); }
+  .notes .word { display: none; }
   .desk { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4) var(--s2); }
   .desk.folders { grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
   .sheet { --ear: var(--s3); padding: var(--s2); }
   .thumb { margin-bottom: var(--s1); }
   .name { min-height: var(--ctl-touch); }
   .card .ctags { display: none; }
-  .can .rest { display: none; }
+  .can .rest, .tbl .line .rest { display: none; }
   .tbl, .tbl tbody { display: block; }
   .tbl thead, .tbl td.c-who, .tbl td.c-proj, .tbl td.c-upd, .tbl .rsub, .tbl .act :is([data-copy], [data-open]) { display: none; }
   .tbl tr { display: grid; grid-template-columns: var(--ctl-touch) minmax(0, 1fr) var(--ctl-touch); align-items: center; gap: 0 var(--s1); height: 64px; padding: 0 var(--s1); }
