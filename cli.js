@@ -315,6 +315,7 @@ switch (command) {
       ...(opts.password !== undefined && { password: opts.password }),
     });
     console.log(out.url);
+    for (const warning of out.warnings ?? []) console.error(warning);
     if (opts.preview) await uploadPreviewImage(out.slug, opts.preview);
     if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
     break;
@@ -389,6 +390,7 @@ switch (command) {
       ...(opts.password !== undefined && { password: opts.password }),
     });
     console.log(out.url);
+    for (const warning of out.warnings ?? []) console.error(warning);
     if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
     break;
   }

@@ -35,6 +35,7 @@
 
 ### Fixed
 
+- React files can use standard imports, named exports and TypeScript hook types. Failed pages show the missing import or source error, with a line number when available.
 - On a full library the dashboard sent an upload twice and marked a free address as invalid.
 - The dashboard showed no date for how long a private link works.
 - Every upload shows real progress, not only zips and app builds.
