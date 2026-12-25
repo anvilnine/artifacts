@@ -343,6 +343,9 @@ function statusHtml(a) {
   if (a.disabled) return box('warn', 'Turned off. Its link shows nothing until you turn it on. You can still download the file.', `<button class="btn sm" type="button" data-act="toggle">Turn on</button>` + download);
   if (expired(a)) return box('warn', 'Remove the end date, or set a later one, to open the link again. You can still download the file.', `<button class="btn sm" type="button" data-act="end" data-ed="0">Remove the end date</button>` + download);
   if (FILE.versions && FILE.versions.revision === null) return box('bad', 'The stored file is missing. Send a new version to repair it. The link stays the same.', `<button class="btn sm" type="button" data-act="replace">${ic('upload')}Send the file again</button>`);
+  // The tester is only told to ask for another link; what has to change is said here, to the owner.
+  if (a.type === 'ipa' && S.cfg && !S.cfg.hosted && String(S.artifactUrl).startsWith('http:')) return box('warn', 'iPhones install apps only from an https address, and this server is on http. Put it behind HTTPS. Until then testers get the file only.', '');
+  if (a.shows === false) return box('bad', 'This page cannot be shown yet. ' + a.problem, `<button class="btn btn-blue sm" type="button" data-act="replace">${ic('upload')}Send a fixed version</button>`);
   return '';
 }
 function headHtml(a) {
@@ -351,7 +354,7 @@ function headHtml(a) {
     ? `<form class="title-form" data-title novalidate><input type="text" data-f="title" maxlength="200" aria-label="Title" value="${esc(titleOf(a))}"><button class="btn sm" type="submit">Save</button><button class="btn btn-ghost sm" type="button" data-act="title-cancel">Cancel</button></form>`
     : `<div class="title-row"><h1 id="dTitle" tabindex="-1" dir="auto" class="${FILE.fullTitle ? '' : 'clamp'}">${esc(titleOf(a))}</h1><button class="btn btn-ghost sm ib" type="button" data-act="title" aria-label="Edit the title" title="Edit the title">${ic('edit')}</button></div>
     <button class="linkbtn title-more" type="button" data-act="title-full" aria-expanded="${!!FILE.fullTitle}" hidden>${FILE.fullTitle ? 'Shorten the title' : 'Show full title'}</button>`;
-  return `<div>${title}<p class="file-line"><code>${stars.has(a.slug) ? '★ ' : ''}${esc(fileName(a))}</code><span>${esc(TYPES[a.type] || a.type)}${appLine ? ' · ' + esc(appLine) : ''} · updated ${timeHtml(a.updatedAt)}</span></p>${said('title')}</div>`;
+  return `<div>${title}<p class="file-line"><code>${stars.has(a.slug) ? '★ ' : ''}${esc(fileName(a))}</code><span>${esc(TYPES[a.type] || a.type)}${appLine ? ' · ' + esc(appLine) : ''} · updated ${timeHtml(a.contentUpdatedAt || a.updatedAt)}</span></p>${said('title')}</div>`;
 }
 const nextVersion = (a) => (a.type === 'redirect' ? ['retarget', 'Change destination', 'link'] : APP_TYPES.has(a.type) ? ['rebuild', 'New build', 'upload'] : ['replace', 'New version', 'upload']);
 function newVersionButton(a) {
@@ -368,7 +371,7 @@ function linkHtml(a) {
   return `<div class="linkbox">
     <div class="linkchip big"><code title="${esc(url)}" aria-label="${kind}">${linkChipText(url)}${a.visibility === 'private' ? '<span class="k">?k=…</span>' : ''}</code></div>
     <div class="go-row">
-      <button class="btn btn-blue" type="button" data-act="copy"${off ? ' disabled' : ''}>${ic('copy')}${copyWords(url)}</button>
+      <button class="btn${a.shows === false && !off ? '' : ' btn-blue'}" type="button" data-act="copy"${off ? ' disabled' : ''}>${ic('copy')}${copyWords(url)}</button>
       ${ask ? `<button class="btn ask-btn" type="button" data-act="ask">${ic('note')}Ask for an answer</button>` : ''}
       <button class="btn" type="button" data-act="open"${off ? ' disabled' : ''}>${ic('open')}Open</button>
       ${navigator.share && TOUCH && !off ? `<button class="btn" type="button" data-act="share">${ic('share')}Share</button>` : ''}
@@ -448,8 +451,9 @@ function notesHtml() {
     ${FILE.notes.length > 1 ? `<button class="btn btn-ghost sm" type="button" data-act="note-del-all">Delete all ${FILE.notes.length}</button>` : ''}
   </section>`;
 }
-const canPinNow = (a) => PINNABLE.has(a.type) && Array.isArray(FILE.pins) && typeof currentRevision() === 'string' && !linkShut(a) && (!S.limits.mode || S.limits.mode === 'active');
+const canPinNow = (a) => PINNABLE.has(a.type) && !!FILE.pins && typeof currentRevision() === 'string' && !linkShut(a) && (!S.limits.mode || S.limits.mode === 'active');
 function pinsHtml() {
+  if (FILE.pins?.failed) return `<section class="panel" aria-labelledby="pinsHead"><h2 id="pinsHead" tabindex="-1">Pinned copies</h2><p class="hint" role="alert">Could not load your pinned copies. The links you sent are not affected.</p><button class="btn sm" type="button" data-act="reload">Try again</button></section>`;
   if (!Array.isArray(FILE.pins) || !FILE.pins.length) return '';
   const rows = [...FILE.pins].reverse().map((p) => {
     const what = p.name ? 'Version of ' + pinTimeFmt.format(new Date(p.savedAt)) + ' · link made ' + pinTimeFmt.format(new Date(p.createdAt)) + '. ' : '';
@@ -487,7 +491,7 @@ function versionsHtml(a) {
   }).join('');
   return `<section class="panel" aria-labelledby="versionHeading">${head}
     <ul class="rows" id="versions">
-      <li class="now"><p class="row-top"><b>Current version</b><span>${timeHtml(a.updatedAt)}</span></p>${note(a.app && a.app.releaseNotes)}
+      <li class="now"><p class="row-top"><b>Current version</b><span>${timeHtml(a.contentUpdatedAt || a.updatedAt)}</span></p>${note(a.app && a.app.releaseNotes)}
         <div class="acts-row">${keep('', 'Pin this version')}</div></li>
       ${rows}
     </ul>
@@ -522,7 +526,7 @@ function detailsHtml(a) {
         ${canRegen ? `<button class="btn sm" type="button" data-act="pv-regen">${ic('refresh')}${a.preview ? 'Draw again' : 'Draw one'}</button>` : ''}
         ${a.preview ? `<button class="btn btn-ghost sm" type="button" data-act="pv-rm">Remove</button>` : ''}
       </div><span class="hint">PNG, JPEG or WebP, up to 2 MB.</span></div>
-      <p class="hint">Made ${esc(fmtFull(a.createdAt))}.</p>
+      <p class="hint">Made ${esc(fmtFull(a.createdAt))}.${a.contentUpdatedAt && a.contentUpdatedAt !== a.updatedAt ? ' Settings changed ' + esc(fmtFull(a.updatedAt)) + '.' : ''}</p>
       </div>
     </details>
     <p class="err" data-ferr role="alert"></p>
@@ -611,9 +615,9 @@ async function loadFile(a) {
   }));
   if (PINNABLE.has(a.type)) jobs.push(api('GET', fileApi(a, '/pins')).then((r) => {
     if (!still()) return;
-    FILE.pins = r.ok ? r.data.pins : null;
+    // Not loaded is not none: the panel says so, and the button to pin stays.
+    FILE.pins = r.ok ? r.data.pins : { failed: true };
     FILE.pinList = r.ok ? r.data : null;
-    if (!r.ok) say('versions', 'Could not read the pinned copies: ' + errText(r), true);
     repaint();
   }));
   else FILE.pins = null;
@@ -704,23 +708,65 @@ document.addEventListener('visibilitychange', async () => {
 // ---------------------------------------------------------------------------------------------
 // Changes
 // ---------------------------------------------------------------------------------------------
-const whyFile = (r, typed) => r.data.code === 'changed_elsewhere'
-  ? 'This file was changed somewhere else. Nothing was saved.' + (typed ? ' What you typed is still here.' : ' This is how it is now.')
-  : errText(r, 'Could not save');
+// What the server did not do, and how the file is instead. No words of the server's own: they do
+// not say either.
+function notSaved(a, body) {
+  const is = a.visibility === 'password' ? 'behind its password' : (a.visibility || 'public');
+  if ('visibility' in body) {
+    if (body.visibility === 'password') return a.visibility === 'password' ? 'Could not change the password. The old one still works.' : 'Could not protect it with a password. It is still ' + is + '.';
+    return 'Could not make it ' + body.visibility + '. It is still ' + is + '.';
+  }
+  if ('expiresAt' in body) return 'Could not change the end date. ' + (a.expiresAt ? 'It still ends on ' + fmtDate(a.expiresAt, true) + '.' : 'It still has no end date.');
+  if ('rotateToken' in body) return 'Could not change the link. The links you sent still work.';
+  if ('title' in body) return 'Could not change the title. It is as it was.';
+  if ('project' in body) return 'Could not move it. It is still in ' + (a.project ? pathLabel(a.project) : 'no project') + '.';
+  if ('tags' in body) return 'Could not save the tags. They are as they were.';
+  if ('frame' in body) return 'Could not change the toolbar. It is as it was.';
+  if ('pdf' in body) return 'Could not change the PDF view. It is as it was.';
+  return 'Could not save this. The file is as it was.';
+}
+// Whether the file already is what was asked for. Asked when the answer was lost on the way.
+function isSaved(a, body, before) {
+  return Object.entries(body).every(([k, v]) => {
+    if (k === 'rotateToken' || k === 'password') return false;
+    if (k === 'releaseNotes') return ((a.app && a.app.releaseNotes) || '') === v;
+    if (k === 'visibility') return (a.visibility || 'public') === v && (v !== 'password' || before.visibility !== 'password');
+    if (k === 'expiresAt') return (a.expiresAt || null) === (v || null);
+    if (k === 'tags') return (a.tags || []).join() === v.join();
+    if (k === 'pdf' || k === 'frame') return JSON.stringify(a[k] ?? null) === JSON.stringify(v);
+    return (a[k] || '') === (v || '');
+  });
+}
+const whyFile = (r, typed, a, body) => {
+  if (r.data.code === 'changed_elsewhere') return 'This file was changed somewhere else. Nothing was saved.' + (typed ? ' What you typed is still here.' : ' This is how it is now.');
+  const kept = typed ? ' What you typed is still here.' : '';
+  if (r.status >= 500) return notSaved(a, body) + kept + ' Try again.';
+  if (r.status === 404) return 'It is no longer at this address.';
+  return errText(r, notSaved(a, body));
+};
 // One change to this file. The server refuses it when the file moved on since the page read it;
 // then the list is read again and the page says so.
 async function change(a, part, body, typed) {
   say(part, 'Saving…');
   const item = { a: { ...a } };
   await sendChanges([item], { patch: () => body });
-  const r = item.result;
+  let r = item.result, lost = '';
+  // No answer, or a broken one, does not say whether it was saved. The list does.
+  if (!r.ok && (r.status === 0 || r.status >= 500)) {
+    const read = await loadData();
+    const live = read && bySlug(a.slug);
+    if (live && isSaved(live, body, a)) r = { ok: true, status: 200, data: {} };
+    else if (r.status === 0) lost = live && !('rotateToken' in body) && !('password' in body)
+      ? notSaved(live, body) + (typed ? ' What you typed is still here.' : '') + ' Check your connection, then try again.'
+      : 'No answer from the server, so it is not known whether this was saved. Check your connection, then look again.';
+  }
   if (r.ok) {
     const live = bySlug(body.slug || a.slug);
     if (live && 'releaseNotes' in body) { live.app = { ...live.app, releaseNotes: body.releaseNotes || undefined }; delete live.releaseNotes; }
     FILE.msg[part] = { ok: 'Saved' };
     setTimeout(() => { if (FILE.msg[part] && FILE.msg[part].ok) { say(part, ''); } }, 4000);
   } else {
-    FILE.msg[part] = { bad: whyFile(r, typed) };
+    FILE.msg[part] = { bad: lost || whyFile(r, typed, a, body) };
     if (r.data.code === 'changed_elsewhere' || r.status === 404) await loadData();
     repaintPart(part);
   }
@@ -789,7 +835,7 @@ async function setEnd(a, days) {
   FILE.savingEnd = true;
   syncSaves();
   // One save at a time, each on top of what the one before it wrote.
-  const r = await (FILE.endSave = Promise.resolve(FILE.endSave).then(() => change(current() || a, 'access', { expiresAt: iso }, true)));
+  const r = await (FILE.endSave = Promise.resolve(FILE.endSave).then(() => change(current() || a, 'access', { expiresAt: iso }, days === undefined)));
   FILE.savingEnd = false;
   if (!r.ok) return syncSaves();
   if (a.visibility === 'private') say('access', 'Saved. Links you copied earlier keep their own end.');
@@ -827,6 +873,8 @@ function linkBox(a, url, note) {
 // Said before a change that ends the pinned copies, and only when there are some. The same words as
 // pinsMayEnd() in changes.js.
 function pinsEndText() {
+  // Not loaded is not none: what could end is still said.
+  if (FILE.pins?.failed) return ' This also ends any pinned copies for good.';
   const pins = Array.isArray(FILE.pins) ? FILE.pins : [];
   return pins.length ? ' This also ends ' + pinsCalled(pins) + ' for good.' : '';
 }
@@ -897,6 +945,14 @@ function guardBox(type, on) {
 function guardProblem(r) {
   return r.data.code === 'build_not_installable' ? errText(r).replace('Send it to the /app route without /installable', 'Untick “' + GUARD_LABEL + '”') : '';
 }
+// A zipped site has no versions: the next one takes its place, so the old one is offered first.
+function notKeptBox(a) {
+  const box = document.createElement('div');
+  box.className = 'not-kept';
+  box.innerHTML = `<p><b>The site there now is not kept.</b> Download it first.</p><button class="btn sm" type="button">${ic('download')}Download</button>`;
+  qs('button', box).addEventListener('click', (e) => downloadFile(a, e.currentTarget));
+  return box;
+}
 const acceptFor = (a) => APP_TYPES.has(a.type) ? [...APP_TYPES].map((t) => '.' + t).join(',')
   : a.type === 'zip' ? '.zip' : a.type === 'pdf' ? '.pdf,application/pdf' : '.html,.htm,.jsx,.tsx,.md,.markdown,.bpmn';
 // Why this file cannot be the next version of that one, or ''.
@@ -942,6 +998,7 @@ async function newVersion(a, dropped, to) {
   const conflict = qs('.conflict', box), progress = qs('.progress', box);
   const guard = app ? guardBox('', false) : null;
   if (guard) qs('.kept', box).before(guard.el);
+  if (zip) qs('.kept', box).before(notKeptBox(a));
   let file = null;
   const take = (next) => {
     file = next || null;
@@ -963,7 +1020,7 @@ async function newVersion(a, dropped, to) {
     const r = live && await api('GET', fileApi(a, '/versions'));
     done();
     const theirs = qs('.theirs', conflict);
-    if (!live || !r.ok) { theirs.textContent = !live ? 'The file is no longer at this address.' : errText(r); return; }
+    if (!live || !r.ok) { theirs.textContent = !live ? 'The file is no longer at this address.' : errText(r, 'The other version did not load. Press See the other version again'); return; }
     revision = r.data.revision;
     theirs.innerHTML = `<p class="hint">Changed ${esc(fmtFull(live.updatedAt))}.${r.data.limit > 1 ? ' It is kept under Versions if you replace it.' : ' Only 1 version is kept, so replacing it deletes it.'}</p><div class="shot">${pagePicture(live, 'The other version')}</div>`;
     if (!LIVE_TYPES.has(live.type) && !live.preview && TEXT_TYPES.has(live.type)) {
@@ -1008,7 +1065,7 @@ async function newVersion(a, dropped, to) {
       return 'Nothing was sent.';
     }
     if (r.data.code === 'changed_elsewhere') return 'This address holds another file now. Nothing was sent. Close this and look.';
-    return (app && guardProblem(r)) || errText(r, 'Could not publish it');
+    return (app && guardProblem(r)) || publishWhy(r);
   };
   $('dAskOk').disabled = false;
   const answer = ask({ title: (app ? 'New build of ' : 'New version of ') + nameOf(a), node: box, okText: app ? 'Publish new build' : 'Publish new version', focus: dropped ? $('dAskOk') : input,
@@ -1018,11 +1075,13 @@ async function newVersion(a, dropped, to) {
   const ok = await answer;
   $('dAskOk').disabled = false;
   if (ok === null || !result) { if (waiting) await reloadFile(); return; }
-  await published(a.slug, app ? 'New build' + (result.data.app && result.data.app.version ? ' ' + result.data.app.version : '') + ' is live at the same link.' : 'New version is live at the same link.', result.warn);
+  await published(a.slug, app ? 'New build' + (result.data.app && result.data.app.version ? ' ' + result.data.app.version : '') + ' is live at the same link.' : 'New version is live at the same link.', result.warn, result.data);
   return true;
 }
-// After the content changed: say so where it happened, and offer what comes next.
-async function published(slug, message, warn) {
+// After the content changed: say so where it happened, and offer what comes next. A page that cannot
+// be shown is not "live": the box at the top of its page says why.
+async function published(slug, message, warn, answer) {
+  if (answer && answer.shows === false) { message = ''; warn = 'Published, but it cannot be shown yet.' + (warn ? ' ' + warn : ''); }
   await loadData();
   const live = bySlug(slug);
   if (live && S.previewsAuto) pollPreviews([slug], 0);
@@ -1030,10 +1089,10 @@ async function published(slug, message, warn) {
   if (FILE.slug === slug) { FILE.fresh = message; FILE.pins = null; }
   renderAll();
   // On the file's own page the green line says it, so a message would say it twice.
-  if (FILE.slug !== slug) toast(warn ? message + ' ' + warn : message, warn ? { error: true } : undefined);
+  if (FILE.slug !== slug) toast([message, warn].filter(Boolean).join(' '), warn ? { error: true } : undefined);
   else if (warn) toast(warn, { error: true });
   else announce(message);
-  qs('#vFile [data-part=link] [data-act=copy]')?.focus({ preventScroll: true });
+  qs(answer && answer.shows === false ? '#vFile [data-part=status] [data-act=replace]' : '#vFile [data-part=link] [data-act=copy]')?.focus({ preventScroll: true });
 }
 async function retarget(a, to) {
   let revision = a.revision;
@@ -1092,7 +1151,7 @@ addEventListener('dragend', endFileDrag);
 // Pinned copies and answers
 // ---------------------------------------------------------------------------------------------
 const ASK_SAYS = '“Ask for an answer” sends this version. Your client can say yes or no.';
-const canAsk = (a) => PINNABLE.has(a.type) && !linkShut(a) && (!S.limits.mode || S.limits.mode === 'active');
+const canAsk = (a) => PINNABLE.has(a.type) && !linkShut(a) && a.shows !== false && (!S.limits.mode || S.limits.mode === 'active');
 
 // ---- when a pinned link ends: the end of a day, said with the reader's own clock and zone ----
 const cutoffFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
@@ -1217,6 +1276,7 @@ async function pinChange(a, id, what) {
   const called = pinCalled(pin, FILE.pins), Called = called.replace(/^./, (c) => c.toUpperCase());
   const after = async (message) => { await loadFile(a); repaint(); focusPart(qs('#pinsHead') ? 'pinsHead' : 'versionHeading'); toast(message); };
   if (what === 'copy') {
+    if (S.limits.mode === 'closed') return toast(closedWords(), { error: true });
     if (!(await copyText(pin.url))) return copyByHand(pin.url, 'Link');
     const here = onlyHere(pin.url);
     toast(here ? 'Copied ' + called + ' for testing. ' + reachText(here) : 'Copied ' + called + '. It ends on ' + fmtFull(pin.expiresAt) + '.');
@@ -1252,7 +1312,7 @@ async function deleteNotes(a, ids) {
   const quote = one && one.note ? '“' + ([...one.note].length > 120 ? [...one.note].slice(0, 120).join('') + '…' : one.note) + '” ' : '';
   if (!(await confirmDlg(ids.length === 1 ? 'Delete this answer?' : 'Delete these ' + ids.length + ' answers?', quote + 'You cannot undo this.', 'Delete', true))) return;
   const r = await api('DELETE', fileApi(a, '/feedback'), { ids });
-  if (!r.ok) return toast(errText(r), { error: true });
+  if (!r.ok) return toast(errText(r, 'Nothing was deleted. Try again'), { error: true });
   await loadFile(a);
   repaint();
   focusPart(qs('#notesHead') ? 'notesHead' : 'dTitle');
@@ -1322,7 +1382,7 @@ async function bringBack(a, id, button, looking) {
     else return toast(errText(c, 'Could not compare the versions'), { error: true });
   }
   const kept = FILE.versions.limit > 1 ? 'The version there now is kept under Versions.' : 'Only 1 version is kept, so the current one is deleted.';
-  let done = false;
+  let done = null;
   await ask({ title: (looking ? 'What changed since ' : 'Bring back the version from ') + fmtFull(version.updatedAt) + (looking ? '' : '?'),
     body: 'Bringing it back keeps the same link and the same people. ' + kept, node, okText: 'Bring back', focus: looking ? $('dAskCancel') : $('dAskOk'),
     validate: async () => {
@@ -1330,14 +1390,14 @@ async function bringBack(a, id, button, looking) {
       if (APP_TYPES.has(version.type)) body.updatedAt = (live || a).updatedAt;
       else if (revision !== undefined) body.expectedRevision = revision;
       const r = await api('POST', url + '/restore', body);
-      if (r.ok) { done = true; return ''; }
+      if (r.ok) { done = r.data; return ''; }
       if (r.data.code === 'content_changed' || r.data.code === 'changed_elsewhere') {
         await reloadFile();
         return 'Not brought back. The file was changed somewhere else after you opened this. Close this and compare again.';
       }
       return errText(r, 'Could not bring it back');
     } });
-  if (done) await published(a.slug, 'The version from ' + fmtFull(version.updatedAt) + ' is back, at the same link.');
+  if (done) await published(a.slug, 'The version from ' + fmtFull(version.updatedAt) + ' is back, at the same link.', '', done);
 }
 async function keepVersions(a, select) {
   const limit = FILE.versions.limit, next = Number(select.value);
@@ -1346,7 +1406,7 @@ async function keepVersions(a, select) {
     return;
   }
   const r = await api('PATCH', fileApi(a, '/versions'), { limit: next });
-  if (!r.ok) { select.value = String(limit); return toast(errText(r), { error: true }); }
+  if (!r.ok) { select.value = String(limit); return toast(errText(r, 'The number of versions kept was not changed. Try again'), { error: true }); }
   say('versions', 'Saved');
   await loadFile(a);
   repaint();
@@ -1600,10 +1660,10 @@ async function inspectFile(slug) {
   // One file has nothing to step to.
   $('inspectPrev').hidden = $('inspectNext').hidden = $('inspectIndex').hidden = S.shown.length < 2;
   $('inspectDetails').href = '#a/' + encodeURIComponent(slug);
-  $('inspectLinks').innerHTML = `<button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}Open</button><button class="btn btn-blue" type="button" data-copy="${esc(a.slug)}" aria-label="${copyWords(canonicalLink(a))} to ${esc(titleOf(a))}">${ic('copy')}${copyWords(canonicalLink(a))}</button>`;
+  $('inspectLinks').innerHTML = `<button class="btn" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab"${shut(a) ? ' disabled' : ''}>${ic('open')}Open</button><button class="btn btn-blue" type="button" data-copy="${esc(a.slug)}" aria-label="${copyWords(canonicalLink(a))} to ${esc(titleOf(a))}"${shut(a) ? ' disabled' : ''}>${ic('copy')}${copyWords(canonicalLink(a))}</button>`;
   const body = $('inspectBody');
   const readable = ['html', 'md', 'jsx', 'tsx', 'bpmn'].includes(a.type) && !a.disabled && !expired(a);
-  body.innerHTML = `<p>${esc(pathLabel(a.project))} · ${esc(subLine(a))}</p><p class="hint pv-line">${accessHtml(a)}<span aria-hidden="true">·</span>${timeHtml(a.updatedAt)}</p>
+  body.innerHTML = `<p>${esc(pathLabel(a.project))} · ${esc(subLine(a))}</p><p class="hint pv-line">${accessHtml(a)}<span aria-hidden="true">·</span>${timeHtml(shownAt(a))}</p>
     ${readable ? `<div class="seg" role="radiogroup" aria-label="Show"><label><input type="radio" name="inspectShow" value="page" checked><span>Page</span></label><label><input type="radio" name="inspectShow" value="source"><span>Source</span></label></div>` : ''}
     <div data-show="page" class="shot">${pagePicture(a, titleOf(a))}</div><pre data-show="source" hidden></pre>`;
   wirePreviews(body);

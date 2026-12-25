@@ -103,7 +103,8 @@ import {
 import { fillShell } from './lib/shells.js';
 import { getReactPage, reactPageImports, scriptJson } from './lib/react-page.js';
 import { loadViewerAssets } from './lib/viewer-assets.js';
-import { loadDashboard } from './lib/dashboard-assets.js';
+import { contentProblem, contentUpdatedAt, newContent, newSettings } from './lib/content-time.js';
+import { loadDashboard, packed } from './lib/dashboard-assets.js';
 import {
   wantsHtmlPage,
   NEEDS_KEY_COPY, NOT_FOUND_COPY,
@@ -524,7 +525,7 @@ const MAX_TAGS = 10;
 // (`Acme/Website/Q4`). The rule and the registry of empty projects live in lib/projects.js.
 
 function buildJsxHtml(page, title) {
-  const { map, warnings } = reactPageImports(page, viewerAssets.reactImports, ARTIFACT_URL);
+  const { map, warnings, problem, loads } = reactPageImports(page, viewerAssets.reactImports, ARTIFACT_URL);
   const program = scriptJson(page);
   return {
     html: fillShell(JSX_SHELL, {
@@ -535,7 +536,7 @@ function buildJsxHtml(page, title) {
       RUNTIME: viewerAssets.jsxRuntime,
       TAILWIND: viewerAssets.tailwind,
     }),
-    warnings, program,
+    warnings, problem, loads, program,
   };
 }
 
@@ -1253,6 +1254,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace, { handsOut = 
   meta.files = files.length;
   meta.bytes = files.reduce((total, file) => total + file.data.length, 0);
   meta.updatedAt = now;
+  newContent(meta);
   if (expiry !== undefined) meta.expiresAt = expiry;
   if (tagList?.length) meta.tags = tagList;
   if (projectName) meta.project = projectName;
@@ -1388,6 +1390,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
     createdAt: existing?.createdAt || now,
     updatedAt: now,
   };
+  newContent(meta);
   delete meta.pdf;
   delete meta.target;
   delete meta.keyId;
@@ -1705,12 +1708,12 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   const finalTitle = title === undefined
     ? (existing?.title || guessArtifactTitle(type, content, input.filename) || finalSlug)
     : (title || finalSlug);
-  let html, warnings, programHash;
+  let html, warnings, programHash, problem, loads;
   if (type === 'html') html = content;
   else if (type === 'jsx' || type === 'tsx') {
     const revision = contentRevision(type, content);
     const page = buildJsxHtml(await getReactPage(content, revision), finalTitle);
-    ({ html, warnings } = page);
+    ({ html, warnings, problem, loads } = page);
     programHash = reactProgramHash(revision, page.program);
   }
   // md renders at serve time from source.md; nothing baked here.
@@ -1747,6 +1750,9 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   };
   if (programHash) meta.reactProgramHash = programHash;
   else delete meta.reactProgramHash;
+  newContent(meta);
+  if (problem) meta.broken = { at: meta.updatedAt, problem };
+  else delete meta.broken;
   // The target lives in source.url, which the list API never reads, so a redirect also
   // carries it in meta for the dashboard row. Cleared on any other type, or an artifact
   // converted away from redirect would keep claiming a destination it no longer has.
@@ -1830,6 +1836,8 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // it a caller that wants to show the target has to guess or re-fetch the list.
   if (meta.target !== undefined) out.target = meta.target;
   if (warnings?.length) out.warnings = warnings;
+  if (problem) Object.assign(out, { shows: false, problem });
+  if (loads?.length) out.loads = loads;
   out.revision = contentRevision(type, body);
   out.updatedAt = meta.updatedAt;
   if (existing) out.previousUpdatedAt = existing.updatedAt;
@@ -1959,6 +1967,9 @@ async function copyArtifact(source, sourceSlug, targetSlug, body, keyId, handsOu
     updatedAt: nextUpdatedAt(),
   };
   if (source.reactProgramHash) meta.reactProgramHash = source.reactProgramHash;
+  newContent(meta);
+  const problem = contentProblem(source);
+  if (problem) meta.broken = { at: meta.updatedAt, problem };
   if (source.type === 'zip') {
     if (typeof source.files === 'number') meta.files = source.files;
     if (typeof source.bytes === 'number') meta.bytes = source.bytes;
@@ -2048,6 +2059,9 @@ const PUBLIC_META_FIELDS = [
 function publicMeta(meta, { feedback = false, owner = false } = {}) {
   const out = {};
   for (const f of PUBLIC_META_FIELDS) if (meta[f] !== undefined) out[f] = meta[f];
+  if (meta.updatedAt) out.contentUpdatedAt = contentUpdatedAt(meta);
+  const problem = contentProblem(meta);
+  if (problem) Object.assign(out, { shows: false, problem });
   if (meta.password) out.hasPassword = true;
   if (meta.type === 'redirect' && typeof meta.target === 'string') {
     // The same normalized target the write check hashes. An unreadable one gets no revision here.
@@ -2345,7 +2359,7 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt, card, hands
   if (handsOut) handOut(meta, ttlMs);
 
   const previousUpdatedAt = meta.updatedAt;
-  meta.updatedAt = nextUpdatedAt(meta);
+  newSettings(meta, nextUpdatedAt(meta));
   carryHeld(meta, was.updatedAt);
   if (!renaming) await putMeta(slug, meta);
   else if (storage.move) await renameInPlace(before, meta);
@@ -2489,7 +2503,8 @@ async function dropSpareSites(meta) {
 // A version that nobody may lose, at an address that a rename has closed. It stays there turned off, so
 // it does not go on with the access that the file had before.
 async function setAside(slug, meta, to) {
-  const off = { ...meta, disabled: true, updatedAt: nextUpdatedAt(meta) };
+  const off = { ...meta, disabled: true };
+  newSettings(off, nextUpdatedAt(meta));
   delete off.renamingTo;
   delete off.renamingId;
   retirePins(off);
@@ -2681,7 +2696,7 @@ async function settleRename(was, slug, { hold = false, refused = false } = {}) {
   if (deleted) meta.disabled = true;
   retirePins(meta);
   delete meta.held;
-  meta.updatedAt = nextUpdatedAt(meta);
+  newSettings(meta, nextUpdatedAt(meta));
   await dropMark(meta);
   if (deleted) console.error(`A rename of "${was}" to "${slug}" stopped halfway, and "${was}" was deleted after that. The copy is at "${slug}", turned off. Delete it if you do not need it.`);
   if (marked) await dropMark(from);
@@ -2700,7 +2715,7 @@ async function findAgain(was, slug) {
   meta.disabled = true;
   retirePins(meta);
   delete meta.held;
-  meta.updatedAt = nextUpdatedAt(meta);
+  newSettings(meta, nextUpdatedAt(meta));
   await dropMark(meta);
   console.error(`Found "${slug}" again. Its rename from "${was}" stopped halfway on an older version. It is in the library, turned off. Turn it on if it should be online.`);
 }
@@ -2793,7 +2808,7 @@ async function changeTrash(slug, action, expected, createdAt, { undo = false } =
       if (meta.tokenEpoch !== undefined) meta.tokenEpoch = (meta.tokenEpoch ?? 0) + 1;
       else seedTokenEpoch(meta);
       retirePins(meta);
-      meta.updatedAt = nextUpdatedAt(meta);
+      newSettings(meta, nextUpdatedAt(meta));
       carryHeld(meta, before);
       setHeld(meta, 'trash', { at: meta.trashedAt, stamp: meta.updatedAt, epoch, pins });
     } else {
@@ -2818,7 +2833,7 @@ async function changeTrash(slug, action, expected, createdAt, { undo = false } =
         setHeld(meta, 'trash', undefined);
         pinsBack = putBackPins(meta, kept);
       } else delete meta.held;
-      meta.updatedAt = nextUpdatedAt(meta);
+      newSettings(meta, nextUpdatedAt(meta));
       carryHeld(meta, before);
       answer = {
         restored: slug, visibility: meta.visibility || 'public', linksRestored: Boolean(kept),
@@ -4115,8 +4130,8 @@ function versionAction(action) {
           await storeAppArtifact(bytes, slug, type, app, { releaseNotes, fileTitle, expectedRevision }, { replace: true, restoring: true });
         } else {
           const content = bytes.toString(type === 'pdf' ? 'base64' : 'utf8');
-          const { revision, updatedAt, previousUpdatedAt } = await storeArtifact(slug, { type, content, expectedRevision }, { replace: true });
-          return { slug, type, revision, updatedAt, previousUpdatedAt };
+          const { revision, updatedAt, previousUpdatedAt, shows, problem } = await storeArtifact(slug, { type, content, expectedRevision }, { replace: true });
+          return { slug, type, revision, updatedAt, previousUpdatedAt, shows, problem };
         }
         return { slug, type };
       };
@@ -5843,11 +5858,19 @@ app.get('/viewer-assets/:file', (req, res, next) => {
 
 // The dashboard's own code, the same for everyone: no session value goes into it. A name carries
 // the content's hash, so a browser may keep a file for good; any other name is a 404.
+async function sendPacked(req, res, asset) {
+  res.vary('Accept-Encoding');
+  const encoding = req.acceptsEncodings('br', 'gzip', 'identity');
+  if (encoding !== 'br' && encoding !== 'gzip') return res.send(asset.body);
+  const body = await packed(asset, encoding);
+  res.set('Content-Encoding', encoding).send(body);
+}
 app.get('/dashboard/:file', (req, res, next) => {
   const asset = dashboard.assets.get(req.params.file);
   if (!asset) return next();
   res.set({ 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
-  res.type(asset.type).send(asset.body);
+  res.type(asset.type);
+  sendPacked(req, res, asset).catch(next);
 });
 
 const DROPKILN_ICON = await fs.readFile(path.join(__dirname, 'public', 'dropkiln.svg'));
@@ -5912,7 +5935,7 @@ function dashboardPage() {
     // Set on the response below so express does not hash the body itself on every request. Same
     // value while the page is the same page, which is what an ETag is for.
     const tag = `W/"${crypto.createHash('sha1').update(html).digest('base64url')}"`;
-    dashboardPageCache = { html, tag };
+    dashboardPageCache = { html, tag, body: Buffer.from(html) };
   }
   return dashboardPageCache;
 }
@@ -5926,7 +5949,7 @@ function topLevelNavigation(req) {
   return (mode === undefined || mode === 'navigate') && (dest === undefined || dest === 'document');
 }
 
-app.get('/', (req, res) => {
+app.get('/', (req, res, next) => {
   res.set(APP_HEADERS);
   // no-store rather than no-cache: this is the one page carrying the admin session, and the
   // reason no-cache was set here (a branding change showing on the next load) is served just as
@@ -5936,14 +5959,16 @@ app.get('/', (req, res) => {
   // The CSRF token goes into the page only for a signed-in browser opening it. See csrfFor in
   // lib/auth.js for why script on this origin must not be able to read it.
   const csrf = topLevelNavigation(req) ? sessionCsrf(req) : null;
+  res.type('html');
   if (!csrf) {
     res.set('ETag', page.tag);
-    return res.type('html').send(page.html);
+    return sendPacked(req, res, page).catch(next);
   }
+  // Nothing from the request is written into this page, so compressing it beside the token is safe.
   const meta = `<meta name="artifacts-csrf" content="${csrf}">`;
   const html = page.html.replace('</head>', `${meta}\n</head>`);
   res.set('ETag', `W/"${crypto.createHash('sha1').update(html).digest('base64url')}"`);
-  res.type('html').send(html);
+  sendPacked(req, res, { body: Buffer.from(html) }).catch(next);
 });
 
 // The routes that publish or replace content. A refusal here counts as a failed publish, when the

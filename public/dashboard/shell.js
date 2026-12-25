@@ -39,6 +39,8 @@ const views = new Map([
   ['unfiled', { label: 'No project', icon: 'inbox', hint: 'Files without a project.', has: a => !a.project }],
   ['expiring', { label: 'Ends soon', icon: 'hourglass', hint: 'Files and sent links that end soon.', has: endsSoon }],
   ['disabled', { label: 'Turned off', icon: 'off', hint: 'Turn a file on to make its link work again.', has: a => a.disabled }],
+  // Where "Make room" leads at the file limit. Not a view to browse to, so it is listed nowhere.
+  ['room', { label: 'Make room', icon: 'trash', hint: 'Move files to Trash to free places under the file limit.', has: () => true, quiet: true }],
 ]);
 let recent = [], stars = new Set();
 function savedSlugs(name) {
@@ -74,7 +76,7 @@ $('railViews').innerHTML = [...views, ['trash', { label: 'Trash', icon: 'trash' 
 // Settings. The view on screen stays, so its link never vanishes from under the person.
 function syncViews() {
   const has = { trash: S.trashCount > 0 };
-  for (const [key, view] of views) has[key] = S.items.some(view.has);
+  for (const [key, view] of views) has[key] = !view.quiet && S.items.some(view.has);
   // "No project" means something only once there are projects.
   has.unfiled = has.unfiled && S.projects.size > 0;
   let shown = 0;
@@ -326,7 +328,7 @@ function openProjectsSheet(adding) {
   // The views the sidebar shows: the ones that hold something, and the one on screen.
   for (const [key, view] of views) {
     const n = S.items.filter(view.has).length;
-    if (key !== 'answers' && (S.route.name === key || (n && (key !== 'unfiled' || S.projects.size)))) rows.push(['#' + key, view.label, n, view.icon]);
+    if (!view.quiet && key !== 'answers' && (S.route.name === key || (n && (key !== 'unfiled' || S.projects.size)))) rows.push(['#' + key, view.label, n, view.icon]);
   }
   if (S.trashCount > 0 || S.route.name === 'trash') rows.push(['#trash', 'Trash', '', 'trash']);
   box.innerHTML = `<label class="field"><input type="search" aria-label="Search projects" placeholder="Search projects" autocomplete="off"></label>
@@ -379,6 +381,7 @@ function loadPalette() {
   const file = $('dCommands').dataset;
   const add = (tag, props) => new Promise((resolve, reject) => {
     const el = Object.assign(document.createElement(tag), props);
+    el.dataset.lazy = ''; // its failure is said here, not by the page's "did not arrive"
     el.onload = resolve;
     el.onerror = () => { el.remove(); reject(new Error('not loaded')); };
     document.head.append(el);

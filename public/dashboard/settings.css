@@ -55,6 +55,10 @@ body[data-nopublish] .dragmask { display: none; }
 .set-state.ok svg { animation: tick var(--move) var(--ease); }
 @keyframes tick { from { transform: scale(.4); opacity: 0; } }
 .set-fail { justify-items: start; }
+#lockShowRow { margin: 0 0 var(--s4); }
+#lockShowRow[hidden] { display: none; }
+#lockShowRow { margin: 0 0 var(--s4); }
+#lockShowRow[hidden] { display: none; }
 .check { display: flex; align-items: center; gap: var(--s2); min-height: var(--ctl-s); font: var(--t-body); cursor: pointer; justify-self: start; }
 
 /* You */

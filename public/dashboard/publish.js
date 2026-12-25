@@ -96,8 +96,11 @@ function tellShared() {
 }
 function syncNewFields() {
   const src = srcNow();
-  const files = NEW.files;
+  const files = goodFiles(), left = NEW.files.length - files.length;
   const multi = src === 'file' && files.length > 1;
+  // The button says what the press will do, also when some files stay behind.
+  $('publish').lastChild.textContent = src === 'file' && files.length && left ? 'Publish ' + plural(files.length, 'file') + ', leave out ' + left
+    : multi ? 'Publish ' + files.length + ' files' : 'Publish';
   // A redirect has no page to frame, an app's install page is never framed, and the zip and
   // app endpoints take no frame setting.
   const noFrame = src === 'link' || (src === 'file' && files.some((f) => ['zip', ...APP_TYPES].includes(extOf(f.name))));
@@ -124,20 +127,42 @@ function offerTypes() {
   const mb = (uploadBytes || 0) / 1048576;
   $('typeHint').textContent = [...new Set(types.map((t) => (t === 'tsx' ? TYPES.jsx : TYPES[t] || t)))].join(', ') + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (offers('pdf') && mb > 7 ? ', 7 MB for a PDF.' : '.') : '');
 }
+// Why a chosen file cannot go up, in a line that fits beside its name, or ''.
+function whyLeftOut(file) {
+  const type = TYPE_BY_EXT[extOf(file.name)];
+  if (!type || !offers(type)) return 'Not a format that can be published. The formats are below.';
+  if (!file.size) return 'This file is empty.';
+  const max = Math.min(type === 'pdf' ? PDF_MAX_BYTES : Infinity, S.limits.uploadBytes || Infinity);
+  return file.size > max ? mbText(file.size) + ', over the ' + mbText(max) + ' limit.' : '';
+}
+const goodFiles = () => NEW.files.filter((f) => !whyLeftOut(f));
+// One line for each file: what goes up, and what stays behind and why.
 function setPicked(files) {
   NEW.files = [...files];
   fieldError('fileErr', '');
   const p = $('picked');
   p.hidden = !NEW.files.length;
-  p.innerHTML = NEW.files.map((f) => esc(f.name) + ' · ' + (f.size > 1048576 ? (f.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1024)) + ' KB')).join('<br>');
+  p.innerHTML = NEW.files.map((f, i) => {
+    const why = whyLeftOut(f);
+    const size = f.size > 1048576 ? (f.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1024)) + ' KB';
+    return `<li${why ? ' class="out"' : ''}><span class="nm">${esc(f.name)}</span><span class="sz">${size}</span><button class="btn btn-ghost sm ib" type="button" data-drop-file="${i}" aria-label="Remove ${esc(f.name)}">${ic('x')}</button>${why ? `<span class="why">${esc(why)}</span>` : ''}</li>`;
+  }).join('');
   $('pickHint').textContent = NEW.files.length ? 'Drop or choose again to change.' : 'Drag files here, or';
   syncNewFields();
 }
-$('fileIn').addEventListener('change', () => { setPicked($('fileIn').files); $('newErr').textContent = ''; checkFiles(); });
+$('picked').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-drop-file]');
+  if (!b) return;
+  const at = Number(b.dataset.dropFile);
+  setPicked(NEW.files.filter((_, i) => i !== at));
+  // The focus stays in the list, or goes back to choosing when the list is empty.
+  (qsa('[data-drop-file]', $('picked'))[Math.min(at, NEW.files.length - 1)] || $('fileIn')).focus();
+});
+$('fileIn').addEventListener('change', () => { setPicked($('fileIn').files); $('fileIn').value = ''; $('newErr').textContent = ''; });
 const nd = $('newDrop');
 ['dragenter', 'dragover'].forEach((ev) => nd.addEventListener(ev, (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.stopPropagation(); nd.classList.add('over'); }));
 nd.addEventListener('dragleave', () => nd.classList.remove('over'));
-nd.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.stopPropagation(); nd.classList.remove('over'); setPicked(e.dataTransfer.files); checkFiles(); });
+nd.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.stopPropagation(); nd.classList.remove('over'); setPicked(e.dataTransfer.files); });
 
 // A mistake shows under its field once the field is left, and goes while it is being fixed.
 // Each check answers '' when there is nothing wrong.
@@ -186,11 +211,6 @@ $('slugVersion').addEventListener('click', async () => {
   // Kept as a draft until it went: cancelling the next dialog loses nothing.
   if (await newVersion(next.a, next.file, next.to)) NEW.draft = false;
 });
-function checkFiles() {
-  const bad = NEW.files.map((f) => fileSpec(f, {}).error).filter(Boolean);
-  fieldError('fileErr', bad.join(' '));
-  return bad[0] || '';
-}
 for (const id of Object.keys(CHECKS)) {
   $(id).addEventListener('blur', () => checkField(id));
   $(id).addEventListener('input', () => fieldError(errOf(id), ''));
@@ -341,7 +361,9 @@ $('newForm').addEventListener('submit', async (e) => {
   // Every field says its own mistake, and the first one takes the focus.
   const wrong = [];
   const mark = (el, id, why) => { fieldError(id, why); if (why) wrong.push(el); };
-  if (src === 'file') mark($('fileIn').closest('label'), 'fileErr', NEW.files.length ? checkFiles() : 'Choose a file first, or switch to Paste.');
+  const good = goodFiles();
+  // The lines say which files stay behind; only a choice with nothing to publish is a mistake.
+  if (src === 'file') mark($('fileIn').closest('label'), 'fileErr', good.length ? '' : NEW.files.length ? 'None of these can be published. Choose another file.' : 'Choose a file first, or switch to Paste.');
   else if (src === 'paste') {
     const type = $('type').value;
     mark($('content'), 'contentErr', !$('content').value.trim() ? 'Paste some HTML, Markdown or a component first.'
@@ -353,6 +375,8 @@ $('newForm').addEventListener('submit', async (e) => {
   if (wrong.length) {
     if (wrong[0].closest('#moreOpts')) $('moreOpts').open = true;
     wrong[0].focus();
+    // The focus may have been there already, when Enter sent the form.
+    showInSheet(wrong[0]);
     return;
   }
   // Which of the form's choices were the person's own: an update in place applies only those.
@@ -361,10 +385,10 @@ $('newForm').addEventListener('submit', async (e) => {
   const title = $('title').disabled ? '' : $('title').value.trim();
   const specs = [];
   if (src === 'file') {
-    for (const f of NEW.files) {
+    for (const f of good) {
       const spec = fileSpec(f, fields);
       spec.explicit = explicit;
-      if (NEW.files.length === 1) { if (title) { spec.fields.title = title; spec.nameTitle = false; } if (slug) { spec.slug = slug; spec.autoSlug = false; } }
+      if (good.length === 1) { if (title) { spec.fields.title = title; spec.nameTitle = false; } if (slug) { spec.slug = slug; spec.autoSlug = false; } }
       specs.push(spec);
     }
   } else if (src === 'paste') {
@@ -387,9 +411,12 @@ $('newForm').addEventListener('submit', async (e) => {
   $('dDone').close();
   const code = failure.data.code;
   const taken = { name_taken: 'Another file has that address. Choose another.', artifact_in_trash: 'A file in Trash holds that address. Choose another, or restore it.', rename_unfinished: 'A change of this address has not finished. Try again in a minute.', record_damaged: 'The record at this address is damaged and has to be repaired in storage.' }[code];
+  // A refusal of the file itself is said under the file, not at the foot of the form.
+  const aboutFile = !taken && src === 'file' && specs.length === 1 && [400, 413, 415, 422].includes(failure.status);
   if (taken && !$('slug').disabled) { fieldError('slugErr', taken); offerVersion(); }
-  else $('newErr').textContent = errText(failure, 'Publish failed');
-  openDlg($('dNew'), taken && !$('slug').disabled ? $('slug') : $('newErr'));
+  else if (aboutFile) fieldError('fileErr', sentence(publishWhy(failure)));
+  else $('newErr').textContent = publishWhy(failure);
+  openDlg($('dNew'), taken && !$('slug').disabled ? $('slug') : aboutFile ? $('fileIn') : $('newErr'));
 });
 
 function guessTitle(type, text) {
@@ -490,6 +517,7 @@ async function replaceInstead(spec, slug, onProgress) {
   const moved = 'project' in meta ? widens([{ ...a, ...(vis && { visibility: vis }) }], meta.project) : '';
   if (moved) note.textContent += ' ' + moved;
   box.append(note);
+  if (a.type === 'zip') box.append(notKeptBox(a));
   if (guard && !guard.el.hidden) box.append(guard.el);
   const way = await askTwo({ title: 'A live file has this name', body: 'Is “' + spec.name + '” a newer ' + nameOf(a) + ', or something else?', node: box, first: 'Update it, same link', second: 'Publish as a new file' });
   if (way === null) return { cancelled: true };

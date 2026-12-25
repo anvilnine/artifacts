@@ -510,7 +510,7 @@ function fileRow(a) {
   const soon = !a.disabled && expiring(a) ? 'File ends in ' + timeLeft(a.expiresAt) : '';
   return {
     key: 'file:' + a.slug, kind: 'file', file: a, label: titleOf(a), sub: [titleOf(a) === a.slug ? '' : fileName(a), place, soon].filter(Boolean).join(' · '),
-    icon: typeIcon(a), meta: [typeWord(a), whoText(a), ago(a.updatedAt)], run: () => visit('#a/' + encodeURIComponent(a.slug)), actions: () => fileView(a),
+    icon: typeIcon(a), meta: [typeWord(a), whoText(a), ago(shownAt(a))], run: () => visit('#a/' + encodeURIComponent(a.slug)), actions: () => fileView(a),
   };
 }
 function projectRow(path) {
@@ -550,7 +550,7 @@ function pages() {
   const to = (id, label, icon, words) => ({ counts: true, key: 'page:' + id, label, icon, words, run: () => visit('#' + id) });
   return [
     to('library', 'All files', 'files', 'library home'),
-    ...[...views].map(([key, view]) => to(key, view.label, view.icon)),
+    ...[...views].filter(([, view]) => !view.quiet).map(([key, view]) => to(key, view.label, view.icon)),
     to('trash', 'Trash', 'trash'),
     to('connect', 'Connect', 'plug'),
     to('settings', 'Settings', 'sliders', 'preferences password'),
@@ -712,7 +712,7 @@ function fileView(a, message) {
     rows(text, words) {
       const f = bySlug(slug);
       if (!f) return [];
-      const off = f.disabled || expired(f), isStarred = stars.has(slug);
+      const off = shut(f), isStarred = stars.has(slug);
       const group = (title, items) => ({ title, items: matching(words, items.filter(Boolean)) });
       return [
         group('Share', [
