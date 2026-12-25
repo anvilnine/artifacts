@@ -551,7 +551,7 @@ function pages() {
   const to = (id, label, icon, words) => ({ counts: true, key: 'page:' + id, label, icon, words, run: () => visit('#' + id) });
   return [
     to('library', 'All files', 'files', 'library home'),
-    ...[...views].map(([key, view]) => to(key, view.label, view.icon)),
+    ...[...views].filter(([, view]) => !view.quiet).map(([key, view]) => to(key, view.label, view.icon)),
     to('trash', 'Trash', 'trash'),
     to('connect', 'Connect', 'plug'),
     to('settings', 'Settings', 'sliders', 'preferences password'),

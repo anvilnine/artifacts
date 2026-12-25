@@ -5,6 +5,8 @@
 #vLibrary .page-head > .head-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s3); flex: 1 1 0; min-width: 0; }
 #vLibrary .head-name h1 { min-width: 0; }
 #vLibrary .head-name p { margin: 0; font: var(--t-small); white-space: nowrap; }
+/* "Make room" says what to do there, in a sentence that has to wrap. */
+#vLibrary.in-room .head-name p { flex-basis: 100%; white-space: normal; }
 .tools { display: flex; gap: var(--s2); align-items: center; margin-bottom: var(--s3); }
 .tools .grow { flex: 1; }
 .tools select { width: auto; flex: none; }
@@ -343,4 +345,13 @@ body.has-bulk main { padding-bottom: calc(var(--bulk-h, 56px) + var(--s8) + var(
   .card .ctags { display: none; }
   .ctag, .ctag:hover { height: var(--s6); }
   .tab, .tab:hover { height: var(--ctl-touch); }
+}
+/* "Make room": the way out stands in every row, with its words where there is space. */
+.tbl-room .act { width: calc(var(--s8) * 4); }
+.tbl .act .btn.bin, .tbl .act .btn.bin:hover { width: auto; padding: 0 var(--s2); gap: var(--s1); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--edge); white-space: nowrap; }
+@media (max-width: 760px) {
+  .tbl-room tr { grid-template-columns: var(--ctl-touch) minmax(0, 1fr) calc(var(--ctl-touch) * 2 + var(--s1)); }
+  .tbl-room td.act { width: auto; }
+  .tbl .act .btn.bin, .tbl .act .btn.bin:hover { width: var(--ctl-touch); padding: 0; box-shadow: none; }
+  .tbl .act .btn.bin span { display: none; }
 }

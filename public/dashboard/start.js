@@ -355,7 +355,7 @@ function problemOf(r, spec) {
   if (r.status === 0) return { text: 'Couldn’t reach Dropkiln. Check your connection, then try again.', actions: [retry] };
   if (r.data.code === 'no_room_files') {
     const max = /holds (\d+) files/.exec(text);
-    return { text: `Your library is full${max ? ': it holds ' + plural(+max[1], 'file') : ''}. Move one to Trash to make room.`, actions: [{ label: 'Open your library', hash: '#library' }, ...account] };
+    return { text: `Your library is full${max ? ': it holds ' + plural(+max[1], 'file') : ''}. Move one to Trash to make room.`, actions: [{ label: 'Make room', hash: '#room' }, ...account] };
   }
   if (r.data.code === 'no_room_storage') {
     const need = /needs (.+?) and (.+?) of (.+?) is free/.exec(text);

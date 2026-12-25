@@ -38,6 +38,8 @@ const views = new Map([
   ['unfiled', { label: 'No project', icon: 'inbox', hint: 'Files without a project.', has: a => !a.project }],
   ['expiring', { label: 'Ends soon', icon: 'hourglass', hint: 'Files that end within 30 days.', has: expiring }],
   ['disabled', { label: 'Turned off', icon: 'off', hint: 'Turn a file on to make its link work again.', has: a => a.disabled }],
+  // Where "Make room" leads at the file limit. Not a view to browse to, so it is listed nowhere.
+  ['room', { label: 'Make room', icon: 'trash', hint: 'Move files to Trash to free places under the file limit.', has: () => true, quiet: true }],
 ]);
 let recent = [], stars = new Set();
 function savedSlugs(name) {
@@ -72,7 +74,7 @@ $('railViews').innerHTML = [...views, ['trash', { label: 'Trash', icon: 'trash' 
 // Settings. The view on screen stays, so its link never vanishes from under the person.
 function syncViews() {
   const has = { trash: S.trashCount > 0 };
-  for (const [key, view] of views) has[key] = S.items.some(view.has);
+  for (const [key, view] of views) has[key] = !view.quiet && S.items.some(view.has);
   // "No project" means something only once there are projects.
   has.unfiled = has.unfiled && S.projects.size > 0;
   let shown = 0;
@@ -298,7 +300,7 @@ function openProjectsSheet() {
   const box = document.createElement('div');
   const rows = [['#library', 'All files', S.items.length]];
   for (const [p, info] of S.projects) rows.push([projHash(p), pathLabel(p), info.descendants]);
-  for (const [key, view] of views) rows.push(['#' + key, view.label, S.items.filter(view.has).length]);
+  for (const [key, view] of views) if (!view.quiet) rows.push(['#' + key, view.label, S.items.filter(view.has).length]);
   rows.push(['#trash', 'Trash', '']);
   box.innerHTML = `<label class="field"><input type="search" aria-label="Search project paths" placeholder="Search project paths" autocomplete="off"></label>
       <ul class="plist"></ul>

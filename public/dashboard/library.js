@@ -434,8 +434,9 @@ $('filterBtn').addEventListener('click', () => {
   const box = document.createElement('div');
   const current = (k) => { const c = S.chips.find((x) => x.k === k); return c ? c.v : '-'; };
   const field = (label, attr, list, value) => `<label class="field"><span>${label}</span><select ${attr}>${list.map(([v, l]) => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
-  box.innerHTML = field('Show as', 'data-sheet="view"', [['grid', 'Cards'], ['list', 'List']], S.view)
-    + field('Sort by', 'data-sheet="sort"', qsa('#sort option').map((o) => [o.value, o.textContent]), S.sort)
+  const ordered = S.route.name !== 'room';
+  box.innerHTML = (ordered ? field('Show as', 'data-sheet="view"', [['grid', 'Cards'], ['list', 'List']], S.view)
+    + field('Sort by', 'data-sheet="sort"', qsa('#sort option').map((o) => [o.value, o.textContent]), S.sort) : '')
     + Object.entries(choices).filter(([, list]) => list.length).map(([k, list]) => field(CHIP_LABEL[k], `data-k="${k}"`, [['-', 'Any'], ...list], current(k))).join('')
     + '<button class="btn btn-ghost" type="button" data-clear>Clear filters</button>';
   const shown = () => { $('dAskOk').textContent = 'Show ' + plural(S.shown?.length || 0, 'file'); qs('[data-clear]', box).hidden = !S.chips.length; };
@@ -745,9 +746,10 @@ function rowHtml(a) {
       <td class="c-who"><div class="who-cell">${who}</div>${extra}</td>
       <td class="c-proj" title="${esc(a.project ? pathLabel(a.project) : '')}">${esc(a.project ? pathLabel(a.project) : '')}</td>
       <td class="c-upd">${timeHtml(a.updatedAt)}</td>
-      <td class="act"><div>${actionsHtml(a, 'btn')}${fileMenuButton(a)}</div></td>
+      <td class="act"><div>${S.route.name === 'room' ? binButton(a) : actionsHtml(a, 'btn')}${fileMenuButton(a)}</div></td>
     </tr>`;
 }
+const binButton = (a) => `<button class="btn sm bin" type="button" data-bin="${esc(a.slug)}" aria-label="Move ${esc(titleOf(a))} to Trash" title="Move to Trash">${ic('trash')}<span>Move to Trash</span></button>`;
 const folderMeta = (p) => {
   const info = S.projects.get(p) || { descendants: 0 };
   const kids = childrenOf(p).length;
@@ -764,7 +766,12 @@ function folderRowHtml(p) {
 // ---------------------------------------------------------------------------------------------
 // The desk
 // ---------------------------------------------------------------------------------------------
-const deskKey = () => locKey(S.route) + '|' + S.view;
+// "Make room" is always a list, whatever the library is shown as.
+const listShown = () => S.route.name === 'room' || S.view === 'list';
+const deskKey = () => locKey(S.route) + '|' + (listShown() ? 'list' : 'grid');
+// What nobody can open goes first, then what has not changed for longest.
+const contentAt = (a) => ts(a.contentUpdatedAt || a.updatedAt);
+const roomOrder = (a, b) => Number(!(a.disabled || expired(a))) - Number(!(b.disabled || expired(b))) || contentAt(a) - contentAt(b);
 const fileElements = new Map();
 let deskFiles = [];
 S.dense = store.get('dk-dense') === 'true';
@@ -790,9 +797,17 @@ const VIEW_EMPTY = {
   unfiled: ['Every file is in a project', 'A file with no project shows here.'],
   expiring: ['No link ends soon', 'Files that end within 30 days show here.'],
   disabled: ['Nothing is turned off', 'A file you turn off shows here, so you can turn it on again.'],
+  room: ['No files here', 'Trash keeps a file for 30 days, and it takes no place under the file limit.'],
 };
 function headText(r) {
   if (!S.loaded) return '';
+  if (r.name === 'room') {
+    const room = usageData && usageData.limits;
+    const order = 'Turned off and ended files come first, then the ones changed longest ago.';
+    if (!room || !room.limitFiles) return 'A file in Trash takes no place. ' + order;
+    const free = room.limitFiles - room.files;
+    return room.files + ' of ' + room.limitFiles + ' files. ' + (free > 0 ? 'There is room for ' + free + ' more.' : 'Move one to Trash to free a place.') + ' ' + order;
+  }
   if (r.name === 'project') {
     const info = S.projects.get(r.path);
     if (!info) return '';
@@ -821,6 +836,7 @@ function renderHead() {
   $('libTitle').textContent = r.name === 'project' ? leafOf(r.path) : views.get(r.name)?.label || 'Library';
   // No count before the list has arrived, or when it never did.
   $('libSub').textContent = headText(r);
+  $('vLibrary').classList.toggle('in-room', r.name === 'room');
   const notice = libraryNotice();
   if ($('libNotice').innerHTML !== notice) $('libNotice').innerHTML = notice;
   $('libNotice').hidden = !notice;
@@ -830,20 +846,21 @@ function renderLibrary() {
   const scope = S.items.filter(inScope);
   const box = qs('#items');
   box.dataset.built = '';
-  box.classList.toggle('dense', S.view === 'grid' && S.dense);
+  box.classList.toggle('dense', !listShown() && S.dense);
   fileElements.clear();
   deskFiles = [];
   renderHead();
   syncArrivals();
-  const searchScope = r.name === 'project' ? leafOf(r.path) + ' and below' : views.get(r.name)?.label || 'all files';
+  const searchScope = r.name === 'project' ? leafOf(r.path) + ' and below' : (r.name !== 'room' && views.get(r.name)?.label) || 'all files';
   $('search').placeholder = 'Search ' + searchScope;
   $('search').setAttribute('aria-label', 'Search ' + searchScope);
   $('projMenuBtn').hidden = r.name !== 'project' || !S.projects.has(r.path);
   renderTabs();
   fillFilters(scope);
-  $('sort').hidden = r.name === 'recent';
+  $('sort').hidden = r.name === 'recent' || r.name === 'room';
   $('sort').value = S.sort;
-  const view = S.view === 'list' ? 'list' : S.dense ? 'compact' : 'grid';
+  qs('#vLibrary .viewseg').hidden = r.name === 'room';
+  const view = listShown() ? 'list' : S.dense ? 'compact' : 'grid';
   qsa('input[name=view]').forEach((x) => { x.checked = x.value === view; });
   if (!S.loaded) {
     renderChips();
@@ -859,17 +876,17 @@ function renderLibrary() {
     syncBulk();
     return;
   }
-  deskFiles = scope.sort(r.name === 'recent' ? (a, b) => recent.indexOf(a.slug) - recent.indexOf(b.slug) : byRank);
+  deskFiles = scope.sort(r.name === 'recent' ? (a, b) => recent.indexOf(a.slug) - recent.indexOf(b.slug) : r.name === 'room' ? roomOrder : byRank);
   const folders = r.name === 'project' ? childrenOf(r.path) : [];
   let html = '';
-  if (S.view === 'grid') {
+  if (!listShown()) {
     if (r.name === 'project' && S.projects.has(r.path)) {
       const add = depthOf(r.path) < 4 ? `<button class="btn btn-ghost sm" type="button" data-newproj="${esc(r.path)}">${ic('folder-plus')}New sub-project</button>` : '';
       if (folders.length) html += `<div data-sec="folders"><div class="sec-label"><h2>Projects inside</h2>${add}</div><ul class="desk folders" aria-label="Projects inside">${folders.map(folderCardHtml).join('')}</ul></div><div class="sec-label" data-sec="fileslabel"><h2>Files</h2></div>`;
     }
     html += `<ul class="desk files" aria-label="Files" data-sec="files"></ul>`;
   } else {
-    html = `<div class="tbl-wrap" data-sec="files"><table class="tbl"><caption class="sr">Files</caption><thead><tr><th class="c-pick"><label class="pick" title="Select all"><input type="checkbox" data-pickall aria-label="Select all files shown"></label></th><th>Name</th><th class="c-who">Who can open it</th><th class="c-proj">Project</th><th class="c-upd">Changed</th><th class="act"><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}</tbody></table></div>`;
+    html = `<div class="tbl-wrap" data-sec="files"><table class="tbl${r.name === 'room' ? ' tbl-room' : ''}"><caption class="sr">Files</caption><thead><tr><th class="c-pick"><label class="pick" title="Select all"><input type="checkbox" data-pickall aria-label="Select all files shown"></label></th><th>Name</th><th class="c-who">Who can open it</th><th class="c-proj">Project</th><th class="c-upd">Changed</th><th class="act"><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}</tbody></table></div>`;
   }
   html += `<div data-sec="empty" hidden></div>`;
   box.innerHTML = html;
@@ -883,7 +900,7 @@ function applyFilter() {
   const r = S.route;
   const box = qs('#items');
   const filt = filtering();
-  const files = qs(S.view === 'grid' ? 'ul[data-sec="files"]' : 'tbody', box);
+  const files = qs(listShown() ? 'tbody' : 'ul[data-sec="files"]', box);
   const query = S.q.trim();
   const ranked = query ? searchArtifacts(deskFiles, query) : [];
   const found = new Set(ranked);
@@ -899,7 +916,7 @@ function applyFilter() {
     if (on) shown.push(a.slug);
     const el = fileElements.get(a.slug);
     if (el) el.hidden = !on;
-    else if (on) { html += S.view === 'grid' ? cardHtml(a) : rowHtml(a); made.push(a.slug); }
+    else if (on) { html += listShown() ? rowHtml(a) : cardHtml(a); made.push(a.slug); }
   }
   const template = document.createElement('template');
   template.innerHTML = html;
@@ -919,7 +936,7 @@ function applyFilter() {
   qsa('tr[data-fold]', box).forEach((tr) => { tr.hidden = !folders.length; });
   showSec('folders', !!folders.length);
   showSec('fileslabel', !!folders.length && !!shown.length);
-  showSec('files', !!shown.length || (S.view === 'list' && !!folders.length));
+  showSec('files', !!shown.length || (listShown() && !!folders.length));
   const empty = qs('[data-sec="empty"]', box);
   const none = !shown.length && !folders.length;
   if (empty) {
@@ -982,6 +999,8 @@ document.addEventListener('click', (e) => {
   if (c) { const a = bySlug(c.dataset.copy); if (a) copyLink(a); return; }
   const o = e.target.closest('[data-open]');
   if (o) { const a = bySlug(o.dataset.open); if (a) openFile(a); return; }
+  const bin = e.target.closest('[data-bin]');
+  if (bin) { const a = bySlug(bin.dataset.bin); if (a) trashFiles([a]); return; }
   const pm = e.target.closest('[data-pmenu]');
   if (pm) { projectMenu(pm, pm.dataset.pmenu); return; }
   const np = e.target.closest('[data-newproj]');
@@ -1073,11 +1092,11 @@ function redraw(a) {
   const el = fileElements.get(a.slug);
   if (!el || qs('.inline-title', el)) return;
   const t = document.createElement('template');
-  t.innerHTML = S.view === 'grid' ? cardHtml(a) : rowHtml(a);
+  t.innerHTML = listShown() ? rowHtml(a) : cardHtml(a);
   const next = t.content.firstElementChild;
   next.hidden = el.hidden;
   const focus = el.contains(document.activeElement) && document.activeElement;
-  const mark = focus && ['data-pick', 'data-copy', 'data-open', 'data-file-menu', 'data-tagf', 'data-notes'].find((n) => focus.hasAttribute(n));
+  const mark = focus && ['data-pick', 'data-copy', 'data-open', 'data-file-menu', 'data-tagf', 'data-notes', 'data-bin'].find((n) => focus.hasAttribute(n));
   wirePreviews(t.content);
   el.replaceWith(next);
   fileElements.set(a.slug, next);
