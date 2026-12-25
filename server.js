@@ -793,6 +793,7 @@ function frameDownload(meta, pdfUrl = pdfFileUrl(meta.slug)) {
 
 // The date as the server can say it; the page says it again in the reader's own time zone.
 const pinDay = (at) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const pinCutoff = (at) => `${new Date(at).toLocaleString('en-GB', { dateStyle: 'long', timeStyle: 'short', timeZone: 'UTC' })} UTC`;
 
 // The line that says what a reader of a pinned copy is looking at, and the page it leaves behind
 // when the link ends.
@@ -801,6 +802,8 @@ function pinRow(pin, answers) {
   return fillShell(PIN_NOTICE, {
     SAVED_ISO: escapeHtml(String(pin.savedAt)),
     SAVED_DATE: escapeHtml(pinDay(pin.savedAt)),
+    ENDS_ISO: escapeHtml(String(pin.expiresAt)),
+    ENDS_AT: escapeHtml(pinCutoff(pin.expiresAt)),
     ASK_CLASS: answers ? ' ask' : '',
     ASK_BUTTON: answers ? '\n  <button class="main-btn" id="answerOpen" type="button" aria-expanded="false" aria-controls="answer">Give your answer</button>' : '',
     SENDER,
@@ -4348,6 +4351,8 @@ app.get('/api/config', requireAuth('read'), (req, res) => {
     localOnly: LOCAL_ONLY,
     // How long a copied private link works, for the words around Copy. Not a file's expiry.
     linkDays: Number((capLifetime() / 86_400_000).toFixed(2)),
+    // The longest a private link can be asked to last. null means no maximum.
+    linkMaxDays: Number((capLifetime('never') / 86_400_000).toFixed(2)),
   } : {};
   res.set('Cache-Control', 'no-store').json({
     ...config.current, baseUrl: BASE_URL, artifactUrl: ARTIFACT_URL,

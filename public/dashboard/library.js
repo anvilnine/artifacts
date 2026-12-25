@@ -81,7 +81,7 @@ function stampsHtml(a, withPublic) {
   if (a.disabled) s += `<span class="stamp s-disabled">${ic('off')}Turned off</span>`;
   if (a.visibility === 'private' || a.visibility === 'password') s += `<span class="stamp s-${a.visibility}">${ic(a.visibility === 'private' ? 'lock' : 'key')}${VIS[a.visibility]}</span>`;
   else if (withPublic) s += `<span class="stamp s-public">${ic('globe')}Public</span>`;
-  if (typeof a.expiresAt === 'string' && a.expiresAt) s += expired(a) ? `<span class="tag-exp gone">Ended ${esc(fmtDate(a.expiresAt))}</span>` : `<span class="tag-exp"><span>Ends in ${timeLeft(a.expiresAt)}<br>${esc(fmtDate(a.expiresAt))}</span></span>`;
+  if (typeof a.expiresAt === 'string' && a.expiresAt) s += expired(a) ? `<span class="tag-exp gone">Ended ${esc(fmtDate(a.expiresAt))}</span>` : `<span class="tag-exp"><span>File ends in ${timeLeft(a.expiresAt)}<br>${esc(fmtDate(a.expiresAt))}</span></span>`;
   return s;
 }
 function pvFail(img) {
@@ -115,7 +115,7 @@ const whoIcon = (a) => (shut(a) ? 'off' : a.visibility === 'private' ? 'lock' : 
 function markOf(a) {
   if (expired(a)) return { tone: 'bad', icon: 'hourglass', text: 'Ended', title: 'Ended ' + fmtDate(a.expiresAt) };
   if (a.disabled) return { tone: 'bad', icon: 'off', text: 'Turned off', title: 'Turned off. Its link shows nothing.' };
-  if (expiring(a)) return { tone: 'warn', icon: 'hourglass', text: 'Ends in ' + timeLeft(a.expiresAt), title: 'Ends ' + fmtDate(a.expiresAt) };
+  if (expiring(a)) return { tone: 'warn', icon: 'hourglass', text: 'File ends in ' + timeLeft(a.expiresAt), title: 'File ends ' + fmtDate(a.expiresAt) };
   if (a.visibility === 'password') return { tone: '', icon: 'key', text: 'Password', title: 'It asks for a password.' };
   return null;
 }
@@ -268,12 +268,22 @@ const byRank = (a, b) => (S.rank.get(a.slug) ?? -1e9) - (S.rank.get(b.slug) ?? -
 // ---------------------------------------------------------------------------------------------
 // Trash: restore without asking, since nothing is lost by it. Delete asks once, by name.
 // ---------------------------------------------------------------------------------------------
-let trashRequest = 0, trashRows = [];
+let trashRequest = 0, trashRows = [], trashDrawn = '', trashTick = 0;
 const trashBusy = new Set();
 const trashKey = (a) => a.slug + ' ' + a.trashedAt;
+// Whole minutes in which a restore still brings the sent links back. 0 once the time is over.
+const undoMinutes = (a) => Math.max(0, Math.ceil((Date.parse(a.undoUntil) - Date.now()) / 60000)) || 0;
+// Said before the press: what a restore brings back.
+function trashSays(a) {
+  const left = undoMinutes(a);
+  if (left && (a.visibility === 'private' || a.pinsHeld)) return 'Undo brings back the links you sent too. ' + plural(left, 'minute') + ' left.';
+  return a.visibility === 'private' ? 'Private links you sent before stay dead after a restore. You can copy a new one.' : '';
+}
 function trashRowHtml(a) {
-  return `<li class="trash-row" data-at="${esc(trashKey(a))}"><div class="tr-what"><b>${esc(titleOf(a))}</b><p class="hint"><code>${esc(fileName(a))}</code><span>Deleted for good on ${esc(fmtDate(a.purgeAt, true))}</span></p></div>
-    <div class="tr-acts"><button class="btn" type="button" data-download aria-label="Download ${esc(nameOf(a))}">${ic('download')}<span>Download</span></button><button class="btn" type="button" data-restore aria-label="Restore ${esc(nameOf(a))}">${ic('rotate')}<span>Restore</span></button><button class="btn btn-danger" type="button" data-purge aria-label="Delete permanently ${esc(nameOf(a))}">${ic('trash')}<span>Delete permanently</span></button></div></li>`;
+  const says = trashSays(a);
+  const back = undoMinutes(a) ? 'Undo' : 'Restore';
+  return `<li class="trash-row" data-at="${esc(trashKey(a))}"><div class="tr-what"><b>${esc(titleOf(a))}</b><p class="hint"><code>${esc(fileName(a))}</code><span>Deleted for good on ${esc(fmtDate(a.purgeAt, true))}</span></p>${says ? `<p class="hint tr-says">${esc(says)}</p>` : ''}</div>
+    <div class="tr-acts"><button class="btn" type="button" data-download aria-label="Download ${esc(nameOf(a))}">${ic('download')}<span>Download</span></button><button class="btn" type="button" data-restore aria-label="${back} ${esc(nameOf(a))}">${ic('rotate')}<span>${back}</span></button><button class="btn btn-danger" type="button" data-purge aria-label="Delete permanently ${esc(nameOf(a))}">${ic('trash')}<span>Delete permanently</span></button></div></li>`;
 }
 async function loadTrash() {
   const request = ++trashRequest;
@@ -289,11 +299,19 @@ async function loadTrash() {
   }
   S.trashCount = r.data.length;
   syncViews();
+  // Drawn again each minute while an Undo counts down, and once more when its time is over.
+  clearTimeout(trashTick);
+  if (r.data.some(undoMinutes)) trashTick = setTimeout(() => { if (S.route.name === 'trash' && !trashBusy.size) loadTrash(); }, 20000);
   // The list is read aloud when it changes, so it is left alone when it did not.
-  if (r.data.length && qsa('.trash-row', box).map((x) => x.dataset.at).join('\n') === r.data.map(trashKey).join('\n')) return;
+  const drawn = r.data.map((a) => trashKey(a) + ' ' + undoMinutes(a)).join('\n');
+  if (r.data.length && qs('.trash-row', box) && drawn === trashDrawn) return;
+  trashDrawn = drawn;
   trashRows = r.data;
+  const focused = document.activeElement?.closest('.trash-row')?.dataset.at;
+  const which = ['data-download', 'data-restore', 'data-purge'].find((n) => document.activeElement?.hasAttribute(n));
   box.innerHTML = r.data.length ? `<ul class="trash-list">${r.data.map(trashRowHtml).join('')}</ul>`
     : `<div class="empty-desk"><h2>Trash is empty</h2><p>A file you move here stays for 30 days, so you can have it back.</p><a class="btn" href="#library">${ic('back')}Back to the library</a></div>`;
+  if (focused && which) qs(`.trash-row[data-at="${CSS.escape(focused)}"] [${which}]`, box)?.focus();
 }
 $('trashList').addEventListener('click', async (e) => {
   if (e.target.closest('[data-retrash]')) return loadTrash();
@@ -320,7 +338,7 @@ $('trashList').addEventListener('click', async (e) => {
     else toast('Could not delete ' + nameOf(a) + '. ' + whyNot(r), { error: true });
     await loadTrash();
   } else {
-    await restoreFiles([a]);
+    await restoreFiles([a], undoMinutes(a) > 0);
   }
   trashBusy.delete(a.slug);
   for (const b of qsa('button', mine() || document.createElement('div'))) b.removeAttribute('aria-disabled');
@@ -593,8 +611,8 @@ function subLine(a) {
   return fileName(a);
 }
 const noteCount = (a) => a.feedbackCount || 0;
-const notesLink = (a) => noteCount(a) ? `<a class="notes" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${plural(noteCount(a), 'review note')} on ${esc(nameOf(a))}">${ic('note')}${noteCount(a)}<span class="word">${noteCount(a) === 1 ? 'note' : 'notes'}</span></a>` : '';
-// The file page moves focus to its list of notes.
+const notesLink = (a) => noteCount(a) ? `<a class="notes" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${plural(noteCount(a), 'answer')} on ${esc(nameOf(a))}">${ic('note')}${noteCount(a)}<span class="word">${noteCount(a) === 1 ? 'answer' : 'answers'}</span></a>` : '';
+// The file page moves focus to its list of answers.
 addEventListener('click', (e) => { const link = e.target.closest?.('[data-notes]'); if (link) S.showFeedback = link.dataset.notes; });
 // New since the last visit, or arrived while this page was open, and not opened here yet.
 function isNew(a) {
@@ -607,7 +625,7 @@ function isNew(a) {
 const newHtml = (a) => (isNew(a) ? '<span class="new">New</span>' : '');
 
 function accessHtml(a) {
-  const date = a.expiresAt ? ` <span class="hint">${expired(a) ? 'ended ' + esc(fmtDate(a.expiresAt)) : 'ends in ' + timeLeft(a.expiresAt) + ' · ' + esc(fmtDate(a.expiresAt))}</span>` : '';
+  const date = a.expiresAt ? ` <span class="hint">${expired(a) ? 'ended ' + esc(fmtDate(a.expiresAt)) : 'file ends in ' + timeLeft(a.expiresAt) + ' · ' + esc(fmtDate(a.expiresAt))}</span>` : '';
   return `<span class="acc ${accessClass(a)}">${ic(whoIcon(a))}${esc(whoText(a))}</span>${date}`;
 }
 function renameTitle(a) {
@@ -673,7 +691,7 @@ function fileMenu(anchor, a) {
   if (!a) return;
   openMenu(anchor, [
     { head: titleOf(a) },
-    { label: 'Copy link', icon: 'copy', act: () => copyLink(a) },
+    { label: copyWords(canonicalLink(a)), icon: 'copy', act: () => copyLink(a) },
     ...(navigator.share ? [{ label: 'Share', icon: 'share', act: () => shareFile(a) }] : []),
     { label: 'Open in new tab', icon: 'open', act: () => openFile(a) },
     { label: 'Preview', icon: 'eye', act: () => { anchor.focus(); inspectFile(a.slug); } },
@@ -709,7 +727,7 @@ function fileMenuButton(a) {
 }
 const pickHtml = (a) => `<label class="pick" title="Select"><input type="checkbox" data-pick="${esc(a.slug)}"${S.sel.has(a.slug) ? ' checked' : ''} aria-label="Select ${esc(titleOf(a))}"></label>`;
 function actionsHtml(a, cls) {
-  return `<button class="${cls}" type="button" data-copy="${esc(a.slug)}" aria-label="Copy link to ${esc(titleOf(a))}" title="Copy link">${ic('copy')}</button><button class="${cls}" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab" title="Open in new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}</button>`;
+  return `<button class="${cls}" type="button" data-copy="${esc(a.slug)}" aria-label="${copyWords(canonicalLink(a))} to ${esc(titleOf(a))}" title="${copyWords(canonicalLink(a))}">${ic('copy')}</button><button class="${cls}" type="button" data-open="${esc(a.slug)}" aria-label="Open ${esc(titleOf(a))} in a new tab" title="Open in new tab"${a.disabled || expired(a) ? ' disabled' : ''}>${ic('open')}</button>`;
 }
 const star = (a) => (stars.has(a.slug) ? '<span class="star" aria-label="Starred">★</span> ' : '');
 // Picture, title, file name, then who can open it and when it changed. One mark at most.
@@ -798,14 +816,13 @@ function headText(r) {
 }
 // Links that point at this computer only, seen from another address: said once, above the files.
 // A hosted copy has nothing its owner could set.
-const onThisComputer = (host) => /^(localhost|.+\.localhost|\[::1?\]|0\.0\.0\.0|127(\.\d+){3})$/.test(host.replace(/\.$/, ''));
 function libraryNotice() {
-  if (!S.cfg || S.cfg.hosted || onThisComputer(location.hostname)) return '';
+  if (!S.cfg || S.cfg.hosted || localAddress(location.hostname)) return '';
   const base = S.artifactUrl || S.baseUrl;
   const name = S.artifactUrl && S.artifactUrl !== S.baseUrl ? 'CONTENT_URL' : 'BASE_URL';
   let url = null;
   try { url = new URL(base); } catch {}
-  if (url && /^https?:$/.test(url.protocol) && !onThisComputer(url.hostname)) return '';
+  if (url && /^https?:$/.test(url.protocol) && !localAddress(url.hostname)) return '';
   const what = url && /^https?:$/.test(url.protocol)
     ? `Shared links point to <code>${esc(url.host)}</code>, so they do not open on other devices. Set <code>${name}</code> to an address others can reach, then restart the server.`
     : `Shared links start with <code>${esc(base)}</code>, which is not a complete address. Set <code>${name}=${esc(location.origin)}</code> or the like, then restart the server.`;
@@ -1197,6 +1214,7 @@ function syncBulk() {
   if (!working && bulkFocus) { if (document.activeElement === $('selCount') && on) bulkFocus.focus({ preventScroll: true }); bulkFocus = null; }
   const list = selected();
   qs('span', $('bDisable')).textContent = list.length && list.every((a) => a.disabled) ? 'Turn on' : 'Turn off';
+  qs('span', $('bCopy')).textContent = localServer() ? 'Copy for testing' : 'Copy links';
   const pa = qs('[data-pickall]');
   if (pa) {
     const shown = S.shown || [];
@@ -1220,6 +1238,9 @@ $('bCopy').addEventListener('click', () => {
     if (ok) {
       const left = picked.length - list.length;
       if (S.limits.mode === 'closed') return toast(plural(list.length, 'link') + ' copied, but links do not open while ' + closedWhat() + ' is closed.');
+      const here = onlyHere(text);
+      if (here) return toast('Copied for testing. ' + reachText(here));
+      offerSender();
       return toast([plural(list.length, 'link') + ' copied.',
         list.some((a) => a.visibility === 'private') && 'Anyone with a private link can open that file.',
         list.some((a) => a.visibility === 'password') && 'Send passwords separately.',

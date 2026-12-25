@@ -354,7 +354,7 @@ function commands() {
     if (titles.get(foldText(titleOf(a))) > 1) name += ' · ' + (a.project ? pathLabel(a.project) : 'No project');
     return [
       ...(open ? [[name, 'files', () => { location.hash = '#a/' + encodeURIComponent(a.slug); }]] : []),
-      ...(copy ? [['Copy link · ' + name, 'copy', () => copyLink(a)]] : []),
+      ...(copy ? [[copyWords(canonicalLink(a)) + ' · ' + name, 'copy', () => copyLink(a)]] : []),
     ];
   };
   // The files for what was typed, exact names first. "copy link x" asks for the link of x.
