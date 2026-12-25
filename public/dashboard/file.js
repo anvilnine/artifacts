@@ -897,6 +897,7 @@ async function setPassword(a) {
   const password = input.value;
   const r = await change(a, 'access', { visibility: 'password', password }, true);
   if (!r.ok) return;
+  accessUndo?._done('dismiss');
   // Held in this page only, so both can be copied once while it is still known.
   FILE.password = password;
   const next = qs('#dPassword');
