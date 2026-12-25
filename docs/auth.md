@@ -169,7 +169,7 @@ Off by default. Set `MCP_OAUTH=1` and restart, and an MCP client that supports O
 
 Claude Code 2.1.358 and Codex CLI 0.180.0 were tested up to the connection and through renewals. Hermes Agent and T3 Code were not tested, their steps come from their own guides. Any other client uses a key.
 
-The page names the client and the address on your computer that gets the answer. The name is not proof: any program on that computer can use it. **Only allow what you started yourself just now.** If a page or a person asks you to copy an address out of your browser, and it is not the app you started, stop.
+The page names the client and the address on your computer that gets the answer. The name is not proof: any program on that computer can use it. **Only allow what you started yourself just now.** If a page or a person asks you to copy an address out of your browser, and it is not the app you started, stop. The page says when a web page or a link opened it, and not an app on your computer.
 
 What the client gets:
 
@@ -177,7 +177,7 @@ What the client gets:
 - **The `publish` scope**, and never another one. It can do what a [connected terminal](#connect-a-terminal) can.
 - **`/mcp` only.** The API, the keys and your session do not accept it.
 
-It is listed under **Connect** with the name of the client. One sign-in is one row, however often the client renews it. **Remove** or **Turn off** there ends access and renewal with the next request, and so does `claude mcp logout dropkiln`. `codex mcp logout` only makes Codex forget it. Signing out or changing the password ends an approval that the client has not collected yet. It does not end access that a client already has, as with the keys of `artifacts connect`, so remove those rows too when you think somebody got in. A new `BASE_URL` ends all of it. `SERVICE_MODE` stops new sign-ins, and access that exists goes on as a key does. Keys and `artifacts connect` work as before, with this on or off.
+It is listed under **Connect** with the name of the client. One sign-in is one row, however often the client renews it. **Remove** or **Turn off** there ends access and renewal with the next request. Links it made before keep working until you [make them new](api.md#visibility). `claude mcp logout dropkiln` ends it too. `codex mcp logout` only makes Codex forget it. Signing out or changing the password ends an approval that the client has not collected yet. It does not end access that a client already has, as with the keys of `artifacts connect`, so remove those rows too when you think somebody got in. A new `BASE_URL` ends all of it. `SERVICE_MODE` stops new sign-ins, and access that exists goes on as a key does. Keys and `artifacts connect` work as before, with this on or off.
 
 What the server needs: `BASE_URL` as an `https` address or `localhost`, with no path after the host, or it does not start. A proxy in front must pass on the `Host` header and send `/.well-known/` and `/oauth/` to this server. Waiting sign-ins are kept in memory, so run one process. The proxy should not log the query of `/oauth/authorize`.
 

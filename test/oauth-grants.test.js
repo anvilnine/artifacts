@@ -271,3 +271,42 @@ test('an answer goes only to the address on this computer that the client uses',
   assert.ok(returnsHome(hermes, 'http://127.0.0.1:27891/callback'));
   assert.equal(returnsHome(hermes, 'http://127.0.0.1:27889/callback'), false);
 });
+
+// Version 1.9.2 looks a key up by its plain hash and knows no kinds of keys.
+test('nothing in the record is the plain hash of a token', async () => {
+  const s = await setup();
+  const first = await s.signIn();
+  const second = await s.renew(first.renewal);
+  const text = JSON.stringify(s.stored());
+  for (const token of [first.access, second.access]) {
+    assert.ok(!text.includes(`"${crypto.createHash('sha256').update(token).digest('hex')}"`));
+  }
+  assert.ok(s.works(second));
+});
+
+test('a clock that is set back stretches neither the minute nor the hour', async () => {
+  const s = await setup();
+  const first = await s.signIn();
+  s.world.at += DAY;
+  const second = await s.renew(first.renewal);
+  s.world.at -= DAY;
+  assert.equal(s.works(second), false);
+  await assert.rejects(s.renew(first.renewal), ended);
+});
+
+test('a stolen code or renewal token ends the access also when storage fails at that moment', async () => {
+  for (const steal of ['code', 'renewal']) {
+    const s = await setup();
+    const code = s.approve();
+    let pair = await s.exchange(code);
+    const old = pair.renewal;
+    pair = await s.renew(old);
+    assert.ok(s.works(pair)); // the client shows that it got the new pair
+    await new Promise((resolve) => setImmediate(resolve));
+    s.world.saving = () => { throw new Error('disk full'); };
+    await assert.rejects(steal === 'code' ? s.exchange(code) : s.renew(old));
+    s.world.saving = () => {};
+    assert.equal(s.works(pair), false, steal);
+    await assert.rejects(s.renew(pair.renewal), ended, steal);
+  }
+});

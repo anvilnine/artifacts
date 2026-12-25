@@ -338,3 +338,28 @@ test('the server does not start with sign-in on and an address that cannot carry
     await assert.rejects(startServer({ ...ON, BASE_URL }), /MCP_OAUTH needs/);
   }
 });
+
+// Behind a proxy everybody can have one address, and junk from a stranger must not end good access.
+test('a flood of bad calls stops no client that has a good code or token', async (t) => {
+  const s = await setup(t);
+  const who = await s.login();
+  const first = await (await s.exchange(await s.approve(who))).json();
+  const approved = await s.approve(who);
+  const junk = () => s.form('/oauth/token', { grant_type: 'refresh_token', client_id: 'nobody', refresh_token: 'x' });
+  const answers = await Promise.all(Array.from({ length: 40 }, junk));
+  assert.ok(answers.some((res) => res.status === 429));
+  assert.equal((await s.exchange(approved)).status, 200);
+  assert.equal((await s.form('/oauth/token', { grant_type: 'refresh_token', client_id: CLAUDE, refresh_token: first.refresh_token })).status, 200);
+  assert.equal((await junk()).status, 429);
+});
+
+test('nobody is sent on before they are signed in, and the page knows that a link opened it', async (t) => {
+  const s = await setup(t);
+  const { route } = s.ask({ response_type: 'token' });
+  const stranger = await s.open(route);
+  assert.deepEqual([stranger.status, stranger.headers.location], [200, undefined]);
+  const who = await s.login();
+  assert.match((await s.open(route, who)).headers.location, /error=unsupported_response_type/);
+  const from = async (site) => /name="oauth-from" content="web"/.test((await s.open(s.ask().route, who, { ...OPENED, 'Sec-Fetch-Site': site })).html);
+  assert.deepEqual([await from('cross-site'), await from('none'), await from('same-origin')], [true, false, false]);
+});
