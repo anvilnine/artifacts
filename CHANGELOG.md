@@ -11,6 +11,15 @@
 
 ### Added
 
+- **A file's page is about its link.** Title you can edit in place, the link with Copy link, one sentence on who can open it and until when, and the page itself. Rare actions sit closed at the bottom.
+- **The real page, not a drawing.** HTML and Markdown files show themselves on their page, on cards and after a publish, in a sandboxed frame that runs no scripts and loads nothing.
+- **New version** from a button or by dropping a file on the file's page, zipped sites too. If the file changed elsewhere, what you chose is kept and you can look at the other version first.
+- Compare any earlier version line by line, see it, or bring it back.
+- **Keep a copy for review** in one step, and read or delete the review notes readers send, on the file's page.
+- App builds: the dashboard can keep the current build when a new one cannot be installed.
+- Changes on a file's page save themselves. A change made somewhere else is reported instead of overwritten.
+- The New file form keeps what you typed, says each mistake under its field and keeps Publish in view. Publishing a zipped site over the same name offers to update it.
+- `GET /api/artifacts/:slug/page` gives the signed-in owner the finished page of a Markdown file.
 - `node scripts/preview.mjs` starts a throwaway server with made-up files, for working on the design. It can also take screenshots of every screen.
 - **Download everything.** `GET /api/export` sends one zip with the original of every file: projects and zipped sites as folders, Trash in its own folder, and `files.json` that lists what each path is. It works with every storage backend and on a `closed` server. See [Getting your files back](docs/api.md#getting-your-files-back).
 - `GET /api/trash/:slug/source` downloads a file that is in Trash.

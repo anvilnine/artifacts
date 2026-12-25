@@ -3014,6 +3014,24 @@ function downloadAuth(scope) {
   };
 }
 
+// The finished page of a Markdown file, as text, for the picture the dashboard draws of it. The
+// dashboard may not read the files address, so this is on its own, and it is for the signed-in owner
+// only: no key opens it, and the owner gets it for a file that is turned off or ended too.
+const PAGE_MAX_BYTES = 1536 * 1024; // what the dashboard will draw, see LIVE_BYTES in file.js
+app.get('/api/artifacts/:slug/page', requireSession, async (req, res, next) => {
+  try {
+    res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox' });
+    const { slug } = req.params;
+    const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
+    const source = meta && meta.slug === slug && meta.type === 'md' ? await readSource(storage, meta) : null;
+    const page = source && source.length <= PAGE_MAX_BYTES ? await renderMd(meta, source, null) : '';
+    if (!page || Buffer.byteLength(page) > PAGE_MAX_BYTES) throw new ApiError(404, 'no page to show for this file');
+    res.type('text/plain').send(page);
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.get('/a/:slug/source', (req, res, next) => serveSource(req, res, next, false).catch(next));
 app.get('/api/artifacts/:slug/source', downloadAuth('read'), zipSites.track, (req, res, next) =>
   serveSource(req, res, next, true).catch(next));

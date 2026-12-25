@@ -66,20 +66,38 @@ async function regenPreview(a, btn) {
 // HTML and Markdown are drawn in a frame with an empty sandbox: an origin of its own, no scripts,
 // no forms, no way to click or tab into it. The policy written into the document also stops it
 // asking the network for anything, this server included. The dashboard's own policy still applies
-// underneath, so neither rule has to hold alone.
+// underneath. The text comes from this address only: never from the files address, never with a key.
 // ---------------------------------------------------------------------------------------------
 const LIVE_TYPES = new Set(['html', 'md']);
 const LIVE_BYTES = 1536 * 1024;
 const FRAME_RULES = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+
 // The box a page is drawn in, around `inside`, which stays until the page is there.
 function liveBox(a, inside) {
-  const data = LIVE_TYPES.has(a.type) ? ` data-live="${esc(a.slug)}" data-type="${a.type}" data-v="${esc(a.updatedAt || '')}"${linkShut(a) ? ' data-shut' : ''}` : '';
+  const data = LIVE_TYPES.has(a.type) ? ` data-live="${esc(a.slug)}" data-type="${a.type}" data-v="${esc(a.updatedAt || '')}"` : '';
   return `<div class="live"${data} inert aria-hidden="true">${inside}</div>`;
 }
 // What stands for a file wherever it is shown large: the stored picture, the page itself, or the
 // drawing of its type (miniature() in library.js).
 function pagePicture(a, alt) {
   return a.preview ? `<div class="shotwrap">${pvImg(a, 'shot', alt)}</div>` : liveBox(a, miniature(a));
+}
+// What the frame would refuse anyway is taken out first, so a refusal does not fill the console.
+// This is for quiet only: the sandbox and the policy are what protect the dashboard.
+const SILENT = 'script, link, meta[http-equiv], iframe, frame, object, embed, video, audio, source';
+const quietCss = (css) => css.replace(/@import[^;]*;?|@font-face\s*\{[^}]*\}/gi, '').replace(/url\((?!\s*['"]?data:)(?:"[^"]*"|'[^']*'|[^)]*)\)/gi, 'none');
+function quietPage(html) {
+  // A <base> is reported even in a document that only gets parsed, so it goes before that.
+  const doc = new DOMParser().parseFromString(html.replace(/<base\b[^>]*>/gi, ''), 'text/html');
+  for (const el of qsa(SILENT, doc)) el.remove();
+  for (const el of qsa('*', doc)) {
+    for (const { name, value } of [...el.attributes]) {
+      if (name.startsWith('on') || (['src', 'srcset', 'poster', 'background'].includes(name) && !value.startsWith('data:'))) el.removeAttribute(name);
+      else if (name === 'style') el.setAttribute(name, quietCss(value));
+    }
+    if (el.localName === 'style') el.textContent = quietCss(el.textContent);
+  }
+  return (doc.doctype ? '<!doctype html>' : '') + doc.documentElement.outerHTML;
 }
 // The frame's own rules go right after the doctype: anywhere later could be inside a comment.
 function safeFrame(html) {
@@ -92,7 +110,7 @@ function safeFrame(html) {
   frame.srcdoc = doctype + '<meta http-equiv="Content-Security-Policy" content="' + FRAME_RULES + '">' + html.slice(doctype.length);
   return frame;
 }
-// The text of an answer, or null when it is too big to draw.
+// The text of an answer, or null when there is none or it is too big to draw.
 async function readSome(res) {
   if (!res.ok || !res.body) return null;
   const reader = res.body.getReader(), parts = [];
@@ -106,22 +124,10 @@ async function readSome(res) {
   }
   return new Blob(parts).text();
 }
+// An HTML file is its own page. A Markdown file's page is made by the server.
+const pageDocument = (slug, type) => fetch('/api/artifacts/' + encodeURIComponent(slug) + (type === 'md' ? '/page' : '/source'), { headers: csrfHeader(), credentials: 'same-origin' })
+  .then(readSome).then((html) => (html === null ? null : quietPage(html)));
 const liveDocs = new Map(); // slug + version -> promise of the document, or null
-// Our own Markdown page asks for its scripts and fonts, which the frame refuses anyway: leave them
-// out so the refusals do not fill the console. A published page is drawn exactly as it is.
-const trimmed = (page) => page && page.replace(/<script\b[\s\S]*?<\/script>|<link\b[^>]*>|@font-face\s*\{[^}]*\}/gi, '');
-async function liveDocument(slug, type, shut) {
-  const get = (url, more) => fetch(url, { headers: csrfHeader(), credentials: 'same-origin', ...more }).then(readSome);
-  if (type === 'md' && !shut) {
-    // The page as a visitor gets it. A file whose links answer on another address has no such page
-    // here: then its text is shown instead, as for one that is turned off or ended.
-    const page = await get('/a/' + slug + '?raw=1', { redirect: 'error' }).catch(() => null);
-    if (page !== null) return trimmed(page);
-  }
-  const source = await get('/api/artifacts/' + encodeURIComponent(slug) + '/source');
-  if (source === null || type === 'html') return source;
-  return '<!doctype html><meta charset="utf-8"><pre style="white-space:pre-wrap;zoom:1.6;margin:24px">' + esc(source) + '</pre>';
-}
 function fitFrame(box) { if (box.clientWidth) box.style.setProperty('--fit', box.clientWidth / 1000); }
 const liveSizer = 'ResizeObserver' in window ? new ResizeObserver((entries) => { for (const e of entries) fitFrame(e.target); }) : null;
 function showLive(box) {
@@ -129,7 +135,7 @@ function showLive(box) {
   const key = slug + ' ' + v;
   let doc = liveDocs.get(key);
   if (!doc) {
-    doc = liveDocument(slug, type, 'shut' in box.dataset).catch(() => null);
+    doc = pageDocument(slug, type).catch(() => null);
     liveDocs.set(key, doc);
     if (liveDocs.size > 60) liveDocs.delete(liveDocs.keys().next().value);
   }
@@ -213,7 +219,7 @@ function rebuildText(live, hunks) {
 // The page. It is painted part by part: a part is rewritten only when what it says changes, and
 // what somebody has typed but not saved is carried over.
 // ---------------------------------------------------------------------------------------------
-const FILE = { slug: '', key: '', versions: null, pins: null, pinEnd: '', notes: null, keyEnd: 0, fresh: '', msg: {}, titling: false, pending: '' };
+const FILE = { slug: '', key: '', versions: null, pins: null, pinEnd: '', notes: null, fresh: '', msg: {}, titling: false, pending: '' };
 const fileApi = (a, tail = '') => '/api/artifacts/' + encodeURIComponent(a.slug) + tail;
 const current = () => bySlug(FILE.slug);
 const linkShut = (a) => a.disabled || expired(a) || S.limits.mode === 'closed';
@@ -295,7 +301,7 @@ function say(name, message, bad) {
 // When a private link copied now would stop, and the file's own end, whichever comes first.
 function linkEnd(a) {
   const days = S.cfg && S.cfg.linkDays;
-  const key = a.visibility !== 'private' ? NaN : days ? Date.now() + days * DAY : FILE.keyEnd || NaN;
+  const key = a.visibility === 'private' && days ? Date.now() + days * DAY : NaN;
   const file = a.expiresAt ? Date.parse(a.expiresAt) : NaN;
   const ends = [key, file].filter(Number.isFinite);
   return ends.length ? Math.min(...ends) : 0;
@@ -589,9 +595,6 @@ async function loadFile(a) {
     FILE.key = fileKey(a);
     repaint();
   }));
-  if (a.visibility === 'private' && !(S.cfg && S.cfg.linkDays) && !linkShut(a)) {
-    jobs.push(mintLink(a).then((url) => { if (still()) { FILE.keyEnd = keyExpiry(url) || 0; repaint(); } }, () => {}));
-  }
   await Promise.all(jobs);
 }
 const fileKey = (a) => [a.createdAt, a.updatedAt, a.feedbackCount || 0].join(' ');
@@ -613,7 +616,7 @@ function renderDetail(slug) {
     return;
   }
   if (FILE.slug !== slug || !qs('.detail', v)) {
-    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinEnd: '', notes: null, keyEnd: 0, fresh: '', msg: {}, titling: false, pending: '' });
+    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinEnd: '', notes: null, fresh: '', msg: {}, titling: false, pending: '' });
     S.detailDirty = false;
     const part = (...names) => names.map((n) => `<div data-part="${n}"></div>`).join('');
     v.innerHTML = `${part('crumbs')}<div class="detail"><div class="lift"><div class="lift-in">${part('status', 'head', 'link', 'fresh', 'shot')}</div></div>

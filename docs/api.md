@@ -487,6 +487,11 @@ Calls without both receive `401` and `{"error":"unauthorized"}`.
 `feedback` is `"send"` when `FEEDBACK_URL` is set. `localOnly` indicates a loopback
 address in the artifact share URL.
 
+`GET /api/artifacts/:slug/page` gives the finished page of a Markdown file as text, with `no-store`,
+`nosniff` and `Content-Security-Policy: sandbox`. The dashboard draws the file's picture from it. It
+takes a signed-in browser only, never a key, and answers for a file that is turned off or ended too.
+Other types, and pages over 1.5 MB, answer `404`.
+
 `GET /api/start` records the first visit within an hour and returns the current and previous
 visit times. Both times are UTC. `previousVisitAt` stays the same for the rest of the hour
 and is `null` until a second visit counts. `PUT /api/start` takes `{"hidden":true}` or
