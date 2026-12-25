@@ -29,7 +29,8 @@ test('the OpenAPI document names every API route in server.js, with its scope', 
   for (const [, method, path, gate, scope] of server.matchAll(/\bapp\.(get|post|put|patch|delete)\(\s*([^,]+),\s*(\w+)?(?:\('(\w+)')?/g)) {
     assert.match(path, /^'[^']*'$/, `this test cannot read the route app.${method}(${path}`);
     const route = path.slice(1, -1).replace(/:(\w+)/g, '{$1}');
-    if (route.startsWith('/api/')) routes[`${method} ${route}`] = ['requireAuth', 'downloadAuth'].includes(gate) ? scope : gate ?? 'open';
+    // No key gets past requireSession.
+    if (route.startsWith('/api/') && gate !== 'requireSession') routes[`${method} ${route}`] = ['requireAuth', 'downloadAuth'].includes(gate) ? scope : gate ?? 'open';
   }
   assert.deepEqual(used(server, /app\.use\((\w+)\.router\)/g), ['connect'], 'a new router: its routes are not checked here');
   assert.deepEqual(Object.keys(LEFT_OUT).filter((key) => !routes[key]), [], 'left out, but not a route any more');
