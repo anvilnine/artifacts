@@ -676,12 +676,14 @@ Calls without both receive `401` with the `code` `sign_in_required`.
   "accountUrl": null,
   "helpUrl": null,
   "feedback": "github",
+  "events": false,
   "version": "1.9.2",
   "localOnly": true
 }
 ```
 
-`feedback` is `"send"` when `FEEDBACK_URL` is set. `localOnly` indicates a loopback
+`feedback` is `"send"` when `FEEDBACK_URL` is set. `events` is `true` when
+[`EVENTS_URL`](configuration.md#events) is set. `localOnly` indicates a loopback
 address in the artifact share URL.
 
 `GET /api/artifacts/:slug/page` gives the finished page of a Markdown file as text, with `no-store`,

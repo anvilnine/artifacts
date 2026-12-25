@@ -247,6 +247,7 @@ What to know before turning it on:
 | `HELP_URL` | no | unset | A link to help for the owner. Use a full HTTP or HTTPS address. |
 | `AGENT_DOCS` | no | `on` | `/llms.txt` and `/openapi.json` tell anyone how to use this server: its address, formats and upload limits. Set to `off` to serve neither. See [what a server says about itself](api.md#what-a-server-says-about-itself). |
 | `FEEDBACK_URL` | no | unset | Where to send feedback submitted by the owner. Use a full HTTP or HTTPS address without a username or password. With no address, the dashboard can direct feedback to GitHub. |
+| `EVENTS_URL` | no | unset | Where to send a `POST` when a client answers. Use a full HTTP or HTTPS address without a username or password. See [events](configuration.md#events). |
 | `BASE_URL` | recommended | `http://localhost:3000` | Public origin in returned URLs, with `http://` or `https://` in front; an `https://` value marks the session cookie `Secure` |
 | `CONTENT_URL` | no | unset | Serve artifacts from an address of their own, such as `https://files.example.net`. See [A separate address for artifacts](#a-separate-address-for-artifacts) |
 | `STORAGE_BACKEND` | no | `local` | Storage backend: `local`, `s3`, `git`, `postgres`, or `sqlite` |
