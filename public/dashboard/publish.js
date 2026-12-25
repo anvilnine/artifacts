@@ -323,6 +323,8 @@ $('newForm').addEventListener('submit', async (e) => {
   if (wrong.length) {
     if (wrong[0].closest('#moreOpts')) $('moreOpts').open = true;
     wrong[0].focus();
+    // The focus may have been there already, when Enter sent the form.
+    showInSheet(wrong[0]);
     return;
   }
   // Which of the form's choices were the person's own: an update in place applies only those.

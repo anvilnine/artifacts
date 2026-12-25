@@ -717,6 +717,17 @@ qsa('dialog').forEach((d) => {
   d.addEventListener('mousedown', (e) => { if (e.target === d) d.dataset.downOutside = '1'; else delete d.dataset.downOutside; });
   d.addEventListener('click', (e) => { if (e.target === d && d.dataset.downOutside) d.close(); });
 });
+// A sheet's buttons stay over its end. So what takes the focus is brought clear of them, together
+// with its message when it has a mistake.
+function showInSheet(el) {
+  const sheet = el.closest?.('.dlg'), foot = sheet && qs('.dlg-f', sheet);
+  if (!foot || foot.contains(el)) return;
+  requestAnimationFrame(() => {
+    sheet.style.scrollPaddingBottom = foot.offsetHeight + 'px';
+    (el.getAttribute('aria-invalid') ? el.closest('.field') || el : el).scrollIntoView({ block: 'nearest' });
+  });
+}
+document.addEventListener('focusin', (e) => showInSheet(e.target));
 // Phones: where the on-screen keyboard overlays the page instead of resizing it (iOS Safari),
 // lift the bottom sheet by its height and fit the sheet into what is left, so Publish and the
 // lower fields are never under the keyboard. interactive-widget in the viewport meta covers
