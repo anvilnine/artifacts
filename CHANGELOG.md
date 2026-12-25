@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Small phone layout fixes.** A list row and the end date on a card are no longer cut, the Copy and result buttons stay on one line, and lines in a text box no longer touch.
+
 ### Before you upgrade
 
 - Update the server before the CLI and your scripts. The new CLI stops when an older server cannot do what an option asks.
