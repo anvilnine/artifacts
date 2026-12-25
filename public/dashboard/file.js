@@ -343,7 +343,8 @@ function headHtml(a) {
   const appLine = appLineOf(a);
   const title = FILE.titling
     ? `<form class="title-form" data-title novalidate><input type="text" data-f="title" maxlength="200" aria-label="Title" value="${esc(titleOf(a))}"><button class="btn sm" type="submit">Save</button><button class="btn btn-ghost sm" type="button" data-act="title-cancel">Cancel</button></form>`
-    : `<div class="title-row"><h1 id="dTitle" tabindex="-1">${esc(titleOf(a))}</h1><button class="btn btn-ghost sm ib" type="button" data-act="title" aria-label="Edit the title" title="Edit the title">${ic('edit')}</button></div>`;
+    : `<div class="title-row"><h1 id="dTitle" tabindex="-1" dir="auto" class="${FILE.fullTitle ? '' : 'clamp'}">${esc(titleOf(a))}</h1><button class="btn btn-ghost sm ib" type="button" data-act="title" aria-label="Edit the title" title="Edit the title">${ic('edit')}</button></div>
+    <button class="linkbtn title-more" type="button" data-act="title-full" aria-expanded="${!!FILE.fullTitle}" hidden>${FILE.fullTitle ? 'Shorten the title' : 'Show full title'}</button>`;
   return `<div>${title}<p class="file-line"><code>${stars.has(a.slug) ? '★ ' : ''}${esc(fileName(a))}</code><span>${esc(TYPES[a.type] || a.type)}${appLine ? ' · ' + esc(appLine) : ''} · updated ${timeHtml(a.updatedAt)}</span></p>${said('title')}</div>`;
 }
 const nextVersion = (a) => (a.type === 'redirect' ? ['retarget', 'Edit destination', 'link'] : APP_TYPES.has(a.type) ? ['rebuild', 'New build', 'upload'] : ['replace', 'New version', 'upload']);
@@ -525,6 +526,7 @@ function paintFile(a) {
   qs('#vFile [data-part="crumbs"]').innerHTML = crumbsHtml(a.project);
   put('status', statusHtml(a));
   put('head', headHtml(a));
+  syncTitle();
   put('link', linkHtml(a));
   put('fresh', freshHtml(a));
   if (put('shot', shotHtml(a))) wirePreviews(qs('#vFile [data-part="shot"]'));
@@ -539,6 +541,13 @@ function paintFile(a) {
   if (typeof syncBlocked === 'function') syncBlocked();
   if (S.showFeedback === a.slug && Array.isArray(FILE.notes)) { S.showFeedback = ''; focusPart('notesHead'); }
 }
+// A long title stops at three lines, with the rest one press away.
+function syncTitle() {
+  const h = qs('#vFile #dTitle'), more = qs('#vFile [data-act=title-full]');
+  if (h && more) more.hidden = !FILE.fullTitle && h.scrollHeight <= h.clientHeight + 1;
+}
+addEventListener('resize', syncTitle);
+document.fonts?.ready.then(syncTitle);
 const repaint = () => { const a = current(); if (a && !$('vFile').hidden) paintFile(a); };
 function focusPart(id) {
   const el = qs('#' + id);
@@ -616,7 +625,7 @@ function renderDetail(slug) {
     return;
   }
   if (FILE.slug !== slug || !qs('.detail', v)) {
-    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinEnd: '', notes: null, fresh: '', msg: {}, titling: false, pending: '' });
+    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinEnd: '', notes: null, fresh: '', msg: {}, titling: false, pending: '', fullTitle: false });
     S.detailDirty = false;
     const part = (...names) => names.map((n) => `<div data-part="${n}"></div>`).join('');
     v.innerHTML = `${part('crumbs')}<div class="detail"><div class="lift"><div class="lift-in">${part('status', 'head', 'link', 'fresh', 'shot')}</div></div>
@@ -1202,6 +1211,7 @@ $('vFile').addEventListener('click', async (e) => {
     repaint();
     qs('#vFile [data-act=title]').focus();
   } else if (act === 'notes') focusPart('notesHead');
+  else if (act === 'title-full') { FILE.fullTitle = !FILE.fullTitle; repaint(); qs('#vFile [data-act=title-full]')?.focus(); }
   else if (act === 'fresh-close') { FILE.fresh = ''; repaint(); qs('#dTitle')?.focus(); }
   else if (act === 'reload') reloadFile();
   else if (act === 'set-password') setPassword(a);
@@ -1412,6 +1422,7 @@ async function inspectFile(slug) {
   sourceRequest?.abort();
   inspector.dataset.slug = slug;
   $('inspectTitle').textContent = titleOf(a);
+  $('inspectTitle').dir = 'auto';
   $('inspectIndex').textContent = (index + 1) + ' / ' + S.shown.length;
   // One file has nothing to step to.
   $('inspectPrev').hidden = $('inspectNext').hidden = $('inspectIndex').hidden = S.shown.length < 2;

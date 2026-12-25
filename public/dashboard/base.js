@@ -889,7 +889,7 @@ function openMenu(anchor, items, label) {
   m.innerHTML = '';
   for (const it of items) {
     if (it.sep) { m.appendChild(document.createElement('hr')); continue; }
-    if (it.head) { const h = document.createElement('div'); h.className = 'mh'; h.textContent = it.head; m.appendChild(h); continue; }
+    if (it.head) { const h = document.createElement('div'); h.className = 'mh'; h.dir = 'auto'; h.textContent = it.head; m.appendChild(h); continue; }
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'mi' + (it.danger ? ' mi-danger' : '');

@@ -534,7 +534,7 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
   const moment = reduced() ? '' : opts.moment || '';
   el.className = 'result' + (moment ? ' moment-' + moment : '');
   el.innerHTML = `<div class="stage"><div class="page"><div class="pv" aria-hidden="true">${miniature(a)}</div></div>${moment === 'first' ? `<div class="stage-kiln">${kilnSvg('fed')}</div>` : ''}</div>
-    <div class="result-name"><p class="result-title">${esc(titleOf(a))}</p><p class="result-file">${esc(fileName(a))}${replaced ? ' · new version, same link' : ''}</p></div>
+    <div class="result-name"><p class="result-title" dir="auto">${esc(titleOf(a))}</p><p class="result-file">${esc(fileName(a))}${replaced ? ' · new version, same link' : ''}</p></div>
     <div class="result-acts">
       <button class="btn btn-blue" type="button" data-tcopy>${ic('copy')}Copy link</button>
       <a class="btn" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">${ic('open')}Open it</a>
@@ -553,7 +553,7 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
 function fillRow(el, a, mintedUrl, replaced) {
   const url = shareUrlFor(a, mintedUrl);
   el.className = 'slip done';
-  el.innerHTML = `<p class="result-title">${esc(titleOf(a))}</p><p class="fname">${esc(fileName(a))}${replaced ? ' · new version, same link' : ''}</p>
+  el.innerHTML = `<p class="result-title" dir="auto">${esc(titleOf(a))}</p><p class="fname">${esc(fileName(a))}${replaced ? ' · new version, same link' : ''}</p>
     <p class="result-who">${esc(whoLine(a, url))}</p>
     <div class="slip-acts"><button class="btn sm" type="button" data-tcopy>Copy link</button><a class="btn sm btn-ghost" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open it</a></div>`;
   el.dataset.url = url;

@@ -175,7 +175,7 @@ function draw(keep) {
   if (sections.waiting) waitTimer = setTimeout(() => { if (top() === v && dialog.open) draw(selected?.key); }, 100);
 }
 function drawRow(r, i) {
-  const row = node(`<div role="option" id="command-${i}" aria-selected="false"><span class="pal-ic">${ic(r.icon)}</span><span class="pal-tx"><span class="pal-name">${esc(r.label)}</span>${r.sub ? `<span class="pal-sub">${esc(r.sub)}</span>` : ''}</span></div>`);
+  const row = node(`<div role="option" id="command-${i}" aria-selected="false"><span class="pal-ic">${ic(r.icon)}</span><span class="pal-tx"><span class="pal-name" dir="auto">${esc(r.label)}</span>${r.sub ? `<span class="pal-sub">${esc(r.sub)}</span>` : ''}</span></div>`);
   if (r.meta) row.append(node(`<span class="pal-meta">${[r.meta].flat().map((m) => `<span>${esc(m)}</span>`).join('')}</span>`));
   row.classList.toggle('risky', !!r.danger);
   row.classList.toggle('current', !!r.current);

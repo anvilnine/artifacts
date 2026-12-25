@@ -286,7 +286,7 @@ let trashRequest = 0, trashRows = [];
 const trashBusy = new Set();
 const trashKey = (a) => a.slug + ' ' + a.trashedAt;
 function trashRowHtml(a) {
-  return `<li class="trash-row" data-at="${esc(trashKey(a))}"><div class="tr-what"><b>${esc(titleOf(a))}</b><p class="hint"><code>${esc(fileName(a))}</code><span>Deleted for good on ${esc(fmtDate(a.purgeAt, true))}</span></p></div>
+  return `<li class="trash-row" data-at="${esc(trashKey(a))}"><div class="tr-what"><b dir="auto">${esc(titleOf(a))}</b><p class="hint"><code>${esc(fileName(a))}</code><span>Deleted for good on ${esc(fmtDate(a.purgeAt, true))}</span></p></div>
     <div class="tr-acts"><button class="btn" type="button" data-download aria-label="Download ${esc(nameOf(a))}">${ic('download')}<span>Download</span></button><button class="btn" type="button" data-restore aria-label="Restore ${esc(nameOf(a))}">${ic('rotate')}<span>Restore</span></button><button class="btn btn-danger" type="button" data-purge aria-label="Delete permanently ${esc(nameOf(a))}">${ic('trash')}<span>Delete permanently</span></button></div></li>`;
 }
 async function purgeTrashed(a) {
@@ -797,7 +797,7 @@ function cardHtml(a) {
       <div class="thumb"><div class="pv"${live} aria-hidden="true">${pvInner(a)}</div>
         <button class="peek" type="button" data-inspect="${esc(a.slug)}" tabindex="-1" aria-label="Preview ${esc(titleOf(a))}" aria-haspopup="dialog">${ic('eye')}</button>
         ${markHtml(mark)}${pickHtml(a)}<span class="quick">${actionsHtml(a, 'btn')}</span></div>
-      <div class="name">${star(a)}<a class="ttl" data-stop tabindex="-1" href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>${fileMenuButton(a)}</div>
+      <div class="name">${star(a)}<a class="ttl" data-stop tabindex="-1" dir="auto" href="#a/${encodeURIComponent(a.slug)}">${esc(titleOf(a))}<span class="sr">${esc(sr)}</span></a>${fileMenuButton(a)}</div>
       <p class="fname"><span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>${tagsHtml(a, false, 1)}</p>
       <p class="can">${newHtml(a)}${ic(whoIcon(a))}<span class="w">${whoShort(a)}</span><span aria-hidden="true">·</span>${timeHtml(a.updatedAt)}${notesLink(a)}</p>
     </div></li>`;
@@ -809,7 +809,7 @@ function rowHtml(a) {
   const extra = mark && mark.text !== 'Password' ? `<span class="soft ${mark.tone}" title="${esc(mark.title)}">${esc(mark.text)}</span>` : '';
   return `<tr class="${S.sel.has(a.slug) ? 'sel' : ''}${a.disabled || expired(a) ? ' off' : ''}" data-s="${esc(a.slug)}" draggable="true">
       <td class="c-pick">${pickHtml(a)}</td>
-      <td class="t"><div class="l1">${star(a)}<a data-stop tabindex="-1" href="#a/${encodeURIComponent(a.slug)}" title="${esc(titleOf(a))}">${esc(titleOf(a))}</a>${newHtml(a)}${notesLink(a)}</div>
+      <td class="t"><div class="l1">${star(a)}<a data-stop tabindex="-1" dir="auto" href="#a/${encodeURIComponent(a.slug)}" title="${esc(titleOf(a))}">${esc(titleOf(a))}</a>${newHtml(a)}${notesLink(a)}</div>
         <div class="rsub"><span class="fn" title="${esc(subLine(a))}">${esc(subLine(a))}</span>${tagsHtml(a, false, 2)}</div>
         <div class="line">${who}${extra}<span aria-hidden="true">·</span>${timeHtml(a.updatedAt)}</div></td>
       <td class="c-who"><div class="who-cell">${who}</div>${extra}</td>

@@ -17,6 +17,8 @@
 /* ---- title and file name ---- */
 .title-row { display: flex; align-items: flex-start; gap: var(--s2); padding-right: var(--s8); }
 .title-row h1 { min-width: 0; overflow-wrap: anywhere; }
+.title-row h1.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.title-more { margin-top: var(--s2); }
 .title-form { display: flex; flex-wrap: wrap; gap: var(--s2); padding-right: var(--s8); }
 .title-form input[type=text] { flex: 1 1 200px; width: auto; font: var(--t-dialog); }
 .file-line { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); align-items: center; margin-top: var(--s2); color: var(--muted); font: var(--t-small); }
@@ -140,6 +142,6 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
   .lift-in { padding: var(--s4); }
   .title-row, .title-form { padding-right: var(--s6); }
   .go-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); }
-  .go-row .btn-blue { grid-column: 1 / -1; }
+  .go-row .btn-blue, .go-row [data-act=retarget] { grid-column: 1 / -1; }
   .who-can { font: var(--t-body); }
 }
