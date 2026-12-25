@@ -1042,14 +1042,14 @@ async function lookAgain(asked) {
 function mergeRows(rows) {
   const incoming = new Map(rows.filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug)).map((a) => [a.slug, a]));
   const desk = isDesk(S.route) && $('items').dataset.built === deskKey();
-  let gone = 0, answered = false, here_ = false;
+  let gone = 0, answered = false, onPage = false;
   for (const a of S.items) {
     const next = incoming.get(a.slug);
     if (!next) { gone++; continue; }
     incoming.delete(a.slug);
     if (JSON.stringify(a) === JSON.stringify(next)) continue;
     if (unreadOf(a) !== unreadOf(next)) answered = true;
-    if (S.route.name === 'file' && S.route.slug === a.slug) here_ = true;
+    if (S.route.name === 'file' && S.route.slug === a.slug) onPage = true;
     for (const key of Object.keys(a)) if (!(key in next)) delete a[key];
     Object.assign(a, next);
     if (desk) redraw(a);
@@ -1078,7 +1078,7 @@ function mergeRows(rows) {
   syncArrivals();
   syncBulk();
   // Nothing on screen to keep still: the whole page can say what is true now.
-  if (!S.items.length || (gone && !S.shown?.length) || here_) return renderAll();
+  if (!S.items.length || (gone && !S.shown?.length) || onPage) return renderAll();
   // A new answer moves its file to the front, unless someone is pointing at the files.
   if (answered && desk && !held()) renderLibrary();
   syncAnswers();
