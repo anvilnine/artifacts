@@ -2008,6 +2008,8 @@ async function copyArtifact(source, sourceSlug, targetSlug, body, keyId, handsOu
     // them. Before the meta write, so the commit marker lands on a namespace that is already
     // clean, and before flush, so git makes one commit.
     await dropOrphanObjects(storage, targetSlug, source.type);
+    // Another server can have renamed or deleted the original before it was copied.
+    if (sharedStore && !(await hasContent(targetSlug, meta))) throw changedElsewhere();
     await address.save(meta);
   }));
   await storage.flush?.();
@@ -2090,8 +2092,10 @@ async function listArtifactMetas({ trash = false, own = trash !== false } = {}, 
 // measured by what is in it. It counts as a file unless it is in Trash or a rename left it beside
 // the original.
 async function listForLimits(stored) {
-  const own = await listArtifactMetas({ trash: null }, stored);
-  const named = new Set(own.map((meta) => meta.slug));
+  const records = await listArtifactMetas({ trash: null }, stored);
+  const named = new Map(records.map((meta) => [meta.slug, meta]));
+  // An original that a rename has closed still takes up room, but it is no file of its own any more.
+  const own = records.map((meta) => (meta.renamingTo && cameFrom(meta, named.get(meta.renamingTo)) ? { ...meta, trashedAt: null } : meta));
   const others = stored.filter(({ slug }) => SLUG_RE.test(slug) && !named.has(slug)).map(({ slug, buffer }) => {
     const record = buffer.toString('utf8');
     let meta;
@@ -2443,6 +2447,7 @@ async function renameByCopy(before, meta) {
     await storage.copySlug(`${from}/versions`, `${to}/versions`, { before: inTime });
     const [clean, whole] = await Promise.all([untouched(), hasAllFiles(to, from)]);
     if (!clean || !whole) throw changedElsewhere();
+    if (meta.type === 'zip') await dropSpareSites(meta);
     await swapMeta(to, mark, done, { tag: held, inTime });
   } catch (err) {
     // Removes the copy, or goes on if the last write was stored and only its answer was lost.
@@ -2471,6 +2476,14 @@ async function renameByCopy(before, meta) {
     settleSoon(from, to);
     throw unfinished(to);
   }
+}
+
+// A zip replacement without an answer leaves two sites for a while. Only the live one moves along, or
+// nothing would ever remove the other.
+async function dropSpareSites(meta) {
+  const folders = new Set((await storage.listKeys(meta.slug)).map((key) => key.split('/').slice(0, 2).join('/')));
+  folders.delete(siteRoot(meta));
+  for (const folder of folders) if (/^site(-|$)/.test(folder.slice(meta.slug.length + 1))) await storage.deleteSlug(folder);
 }
 
 // A version that nobody may lose, at an address that a rename has closed. It stays there turned off, so
@@ -2588,6 +2601,9 @@ async function claimSlug(slug) {
     meta = await look();
     if (goneForGood(meta)) throw notFreeYet(slug);
   }
+  // The caller refuses this address. If a rename has closed it and then stopped, the wait starts here, so
+  // that it gets free. Not awaited: it needs the lock that the caller holds.
+  if (meta?.renamingTo) settleMark(slug).catch((err) => console.error('Could not settle a rename', slug, err));
   // On a shared store only after the address is taken, or this could remove the pins of a newer file.
   if (!meta && !sharedStore) await storage.deleteSlug(`${slug}/versions/pins`);
   return meta;

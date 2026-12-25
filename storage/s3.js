@@ -185,6 +185,12 @@ export async function create() {
     };
     if (guards === undefined) await learnGuards();
     inTime();
+    // This store may ignore the guard, so look first, as below.
+    if (guards === undefined) {
+      const there = await backend.head(key);
+      inTime();
+      if (onlyIf === 'new' ? there : there?.fingerprint !== onlyIf) return null;
+    }
     if (guards !== false) {
       const asked = { ...init, headers: { ...init.headers, ...guard(onlyIf) }, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) };
       for (let i = 0; ; i++) {

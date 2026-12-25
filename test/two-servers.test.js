@@ -288,6 +288,56 @@ test('the first guarded write of a server is not repeated without its guard', { 
   }
 });
 
+test('a store that has shown nothing yet is asked before a write', { skip }, async (t) => {
+  const store = await startS3({ conditional: 'ignored' });
+  t.after(() => store.stop());
+  store.noProof = true;
+  const [a, b] = await Promise.all([startServer(store.env), startServer(store.env)]);
+  t.after(() => Promise.all([a.stop(), b.stop()]));
+  const held = store.hold(({ method, key }) => method === 'PUT' && key.startsWith('_boot_probe/'));
+  const first = a.api('POST', '/api/artifacts', { slug: 'two', type: 'md', content: 'A' });
+  await held.reached;
+  assert.equal((await b.api('POST', '/api/artifacts', { slug: 'two', type: 'md', content: 'B' })).status, 201);
+  held.go();
+  assert.equal((await first).status, 409);
+  assert.equal(await text(b, 'two'), 'B');
+});
+
+test('a closed address is no file, and gets free after a publish that was refused there', { skip }, async (t) => {
+  const store = await startS3();
+  t.after(() => store.stop());
+  const [a, b] = await Promise.all([startServer(store.env), startServer({ ...store.env, ...clock, MAX_LIVE_FILES: '2' })]);
+  t.after(() => b.stop());
+  await a.api('POST', '/api/artifacts', { slug: 'one', type: 'md', content: 'ONLY COPY' });
+  const held = store.hold(({ method, key }) => method === 'PUT' && key === 'one/meta.json' && store.record('two')?.slug === 'two');
+  const renamed = a.api('PATCH', '/api/artifacts/one', { slug: 'two' }).catch(() => {});
+  await held.reached;
+  await a.stop();
+  await renamed;
+  store.drop();
+  const publish = async (slug) => (await b.api('POST', '/api/artifacts', { slug, type: 'md', content: 'new' })).status;
+  assert.equal(await publish('one'), 409);
+  assert.equal(await publish('three'), 201, 'the list shows one file, so there is room for a second');
+  assert.equal((await b.api('DELETE', '/api/artifacts/three')).status, 200);
+  await later(b);
+  // The refused one clears the address right after its answer.
+  let status;
+  for (let i = 0; i < 20 && status !== 201; i++) status = await publish('one');
+  assert.equal(status, 201);
+  assert.equal(await text(b, 'two'), 'ONLY COPY');
+});
+
+test('a copy whose original went away meanwhile is refused', { skip }, async (t) => {
+  const { store, a, b } = await twoServers(t);
+  const held = store.hold(({ method, key }) => method === 'PUT' && key === 'six/meta.json');
+  const copied = b.api('POST', '/api/artifacts/one/duplicate', { slug: 'six' });
+  await held.reached;
+  assert.equal((await a.api('PATCH', '/api/artifacts/one', { slug: 'two' })).status, 200);
+  held.go();
+  assert.equal((await copied).status, 409);
+  assert.deepEqual([...store.objects.keys()].filter((key) => key.startsWith('six/')), []);
+});
+
 test('a zip record that lands late does not break the site that came after it', { skip }, async (t) => {
   const { store, server } = await oneServer(t);
   const zip = (method, path, ...names) => server.api(method, path, site(...names), ZIP);
@@ -311,6 +361,10 @@ test('a zip record that lands late does not break the site that came after it', 
   assert.equal(await page(server, 'one'), 'index.html second.txt');
   late.write();
   assert.equal(await page(server, 'one'), 'index.html last.txt');
+  // A rename takes only the live site along. Nothing would remove the other one there.
+  assert.equal((await server.api('PATCH', '/api/artifacts/one', { slug: 'two' })).status, 200);
+  assert.equal(await page(server, 'two'), 'index.html last.txt');
+  assert.equal(new Set([...store.objects.keys()].filter((key) => key.startsWith('two/site')).map((key) => key.split('/')[1])).size, 1);
 });
 
 test('a rename that is refused because the file was deleted leaves nothing', { skip }, async (t) => {
