@@ -193,7 +193,7 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `storage_blocked` | 409 | The address leads outside the storage folder, usually through a symlink. |
 | `expiry_passed` | 409 | The expiry of a pin passed while it was being saved. |
 | `pin_limit` | 409 | The file has 10 pins, or its pins would take more than 32 MiB. |
-| `preview_blocked` | 409 | Automatic previews are off, cannot draw this type here, or an uploaded picture is in the way. |
+| `preview_blocked` | 409 | Automatic previews are off, or an uploaded picture is in the way. |
 | `project_not_empty` | 409 | The project still has files. |
 | `setup_closed` | 409 | The server already has an admin account or keys. |
 | `setup_needed` | 409 | The server has no admin account yet. |

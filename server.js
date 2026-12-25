@@ -84,7 +84,7 @@ import { qrPng, qrSvg } from './lib/qr.js';
 import {
   AUTO_PREVIEW_TYPES, PREVIEW_MAX_BYTES, PREVIEW_TYPES, RENDER_TIMEOUT_MS,
   cleanPreview, createSerialQueue, findChromium, isFlatPng, killRenderers, mediaType, parseAllowHosts, previewKey,
-  renderScreenshot, renderWithFallback, shellCanRender, sniffImageType, sweepRenderDirs,
+  renderScreenshot, renderWithFallback, sniffImageType, sweepRenderDirs,
 } from './lib/preview.js';
 import {
   PDF_MAX_BYTES,
@@ -2360,7 +2360,8 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt, card, hands
     if (changes.password === null) delete meta.password;
     else meta.password = changes.password;
   }
-  if (changes.rotateToken) meta.tokenEpoch = (meta.tokenEpoch ?? 0) + 1;
+  // A rename ends the links as well. Without this they would work again after a rename back.
+  if (changes.rotateToken || (renaming && meta.tokenEpoch !== undefined)) meta.tokenEpoch = (meta.tokenEpoch ?? 0) + 1;
 
   // A new address, a new link and an expiry end the pinned copies for good. Turning the file off
   // ends them too, and turning it on again within ten minutes brings them back.
@@ -4607,7 +4608,7 @@ function fromLoopback(req) {
 
 function autoPreviewable(meta) {
   return Boolean(PREVIEW_CHROMIUM) && AUTO_PREVIEW_TYPES.has(meta.type)
-    && shellCanRender(meta.type, PREVIEW_ALLOW.hosts) && meta.preview?.source !== 'upload';
+    && meta.preview?.source !== 'upload';
 }
 
 // Called on a content write, before meta.json is written. Keeps an uploaded preview. Marks an
@@ -4868,9 +4869,6 @@ app.post('/api/artifacts/:slug/preview/refresh', requireAuth('publish'), async (
     const meta = await previewTarget(slug);
     if (!AUTO_PREVIEW_TYPES.has(meta.type)) {
       throw new ApiError(400, `a ${meta.type} artifact has no automatic preview; upload one instead`);
-    }
-    if (!shellCanRender(meta.type, PREVIEW_ALLOW.hosts)) {
-      throw new ApiError(409, `a ${meta.type} artifact needs a CDN host PREVIEW_ALLOW_HOSTS leaves out, so it is not rendered; upload a preview instead`, 'preview_blocked');
     }
     if (meta.preview?.source === 'upload') {
       throw new ApiError(409, 'this artifact has an uploaded preview; delete it first to use an automatic one', 'preview_blocked');
