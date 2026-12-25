@@ -598,7 +598,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
     </div>
     <div id="srcFile">
       <div class="drop" id="newDrop"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>
-        <p class="picked" id="picked" hidden></p><p class="hint" id="pickHint">Drag files here, or</p>
+        <ul class="picked-list" id="picked" aria-label="Chosen files" hidden></ul><p class="hint" id="pickHint">Drag files here, or</p>
         <label class="btn"><input type="file" id="fileIn" class="sr" multiple aria-describedby="fileErr" accept=".html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa,.dmg,.pkg,.msix,.deb">Choose files</label>
         <p class="hint" id="typeHint">HTML, Markdown, React, BPMN, PDF (7 MB), a zipped site (50 MB), or an app build (APK, AAB, IPA, DMG, PKG, MSIX, DEB).</p></div>
       <p class="err" id="fileErr" role="alert"></p>

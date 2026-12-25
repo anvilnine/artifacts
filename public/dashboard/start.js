@@ -190,7 +190,9 @@ function publishFiles(files, at) {
     if (why) bad.push({ name: file.name, why }); else specs.push(fileSpec(file, fields));
   }
   if (!specs.length) return refuse(bad.map((b) => b.why).join(' '));
-  runPublishes(specs, false, bad);
+  // Some can go and some cannot: the list is shown first, and nothing is published by itself.
+  if (bad.length) return openNew({ files: [...files] });
+  runPublishes(specs);
   slipIn(specs.map((s) => s.name), at);
 }
 // The file is in your hand at once: a slip of paper where it was let go, then on its way in.
