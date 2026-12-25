@@ -5,7 +5,7 @@
 ### Before you upgrade
 
 - Update the server before the CLI and your scripts. The new CLI stops when an older server cannot do what an option asks.
-- Some requests that used to succeed now return `409`: a change with an old `updatedAt`, `createdAt` or revision, a ZIP replacement of a site in Trash, and a delete of a file with a damaged record. The answer has a `reason` such as `artifact_in_trash`, `record_damaged` or `rename_unfinished`. [All reasons](docs/api.md).
+- Some requests that used to succeed now return `409`: a change with an old `updatedAt`, `createdAt` or revision, a ZIP replacement of a site in Trash, and a delete of a file with a damaged record. The answer has a `code` such as `changed_elsewhere`, `content_changed`, `artifact_in_trash` or `record_damaged`. [All codes](docs/api.md).
 - `artifacts publish` and `artifacts update` print the revision of a single file on stderr. The link stays alone on stdout.
 - Take a complete copy of your storage first. If you go back to 1.9.2, [only read there](docs/deploy.md#go-back-to-an-older-version).
 

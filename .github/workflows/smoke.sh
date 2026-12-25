@@ -182,8 +182,8 @@ stamp=$(curl -sf -X PATCH "$item?updatedAt=$old" -H "$AUTH" -H "$JSON" -d '{"tit
 for method in PATCH POST DELETE; do
   path="$item"
   if [ "$method" = POST ]; then path="$item/trash"; fi
-  code=$(curl -s -o /dev/null -w '%{http_code}' -X "$method" "$path?updatedAt=$old" -H "$AUTH" -H "$JSON" -d '{"title":"Stale"}')
-  expect_code 409 "$code" "stale $method"
+  out=$(curl -s -w '%{http_code}' -X "$method" "$path?updatedAt=$old" -H "$AUTH" -H "$JSON" -d '{"title":"Stale"}')
+  case "$out" in *'"code":"changed_elsewhere"}409') ;; *) fail "stale $method: $out" ;; esac
 done
 [ "$(list_field ci-stamp title)" = Keep ] || fail "a stale write changed or removed the file"
 curl -sf -X POST "$item/trash?updatedAt=$stamp" -H "$AUTH" >/dev/null
@@ -236,7 +236,8 @@ try {
   assert.equal(before.expiresAt, expiresAt);
   const stale = await save(second, 'stale', { type: 'html', visibility: 'public', expiresAt: null });
   assert.equal(stale.status, 409);
-  assert.equal((await stale.json()).currentRevision, b.revision);
+  const refused = await stale.json();
+  assert.deepEqual([refused.code, refused.currentRevision], ['content_changed', b.revision]);
   assert.deepEqual(await row(), before);
   assert.deepEqual(await get(item + '/versions'), history);
   const link = new URL(url);
@@ -1561,10 +1562,10 @@ for route in source link; do
   code=$(curl -s -o /dev/null -w '%{http_code}' "$trash_item/$route" -H "$AUTH")
   expect_code 404 "$code" "trashed $route unavailable"
 done
-code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$trash_body")
-expect_code 409 "$code" "Trash reserves the slug"
-code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$trash_item" -H "$AUTH" -H "$JSON" -d '{"content":"replacement","type":"html"}')
-expect_code 404 "$code" "replace cannot overwrite Trash"
+out=$(curl -s -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$trash_body")
+case "$out" in *'"code":"name_taken"}409') ;; *) fail "Trash reserves the slug: $out" ;; esac
+out=$(curl -s -w '%{http_code}' -X PUT "$trash_item" -H "$AUTH" -H "$JSON" -d '{"content":"replacement","type":"html"}')
+case "$out" in *'"code":"artifact_in_trash"}404') ;; *) fail "replace cannot overwrite Trash: $out" ;; esac
 code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$trash_row?trashedAt=2000-01-01T00:00:00.000Z" -H "$AUTH")
 expect_code 409 "$code" "stale Trash view cannot delete a later copy"
 curl -sf -X POST "$trash_row/restore?trashedAt=$stamp" -H "$AUTH" > /dev/null
@@ -2676,7 +2677,7 @@ cmp -s "$APP_DL" "$APP_FIXTURE" || fail "the apk download is not the uploaded fi
 # This server makes no APK from a bundle, so the install check refuses one and the APK stays up.
 out=$(curl -s -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-apk/app/installable" \
   -H "$AUTH" --data-binary "@$REPO_DIR/test/fixtures/app/sample.aab")
-case "$out" in *'"reason":"build_not_installable"}422') ;; *) fail "the install check took an aab: $out" ;; esac
+case "$out" in *'"code":"build_not_installable"}422') ;; *) fail "the install check took an aab: $out" ;; esac
 curl -sf -o "$APP_DL" "$BASE/a/ci-apk/app.apk" || fail "a refused build took the last one down"
 cmp -s "$APP_DL" "$APP_FIXTURE" || fail "a refused build changed the last one"
 rm "$APP_DL"

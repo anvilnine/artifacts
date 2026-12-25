@@ -60,7 +60,7 @@ import { createConfigStore } from './lib/config.js';
 import { createFeedback, httpUrl } from './lib/feedback.js';
 import { START_MARKS, createStartStore } from './lib/getting-started.js';
 import { fileName, guessArtifactTitle } from './lib/artifact-title.js';
-import { ApiError, clientFacingError, refusal } from './lib/errors.js';
+import { ApiError, clientFacingError } from './lib/errors.js';
 import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
 import { searchArtifacts } from './lib/search.js';
 import { artifactExpired } from './lib/expiry.js';
@@ -860,7 +860,7 @@ async function readStoredMeta(slug, { strict = false } = {}) {
 
 // A record that names another file says nothing about the content beside it, so nothing replaces that.
 function assertOwnRecord(slug, meta) {
-  if (meta.slug !== slug) throw refusal(409, `The record of "${slug}" names another file. Back up the folder, then correct "slug" in ${slug}/meta.json in storage.`, 'record_damaged');
+  if (meta.slug !== slug) throw new ApiError(409, `The record of "${slug}" names another file. Back up the folder, then correct "slug" in ${slug}/meta.json in storage.`, 'record_damaged');
 }
 
 // One 404 shape for every serve-path miss (missing, disabled, locked-private, wrong slug)
@@ -1033,13 +1033,13 @@ async function saveZipArtifact(buffer, input, replace) {
 }
 
 function missingArtifact(slug) {
-  return refusal(404, `slug "${slug}" not found`, 'artifact_not_found');
+  return new ApiError(404, `slug "${slug}" not found`, 'artifact_not_found');
 }
 
 // A record that does not parse is no proof that the file is gone.
 async function refuseDamaged(slug) {
   if (await storage.getBuffer(`${slug}/meta.json`)) {
-    throw refusal(409, `The record of "${slug}" is damaged. Repair or remove ${slug}/meta.json in storage.`, 'record_damaged');
+    throw new ApiError(409, `The record of "${slug}" is damaged. Repair or remove ${slug}/meta.json in storage.`, 'record_damaged');
   }
 }
 
@@ -1050,7 +1050,7 @@ async function noArtifact(slug) {
   if (!meta && stoppedRenames.has(slug)) return unfinished(stoppedRenames.get(slug));
   if (!meta || trashDeadline(meta.trashedAt) <= Date.now()) return missingArtifact(slug);
   if (stoppedRename(meta, slug)) return unfinished(slug);
-  return refusal(404, `slug "${slug}" not found`, meta.trashedAt === undefined ? 'record_damaged' : 'artifact_in_trash');
+  return new ApiError(404, `slug "${slug}" not found`, meta.trashedAt === undefined ? 'record_damaged' : 'artifact_in_trash');
 }
 
 async function storeZipArtifact(buffer, finalSlug, input, replace) {
@@ -1060,7 +1060,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace) {
   // Only a free address can authorize a create. claimSlug finishes an expired delete on POST.
   const existing = replace && trashDeadline(stored?.trashedAt) <= Date.now() ? null : stored;
   if (replace && existing?.trashedAt !== undefined) {
-    throw refusal(409, 'This address is in Trash. Restore it or choose another slug.', 'artifact_in_trash');
+    throw new ApiError(409, 'This address is in Trash. Restore it or choose another slug.', 'artifact_in_trash');
   }
   if (replace && existing && !zipSites.visible(finalSlug, existing)) throw new ApiError(409, 'invalid site record');
   if (replace && existing && existing.type !== 'zip') throw new ApiError(400, 'only a zip site can be replaced with a zip');
@@ -1323,7 +1323,7 @@ const isExpired = artifactExpired;
 // A replace keeps a file disabled or expired. The answer says so, or a script would announce a dead link.
 const hiddenState = (meta) => ({ ...(meta.disabled && { disabled: true }), ...(isExpired(meta) && { expired: true }) });
 
-// Its own code, because a full library answers 409 too.
+// The one 409 that another name can solve. A client may try again under another name for this code only.
 const nameTaken = (slug) => new ApiError(409, `slug "${slug}" already exists`, 'name_taken');
 
 // Writes to one slug run one at a time, and one chained write gets WRITE_CEILING_MS to come
@@ -1342,7 +1342,7 @@ function nextUpdatedAt(meta) {
 // createdAt tells apart two files that held one slug in turn, also when their stamps match.
 function checkUpdatedAt(meta, expected, createdAt) {
   if ((expected !== undefined && expected !== meta.updatedAt) || (createdAt !== undefined && createdAt !== meta.createdAt)) {
-    throw new ApiError(409, 'This file changed somewhere else. Reload before changing it.');
+    throw new ApiError(409, 'This file changed somewhere else. Reload before changing it.', 'changed_elsewhere');
   }
 }
 
@@ -2228,11 +2228,11 @@ async function settleMark(slug) {
 
 // Under the lock, for a mark that appeared or could not be settled.
 const stoppedRenames = new Map(); // old slug -> new slug, for a file that waits at the new one
-const unfinished = (to) => refusal(409, `A rename to "${to}" has not finished. Try again at that address in a minute.`, 'rename_unfinished');
+const unfinished = (to) => new ApiError(409, `A rename to "${to}" has not finished. Try again at that address in a minute.`, 'rename_unfinished');
 async function checkSettled(slug, meta) {
   if (stoppedRename(meta, slug)) throw unfinished(slug);
   if (meta.slug === slug && meta.renamingTo && stoppedRename(await readStoredMeta(meta.renamingTo), meta.renamingTo)) {
-    throw new ApiError(409, 'An earlier rename of this file is still being cleaned up. Try again in a moment.');
+    throw new ApiError(409, 'An earlier rename of this file is still being cleaned up. Try again in a moment.', 'rename_unfinished');
   }
 }
 
@@ -2265,7 +2265,7 @@ async function changeTrash(slug, action, expected, createdAt) {
       else seedTokenEpoch(meta);
     } else {
       if ((action === 'delete' || expected !== undefined) && expected !== meta.trashedAt) {
-        throw new ApiError(409, 'Trash changed. Reload and try again.');
+        throw new ApiError(409, 'Trash changed. Reload and try again.', 'changed_elsewhere');
       }
       if (action === 'delete') {
         await removeArtifact(slug);
@@ -4689,7 +4689,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
         return await countFailure(saveArtifact(args, { replace: true, keyId, card: true }));
       } catch (err) {
         if (!(err instanceof RevisionConflict)) throw err;
-        const conflict = { status: 409, error: err.message, currentRevision: err.currentRevision };
+        const conflict = { status: 409, error: err.message, code: err.code, currentRevision: err.currentRevision };
         return { isError: true, content: [{ type: 'text', text: JSON.stringify(conflict) }] };
       }
     },
@@ -5131,9 +5131,8 @@ app.use((err, req, res, next) => {
       const limit = /^body too large: the (.+)$/.exec(message)?.[1];
       message = `${name} is too large. ${limit ? `The ${limit}. ` : ''}${tip}`;
     }
-    if (err instanceof RevisionConflict) return res.status(409).json({ error: message, currentRevision: err.currentRevision });
     return res.status(answer.status).json({
-      error: message, ...(answer.code && { code: answer.code }), ...(err instanceof ApiError && err.reason && { reason: err.reason }),
+      error: message, ...(answer.code && { code: answer.code }), ...(err instanceof RevisionConflict && { currentRevision: err.currentRevision }),
     });
   }
   console.error(err);

@@ -47,7 +47,7 @@ test('nothing replaces a file whose record names another one', async (t) => {
     await server.api('PUT', '/api/artifacts/build/app', fixture('sample.apk')),
     await server.api('PUT', '/api/artifacts/build/app/installable', fixture('sample.apk')),
   ];
-  for (const res of answers) assert.deepEqual([res.status, (await res.json()).reason], [409, 'record_damaged']);
+  for (const res of answers) assert.deepEqual([res.status, (await res.json()).code], [409, 'record_damaged']);
   assert.equal(await readFile(at('notes', 'source.md'), 'utf8'), 'notes');
   assert.equal(await readFile(at('build', 'meta.json'), 'utf8'), before);
   assert.equal((await server.api('PUT', '/api/artifacts/other', { type: 'md', content: 'new' })).status, 200);

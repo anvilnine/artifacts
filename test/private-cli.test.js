@@ -61,13 +61,13 @@ test('CLI replaces a zip with one PUT and sends link lifetimes to the right endp
 
 test('upsert creates only on a confirmed miss and keeps create settings off the PUT', async (t) => {
   const requests = [];
-  let reason;
+  let code;
   const server = createServer((req, res) => {
     requests.push([req.method, req.url]);
     req.resume();
     if (req.method === 'PUT') {
       res.writeHead(404);
-      res.end(JSON.stringify({ error: 'missing', reason }));
+      res.end(JSON.stringify({ error: 'missing', code }));
     } else {
       res.writeHead(201);
       res.end(JSON.stringify({ slug: 'demo', url: 'https://example.test/a/demo/', visibility: 'public', files: 1 }));
@@ -85,7 +85,7 @@ test('upsert creates only on a confirmed miss and keeps create settings off the 
   await assert.rejects(deploy(), (err) => err.code === 1 && JSON.parse(err.stdout).status === 404);
   const put = ['PUT', `/api/artifacts/demo/zip?filename=${basename(dir)}`];
   assert.deepEqual(requests, [put]);
-  reason = 'artifact_not_found';
+  code = 'artifact_not_found';
   const { stdout } = await deploy();
   assert.equal(JSON.parse(stdout).visibility, 'public');
   assert.deepEqual(requests.slice(1), [

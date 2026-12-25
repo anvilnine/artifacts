@@ -220,19 +220,19 @@ async function api(method, apiPath, { body, contentType, auth = true, onHeaders,
     let detail;
     try { detail = JSON.parse(text); } catch {}
     // An older server or a proxy can return 404 without confirming a free address.
-    const missing = res.status === 404 && detail?.reason === 'artifact_not_found';
+    const missing = res.status === 404 && detail?.code === 'artifact_not_found';
     if (allowMissing && missing) return null;
     if (allowMissing && res.status === 404) {
       fail('404 without confirmation that the slug is free. Check the server URL and version before retrying --upsert.', 404, detail);
     }
     // An older server has no route for a checked build, so it stored nothing.
-    if (res.status === 404 && !detail?.reason && opts['require-installable']) {
+    if (res.status === 404 && !detail?.code && opts['require-installable']) {
       fail('this server is too old to check --require-installable. Nothing was uploaded. Update the server, or upload without the option.', 404);
     }
     if (!opts.json && [401, 403].includes(res.status)) failResponse(res, text);
     const status = `${res.status} ${res.statusText}`;
     let message = opts.json ? detail?.error || status : `${status}: ${text.trim()}`;
-    if (detail?.reason === 'build_not_installable') message = message.replace('Send it to the /app route without /installable', 'Upload it without --require-installable');
+    if (detail?.code === 'build_not_installable') message = message.replace('Send it to the /app route without /installable', 'Upload it without --require-installable');
     fail(message, res.status, detail, missing ? 3 : 1);
   }
   onHeaders?.(res.headers);
@@ -290,7 +290,7 @@ function isZip(bytes) {
 function fail(message, status = null, detail, code = 1) {
   if (opts.json) {
     printJson({
-      error: message, status, code: detail?.code, reason: detail?.reason, currentRevision: detail?.currentRevision,
+      error: message, status, code: detail?.code, currentRevision: detail?.currentRevision,
       ...(stored && { stored: true, slug: stored.slug, url: stored.url }),
     });
     process.exit(code);

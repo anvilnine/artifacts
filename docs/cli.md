@@ -86,7 +86,7 @@ With a key set, `source` reads through the API, so private files work and a zip 
 
 `--require-installable` on `publish` or `update` refuses an IPA or AAB that the server knows cannot
 install from its page, such as an IPA with an expired profile. The current build stays up. The
-command exits 1, and `--json` gives `reason: build_not_installable`:
+command exits 1, and `--json` gives `code: build_not_installable`:
 
 ```bash
 artifacts update kiln-beta build/ios/ipa/Kiln.ipa --require-installable
@@ -249,25 +249,25 @@ stored and its link does not open. A delete returns `deleted`. Keep the result p
 access token.
 
 Errors include `error` and the HTTP `status` (`null` for local or network
-failures). Some errors also give a `reason` or `currentRevision`. If the file was
+failures). Some errors also give a `code` or `currentRevision`. If the file was
 stored and a later step failed, such as the notes or the preview image, the error
 has `stored: true` with the `slug` and `url`. Do not upload it again as a new file.
 
 ```json
-{"error":"slug \"pr-42\" not found","status":404,"reason":"artifact_not_found"}
+{"error":"slug \"pr-42\" not found","status":404,"code":"artifact_not_found"}
 ```
 
 Exit 0 means success. Exit 3 means the server confirmed the artifact was
 missing. Plain `update`, `delete` and `deploy --replace` use the same exit codes.
 Other failures exit 1, including a file in Trash, a damaged record and a 404 from a
-proxy or an older server that gives no reason.
+proxy or an older server that gives no code.
 
 ```sh
 result=$(artifacts deploy dist --slug pr-42 --upsert --visibility private --json)
 ```
 
 `--upsert` requires a slug. It replaces a ZIP site, then tries one create
-only if the replacement returned 404 with `reason: artifact_not_found`.
+only if the replacement returned 404 with `code: artifact_not_found`.
 The create uses the requested visibility and other settings. Replacement
 keeps the current settings. Only `--ttl` applies to both returned links.
 A site in Trash returns 409 (`artifact_in_trash`). Restore it or choose

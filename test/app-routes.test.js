@@ -181,7 +181,7 @@ test('app builds: upload, page, private install flow, replace and refusals', asy
   const expired = makeIpa({ profile: { kind: 'adhoc', expiresAt: '2020-01-01T00:00:00Z' } });
   const refused = await guarded('kiln-ipa', expired);
   assert.equal(refused.status, 422);
-  assert.equal((await refused.json()).reason, 'build_not_installable');
+  assert.equal((await refused.json()).code, 'build_not_installable');
   assert.equal((await guarded('kiln-ipa', expired, 'app/installed')).status, 404);
   assert.equal((await guarded('kiln-ipa', expired, 'app/installable/')).status, 422);
   assert.equal(await state(), kept);
@@ -267,7 +267,7 @@ fs.copyFileSync(args[args.indexOf('-jar') + 1], value('--output'));
   assert.equal((await srv.api('PUT', '/api/artifacts/bundle/app', aab)).status, 500);
   const broken = await srv.api('PUT', guard, aab);
   assert.equal(broken.status, 422);
-  assert.equal((await broken.json()).reason, 'build_not_installable');
+  assert.equal((await broken.json()).code, 'build_not_installable');
   assert.deepEqual(Buffer.from(await (await fetch(`${srv.base}${apkUrl}`)).arrayBuffer()), apk);
 
   const copy = await srv.api('POST', '/api/artifacts/bundle/duplicate', { slug: 'bundle-copy', visibility: 'public' });
