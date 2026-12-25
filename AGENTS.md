@@ -31,6 +31,8 @@ npm ci                 # once per checkout
 npm run check          # unit tests + smoke.sh on a throwaway server, ~20s. The gate.
 npm run check -- unit  # unit only, ~5s, for the inner loop
 node --test --test-name-pattern="<name>" test/<file>.test.js   # one test
+node scripts/preview.mjs               # throwaway server with made-up files, for design work
+node scripts/preview.mjs --shots .tmp/shots   # screenshots of every screen; lists overflows and console errors
 npm run clean          # kill this repo's servers, delete .tmp/ and merged worktrees/branches
 npm run clean -- -n    # dry run
 ```

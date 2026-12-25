@@ -52,5 +52,8 @@
   },
   "overrides": {
     "qs": "^6.17.1"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
   }
 }
