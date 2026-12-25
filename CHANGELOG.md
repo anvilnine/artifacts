@@ -143,6 +143,7 @@
 
 - **A password says what it does not cover before you set it.** With pinned links on a file, the form says they keep opening without the password, and shows them.
 - Times in the sentences about a reviewer's link are written like every other time on the page.
+- With large text, the labels at the bottom of a phone grow too and take two lines.
 - With large text, the lines of a search result no longer run into each other.
 - Connect, Settings and Trash show their heading at once on a slow line.
 - A pinned link that ended keeps its line for 30 days, says when nobody answered, and makes a new one under the same name.
