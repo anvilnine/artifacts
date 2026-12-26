@@ -3,11 +3,15 @@
 //   node scripts/check-access.mjs sign-out     # the sections named
 //   BROWSER=webkit node scripts/check-access.mjs
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import * as playwright from 'playwright-core';
 import { startServer } from '../test/helpers/server.js';
 
 const engine = process.env.BROWSER || 'chromium';
 const ADMIN = { username: 'owner', password: 'owner-password-1234' };
+const fixture = (name) => new URL('../test/fixtures/' + name, import.meta.url);
+// One blank page, the least a viewer will draw.
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF');
 const DESK = { width: 1280, height: 800 };
 const PHONE = { width: 390, height: 844 };
 
@@ -50,6 +54,67 @@ const focused = (page) => page.evaluate(() => {
   const el = document.activeElement;
   return el && el !== document.body ? (el.getAttribute('aria-label') || el.innerText || el.value || el.id || el.tagName).replace(/\s+/g, ' ').trim() : '';
 });
+
+// In the forced colours of Windows, shadows and fills are gone. What is left in the page, run in it:
+// the fields and buttons with no edge, and the chosen things that look like the ones beside them.
+function unmarked() {
+  const style = (el, part) => getComputedStyle(el, part);
+  const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2 && style(el).visibility !== 'hidden' && !el.closest('[hidden], [inert]'); };
+  // A radio or a box nobody sees is drawn by what follows it.
+  const face = (el) => (el.matches('input') && style(el).opacity === '0' ? el.nextElementSibling || el.closest('label') : el);
+  const line = (s, side) => parseFloat(s[`border${side}Width`]) > 0 && s[`border${side}Style`] !== 'none';
+  const marked = (el) => {
+    const s = style(el);
+    if (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) return true;
+    if (el.matches('input, select, textarea')) return line(s, 'Bottom') || s.appearance !== 'none';
+    return ['Top', 'Bottom', 'Left', 'Right'].every((side) => line(s, side)) || s.textDecorationLine.includes('underline');
+  };
+  const name = (el) => `${el.parentElement?.className || el.parentElement?.id} > ${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${[...el.classList].slice(0, 2).map((c) => '.' + c).join('')} "${(el.getAttribute('aria-label') || el.innerText || el.value || '').trim().slice(0, 24)}"`;
+  const found = [];
+  const scope = document.querySelector('dialog[open]') || document;
+  for (const el of scope.querySelectorAll('button, input:not([type=hidden]):not([type=file]), select, textarea, summary, a.btn, a.main-btn, a.line-btn')) {
+    // Rows of a menu, a list of choices or the navigation are read as a list, not one by one.
+    if (el.closest('nav, [role=menu], [role=listbox], [role=tree], [role=tablist], .tree')) continue;
+    // An option in a boxed group is seen by the box and its place in it.
+    const box = el.closest('.seg');
+    if (box && marked(box)) continue;
+    const at = face(el);
+    if (shown(at) && !marked(at)) found.push('no edge: ' + name(at));
+  }
+  // What tells a chosen thing from the next one: its fill, its edge, its weight or a sign before it.
+  const looks = (el) => [el, el.querySelector('svg')].filter(Boolean).map((n) => {
+    const s = style(n);
+    return [s.backgroundColor, s.backgroundImage, s.color, s.borderTopStyle, s.borderTopWidth, s.borderTopColor, s.borderBottomWidth, s.borderBottomColor, s.outlineStyle, s.textDecorationLine, s.fontWeight, style(n, '::before').content].join();
+  }).join() + [...el.querySelectorAll('svg')].map((n) => style(n).display).join();
+  for (const el of scope.querySelectorAll('input:checked, [aria-pressed=true], [aria-selected=true], [aria-current=page], [role=tab][aria-selected=true]')) {
+    const at = face(el);
+    if (!shown(at) || (at === el && el.matches('input') && style(el).appearance !== 'none')) continue;
+    const group = el.matches('input') ? [...scope.querySelectorAll(`input[name="${el.name}"]`)]
+      : el.hasAttribute('aria-selected') ? [...(el.closest('[role=listbox], [role=tablist]') || el.parentElement).querySelectorAll('[role=option], [role=tab]')]
+        : el.hasAttribute('aria-current') ? [...el.closest('nav').querySelectorAll('a')] : [...el.parentElement.children];
+    // With the theme's colours let through, the fill has to be the system's own or it may not be seen.
+    if (style(at).forcedColorAdjust === 'none') {
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.cssText = 'forced-color-adjust:none;background:Highlight';
+      const highlight = style(probe).backgroundColor;
+      probe.remove();
+      if (style(at).backgroundColor !== highlight) found.push('chosen without the highlight: ' + name(at));
+    }
+    let same;
+    if (el.hasAttribute('aria-pressed') && !group.some((n) => n !== el && n.hasAttribute('aria-pressed'))) {
+      // A switch on its own is compared with itself, switched off.
+      const on = looks(at);
+      el.setAttribute('aria-pressed', 'false');
+      same = looks(at) === on;
+      el.setAttribute('aria-pressed', 'true');
+    } else {
+      const other = group.map(face).find((n) => n !== at && shown(n) && !n.matches(':checked, [aria-pressed=true], [aria-selected=true], [aria-current=page]'));
+      same = !!other && looks(at) === looks(other);
+    }
+    if (same) found.push('chosen looks the same: ' + name(at));
+  }
+  return found;
+}
 
 const sections = {
   // A shared computer: the next person learns nothing from a session that ended.
@@ -284,6 +349,82 @@ const sections = {
       assert.deepEqual(await page.evaluate(() => [scrollY, document.body.scrollTop, document.documentElement.scrollHeight <= innerHeight]), [0, 0, true], `${width}x${height}: the page moved`);
       await page.context().close();
     }
+  },
+
+  async 'forced-colours'() {
+    const made = await publish('seen-colours', 'Seen colours', { visibility: 'private' });
+    await publish('binned', 'Binned');
+    await api('POST', '/api/artifacts/binned/trash', {});
+    await publish('asks-password', 'Asks password', { visibility: 'password', password: 'menu-password-1' });
+    const link = (await pin(made, { name: 'For the client' })).url;
+    await answer(link, { decision: 'needs-changes', note: 'Bigger prices' });
+    await api('POST', '/api/artifacts', { slug: 'seen-diagram', type: 'bpmn', content: await readFile(fixture('bpmn/order-pools.bpmn'), 'utf8'), visibility: 'public' });
+    await api('POST', '/api/artifacts/app?slug=seen-app&visibility=public', await readFile(fixture('app/sample.apk')), { 'Content-Type': 'application/octet-stream' });
+    await api('POST', '/api/artifacts', { slug: 'seen-pdf', type: 'pdf', content: PDF.toString('base64'), visibility: 'public' });
+    const bad = new Set();
+    for (const [size, scheme] of [[DESK, 'dark'], [PHONE, 'light']]) {
+      const page = await open({ viewport: size, forcedColors: 'active', colorScheme: scheme, hasTouch: size === PHONE });
+      const look = async (where) => {
+        await page.waitForTimeout(250);
+        for (const what of await page.evaluate(unmarked)) bad.add(`${where}: ${what}`);
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/forced-${where.replace(/\W+/g, '-')}-${size.width}.png` });
+      };
+      await page.goto(server.base + '/');
+      await page.waitForSelector('#lockUser');
+      await look('sign in');
+      await signIn(page);
+      await page.waitForSelector('#items [data-s]');
+      await look('library');
+      await page.evaluate(() => { S.view = 'list'; renderAll(); });
+      await look('library as a list');
+      await page.evaluate(() => { S.view = 'grid'; renderAll(); toggleSelect(S.shown[0]); });
+      await look('a file selected');
+      await page.evaluate(() => clearSelection());
+      await page.locator('[data-new]').filter({ visible: true }).first().click();
+      await look('new file');
+      await page.locator('#dNew input[name=src][value=paste]').check({ force: true });
+      await look('new file, pasted');
+      await page.keyboard.press('Escape');
+      await page.locator('[data-commands]').filter({ visible: true }).first().click();
+      await page.waitForSelector('#dCommands [role=option]');
+      await look('search or run');
+      await page.keyboard.press('Escape');
+      for (const [hash, ready] of [['#a/seen-colours', '#pinsHead'], ['#settings', '#setNav a'], ['#settings/you', '#pwForm'], ['#settings/sharing', '#frameState'], ['#settings/brand', '#brandSave'], ['#settings/files', '#exportBtn'], ['#connect', '#vConnect .con'], ['#trash', '#trashList .trash-row'], ['#a/asks-password', '#accessHead']]) {
+        await page.goto(`${server.base}/${hash}`);
+        await page.waitForSelector(ready, { state: 'attached' });
+        await page.waitForTimeout(500);
+        await look(hash);
+      }
+      await page.evaluate(() => toast('Saved.'));
+      await look('a message');
+      await page.goto(server.base + '/connect');
+      await page.waitForSelector('#code', { state: 'attached' });
+      await look('the page for a terminal code');
+      await page.goto(link);
+      await page.waitForSelector('#answerOpen');
+      await look('client page');
+      await page.click('#answerOpen');
+      await page.click('.choice[data-decision="looks-good"]');
+      await look('answer sheet');
+      await page.click('#answerSend');
+      await page.waitForSelector('#answerSent:not([hidden])');
+      await look('answer sent');
+      await page.click('#answerDone');
+      await page.click('#more');
+      await look('client menu');
+      // Signed out, as a visitor comes.
+      await page.context().close();
+      const visitor = await open({ viewport: size, forcedColors: 'active', colorScheme: scheme, hasTouch: size === PHONE, userAgent: 'Mozilla/5.0 (Linux; Android 14)' });
+      for (const [slug, where] of [['asks-password', 'password page'], ['seen-diagram', 'diagram'], ['seen-pdf', 'PDF'], ['seen-app', 'app install page'], ['nothing-here', 'link that does not work']]) {
+        await visitor.goto(`${server.base}/a/${slug}`);
+        await visitor.waitForLoadState('load');
+        await visitor.waitForTimeout(600);
+        for (const what of await visitor.evaluate(unmarked)) bad.add(`${where}: ${what}`);
+        if (process.env.SHOTS) await visitor.screenshot({ path: `${process.env.SHOTS}/forced-${where.replace(/\W+/g, '-')}-${size.width}.png` });
+      }
+      await visitor.context().close();
+    }
+    assert.deepEqual([...bad], []);
   },
 };
 

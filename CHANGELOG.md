@@ -28,6 +28,7 @@
 - After **Undo** the focus is on the file that came back, and after **Back** it is on the file that was open, at the same place in the list.
 - Tab goes from the chosen file in the library to its menu button, and the first time somebody arrives by keyboard a line says that arrows move between files.
 - At 300% and 400% zoom, and on a phone on its side, the answer sheet opens with the first choice in sight.
+- In the forced colours of Windows, every button and field of the dashboard and of a visitor's pages has an edge, and what is chosen is filled with the system's highlight.
 
 ## 1.10.0
 

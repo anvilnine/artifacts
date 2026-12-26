@@ -63,6 +63,10 @@
   .choice:hover { background: var(--hover); }
   .choice[aria-pressed="true"] { box-shadow: inset 0 0 0 2.5px var(--acc-t); color: var(--acc-t); }
   .choice[aria-pressed="true"]::before { content: '✓'; }
+  @media (forced-colors: active) {
+    .choice { border: 1px solid ButtonText; }
+    .choice[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  }
   .answer label { margin: var(--s3) 0 var(--s1); font-weight: 600; }
   /* 16px or more, or iOS zooms the page when the field takes focus. */
   .answer textarea {
