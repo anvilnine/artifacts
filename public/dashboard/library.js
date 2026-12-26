@@ -190,7 +190,7 @@ const whoShort = (a) => esc(whoText(a)).replace(/^No one( .*)$/, 'No one<span cl
 const whoIcon = (a) => (shut(a) ? 'off' : a.visibility === 'private' ? 'lock' : a.visibility === 'password' ? 'key' : 'globe');
 function markOf(a) {
   if (expired(a)) return { tone: 'bad', icon: 'hourglass', text: 'Ended', title: 'Ended ' + fmtDate(a.expiresAt) };
-  if (a.disabled) return { tone: 'bad', icon: 'off', text: 'Turned off', title: 'Turned off. Its link shows nothing.' };
+  if (a.disabled) return { tone: 'bad', icon: 'off', text: 'Turned off', title: 'Turned off. Its link does not open.' };
   if (a.shows === false) return { tone: 'bad', icon: 'off', text: 'Cannot be shown', title: a.problem };
   if (linkEnding(a)) return { tone: 'warn', icon: 'hourglass', text: 'Link ends ' + shortDay(ts(a.linkEndsAt)), title: 'A link you sent ends ' + fmtDate(a.linkEndsAt) };
   if (expiring(a)) return { tone: 'warn', icon: 'hourglass', text: 'File ends in ' + timeLeft(a.expiresAt), title: 'File ends ' + fmtDate(a.expiresAt) };
@@ -1637,7 +1637,7 @@ async function bulkTag() {
 const bulkToggle = () => { const list = selected(); return list.every((a) => a.disabled) ? turnOn(list) : turnOff(list); };
 async function bulkDelete() {
   const list = selected();
-  if (!(await confirmDlg('Delete ' + fileNames(list) + ' for good?', 'Their links stop working for everyone. They do not go to Trash. You have a few seconds to undo.', 'Delete for good', true))) return;
+  if (!(await confirmDlg('Delete ' + fileNames(list) + ' for good?', 'Their links stop opening for everyone. ' + MAY_STILL('one') + ' They do not go to Trash. You have a few seconds to undo.', 'Delete for good', true))) return;
   clearSelection();
   // The bar goes away under the keyboard: focus moves to Undo, which holds the timer while it
   // has focus, so a keyboard user can take it back.

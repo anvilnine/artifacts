@@ -874,8 +874,9 @@ function accessView(files) {
     rows: (text, words) => [{ title: '', items: matching(words, [
       option('private', 'Private', 'lock', 'Only people you send a private link to', async () => {
         if (same('private')) return pop();
-        const body = now.includes('password') ? 'The address and password you sent stop working. Send those people a private link instead.'
-          : 'The plain address stops opening. Send a private link to the people who need ' + (one ? 'it' : 'them') + '.';
+        const still = ' ' + MAY_STILL(one ? 'the file' : 'one');
+        const body = now.includes('password') ? 'The address and password you sent will stop opening ' + (one ? 'the file' : 'the files') + '.' + still + ' Send those people a private link instead.'
+          : 'The plain address will stop opening.' + still + ' Send a private link to the people who need ' + (one ? 'it' : 'them') + '.';
         if (await askFirst({ title: 'Make ' + namesOf(files) + ' private?', body, ok: 'Make private', files })) set('private');
       }),
       option('password', 'Password', 'key', 'Anyone with the address and the password', async () => {
@@ -942,7 +943,7 @@ async function askUnlessPinned(files, question) {
 }
 async function turnFilesOff(files) {
   const on = files.filter((a) => !a.disabled), one = on.length === 1;
-  if (await askUnlessPinned(on, { title: 'Turn off ' + namesOf(on) + '?', body: (one ? 'Its link shows' : 'Their links show') + ' nothing until you turn ' + (one ? 'it' : 'them') + ' on. Nothing is deleted.', ok: 'Turn off', files: on })) await finish(turnOff(fresh(on)));
+  if (await askUnlessPinned(on, { title: 'Turn off ' + namesOf(on) + '?', body: (one ? 'Its link will' : 'Their links will') + ' not open until you turn ' + (one ? 'it' : 'them') + ' on. ' + MAY_STILL(one ? 'the file' : 'one') + ' Nothing is deleted.', ok: 'Turn off', files: on })) await finish(turnOff(fresh(on)));
 }
 async function turnFilesOn(files) {
   const off = files.filter((a) => a.disabled), a = off[0];
@@ -955,7 +956,7 @@ async function newLink(a) {
   const still = guard();
   const { pins } = await withPins([a]);
   if (!still()) return;
-  const body = 'These stop working now: every link you have sent, and every browser that already opened one.'
+  const body = 'Old links will stop opening. ' + MAY_STILL()
     + (pins.length ? ' This also ends ' + pinsCalled(pins) + ' for good.' : '')
     + (a.visibility === 'password' ? ' The address and the password stay.' : ' The file stays, and you get a new link to send.');
   if (!await askFirst({ title: 'Change the link of ' + nameOf(a) + '?', body, ok: 'Change link' })) return;
@@ -969,13 +970,13 @@ async function newLink(a) {
   renderAll();
   const now = bySlug(a.slug) || a;
   delete now.rotateToken;
-  const said = 'The link is new and the old ones are dead. ' + liveWords(now) + ' gives you the new one.';
+  const said = 'The link is new and the old ones no longer open. ' + liveWords(now) + ' gives you the new one.';
   if (after()) replace(fileView(now, said));
   else toast(said);
 }
 async function trashThem(files) {
   const one = files.length === 1;
-  const body = (one ? 'Its link stops' : 'Their links stop') + ' working now. Trash keeps ' + (one ? 'it' : 'them') + ' for 30 days.'
+  const body = (one ? 'Its link stops' : 'Their links stop') + ' opening. ' + MAY_STILL(one ? 'the file' : 'one') + ' Trash keeps ' + (one ? 'it' : 'them') + ' for 30 days.'
     + (files.some((a) => a.visibility === 'private') ? ' Undo within 10 minutes keeps the private links you sent. After that they stay dead.' : '')
     + (files.some((a) => S.detailDirty && S.route.slug === a.slug) ? ' Your unsaved changes on its page are lost.' : '');
   if (!await askUnlessPinned(files, { title: 'Move ' + namesOf(files) + ' to Trash?', body, ok: 'Move to Trash', files })) return;

@@ -1310,7 +1310,7 @@ footer { margin-top: 24px; font-size: 14px; color: var(--muted); }
 <ol>
 <li><div><h2>Send the link you copied</h2><p>The key leaves the address bar once the page opens. Forward the copied link, not the address from the bar.</p></div></li>
 <li><div><h2>It ends by itself</h2><p>A key has a last day, shown when you publish. Copy the link again for a new one.</p></div></li>
-<li><div><h2>You can cut it off</h2><p>Change the link on the file’s page and every copy you sent stops working. Or delete the file.</p></div></li>
+<li><div><h2>You can cut it off</h2><p>Change the link on the file’s page and the old links stop opening. Or delete the file. Someone who already opened it may still have a copy.</p></div></li>
 <li><div><h2>Or open it another way</h2><p>Each file can be private, behind a password, or public. You choose, and you can change your mind.</p></div></li>
 </ol>
 <footer>Delete this page whenever you like.</footer>

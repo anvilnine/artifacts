@@ -366,7 +366,7 @@ function statusHtml(a) {
   if (S.limits.mode === 'closed') return box('bad', 'You can still download this file.', download);
   // Just turned off here: this box is the message, so its button is the Undo and no toast repeats it.
   const just = FILE.justOff?.slug === a.slug && FILE.justOff;
-  if (a.disabled) return box('warn', 'Turned off. Its link shows nothing until you turn it on. You can still download the file.' + (just && just.pins ? ' ' + just.pins : ''), `<button class="btn sm" type="button" data-act="toggle">${just ? 'Undo' : 'Turn on'}</button>` + download, !just);
+  if (a.disabled) return box('warn', 'Turned off. Its link does not open until you turn it on. You can still download the file.' + (just && just.pins ? ' ' + just.pins : ''), `<button class="btn sm" type="button" data-act="toggle">${just ? 'Undo' : 'Turn on'}</button>` + download, !just);
   if (expired(a)) return box('warn', 'Remove the end date, or set a later one, to open the link again. You can still download the file.', `<button class="btn sm" type="button" data-act="end" data-ed="0">Remove the end date</button>` + download);
   const unsure = UNSURE_VERSIONS.get(versionKeyOf(a));
   if (unsure && !unsure.absent) return box('warn', 'We could not confirm your last version.', '<button class="btn sm" type="button" data-act="check-version">Check this version</button>');
@@ -664,8 +664,8 @@ function rareHtml(a) {
   const btn = (act, label, cls) => `<button class="btn sm${cls || ''}" type="button" data-act="${act}">${label}</button>`;
   return `<details class="panel rare"><summary>${ic('chev')}Turn off, rename or delete</summary>
     <ul class="rows">
-      ${row('Rename link', 'The address changes. The old one stops working.', btn('rename', 'Rename link'))}
-      ${row(a.disabled ? 'Turn on' : 'Turn off', a.disabled ? 'The link works again.' : 'Its link shows nothing until you turn it on.', btn('toggle', a.disabled ? 'Turn on' : 'Turn off'))}
+      ${row('Rename link', 'The address changes. The old one stops opening.', btn('rename', 'Rename link'))}
+      ${row(a.disabled ? 'Turn on' : 'Turn off', a.disabled ? 'The link works again.' : 'Its link will not open until you turn it on. ' + MAY_STILL(), btn('toggle', a.disabled ? 'Turn on' : 'Turn off'))}
       ${row('Duplicate', 'A second file with its own link.', btn('dup', 'Duplicate'))}
       ${row('Move to Trash', 'You can bring it back for 30 days.', btn('trash', 'Move to Trash'))}
       ${row('Delete for good', 'No way back after a few seconds.', btn('delete', 'Delete for good', ' btn-danger'))}
@@ -971,7 +971,7 @@ async function setAccess(a, vis) {
   // A choice that was not taken goes back, and the focus with it, also after the dialog's own return.
   const no = () => { repaintPart('access'); repaint(); setTimeout(() => qs('#vFile input[name=dVis]:checked')?.focus(), 30); };
   if (vis === 'public' && !(await confirmDlg('Make ' + nameOf(a) + ' public?', 'Anyone with the address can open it.' + (was === 'private' ? publicAgain([a]) : ''), 'Make public'))) return no();
-  if (vis === 'private' && was === 'password' && !(await confirmDlg('Stop using the password?', 'The address and password you sent stop working. Send those people a private link instead.', 'Make private'))) return no();
+  if (vis === 'private' && was === 'password' && !(await confirmDlg('Stop using the password?', 'The address and password you sent will stop opening the file. ' + MAY_STILL() + ' Send those people a private link instead.', 'Make private'))) return no();
   const toasted = (was === 'public' && vis === 'private') || (was === 'private' && vis === 'public');
   const r = await change(a, 'access', { visibility: vis }, false, toasted);
   if (r.ok) accessUndo?._done('dismiss');
@@ -1068,7 +1068,7 @@ function pinsEndText() {
   return pins.length ? ' This also ends ' + pinsCalled(pins) + ' for good.' : '';
 }
 async function changeLink(a) {
-  const body = 'These stop working now: every link you have sent, and every browser that already opened one.' + pinsEndText()
+  const body = 'Old links will stop opening. ' + MAY_STILL() + pinsEndText()
     + (a.visibility === 'password' ? ' The address and the password stay.' : ' The file stays, and you get a new link to send.');
   if (!(await confirmDlg('Change the link of ' + nameOf(a) + '?', body, 'Change link', true))) return;
   const r = await change(current() || a, 'access', { rotateToken: true });
@@ -1076,11 +1076,11 @@ async function changeLink(a) {
   // A file with an end date gets a link that lasts until then, which the change's own answer does not.
   // For a password file the answer is the plain address, which still asks for the password.
   const url = linkDaysFor(a) ? await mintLink(current() || a).catch(() => r.data.url) : r.data.url;
-  ask({ title: 'The link is new', body: a.visibility === 'password' ? 'Old links and browsers need the password again. The address still asks for it.' : 'The old links are dead. Send this one. It is not copied yet.', node: linkBox(a, url, copyMessage(a, url)), noOk: true, cancelText: 'Done' });
+  ask({ title: 'The link is new', body: a.visibility === 'password' ? 'Old links and browsers need the password again. The address still asks for it.' : 'The old links no longer open. Send this one. It is not copied yet.', node: linkBox(a, url, copyMessage(a, url)), noOk: true, cancelText: 'Done' });
 }
 async function renameSlug(a) {
   if (S.detailDirty) return toast('Save or clear what you typed first.', { error: true });
-  const v = await ask({ title: 'Rename the link of ' + nameOf(a) + '?', body: 'Every link already sent, printed or made into a QR code to ' + hostOf() + '/a/' + a.slug + ' stops working.' + pinsEndText(),
+  const v = await ask({ title: 'Rename the link of ' + nameOf(a) + '?', body: 'Every link already sent, printed or made into a QR code to ' + hostOf() + '/a/' + a.slug + ' will stop opening. ' + MAY_STILL() + pinsEndText(),
     input: { label: 'New address', value: a.slug, mono: true, address: true, hint: hostOf() + '/a/…' }, okText: 'Rename link', danger: true,
     validate: async (x) => {
       const s = x.trim();
@@ -1105,7 +1105,7 @@ async function renameSlug(a) {
   toast('The address is now /a/' + s + '.');
 }
 async function deleteFile(a) {
-  if (!(await confirmDlg('Delete ' + nameOf(a) + ' for good?', 'The link stops working for everyone and the file is removed' + (Array.isArray(FILE.pins) && FILE.pins.length ? ', with ' + pinsCalled(FILE.pins) : '') + '. You can undo for a few seconds.', 'Delete for good', true))) return;
+  if (!(await confirmDlg('Delete ' + nameOf(a) + ' for good?', 'The link stops opening for everyone and the file is removed' + (Array.isArray(FILE.pins) && FILE.pins.length ? ', with ' + pinsCalled(FILE.pins) : '') + '. ' + MAY_STILL() + ' You can undo for a few seconds.', 'Delete for good', true))) return;
   S.detailDirty = false;
   const back = a.project ? projHash(a.project) : '#library';
   const row = deleteLater([a]);
@@ -1823,7 +1823,7 @@ async function pinChange(a, id, what) {
     return r.ok ? after(pin.feedback ? 'Answers stopped for ' + called + '.' : Called + ' takes answers again.') : toast('Could not change that. The link is as it was. Press again.', { error: true });
   }
   const shows = pin.name ? 'It shows the version of ' + pinTimeFmt.format(new Date(pin.savedAt)) + ' and was made ' + pinTimeFmt.format(new Date(pin.createdAt)) + '. ' : pinLabel(pin, FILE.pins) + '. ';
-  if (!(await confirmDlg(pin.name ? 'End ' + called + '?' : pin.feedback ? 'End this review link?' : 'End this saved copy?', shows + 'Its link stops working, also in tabs that have it open. This cannot be undone.', 'End it', true))) return;
+  if (!(await confirmDlg(pin.name ? 'End ' + called + '?' : pin.feedback ? 'End this review link?' : 'End this saved copy?', shows + 'Its link will stop opening. ' + MAY_STILL('it') + ' This cannot be undone.', 'End it', true))) return;
   const r = await api('DELETE', url);
   return r.ok ? after(Called + ' has ended.') : toast('Could not end it. The link still works. Press again.', { error: true });
 }
