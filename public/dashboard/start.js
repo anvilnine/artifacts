@@ -540,7 +540,7 @@ async function finishRun() {
     const a = bySlug(job.slug) || { slug: job.slug, type: job.spec.type, title: job.spec.fields.title, visibility: job.spec.fields.visibility };
     const alone = RUN.jobs.length === 1;
     if (job.problem) fillBroken(job.el, a, job.url, job.problem, alone);
-    else if (alone) fillTicket(job.el, a, job.url, job.replaced, { source: job.spec.content, moment: first ? 'first' : 'done', password: job.warn ? '' : job.spec.fields.password, stays: job.stays });
+    else if (alone) fillTicket(job.el, a, job.url, job.replaced, { source: job.spec.content ?? job.spec.file, moment: first ? 'first' : 'done', password: job.warn ? '' : job.spec.fields.password, stays: job.stays });
     else fillRow(job.el, a, job.url, job.replaced, job.stays);
     const loads = !job.problem && loadsLine(job.loads);
     if (loads) job.el.insertAdjacentHTML('beforeend', `<p class="result-loads">${esc(loads)}</p>`);
@@ -734,6 +734,7 @@ function paintPage(box, a, source) {
   // The folded corner would cut into a picture, so a picture has the plain box.
   box.classList.toggle('whole', a.type === 'image');
   // A picture just sent is at hand, so it is not fetched again.
+  if (a.type === 'image' && !a.preview && source instanceof Blob) return void readDataUrl(source).then((url) => paintPage(box, a, url));
   if (a.type === 'image' && !a.preview && typeof source === 'string' && source.startsWith('data:')) {
     box.innerHTML = shotWrap(a, `<img class="shot${wholeClass(a)}" alt="" src="${esc(source)}">`);
     return;
