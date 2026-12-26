@@ -1,15 +1,8 @@
 # Changelog
 
-## 1.11.0
-
-Not released yet.
-
-### Added
-
-- **Sign-in for MCP clients, off by default.** With `MCP_OAUTH=1`, Claude Code, Codex, Hermes Agent and T3 Code can ask for access and you allow it once on your own dashboard, without a key. The client renews it by itself for up to 90 days. It can publish, works on `/mcp` only and is one row under **Connect**, where you can end it. See [Sign-in for MCP clients](docs/auth.md#sign-in-for-mcp-clients).
-
 ## Unreleased
 
+- **Sign-in for MCP clients, off by default.** With `MCP_OAUTH=1`, Claude Code, Codex, Hermes Agent and T3 Code can ask for access and you allow it once on your own dashboard, without a key. The client renews it by itself for up to 90 days. It can publish, works on `/mcp` only and is one row under **Connect**, where you can end it. See [Sign-in for MCP clients](docs/auth.md#sign-in-for-mcp-clients).
 - **The library opens sooner.** The page asks for your files from its first lines, sends a third less before the first cards, and fetches Connect when you go there. At 400 kbit/s, 300 files show in 6 seconds instead of 9.5.
 - **Search from the first moment.** A press on "Search or run", or Cmd or Ctrl+K, opens the box before the page has finished loading, and keeps what you type. The library's search field keeps it too.
 - **Your file goes first.** Card previews are read two at a time and only for cards on the screen. Opening a file, searching or publishing goes before them, and they carry on when the line is quiet.
