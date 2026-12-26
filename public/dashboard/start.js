@@ -392,6 +392,9 @@ function problemOf(r, spec) {
   // Until the outcome is known nothing here says that it failed, and nothing sends it again unasked.
   if (r.data.code === 'upload_running') return { text: 'It is still uploading. Check again in a moment.', actions: [{ label: 'Check again', check: true }] };
   if (r.unreachable) return { text: UNCONFIRMED + ' There is still no connection.', actions: [look] };
+  // Said before "not confirmed": it is why, and part of the file can be there.
+  const full = storageText(r);
+  if (full) return { text: full, actions: hosted() ? [look, { label: 'Report this', report: true }] : [look] };
   if (r.unsure) return { text: UNCONFIRMED, actions: [look] };
   if (r.absent) return { text: spec.sent?.replacing ? 'It still has the old version.' : 'It is not in your library.', actions: [retry] };
   if (r.trash) return { text: 'It was published, and is in Trash now.', actions: [{ label: 'Open Trash', hash: '#trash' }] };
@@ -411,7 +414,7 @@ function problemOf(r, spec) {
     return { text: short + ' Empty Trash or keep fewer versions.', actions: [{ label: 'Open Trash', hash: '#trash' }, ...account] };
   }
   if (r.status === 403 && /paused/.test(text)) return { text: hosted() ? 'Uploads are paused.' : sentence(text), actions: hosted() && S.cfg.accountUrl ? [{ label: 'Go to your account', href: S.cfg.accountUrl }] : [] };
-  if (r.status >= 500) return { text: `Something went wrong while publishing ${spec.name}. Nothing was changed.`, actions: [retry, { label: 'Report this', report: true }] };
+  if (r.status >= 500) return { text: `Something went wrong while publishing ${spec.name}. ${r.nothingOld ? 'Try again.' : 'Check the file before you try again.'}`, actions: [retry, { label: 'Report this', report: true }] };
   return { text: sentence(text), actions: r.status === 429 ? [retry] : [] };
 }
 function showFailure(job, r) {

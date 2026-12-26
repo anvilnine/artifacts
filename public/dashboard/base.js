@@ -62,8 +62,12 @@ async function api(method, url, body, opts) {
 }
 // A server fault has no words for a person ("internal error"), so ours are said: that it failed,
 // and what the caller names.
-const errText = (r, fallback) => (r.status >= 500 ? 'The server had a problem. ' + (fallback ? fallback.replace(/\.?$/, '.') : 'Try again.')
+const errText = (r, fallback) => storageText(r) || (r.status >= 500 ? 'The server had a problem. ' + (fallback ? fallback.replace(/\.?$/, '.') : 'Try again.')
   : (r.data && r.data.error) || fallback || ('Request failed (HTTP ' + r.status + ')'));
+// Except this one: the storage took no more. Whoever runs the server can act on the server's words. In a
+// hosted copy the storage only stops when far more was saved in a day than anyone needs.
+const storageText = (r) => (r.data?.code !== 'storage_refused' ? ''
+  : hosted() ? 'Too much was saved in one day, so your Dropkiln stopped saving. Check your last change, then try again tomorrow or write to us.' : r.data.error);
 
 // fetch() reports no upload progress, and a build can run to hundreds of megabytes, so builds go
 // through XHR and their ticket shows a percentage while they upload.
