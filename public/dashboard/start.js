@@ -344,6 +344,8 @@ async function drainRun(fromForm) {
         r = { ok: false, status: -1, data: { error: 'This file could not be read. Choose it again.' } };
       }
     }
+    // A way to what takes the room is offered only when something does.
+    if (r.data?.code === 'no_room_storage') r.parts = await api('GET', '/api/usage').then((u) => u.data?.limits?.parts);
     if (r.ok && r.data.slug) {
       arrived(job, r);
       const bar = qs('.prog i', job.el);
@@ -355,8 +357,6 @@ async function drainRun(fromForm) {
       return r;
     } else {
       job.state = 'err';
-      // Advice to empty Trash is worth nothing when Trash and the earlier versions hold nothing.
-      if (r.data?.code === 'no_room_storage') r.nothingOld = await api('GET', '/api/usage').then((u) => u.data?.limits?.parts?.trash === 0 && u.data.limits.parts.versions === 0);
       showFailure(job, r);
       if (r.status === 401) keepUnsent(job);
       // What is in the library already needs no draft.
@@ -403,6 +403,22 @@ function publishWhy(r) {
   if (r.status === 0) return NO_CONNECTION;
   return errText(r, 'Could not publish it');
 }
+// What this one needs and what is free, as the server measured them. `way` says that there is
+// something to look at that could make room.
+function noRoomSays(r, spec) {
+  const said = errText(r, 'Not enough room');
+  const need = /needs (.+?) and (.+?) of (.+?) is free/.exec(said);
+  if (!need) return { text: sentence(said), way: false };
+  const [, needs, free, limit] = need;
+  const page = !spec.file;
+  const what = page ? 'This page' : 'This file';
+  // Bigger than all the room there is: removing something would not help.
+  if (parseFloat(needs) > parseFloat(limit)) return { text: `${what} does not fit. The limit is ${limit.replace('.0 ', ' ')}.`, way: false };
+  const way = Object.values(r.parts || {}).some((bytes) => bytes > 0);
+  const numbers = needs === free ? `${what} needs a little more than the ${free} you have free.` : `${what} needs ${needs}. You have ${free} free.`;
+  const twice = said.includes('stored twice') ? ' It is stored twice, as you sent it and as the finished page.' : '';
+  return { text: numbers + twice + (page ? ' Make it smaller' : ' Choose a smaller file') + (way ? ', or review what uses your space.' : '.'), way };
+}
 // What went wrong, in words, and what to do about it.
 function problemOf(r, spec) {
   const text = errText(r, 'Publish failed');
@@ -435,15 +451,11 @@ function problemOf(r, spec) {
     return { text: `Your library is full${max ? ': it holds ' + plural(+max[1], 'file') : ''}. Move one to Trash to make room.`, actions: [{ label: 'Make room', hash: '#room' }, ...account] };
   }
   if (r.data.code === 'no_room_storage') {
-    const need = /needs (.+?) and (.+?) of (.+?) is free/.exec(text);
-    // Bigger than all the room there is: removing something would not help.
-    if (need && parseFloat(need[1]) > parseFloat(need[3])) return { text: `This file does not fit. The limit is ${need[3].replace('.0 ', ' ')}.`, actions: account };
-    const short = `Not enough room${need ? `: this file needs ${need[1]} and ${need[2]} is free` : ''}.`;
-    if (r.nothingOld) return { text: short + ' Move a file you do not need to Trash, then empty Trash.', actions: [{ label: 'Make room', hash: '#room' }, ...account] };
-    return { text: short + ' Empty Trash or keep fewer versions.', actions: [{ label: 'Open Trash', hash: '#trash' }, ...account] };
+    const room = noRoomSays(r, spec);
+    return { text: room.text, actions: [...(room.way ? [{ label: 'Review storage', hash: '#settings/room' }] : []), ...account] };
   }
   if (r.status === 403 && /paused/.test(text)) return { text: hosted() ? 'Uploads are paused.' : sentence(text), actions: hosted() && S.cfg.accountUrl ? [{ label: 'Go to your account', href: S.cfg.accountUrl }] : [] };
-  if (r.status >= 500) return { text: `Something went wrong while publishing ${spec.name}. ${r.nothingOld ? 'Try again.' : 'Check the file before you try again.'}`, actions: [retry, { label: 'Report this', report: true }] };
+  if (r.status >= 500) return { text: `Something went wrong while publishing ${spec.name}. Check the file before you try again.`, actions: [retry, { label: 'Report this', report: true }] };
   return { text: sentence(text), actions: r.status === 429 ? [retry] : [] };
 }
 function showFailure(job, r) {

@@ -318,6 +318,35 @@ const sections = {
     }
   },
 
+  // The New file form says what a file needs, and offers only a place that holds something.
+  async 'no-room'() {
+    const small = await startServer({ ARTIFACTS_ADMIN_USERNAME: ADMIN.username, ARTIFACTS_ADMIN_PASSWORD: ADMIN.password, STORAGE_LIMIT_MB: '1' });
+    try {
+      const page = await open({ viewport: PHONE });
+      await page.goto(small.base);
+      await page.fill('#lockUser', ADMIN.username);
+      await page.fill('#lockPass', ADMIN.password);
+      await page.click('#lockSubmit');
+      await page.waitForFunction(() => document.body.dataset.state === 'app' && S.loaded);
+      const send = async (name, bytes) => {
+        await page.evaluate(() => openNew({}));
+        await page.setInputFiles('#fileIn', { name, mimeType: 'text/html', buffer: Buffer.from('<p>' + 'a'.repeat(bytes) + '</p>') });
+        await page.click('#publish');
+      };
+      await send('first.html', 300_000);
+      await page.waitForSelector('#dDone [data-tcopy]');
+      await page.evaluate(() => document.getElementById('dDone').close());
+      await send('second.html', 400_000);
+      await page.waitForSelector('#dNew[open] #roomWay:visible');
+      const says = await page.innerText('#fileErr');
+      assert.match(says, /needs .+ You have .+ free/);
+      assert.doesNotMatch(says, /Trash|versions/);
+      await page.context().close();
+    } finally {
+      await small.stop();
+    }
+  },
+
   // Opening Trash, and every restore, once read the whole list out.
   async trash() {
     for (const slug of ['old-menu', 'old-flyer']) { await publish(slug, slug); await api('POST', `/api/artifacts/${slug}/trash`, {}); }

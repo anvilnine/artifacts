@@ -278,7 +278,10 @@ test('no write goes over the storage limit by what it adds around its content', 
   const zip = (names) => server.api('POST', '/api/artifacts/zip?slug=site', site(Object.fromEntries(names.map((name) => [name, '']))), { 'Content-Type': 'application/zip' });
   const tooMany = await zip(['index.html', ...Array.from({ length: 255 }, (_, n) => `${n}.css`)]);
   assert.equal(tooMany.status, 413, 'empty files');
-  assert.equal((await tooMany.json()).code, 'no_room_storage');
+  const refused = await tooMany.json();
+  assert.equal(refused.code, 'no_room_storage');
+  // Trash and the earlier versions hold nothing here, so neither is offered as the way out.
+  assert.doesNotMatch(refused.error, /Trash|earlier versions/);
 
   const { revision: old } = await json('POST', '/api/artifacts', { slug: 'draft', type: 'md', content: 'A', title: 't'.repeat(16 * KB) });
   const { revision: expectedRevision } = await json('PUT', '/api/artifacts/draft', { type: 'md', content: 'B' });

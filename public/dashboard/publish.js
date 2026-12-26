@@ -225,6 +225,7 @@ function setPicked(files) {
   }
   NEW.files = [...files];
   fieldError('fileErr', '');
+  $('roomWay').hidden = true;
   const p = $('picked');
   p.hidden = !NEW.files.length;
   p.innerHTML = NEW.files.map((f, i) => {
@@ -367,6 +368,7 @@ function resetNew(project) {
   NEW.tags.set([]);
   $('fileIn').accept = acceptList();
   $('newErr').textContent = '';
+  $('roomWay').hidden = true;
   $('detected').textContent = '';
   $('moreOpts').open = false;
   for (const id of ['fileErr', 'contentErr', 'targetErr', 'slugErr', 'passwordErr', 'projectErr', 'expiresErr', 'ogImageErr']) fieldError(id, '');
@@ -487,6 +489,8 @@ function askTwo({ title, body, node, first, second }) {
   });
   return ask({ title, body, node: box, noOk: true, focus: $('dAskCancel') }).then(() => way);
 }
+// What was typed stays: the form is as it was on the next press of New file.
+$('roomWay').addEventListener('click', () => { $('dNew').close(); go('#settings/room'); });
 $('newClear').addEventListener('click', () => { dropDraft(NEW.id); resetNew(); $('fileIn').focus(); });
 document.addEventListener('click', (e) => { if (e.target.closest('[data-new]')) openNew({}); });
 
@@ -509,6 +513,7 @@ $('newForm').addEventListener('submit', async (e) => {
   const src = srcNow();
   const fields = commonFields();
   $('newErr').textContent = '';
+  $('roomWay').hidden = true;
   // Every field says its own mistake, and the first one takes the focus.
   const wrong = [];
   const mark = (el, id, why) => { fieldError(id, why); if (why) wrong.push(el); };
@@ -569,9 +574,15 @@ $('newForm').addEventListener('submit', async (e) => {
   const taken = { name_taken: 'Another file has that address. Choose another.', artifact_in_trash: 'A file in Trash holds that address. Choose another, or restore it.', rename_unfinished: 'A change of this address has not finished. Try again in a minute.', record_damaged: 'The record at this address is damaged and has to be repaired in storage.' }[code];
   // A refusal of the file itself is said under the file, not at the foot of the form.
   const aboutFile = !taken && src === 'file' && specs.length === 1 && [400, 413, 415, 422].includes(failure.status);
+  const room = code === 'no_room_storage' && noRoomSays(failure, specs[0]);
   if (taken && !$('slug').disabled) { fieldError('slugErr', taken); offerVersion(); }
-  else if (aboutFile) fieldError('fileErr', sentence(publishWhy(failure)));
-  else $('newErr').textContent = publishWhy(failure);
+  else if (aboutFile) fieldError('fileErr', room ? room.text : sentence(publishWhy(failure)));
+  else $('newErr').textContent = room ? room.text : publishWhy(failure);
+  if (room?.way) {
+    // Right under the words that offer it.
+    $(aboutFile ? 'fileErr' : 'newErr').after($('roomWay'));
+    $('roomWay').hidden = false;
+  }
   openDlg($('dNew'), taken && !$('slug').disabled ? $('slug') : aboutFile ? $('fileIn') : $('newErr'));
 });
 

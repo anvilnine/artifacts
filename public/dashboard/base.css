@@ -167,6 +167,7 @@ kbd { font: var(--t-code); }
 .btn.copied:not(.ib):not(.btn-blue) { color: var(--ok); }
 .btn.not-copied:not(.ib):not(.btn-blue) { color: var(--danger); }
 .copied-tip::after { content: attr(data-said); position: absolute; left: 50%; bottom: calc(100% + var(--s1)); transform: translateX(-50%); z-index: 5; padding: var(--s1) var(--s2); border-radius: var(--r-ctl); background: var(--ink); color: var(--paper); font: var(--t-micro); white-space: nowrap; pointer-events: none; }
+.room-way { display: block; min-height: 24px; margin: 0 0 var(--s3); }
 .linkbtn, .linkbtn:hover { border: 0; background: none; padding: 0; color: var(--acc-t); font: var(--t-strong); text-decoration: underline; text-underline-offset: 2px; }
 
 /* ---- fields: .field is label, control, then .hint or .err under it ---- */
