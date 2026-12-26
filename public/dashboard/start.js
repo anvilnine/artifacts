@@ -543,7 +543,10 @@ async function finishRun() {
     // Before the link is copied: what the server did to a picture.
     if (job.note) {
       const words = job.replaced && a.alt ? ` <a href="#a/${encodeURIComponent(a.slug)}" data-close data-alt>${ALT_WORDS}</a>` : '';
-      (qs('.result-acts, .slip-acts', job.el) || job.el.lastElementChild).insertAdjacentHTML('beforebegin', `<p class="result-loads">${esc(job.note)}${words}</p>`);
+      // Above every button that copies a link: under the file's name, or above a row's buttons.
+      const said = `<p class="result-loads">${esc(job.note)}${words}</p>`, name = qs('.result-name', job.el);
+      if (name) name.insertAdjacentHTML('afterend', said);
+      else (qs('.slip-acts', job.el) || job.el.lastElementChild).insertAdjacentHTML('beforebegin', said);
       qs('[data-alt]', job.el)?.addEventListener('click', () => { S.showAlt = a.slug; });
     }
     if (job.warn) job.el.insertAdjacentHTML('beforeend', `<p class="err" role="alert">${esc(job.warn)}</p>`);

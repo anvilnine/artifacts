@@ -170,8 +170,8 @@ const rows = {
   'GIF comment with a word cut at 255 bytes': [gif({ extra: [comment(`${'.'.repeat(250)}GPSLatitude="${NUM}"`)] }), TOLD],
   // Nothing was taken out, and the colors of a picture are not to be changed.
   'colour profile with GPS words': [J(jpegSegment(0xe2, TEXT(`ICC_PROFILE\0\x01\x01GPSLatitude ${NUM}`))), KEPT],
-  // A town written into the caption stays, so nothing is claimed for the GPS that did go.
-  'GPS taken out, a city left in words': [J(exifSegment(plain), app13(irb(0x0404, iptc(90, 'Atlantis')))), ['kept', 'not told']],
+  // The town in the caption stays, and the owner hears that too: see below.
+  'GPS taken out, a town left in a caption': [J(exifSegment(plain), app13(irb(0x0404, iptc(90, 'Atlantis')))), ['kept', 'told']],
 };
 
 test('a place is taken out wherever it hides, and the owner hears of it', () => {
@@ -184,4 +184,17 @@ test('a place is taken out wherever it hides, and the owner hears of it', () => 
     assert.deepEqual(prepareImage(made.bytes).bytes, made.bytes, `${name}: a second walk gives the same bytes`);
   }
   assert.deepEqual(got, wanted);
+});
+
+test('a town that stays in a caption is said with the place that went, and alone it is not', () => {
+  const town = xmp('<photoshop:City>Atlantis</photoshop:City>');
+  const stays = (...parts) => {
+    const made = prepareImage(J(...parts));
+    return [made.removedLocation, Boolean(made.townStays)];
+  };
+  assert.deepEqual(stays(exifSegment(plain), app1(town)), [true, true]);
+  assert.deepEqual(stays(exifSegment(plain), app13(irb(0x0404, iptc(101, 'Nowhere')))), [true, true]);
+  assert.deepEqual(stays(app1(town)), [false, false]);
+  // A field with nothing in it names no town.
+  assert.deepEqual(stays(exifSegment(plain), app1(xmp('<photoshop:City></photoshop:City><photoshop:Country/>'))), [true, false]);
 });

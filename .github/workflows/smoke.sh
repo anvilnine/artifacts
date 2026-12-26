@@ -2878,11 +2878,14 @@ rm -r "$PDF_DIR"
 PIC_DIR=$(mktemp -d)
 node --input-type=module - "$PIC_DIR" <<'JS'
 import { writeFileSync } from 'node:fs';
-import { exif, exifSegment, jpeg, PLACE_BYTES, png } from './test/helpers/pictures.js';
+import { exif, exifSegment, jpeg, jpegSegment, PLACE_BYTES, png } from './test/helpers/pictures.js';
 
 const dir = process.argv[2];
 const body = (name, bytes, more) => writeFileSync(`${dir}/${name}`, JSON.stringify({ type: 'image', content: bytes.toString('base64'), ...more }));
 body('photo.json', jpeg({ extra: [exifSegment(exif())], tail: Buffer.from('<script>alert(1)</script>') }), { slug: 'ci-pic', title: 'Smoke photo', visibility: 'public' });
+// The same place, and a town written into the caption as IPTC writes it.
+const caption = Buffer.from('Photoshop 3.0\x008BIM\x04\x04\0\0\0\0\0\x0d\x1c\x02\x5a\0\x08Atlantis\0', 'latin1');
+body('town.json', jpeg({ extra: [exifSegment(exif()), jpegSegment(0xed, caption)] }), { slug: 'ci-pic-town' });
 body('next.json', png(), {});
 body('svg.json', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'), { slug: 'ci-pic-svg' });
 writeFileSync(`${dir}/place`, PLACE_BYTES);
@@ -2890,6 +2893,10 @@ JS
 curl -s -X DELETE "$BASE/api/artifacts/ci-pic" -H "$AUTH" > /dev/null
 made=$(curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" --data-binary "@$PIC_DIR/photo.json")
 printf '%s' "$made" | grepq 'We removed where this photo was taken.' || fail "publish photo: $made"
+curl -s -X DELETE "$BASE/api/artifacts/ci-pic-town" -H "$AUTH" > /dev/null
+made=$(curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" --data-binary "@$PIC_DIR/town.json")
+printf '%s' "$made" | grepq 'We removed the exact place from this photo. Its caption still names a town or country.' || fail "publish photo with a town in its caption: $made"
+curl -s -X DELETE "$BASE/api/artifacts/ci-pic-town" -H "$AUTH" > /dev/null
 curl -s -D "$PIC_DIR/headers" -o "$PIC_DIR/served" "$BASE/a/ci-pic/file.jpg"
 grep -qi '^Content-Type: image/jpeg.$' "$PIC_DIR/headers" || fail "a JPEG is not served as image/jpeg"
 grep -qi '^X-Content-Type-Options: nosniff' "$PIC_DIR/headers" || fail "a picture is served without nosniff"

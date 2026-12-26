@@ -54,7 +54,7 @@ import { buildUniversalApk } from './lib/universal-apk.js';
 import { forgetsUploads, UPLOAD_ID_HEADER, uploadOf, uploadState, wrote } from './lib/uploads.js';
 import { prepareBpmn } from './lib/bpmn.js';
 import {
-  IMAGE_MAX_BYTES, LOCATION_NOTE, altStayedNote, imageKind, imageMime, parseAlt, parseImageContent, prepareImage, recordedKind,
+  IMAGE_MAX_BYTES, LOCATION_NOTE, TOWN_NOTE, altStayedNote, imageKind, imageMime, parseAlt, parseImageContent, prepareImage, recordedKind,
 } from './lib/image.js';
 import { createZipSites, siteRoot } from './lib/zip-site.js';
 import { readZipEntry } from './lib/zip-entry.js';
@@ -1841,7 +1841,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     limits.acceptSize(sent.length, IMAGE_MAX_BYTES, name);
     picture = prepareImage(sent, name);
     body = picture.bytes;
-    if (picture.removedLocation) note = LOCATION_NOTE;
+    if (picture.removedLocation) note = picture.townStays ? TOWN_NOTE : LOCATION_NOTE;
   }
   // bpmn is checked here and, when the file has no diagram layout, laid out: what is stored is
   // the drawn file, so /source opens in a modeller as a diagram. See lib/bpmn.js.

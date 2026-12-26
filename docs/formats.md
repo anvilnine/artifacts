@@ -367,7 +367,8 @@ curl -X POST https://artifacts.example.com/api/artifacts \
 - What follows the picture in the file is cut off, such as the video of a motion photo or the extra picture that some phones add for
   HDR screens. Blocks that no viewer draws from, such as data of other programs, are left out too.
 - The answer has `"note": "We removed where this photo was taken."` when a place was removed, or may have been in something that
-  was removed without being read. It never has it while a town or a country is still written into a caption field.
+  was removed without being read. When a caption field still names a town or a country, the note is
+  `"We removed the exact place from this photo. Its caption still names a town or country."` instead, and the caption stays.
 - A file of more than 50,000 blocks is refused.
 
 This holds for a picture published on its own: a photo inside a ZIP site or an HTML page keeps its location.
