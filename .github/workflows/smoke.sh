@@ -88,6 +88,11 @@ echo "ok: a malformed body answers 400 naming the problem"
 # itself, has no trigger from outside a healthy server: every reachable throw is an ApiError.
 # It is covered in test/errors.test.js rather than faked here.
 
+# A non-text title used to publish a file whose viewer could not open.
+title_reply=$(curl -s -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
+  -d '{"slug":"ci-bad-title","type":"md","content":"# Hello","title":{"x":"1"}}')
+case "$title_reply" in *'"code":"invalid_request"'*'}400') ;; *) fail "invalid publish title: $title_reply" ;; esac
+
 # missing artifact -> branded HTML 404
 notfound_headers=$(mktemp)
 notfound_body=$(mktemp)
@@ -1095,6 +1100,20 @@ echo 'h1{color:green}' > "$ZIPDIR/site/css/s.css"
 node -e 'console.log("/* range test */\n".repeat(90))' >> "$ZIPDIR/site/css/s.css"
 cp "$(dirname "$0")/../../examples/flutter-demo/web/icons/Icon-192.png" "$ZIPDIR/site/icon.png"
 (cd "$ZIPDIR/site" && zip -qr ../site.zip .)
+curl -sD - -o /dev/null "$BASE/api/artifacts" -H "$AUTH" | grepq -i '^X-Password-Header: X-Artifact-Password' \
+  || fail "the list does not advertise the password header"
+zip_upload="$BASE/api/artifacts/zip?slug=ci-zip-password&visibility=password"
+zip_replace="$BASE/api/artifacts/ci-zip-password/zip"
+expect_code 201 "$(curl -s -o /dev/null -w '%{http_code}' "$zip_upload" -H "$AUTH" -H 'Content-Type: application/zip' \
+  -H 'X-Artifact-Password: first%20zip' --data-binary "@$ZIPDIR/site.zip")" "publish a ZIP with a password header"
+expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' "${zip_upload/ci-zip-password/ci-zip-two}&password=old" -H "$AUTH" -H 'Content-Type: application/zip' \
+  -H 'X-Artifact-Password: new' --data-binary "@$ZIPDIR/site.zip")" "refuse a ZIP with two passwords"
+expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$zip_replace" -H "$AUTH" -H 'Content-Type: application/zip' \
+  -H 'X-Artifact-Password: next%20zip' --data-binary "@$ZIPDIR/site.zip")" "refuse a new password with new files of a site"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/a/ci-zip-password/unlock" -H "$JSON" \
+  -d '{"password":"first zip"}')" "unlock a ZIP with the password from the header"
+curl -sf -X DELETE "$BASE/api/artifacts/ci-zip-password" -H "$AUTH" > /dev/null
+
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts/zip?slug=ci-zip&tags=zipped,site&visibility=public" -H "$AUTH" -H "Content-Type: application/zip" --data-binary @"$ZIPDIR/site.zip")
 expect_code 201 "$code" "zip deploy"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-zip/css/s.css")
@@ -2967,6 +2986,7 @@ node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; p
 node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; process.stdout.write(png({ width: 3, height: 2 }))' > "$BYTES/b.png"
 curl -s -X DELETE "$BASE/api/artifacts/ci-bytes" -H "$AUTH" > /dev/null
 curl -s -D - -o /dev/null "$BASE/api/artifacts" -H "$AUTH" | grepq -i '^X-Takes-Bytes: ' || fail "the list does not say that bytes are taken"
+expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts?type=image&slug=ci-bytes&title%5Bx%5D=1" -H "$AUTH" -H 'Content-Type: image/png' --data-binary "@$BYTES/a.png")" "a picture with a non-text title"
 expect_code 201 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts?type=image&slug=ci-bytes&visibility=password" -H "$AUTH" -H 'Content-Type: image/png' -H 'X-Artifact-Password: bytes%20password' --data-binary "@$BYTES/a.png")" "a picture sent as bytes"
 curl -s "$BASE/api/artifacts/ci-bytes/source" -H "$AUTH" | cmp -s - "$BYTES/a.png" || fail "the picture sent as bytes is not the one stored"
 expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/a/ci-bytes/unlock" -H "$JSON" -d '{"password":"bytes password"}')" "the password sent in a header"
@@ -2996,6 +3016,10 @@ out=$(curl -s -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-apk/app/installab
 case "$out" in *'"code":"build_not_installable"'*'}422') ;; *) fail "the install check took an aab: $out" ;; esac
 curl -sf -o "$APP_DL" "$BASE/a/ci-apk/app.apk" || fail "a refused build took the last one down"
 cmp -s "$APP_DL" "$APP_FIXTURE" || fail "a refused build changed the last one"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-apk/app/installable?visibility=password" \
+  -H "$AUTH" -H 'X-Artifact-Password: app%20password' --data-binary "@$APP_FIXTURE")" "replace an installable build with a password header"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/a/ci-apk/unlock" -H "$JSON" \
+  -d '{"password":"app password"}')" "unlock a build with its replacement password"
 rm "$APP_DL"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-apk" -H "$AUTH" > /dev/null
 echo "ok: app build upload, install page, download and install check"
