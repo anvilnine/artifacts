@@ -683,6 +683,13 @@ function copyInto(button, url, label, message) {
     return true;
   });
 }
+// In a dialog a hint belongs with what it is about, above the dialog's own buttons and not under them.
+function intoDialog(dialog, row) {
+  const box = qs('.dlg', dialog), foot = qs(':scope > .dlg-f, :scope > form > .dlg-f', box);
+  if (foot) foot.before(row);
+  else box.append(row);
+  dialog.addEventListener('close', () => row.remove(), { once: true });
+}
 // At the first share, once: how a client will see who sent it. Gone for good once it was closed.
 function offerSender() {
   const brand = (S.cfg && S.cfg.branding) || {};
@@ -697,10 +704,8 @@ function offerSender() {
   row._done = () => row.remove();
   qs('button', row).addEventListener('click', close);
   qs('a', row).addEventListener('click', () => { close(); for (const d of qsa('dialog[open]')) d.close(); });
-  if (dialog) {
-    qs('.dlg', dialog).append(row);
-    dialog.addEventListener('close', () => row.remove(), { once: true });
-  } else {
+  if (dialog) intoDialog(dialog, row);
+  else {
     placeToasts();
     $('toasts').insertBefore(row, $('toast'));
   }
@@ -722,10 +727,8 @@ function offerFirst(a, url) {
   qs('[data-say]', row).addEventListener('click', () => copyText(message).then((ok) => { if (!ok) copyByHand(message, 'Message'); else announce('Message copied.'); }));
   row._done = () => row.remove();
   qs('[data-x]', row).addEventListener('click', () => row.remove());
-  if (dialog) {
-    qs('.dlg', dialog).append(row);
-    dialog.addEventListener('close', () => row.remove(), { once: true });
-  } else {
+  if (dialog) intoDialog(dialog, row);
+  else {
     placeToasts();
     $('toasts').insertBefore(row, $('toast'));
   }

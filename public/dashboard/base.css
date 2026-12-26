@@ -392,6 +392,10 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
 .sender-line a { color: var(--acc-t); font: var(--t-label); white-space: nowrap; }
 .first-message { flex-wrap: wrap; }
 .first-message .msg { flex: 1 1 10rem; }
+/* In a dialog: the words and the cross on one line, the button under the words. */
+.first-message:not(.toast) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s1) var(--s3); padding-bottom: var(--s3); }
+.first-message:not(.toast) [data-say] { grid-row: 2; justify-self: start; }
+.first-message:not(.toast) [data-x] { grid-row: 1; grid-column: 2; }
 .tagbox { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); width: 100%; min-height: var(--ctl); padding: var(--s-row) var(--s1); border: 1.5px solid var(--edge); border-radius: var(--r-ctl); background: var(--paper); cursor: text; }
 .tagbox:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .tagchip { display: inline-flex; align-items: center; gap: var(--s-row); height: var(--ctl-in); padding: 0 0 0 var(--s2); border-radius: var(--r-ctl); background: var(--fold); color: var(--ink); font: var(--t-code); }

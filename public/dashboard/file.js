@@ -1648,10 +1648,20 @@ async function linkDialog(a, pin, { title, copied, had } = {}) {
   const input = qs('input[data-name]', box);
   const body = nameOf(a) + ', the version of ' + fmtFull(pin.savedAt) + '. Anyone with this link sees that version'
     + (pin.feedback ? ' and can answer. No account needed.' : '.') + (a.visibility === 'password' ? ' This link opens without the password.' : '') + ' ' + cutoffOf(dayOf(new Date(pin.expiresAt)), { keep: pin.expiresAt }).says;
+  // One sheet at a time: the result of a publish makes room for the link it just made. It comes back
+  // only when it has other files to hand out.
+  const sheet = $('dDone'), back = sheet.open && RUN.jobs.length > 1;
+  if (sheet.open) {
+    // What was typed about a picture and not saved yet is saved, not dropped with the sheet.
+    const words = $('wordsNow');
+    if (words?.value.trim()) words.form.requestSubmit();
+    sheet.close();
+  }
   const closed = ask({ title: title || (here ? 'Test link ready' : 'Send this to your client'), body, node: box, noOk: true, cancelText: 'Done', focus: qs('button', link) });
   // Inside the dialog, which is open by now.
   if (copied) offerFirst(a, pin.url);
   await closed;
+  if (back && document.body.dataset.state === 'app') openDlg(sheet, $('dDoneT'));
   const name = input.value.trim();
   if (name !== (pin.name || '')) {
     const r = await api('PATCH', fileApi(a, '/pins/' + encodeURIComponent(pin.id)), { name });
