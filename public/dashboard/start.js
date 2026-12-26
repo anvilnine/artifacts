@@ -724,6 +724,11 @@ function offerFirst(a, url) {
 // The page itself, small, drawn the way the file page draws it (file.js). `source` is what was just
 // published, when it is still at hand.
 function paintPage(box, a, source) {
+  // A picture just sent is at hand, so it is not fetched again.
+  if (a.type === 'image' && !a.preview && typeof source === 'string' && source.startsWith('data:')) {
+    box.innerHTML = `<div class="shotwrap"><img class="shot whole" alt="" src="${esc(source)}"></div>`;
+    return;
+  }
   if (a.preview || a.type === 'image') {
     box.innerHTML = `<div class="shotwrap">${pvImg(a, 'shot')}</div>`;
     return wirePreviews(box);

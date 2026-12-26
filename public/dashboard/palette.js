@@ -256,7 +256,8 @@ picks.onclick = (e) => {
 // What the file page shows: the stored picture, the page itself for HTML and Markdown, else the
 // drawing of its type. Other text files show how they start.
 function preview(a, into, signal) {
-  into.innerHTML = pagePicture(a);
+  // A heavy picture with no small copy yet is not fetched for a search result.
+  into.innerHTML = a.type === 'image' && !hasPicture(a) ? liveBox(a, miniature(a)) : pagePicture(a);
   wirePreviews(into);
   // A thumbnail is too small for words.
   if (a.preview || LIVE_TYPES.has(a.type) || !TEXT_TYPES.has(a.type) || a.disabled || expired(a) || into.clientHeight < 100) return;
