@@ -61,6 +61,11 @@ function syncAnswers() {
 // "Looks good": the flame, once. The server remembers it was said, so no other device says it again.
 // ---------------------------------------------------------------------------------------------
 const CHEER = { said: new Set(), files: new Map() };
+// Where there is little height, as at 400% zoom or on a phone on its side, the card is part of the
+// page: laid over it, it would be most of the screen.
+const SHORT = matchMedia('(max-height: 500px)');
+const placeCheer = (box) => (SHORT.matches ? $('main').prepend(box) : document.body.append(box));
+SHORT.addEventListener('change', () => { const box = qs('.cheer'); if (box) placeCheer(box); });
 function cheer() {
   if (document.hidden || document.body.dataset.state !== 'app') return;
   const news = S.items.filter((a) => a.answers?.fresh && !CHEER.said.has(a.slug + ' ' + a.answers.at));
@@ -81,7 +86,7 @@ function cheer() {
     box.setAttribute('aria-label', 'Good news');
     box.addEventListener('click', (e) => { if (e.target.closest('a, button')) endCheer(); });
     box.addEventListener('keydown', (e) => { if (e.key === 'Escape') endCheer(); });
-    document.body.append(box);
+    placeCheer(box);
   }
   box.innerHTML = `${flameSvg}<p dir="auto">${esc(words)}<span class="hint">Get a signature if you need one.</span></p>
     <button class="btn btn-ghost sm ib" type="button" aria-label="Dismiss">${ic('x')}</button>

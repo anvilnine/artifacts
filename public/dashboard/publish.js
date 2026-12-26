@@ -7,6 +7,8 @@
 // touched: the choices the person made in the form (access, project, title), as against the
 // defaults it opened with. Updating a file that already exists applies only those.
 const NEW = { files: [], typeTouched: false, touched: new Set(), tags: makeTagInput($('tags'), [], 'tagsLbl') };
+// id: the record this form is kept under (drafts.js). names: files chosen before a reload, to be chosen again.
+Object.assign(NEW, { id: '', names: [] });
 const VIS_HELP = {
   private: () => 'Anyone with the link can open it, including people it gets forwarded to. ' + linkLength() + ' To limit who opens it, use a password.',
   password: () => 'Anyone with the address and the password. Send the password separately.',
@@ -223,6 +225,7 @@ function setPicked(files) {
   }
   NEW.files = [...files];
   fieldError('fileErr', '');
+  $('roomWay').hidden = true;
   const p = $('picked');
   p.hidden = !NEW.files.length;
   p.innerHTML = NEW.files.map((f, i) => {
@@ -231,7 +234,9 @@ function setPicked(files) {
     return `<li${why ? ' class="out"' : ''}><span class="nm">${esc(f.name)}</span><span class="sz">${size}</span><button class="btn btn-ghost sm ib" type="button" data-drop-file="${i}" aria-label="Remove ${esc(f.name)}">${ic('x')}</button>${why ? `<span class="why">${esc(why)}</span>` : ''}</li>`;
   }).join('');
   $('pickHint').textContent = TOUCH ? (NEW.files.length ? 'Choose again to change.' : 'One file or several.') : NEW.files.length ? 'Drop or choose again to change.' : 'Drag files here, or';
+  if (NEW.files.length) NEW.names = [];
   syncNewFields();
+  if ($('dNew').open) keepNew();
 }
 $('picked').addEventListener('click', (e) => {
   const b = e.target.closest('[data-drop-file]');
@@ -292,7 +297,7 @@ $('slugVersion').addEventListener('click', async () => {
   if (!next) return;
   $('dNew').close();
   // Kept as a draft until it went: cancelling the next dialog loses nothing.
-  if (await newVersion(next.a, next.file, next.to)) NEW.draft = false;
+  if (await newVersion(next.a, next.file, next.to)) { NEW.draft = false; dropDraft(NEW.id); }
 });
 for (const id of Object.keys(CHECKS)) {
   $(id).addEventListener('blur', () => checkField(id));
@@ -363,6 +368,7 @@ function resetNew(project) {
   NEW.tags.set([]);
   $('fileIn').accept = acceptList();
   $('newErr').textContent = '';
+  $('roomWay').hidden = true;
   $('detected').textContent = '';
   $('moreOpts').open = false;
   for (const id of ['fileErr', 'contentErr', 'targetErr', 'slugErr', 'passwordErr', 'projectErr', 'expiresErr', 'ogImageErr']) fieldError(id, '');
@@ -373,6 +379,9 @@ function resetNew(project) {
   setPicked([]);
   setSrc('file');
   $('newClear').hidden = true;
+  NEW.id = newDraftId();
+  NEW.names = [];
+  $('contentUnkept').hidden = true;
 }
 // Whether the person has put anything into the form that closing it should not throw away.
 const typedSomething = () => NEW.files.length > 0 || NEW.tags.get().length > 0
@@ -383,6 +392,9 @@ function openNew(opts) {
   opts = opts || {};
   // Something new beside an unfinished file: the person says which one, and nothing is lost until then.
   if (NEW.draft && (opts.files || opts.text)) return void offerDraft(opts);
+  // One kept from before is asked about, never put back by itself.
+  const waiting = !NEW.draft && !opts.fresh && waitingDraft();
+  if (waiting) return void offerDraft(opts, waiting);
   // What was typed and not published is still there.
   if (!NEW.draft) {
     resetNew(opts.project);
@@ -393,14 +405,72 @@ function openNew(opts) {
   syncVis();
   $('newClear').hidden = !NEW.draft;
   openDlg($('dNew'), opts.text ? $('content') : null);
+  keepNew();
 }
-$('dNew').addEventListener('closed', () => { NEW.draft = !NEW.sending && typedSomething(); });
-async function offerDraft(opts) {
-  const way = await askTwo({ title: 'You have an unfinished file', body: 'What you typed last time is still here.', first: 'Resume draft', second: opts.text ? 'Start from clipboard' : 'Start with the new file' });
-  if (way === 'first') return openNew({});
+$('dNew').addEventListener('closed', () => { NEW.draft = !NEW.sending && (typedSomething() || NEW.names.length > 0); });
+async function offerDraft(opts, kept) {
+  const second = opts.text ? 'Start from clipboard' : opts.files ? 'Start with the new file' : 'Discard it and start new';
+  const way = await askTwo({ title: 'You have an unfinished file', body: 'What you typed last time is still here.', first: 'Resume draft', second });
+  if (way === 'first') return kept ? resumeNew(kept) : openNew({});
   if (way !== 'second') return;
+  dropDraft(kept || NEW.id);
   NEW.draft = false;
-  openNew(opts);
+  openNew({ ...opts, fresh: true });
+}
+
+// ---- kept while it is typed (drafts.js) ----
+// Never the password: it is typed again.
+const KEPT_FIELDS = ['type', 'content', 'target', 'title', 'slug', 'project', 'projectNew', 'expires', 'expiresTime', 'frame', 'description', 'ogImage', 'releaseNotes'];
+function keepNew() {
+  // While it goes up, the record says that it was sent.
+  // A closed form writes nothing: what it still shows may be published, or discarded.
+  if (!$('dNew').open || NEW.sending || document.body.dataset.state !== 'app') return;
+  const typed = NEW.files.length || NEW.names.length || NEW.tags.get().length
+    || ['content', 'target', 'title', 'slug', 'description', 'ogImage', 'releaseNotes', 'expires'].some((id) => $(id).value.trim());
+  if (typed) {
+    keepDraft(NEW.id, {
+      kind: 'new', src: srcNow(), vis: (qs('input[name=vis]:checked') || {}).value, typeTouched: NEW.typeTouched,
+      touched: [...NEW.touched], tags: NEW.tags.get(), files: NEW.files.length ? NEW.files.map((f) => f.name) : NEW.names,
+      ...Object.fromEntries(KEPT_FIELDS.map((id) => [id, $(id).value])),
+    });
+  } else dropDraft(NEW.id);
+  const unkept = UNKEPT.get(NEW.id);
+  $('contentUnkept').hidden = !unkept;
+  if (unkept) $('contentUnkeptSays').textContent = unkeptSays(unkept);
+}
+for (const event of ['input', 'change', 'keyup', 'focusout']) $('newForm').addEventListener(event, keepNew);
+$('contentCopy').addEventListener('click', () => copyInto($('contentCopy'), $('content').value, 'Copy text'));
+// The newest one that no publish on the screen holds.
+function waitingDraft() {
+  return draftIds().map((id) => [id, readDraft(id)]).filter(([id, d]) => d?.kind === 'new' && !inRun(id))
+    .sort((a, b) => b[1].at - a[1].at)[0]?.[0];
+}
+// Back into the form as it was. A chosen file cannot be kept, so it is named.
+function resumeNew(id) {
+  const blocked = publishBlock();
+  if (blocked) return toast(blocked, { error: true });
+  if (NEW.draft && NEW.id === id) return openNew({});
+  const d = readDraft(id);
+  if (!d) return;
+  resetNew(d.project);
+  NEW.id = id;
+  NEW.draft = true;
+  NEW.touched = new Set(d.touched || []);
+  setSrc(d.src || 'file');
+  for (const field of KEPT_FIELDS) if (d[field] !== undefined) $(field).value = d[field];
+  if (d.content) $('content').dispatchEvent(new Event('input'));
+  if (d.type) $('type').value = d.type;
+  NEW.typeTouched = !!d.typeTouched;
+  for (const radio of qsa('input[name=vis]')) if (d.vis) radio.checked = radio.value === d.vis;
+  NEW.tags.set(d.tags || []);
+  NEW.names = d.files || [];
+  syncNewProject();
+  syncVis();
+  syncNewFields();
+  $('moreOpts').open = !!(d.project || d.tags?.length || d.expires || d.description || d.ogImage);
+  if (NEW.names.length) $('pickHint').textContent = 'Choose ' + (NEW.names.length > 1 ? 'them' : 'it') + ' again: ' + NEW.names.join(', ');
+  $('newClear').hidden = false;
+  openDlg($('dNew'), d.src === 'paste' ? $('content') : null);
 }
 // Two plain buttons and neither one preselected: nothing happens until one is pressed.
 function askTwo({ title, body, node, first, second }) {
@@ -419,7 +489,9 @@ function askTwo({ title, body, node, first, second }) {
   });
   return ask({ title, body, node: box, noOk: true, focus: $('dAskCancel') }).then(() => way);
 }
-$('newClear').addEventListener('click', () => { resetNew(); $('fileIn').focus(); });
+// What was typed stays: the form is as it was on the next press of New file.
+$('roomWay').addEventListener('click', () => { $('dNew').close(); go('#settings/room'); });
+$('newClear').addEventListener('click', () => { dropDraft(NEW.id); resetNew(); $('fileIn').focus(); });
 document.addEventListener('click', (e) => { if (e.target.closest('[data-new]')) openNew({}); });
 
 function commonFields() {
@@ -441,6 +513,7 @@ $('newForm').addEventListener('submit', async (e) => {
   const src = srcNow();
   const fields = commonFields();
   $('newErr').textContent = '';
+  $('roomWay').hidden = true;
   // Every field says its own mistake, and the first one takes the focus.
   const wrong = [];
   const mark = (el, id, why) => { fieldError(id, why); if (why) wrong.push(el); };
@@ -483,6 +556,10 @@ $('newForm').addEventListener('submit', async (e) => {
     // A titled short link gets an address from its title, like a paste does.
     specs.push({ name: title || 'short link', kind: 'inline', type: 'redirect', content: $('target').value.trim(), fields: { ...fields, ...(title ? { title } : {}) }, slug: slug || (title ? slugify(title) : undefined), autoSlug: !slug && !!title, explicit });
   }
+  const draft = NEW.id;
+  keepNew();
+  changeDraft(draft, { sent: true });
+  for (const spec of specs) spec.draft = draft;
   NEW.sending = true;
   $('dNew').close();
   let failure;
@@ -490,17 +567,41 @@ $('newForm').addEventListener('submit', async (e) => {
   if (!failure) { NEW.draft = false; return; }
   // Nothing was published: the form comes back as it was.
   NEW.draft = true;
+  changeDraft(draft, { sent: false });
   if (!$('dDone').open || document.body.dataset.state !== 'app') return;
   $('dDone').close();
   const code = failure.data.code;
   const taken = { name_taken: 'Another file has that address. Choose another.', artifact_in_trash: 'A file in Trash holds that address. Choose another, or restore it.', rename_unfinished: 'A change of this address has not finished. Try again in a minute.', record_damaged: 'The record at this address is damaged and has to be repaired in storage.' }[code];
   // A refusal of the file itself is said under the file, not at the foot of the form.
   const aboutFile = !taken && src === 'file' && specs.length === 1 && [400, 413, 415, 422].includes(failure.status);
+  const room = code === 'no_room_storage' && noRoomSays(failure, specs[0]);
   if (taken && !$('slug').disabled) { fieldError('slugErr', taken); offerVersion(); }
-  else if (aboutFile) fieldError('fileErr', sentence(publishWhy(failure)));
-  else $('newErr').textContent = publishWhy(failure);
+  else if (aboutFile) fieldError('fileErr', room ? room.text : sentence(publishWhy(failure)));
+  else $('newErr').textContent = room ? room.text : publishWhy(failure);
+  if (room?.way) {
+    // Right under the words that offer it.
+    $(aboutFile ? 'fileErr' : 'newErr').after($('roomWay'));
+    $('roomWay').hidden = false;
+  }
   openDlg($('dNew'), taken && !$('slug').disabled ? $('slug') : aboutFile ? $('fileIn') : $('newErr'));
 });
+
+// ---- a page that shows nothing ----
+// Said after publishing, and only of a page that surely shows nothing: no words, no script, style,
+// picture, drawing, frame or form, nothing but empty boxes. Any doubt says nothing.
+const BLANK_SAYS = 'This page looks empty. Open it before you share it.';
+const BLANK_BOXES = new Set(['div', 'span', 'p', 'main', 'section', 'article', 'header', 'footer', 'nav', 'aside', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'b', 'i', 'em', 'strong', 'small', 'br', 'wbr', 'template']);
+// Attributes that paint nothing without a style or a script.
+const BLANK_ATTRS = /^(id|class|lang|dir|role|title|aria-.*|data-.*)$/;
+function looksBlank(html) {
+  // A script or a style can draw anything, and is not looked into.
+  if (typeof html !== 'string' || html.length > 200000 || /<(script|style)\b|\sstyle\s*=|stylesheet/i.test(html)) return false;
+  const page = new DOMParser().parseFromString(html, 'text/html');
+  const plain = (el) => [...el.attributes].every((a) => BLANK_ATTRS.test(a.name));
+  if (page.querySelector('meta[http-equiv=refresh i]') || [...page.head.children].some((el) => !['TITLE', 'META', 'LINK', 'BASE'].includes(el.tagName))) return false;
+  return page.body.tagName === 'BODY' && !page.body.textContent.trim() && [page.documentElement, page.body].every(plain)
+    && [...page.body.querySelectorAll('*')].every((el) => BLANK_BOXES.has(el.localName) && plain(el));
+}
 
 function guessTitle(type, text) {
   let m = null;

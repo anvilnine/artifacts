@@ -213,6 +213,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
       <div class="lock-wait" aria-hidden="true"><span class="skel-line"></span><span class="skel-line"></span><span class="skel-line"></span></div>
       <h1 id="lockTitle" tabindex="-1">Sign in</h1>
       <p class="sub" id="lockSub">Your files, links and keys live on this server.</p>
+      <div class="lock-draft" id="lockDraft" role="status" hidden><p id="lockDraftSays"></p><button class="btn wide" type="button" id="lockCopy" hidden>Copy draft</button></div>
       <p class="own" id="lockOwn" hidden>No admin exists yet. Whoever finishes this form first owns this server, so do it now.</p>
       <form id="lockForm" novalidate>
         <label class="field"><span>Username</span><input id="lockUser" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="lockUserHint"><span class="hint" id="lockUserHint" hidden>3 to 32 letters, digits, dots, dashes or underscores.</span></label>
@@ -268,6 +269,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
     <main id="main" tabindex="-1">
       <!-- What the owner needs to know on every screen: closed, paused, nearly full. -->
       <div id="banners" class="banners" role="region" aria-label="Notices"></div>
+      <div id="draftBar" class="banners" role="region" aria-label="Unpublished draft"></div>
       <p class="arriving" role="status">Opening your files…</p>
       <!-- LIBRARY (also a project, and the unfiled pile) -->
       <section class="view" id="vLibrary" aria-labelledby="libTitle">
@@ -359,7 +361,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
 
       <!-- FILE DETAIL -->
       <section class="view" id="vTrash" hidden>
-        <div class="page-head"><div><h1 tabindex="-1">Trash</h1><p>Links stop working in Trash. Undo within 10 minutes keeps the links you sent. Restore within 30 days to keep the address.</p></div><div class="head-acts"><button class="btn btn-danger" type="button" id="emptyTrash" hidden><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Empty Trash</button></div></div>
+        <div class="page-head"><div><h1 tabindex="-1">Trash</h1><p>Links do not open in Trash. Undo within 10 minutes keeps the links you sent. Restore within 30 days to keep the address.</p></div><div class="head-acts"><button class="btn btn-danger" type="button" id="emptyTrash" hidden><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Empty Trash</button></div></div>
         <div id="trashList" class="panel"></div>
       </section>
       <section class="view" id="vFile" hidden><nav class="crumbs" aria-label="Breadcrumb"><a href="#library">Library</a></nav><div class="skel file-skel"></div></section>
@@ -513,7 +515,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
                   <h3 class="set-h">When links stop working</h3>
                   <dl class="ends">
                     <div><dt><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>A copied private link</dt><dd id="linkWords"></dd></div>
-                    <div><dt><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg>A file with an end date</dt><dd>The file stops working for everyone, whichever link they have. You set the date on the file's page.</dd></div>
+                    <div><dt><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg>A file with an end date</dt><dd>The file stops opening for everyone, whichever link they have. You set the date on the file's page.</dd></div>
                   </dl>
                 </div>
                 <div class="panel">
@@ -680,6 +682,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
     </div>
     <div id="srcPaste" hidden>
       <div class="field"><label for="content">Content <span class="detected" id="detected"></span></label><textarea id="content" rows="7" placeholder="&lt;h1&gt;Hello&lt;/h1&gt;, # Markdown, or a React component with a default export" spellcheck="false" aria-describedby="contentErr"></textarea><span class="err" id="contentErr" role="alert"></span></div>
+      <p class="unkept" id="contentUnkept" role="status" hidden><span id="contentUnkeptSays"></span><button class="btn sm" type="button" id="contentCopy">Copy text</button></p>
       <p class="link-offer" id="linkOffer" hidden><span>This is a web address.</span> <button class="btn sm" type="button" id="linkOfferButton">Make a short link to this address</button></p>
       <label class="field"><span>Type</span>
         <select id="type">
@@ -730,6 +733,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
       </div>
     </details>
     <p class="err" id="newErr" role="alert" tabindex="-1"></p>
+    <button class="linkbtn room-way" type="button" id="roomWay" hidden>Review storage</button>
     <div class="dlg-f"><button class="btn btn-ghost" type="button" id="newClear" hidden>Start over</button><button class="btn" type="button" data-close>Cancel</button><button class="btn btn-blue" type="submit" id="publish"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>Publish</button></div>
   </form>
 </div></dialog>
@@ -831,6 +835,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
 <script defer src="/dashboard/shell.js"></script>
 <script defer src="/dashboard/changes.js"></script>
 <script defer src="/dashboard/library.js"></script>
+<script defer src="/dashboard/drafts.js"></script>
 <script defer src="/dashboard/publish.js"></script>
 <script defer src="/dashboard/file.js"></script>
 <script defer src="/dashboard/settings.js"></script>

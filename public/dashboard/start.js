@@ -152,7 +152,7 @@ qs('.bnav .up').addEventListener('click', (e) => {
 });
 $('firstSample').addEventListener('click', () => {
   $('firstErr').textContent = '';
-  runPublishes([{ name: 'private-links.html', kind: 'inline', type: 'html', content: SAMPLE_PAGE, fields: { visibility: 'private', title: 'How private links work' }, slug: 'private-links', autoSlug: true }]);
+  runPublishes([{ sample: true, name: 'private-links.html', kind: 'inline', type: 'html', content: SAMPLE_PAGE, fields: { visibility: 'private', title: 'How private links work' }, slug: 'private-links', autoSlug: true }]);
 });
 
 // Said in the person's words, with what does work.
@@ -298,6 +298,7 @@ async function runPublishes(specs, fromForm = false, refused = []) {
   const joined = RUN.busy;
   if (!joined) {
     RUN.jobs = [];
+    RUN.fileDraft = '';
     RUN.owner = S.user;
     RUN.first = !hasSeen('first') && S.loaded && !S.items.length;
     PUBLISHED_NOW.clear();
@@ -343,6 +344,8 @@ async function drainRun(fromForm) {
         r = { ok: false, status: -1, data: { error: 'This file could not be read. Choose it again.' } };
       }
     }
+    // A way to what takes the room is offered only when something does.
+    if (r.data?.code === 'no_room_storage') r.parts = await api('GET', '/api/usage').then((u) => u.data?.limits?.parts);
     if (r.ok && r.data.slug) {
       arrived(job, r);
       const bar = qs('.prog i', job.el);
@@ -354,17 +357,43 @@ async function drainRun(fromForm) {
       return r;
     } else {
       job.state = 'err';
-      // Advice to empty Trash is worth nothing when Trash and the earlier versions hold nothing.
-      if (r.data?.code === 'no_room_storage') r.nothingOld = await api('GET', '/api/usage').then((u) => u.data?.limits?.parts?.trash === 0 && u.data.limits.parts.versions === 0);
       showFailure(job, r);
+      if (r.status === 401) keepUnsent(job);
+      // What is in the library already needs no draft.
+      if (r.conflict?.same) dropDraft(job.spec.draft);
     }
   }
   RUN.busy = false;
   await finishRun();
 }
+// The session ended before this one went: what can be kept of it is kept (drafts.js).
+function keepUnsent(job) {
+  const { spec } = job;
+  if (spec.sample) return;
+  if (spec.draft) return changeDraft(spec.draft, { sent: false });
+  const more = { kind: 'new', vis: spec.fields.visibility, project: spec.fields.project || '', title: spec.fields.title || '' };
+  if (spec.file) {
+    // The names of one run's files, in one record.
+    spec.draft = RUN.fileDraft ||= newDraftId();
+    const files = RUN.jobs.filter((j) => j.spec.draft === spec.draft && j.state === 'err').map((j) => j.spec.name);
+    return keepDraft(spec.draft, { ...more, title: '', src: 'file', files });
+  }
+  spec.draft = newDraftId();
+  keepDraft(spec.draft, spec.type === 'redirect' ? { ...more, src: 'link', target: spec.content } : { ...more, src: 'paste', type: spec.type, content: spec.content });
+}
+// A draft goes once everything sent from it has arrived, or was let go.
+function settleDraft(id) {
+  if (!id) return;
+  const left = RUN.jobs.filter((j) => j.spec.draft === id && j.state !== 'done');
+  if (!left.length) return dropDraft(id);
+  const d = rawDraft(id);
+  if (d?.src === 'file') keepDraft(id, { ...d, files: left.map((j) => j.spec.name), sent: false });
+}
 function arrived(job, r) {
   PUBLISHED_NOW.add(r.data.slug);
-  Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, note: [job.spec.said, r.data.note].filter(Boolean).join(' '), problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
+  const blank = job.spec.type === 'html' && looksBlank(job.spec.content) ? BLANK_SAYS : '';
+  Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, note: [job.spec.said, r.data.note, blank].filter(Boolean).join(' '), problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
+  settleDraft(job.spec.draft);
 }
 
 // The compiler's two refusals, and too many at once, in the owner's words.
@@ -374,6 +403,22 @@ function publishWhy(r) {
   if (r.data.code === 'answer_lost') return UNCONFIRMED + ' Look at the file before you send it again.';
   if (r.status === 0) return NO_CONNECTION;
   return errText(r, 'Could not publish it');
+}
+// What this one needs and what is free, as the server measured them. `way` says that there is
+// something to look at that could make room.
+function noRoomSays(r, spec) {
+  const said = errText(r, 'Not enough room');
+  const need = /needs (.+?) and (.+?) of (.+?) is free/.exec(said);
+  if (!need) return { text: sentence(said), way: false };
+  const [, needs, free, limit] = need;
+  const page = !spec.file;
+  const what = page ? 'This page' : 'This file';
+  // Bigger than all the room there is: removing something would not help.
+  if (parseFloat(needs) > parseFloat(limit)) return { text: `${what} does not fit. The limit is ${limit.replace('.0 ', ' ')}.`, way: false };
+  const way = Object.values(r.parts || {}).some((bytes) => bytes > 0);
+  const numbers = needs === free ? `${what} needs a little more than the ${free} you have free.` : `${what} needs ${needs}. You have ${free} free.`;
+  const twice = said.includes('stored twice') ? ' It is stored twice, as you sent it and as the finished page.' : '';
+  return { text: numbers + twice + (page ? ' Make it smaller' : ' Choose a smaller file') + (way ? ', or review what uses your space.' : '.'), way };
 }
 // What went wrong, in words, and what to do about it.
 function problemOf(r, spec) {
@@ -407,15 +452,11 @@ function problemOf(r, spec) {
     return { text: `Your library is full${max ? ': it holds ' + plural(+max[1], 'file') : ''}. Move one to Trash to make room.`, actions: [{ label: 'Make room', hash: '#room' }, ...account] };
   }
   if (r.data.code === 'no_room_storage') {
-    const need = /needs (.+?) and (.+?) of (.+?) is free/.exec(text);
-    // Bigger than all the room there is: removing something would not help.
-    if (need && parseFloat(need[1]) > parseFloat(need[3])) return { text: `This file does not fit. The limit is ${need[3].replace('.0 ', ' ')}.`, actions: account };
-    const short = `Not enough room${need ? `: this file needs ${need[1]} and ${need[2]} is free` : ''}.`;
-    if (r.nothingOld) return { text: short + ' Move a file you do not need to Trash, then empty Trash.', actions: [{ label: 'Make room', hash: '#room' }, ...account] };
-    return { text: short + ' Empty Trash or keep fewer versions.', actions: [{ label: 'Open Trash', hash: '#trash' }, ...account] };
+    const room = noRoomSays(r, spec);
+    return { text: room.text, actions: [...(room.way ? [{ label: 'Review storage', hash: '#settings/room' }] : []), ...account] };
   }
   if (r.status === 403 && /paused/.test(text)) return { text: hosted() ? 'Uploads are paused.' : sentence(text), actions: hosted() && S.cfg.accountUrl ? [{ label: 'Go to your account', href: S.cfg.accountUrl }] : [] };
-  if (r.status >= 500) return { text: `Something went wrong while publishing ${spec.name}. ${r.nothingOld ? 'Try again.' : 'Check the file before you try again.'}`, actions: [retry, { label: 'Report this', report: true }] };
+  if (r.status >= 500) return { text: `Something went wrong while publishing ${spec.name}. Check the file before you try again.`, actions: [retry, { label: 'Report this', report: true }] };
   return { text: sentence(text), actions: r.status === 429 ? [retry] : [] };
 }
 function showFailure(job, r) {
@@ -474,11 +515,13 @@ async function compareJob(job, slug) {
     UNSURE.delete(job.spec.key);
     job.el.remove();
     RUN.jobs.splice(RUN.jobs.indexOf(job), 1);
+    settleDraft(job.spec.draft);
   } else if (document.body.dataset.state === 'app') openDlg($('dDone'), $('dDoneT'));
 }
 function dropJob(job) {
   job.el.remove();
   RUN.jobs.splice(RUN.jobs.indexOf(job), 1);
+  settleDraft(job.spec.draft);
   if (!RUN.jobs.length) return $('dDone').close();
   finishRun();
 }
@@ -1280,7 +1323,7 @@ footer { margin-top: 24px; font-size: 14px; color: var(--muted); }
 <ol>
 <li><div><h2>Send the link you copied</h2><p>The key leaves the address bar once the page opens. Forward the copied link, not the address from the bar.</p></div></li>
 <li><div><h2>It ends by itself</h2><p>A key has a last day, shown when you publish. Copy the link again for a new one.</p></div></li>
-<li><div><h2>You can cut it off</h2><p>Change the link on the file’s page and every copy you sent stops working. Or delete the file.</p></div></li>
+<li><div><h2>You can cut it off</h2><p>Change the link on the file’s page and the old links stop opening. Or delete the file. Someone who already opened it may still have a copy.</p></div></li>
 <li><div><h2>Or open it another way</h2><p>Each file can be private, behind a password, or public. You choose, and you can change your mind.</p></div></li>
 </ol>
 <footer>Delete this page whenever you like.</footer>

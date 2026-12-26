@@ -346,11 +346,13 @@ function pinsSkipPassword(pins) {
   if (!n) return '';
   return 'Live links will ask for the password. Your ' + (n === 1 ? '' : n + ' ') + copiesNoun(pins) + ' will still open without it.';
 }
+// What closing a link cannot take back. Said before a link is changed or closed.
+const MAY_STILL = (what = 'the file') => 'Someone who already opened ' + what + ' may still see it or have a copy.';
 async function pinsMayEnd(list, title, okText, after) {
   const { files, pins } = await withPins(list);
   if (!files) return true;
   const who = list.length === 1 ? 'This ends ' + pinsCalled(pins) + '.' : 'This ends ' + pinsCalled(pins) + ' of ' + (files === 1 ? 'one of these files.' : files + ' of these files.');
-  return confirmDlg(title, who + ' ' + after + ' and ' + (pins.length === 1 ? 'it comes' : 'they come') + ' back.', okText, true);
+  return confirmDlg(title, who + ' ' + after + ' and ' + (pins.length === 1 ? 'it comes' : 'they come') + ' back. ' + MAY_STILL(), okText, true);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -505,7 +507,7 @@ async function turnOff(list) {
         announce(['Turned off.', pins].filter(Boolean).join(' '));
         return '';
       }
-      return 'Turned off ' + fileNames(done) + '. ' + (done.length === 1 ? 'Its link shows' : 'Their links show') + ' nothing until you turn ' + (done.length === 1 ? 'it' : 'them') + ' on.' + (pins && ' ' + pins);
+      return 'Turned off ' + fileNames(done) + '. ' + (done.length === 1 ? 'Its link does' : 'Their links do') + ' not open until you turn ' + (done.length === 1 ? 'it' : 'them') + ' on.' + (pins && ' ' + pins);
     },
     undo: (done) => turnOn(done),
   });
