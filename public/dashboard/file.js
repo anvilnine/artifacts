@@ -1188,24 +1188,6 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     box.className = 'nv-split';
   }
   const paste = qs('.paste textarea', box);
-  // What was typed is kept in this tab until it is published, also through a reload or a new sign-in.
-  const draftKey = 'dk-newtext:' + a.slug + ':' + (a.createdAt || '');
-  const draft = (value) => {
-    try {
-      if (value === undefined) return sessionStorage.getItem(draftKey) || '';
-      value.trim() ? sessionStorage.setItem(draftKey, value) : sessionStorage.removeItem(draftKey);
-    } catch {}
-    return '';
-  };
-  const kept = paste ? draft() : '';
-  if (kept) {
-    const line = document.createElement('p');
-    line.className = 'resume';
-    line.innerHTML = '<span>Text you typed last time is still here.</span><button class="btn sm" type="button">Resume</button>';
-    qs('.paste', box).before(line);
-    qs('button', line).addEventListener('click', () => { line.remove(); paste.value = kept; paste.closest('details').open = true; paste.focus(); });
-  }
-  paste?.addEventListener('input', () => { qs('.resume', box)?.remove(); draft(paste.value); });
   const input = qs('input[type=file]', box), picked = qs('.picked', box), drop = qs('.drop', box);
   const notes = app ? qs('textarea', box) : null;
   const conflict = qs('.changed', box), unconfirmed = qs('.unconfirmed', box), progress = qs('.progress', box);
@@ -1213,6 +1195,45 @@ async function newVersion(a, dropped, to, asked, compare, check) {
   if (guard) qs('.kept', box).before(guard.el);
   if (zip) qs('.kept', box).before(notKeptBox(a));
   let file = null, pick = 0;
+  // What was typed is kept in this tab until it is published, also through a reload or a new sign-in
+  // (drafts.js). `held` is what was kept last time and has not been put back.
+  const draftId = versionDraftId(a);
+  let held = readDraft(draftId), line = null;
+  const unkeptLine = document.createElement('p');
+  unkeptLine.className = 'unkept';
+  unkeptLine.setAttribute('role', 'status');
+  unkeptLine.hidden = true;
+  unkeptLine.innerHTML = '<span></span><button class="btn sm" type="button">Copy text</button>';
+  qs('.kept', box).before(unkeptLine);
+  qs('button', unkeptLine).addEventListener('click', (e) => copyInto(e.currentTarget, UNKEPT.get(draftId), 'Copy text'));
+  const keep = () => {
+    const text = paste?.value.trim() ? paste.value : held?.text || '';
+    const said = notes?.value.trim() ? notes.value : held?.notes || '';
+    const fileName = file?.name || held?.fileName || '';
+    if (text || said || fileName) keepDraft(draftId, { kind: 'version', slug: a.slug, createdAt: a.createdAt, name: titleOf(a), text, notes: said, fileName });
+    else dropDraft(draftId);
+    unkeptLine.hidden = !UNKEPT.has(draftId);
+    if (!unkeptLine.hidden) qs('span', unkeptLine).textContent = unkeptSays(UNKEPT.get(draftId));
+  };
+  const letGo = () => { held = null; line?.remove(); line = null; };
+  let resume = null;
+  if (held && (held.text || held.notes || held.fileName)) {
+    const words = [held.text ? 'Text you typed last time is still here.' : held.notes ? 'Release notes you typed last time are still here.' : '', held.fileName ? 'Choose ' + held.fileName + ' again.' : ''].filter(Boolean).join(' ');
+    line = document.createElement('p');
+    line.className = 'resume';
+    line.innerHTML = `<span>${esc(words)}</span>${held.text || held.notes ? '<button class="btn sm" type="button" data-resume>Resume</button>' : ''}<button class="btn sm btn-ghost" type="button" data-discard>Discard</button>`;
+    (qs('.paste', box) || qs('.kept', box)).before(line);
+    resume = qs('[data-resume]', line) && (() => {
+      const d = held;
+      letGo();
+      if (paste && d.text) { paste.value = d.text; paste.closest('details').open = true; paste.focus(); }
+      if (notes && d.notes) { notes.value = d.notes; notes.focus(); }
+      keep();
+    });
+    qs('[data-resume]', line)?.addEventListener('click', resume);
+    qs('[data-discard]', line).addEventListener('click', () => { letGo(); keep(); (qs('input[type=file]', box) || paste).focus(); });
+  }
+  for (const field of [paste, notes]) field?.addEventListener('input', () => { letGo(); keep(); });
   const take = (next) => {
     const mine = ++pick; // a later choice wins over a photo still being read
     if (next && needsJpeg(next)) {
@@ -1226,6 +1247,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     picked.textContent = file ? file.name + ' ·\u00a0' + bytesText(file.size) : '';
     if (guard) guard.set(file ? extOf(file.name) : '');
     $('dAskErr').textContent = file ? wrongFile(a, file) : '';
+    if (file && !wrongFile(a, file)) keep();
   };
   input.addEventListener('change', () => take(input.files[0]));
   for (const ev of ['dragenter', 'dragover']) drop.addEventListener(ev, (e) => { if (!hasFiles(e)) return; e.preventDefault(); drop.classList.add('over'); });
@@ -1285,7 +1307,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
   let result = null;
   // Why nothing more can be said or sent now, or '' with `result` when the version is live.
   const confirmed = (found) => {
-    if (found.ok) { hold(null); draft(''); result = found; return ''; }
+    if (found.ok) { hold(null); dropDraft(draftId); result = found; return ''; }
     if (found.changed) return changed();
     if (found.data.code === 'upload_running') return 'It is still uploading. Check again in a moment.';
     if (found.unreachable) return UNCONFIRMED + ' There is still no connection.';
@@ -1325,6 +1347,8 @@ async function newVersion(a, dropped, to, asked, compare, check) {
       if (await loadData(true)) was = bySlug(a.slug)?.contentUpdatedAt ?? was;
     }
     const press = sent || { id: newUploadId(), key, slug: a.slug, revision, replacing: { was, createdAt } };
+    keep();
+    changeDraft(draftId, { sent: true });
     press.after = app ? (r) => sendNotes(r, r.data.slug, releaseNotes) : undefined;
     const headers = { 'X-Upload-Id': press.id };
     // What the page said about the version before would read as said about this one.
@@ -1349,8 +1373,10 @@ async function newVersion(a, dropped, to, asked, compare, check) {
       r = await sendJson('PUT', fileApi(a), body, onProgress, headers);
     }
     progress.textContent = '';
+    // Only an upload that got no answer may have arrived.
+    if (!heard(r).unsure && r.data.code !== 'upload_running') changeDraft(draftId, { sent: false });
     if (r.ok && r.data.newer) return changed();
-    if (r.ok) { hold(null); draft(''); result = r; if (app) await sendNotes(r, a.slug, releaseNotes); return ''; }
+    if (r.ok) { hold(null); dropDraft(draftId); result = r; if (app) await sendNotes(r, a.slug, releaseNotes); return ''; }
     if (heard(r).unsure || r.data.code === 'upload_running') {
       hold(press);
       setTimeout(() => { $('dAskErr').textContent = ''; qs('button', unconfirmed).focus(); });
@@ -1369,12 +1395,20 @@ async function newVersion(a, dropped, to, asked, compare, check) {
   // Once the dialog is up, so its opening does not clear what this says about the file.
   if (dropped) take(dropped);
   if (check && sent) qs('button', unconfirmed).click();
+  // Asked for from the line under the library: put back, once the dialog has placed its focus.
+  if (S.resumeDraft === draftId && resume) setTimeout(resume, 60);
+  S.resumeDraft = '';
   if (compare) {
     block('<b>The live file changed.</b> We couldn’t confirm your version.');
     qs('button', conflict).click();
   }
   const ok = await answer;
   $('dAskOk').disabled = false;
+  // A file chosen and then cancelled, with nothing typed, leaves no draft.
+  if (ok === null && file && !sent && document.body.dataset.state === 'app') {
+    const d = rawDraft(draftId);
+    if (d && !d.text && !d.notes) dropDraft(draftId);
+  }
   if (ok === null || !result) { if ((waiting || sent) && document.body.dataset.state === 'app') await reloadFile(); return; }
   // The closing dialog would give focus back to the answer, far down the page, and it can do so
   // after the result has taken it.

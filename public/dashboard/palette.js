@@ -1281,18 +1281,28 @@ function publish({ files, text }) {
   picker.onchange = async () => { if (picker.files.length) { chosen = await readyPictures([...picker.files]); drawFiles(); picker.form?.dispatchEvent(new Event('input')); } };
   drawFiles();
   const byText = () => !chosen;
-  push(form({
+  // Text typed here is kept as it is in the New file form (drafts.js), and goes when this is closed.
+  const draft = newDraftId();
+  const keep = (v) => {
+    if (document.body.dataset.state !== 'app') return;
+    if (!chosen && v.text.trim()) keepDraft(draft, { kind: 'new', src: 'paste', type: detectType(v.text) || 'md', content: v.text, title: v.title.trim(), project: v.project, vis: v.visibility });
+    else dropDraft(draft);
+  };
+  const view = form({
     name: 'publish', title: files ? 'Publish ' + (files.length === 1 ? files[0].name : count(files.length, 'file')) : 'New file', ok: 'Publish and copy link', focus: files || text ? 'submit' : 'text',
     fields: [
       { node: wrap },
-      { name: 'text', label: 'Or paste text', type: 'textarea', value: text || '', placeholder: 'Markdown, HTML or a React component', when: byText, live: (v) => v.text.trim() ? 'Looks like ' + (TYPES[detectType(v.text) || 'md']) + '.' : '' },
+      { name: 'text', label: 'Or paste text', type: 'textarea', value: text || '', placeholder: 'Markdown, HTML or a React component', when: byText, live: (v) => {
+        keep(v);
+        return UNKEPT.has(draft) ? unkeptSays(v.text) : v.text.trim() ? 'Looks like ' + (TYPES[detectType(v.text) || 'md']) + '.' : '';
+      } },
       { name: 'title', label: 'Title (optional)', max: 200, placeholder: (text && guessTitle(kind(), text)) || 'Taken from the file', when: () => byText() || chosen.length === 1 },
       { name: 'project', label: 'Project', type: 'select', value: currentProject(), options: [['', 'No project'], ...allPaths().map((p) => [p, projectName(p)])], live: (v) => widens([v], v.project) },
       { name: 'visibility', label: 'Who can open it', type: 'seg', value: 'private', options: [['private', 'Private', 'lock'], ['password', 'Password', 'key'], ['public', 'Public', 'globe']] },
       { name: 'password', label: 'Password', type: 'password', when: (v) => v.visibility === 'password' },
     ],
     // Tags, an end date, an address of its own: the New file dialog, with what is here already.
-    extra: { label: 'More options', run: (v) => { dialog.close(); openNew({ files: chosen, text: chosen ? undefined : v.text || undefined, project: v.project }); } },
+    extra: { label: 'More options', run: (v) => { dropDraft(draft); dialog.close(); openNew({ files: chosen, text: chosen ? undefined : v.text || undefined, project: v.project }); } },
     async submit(v, touched) {
       if (!chosen && !v.text.trim()) return 'Paste something or choose a file first.';
       if (v.visibility === 'password' && !v.password) return 'Set a password first.';
@@ -1315,11 +1325,14 @@ function publish({ files, text }) {
           if (why) return why;
         }
         const name = title || (type === 'redirect' ? '' : guessTitle(type, content));
-        specs.push({ name: name || 'pasted ' + (TYPES[type] || type), kind: 'inline', type, content: type === 'redirect' ? content.trim() : content, fields: { ...fields, ...(name ? { title: name } : {}) }, slug: name ? slugify(name) : undefined, autoSlug: !!name, explicit });
+        specs.push({ draft, name: name || 'pasted ' + (TYPES[type] || type), kind: 'inline', type, content: type === 'redirect' ? content.trim() : content, fields: { ...fields, ...(name ? { title: name } : {}) }, slug: name ? slugify(name) : undefined, autoSlug: !!name, explicit });
       }
       return send(specs);
     },
-  }));
+  });
+  // Closed by the person. A session that ended closes it too, and keeps the text.
+  view.onleave = () => { if (document.body.dataset.state === 'app' && !inRun(draft)) dropDraft(draft); };
+  push(view);
 }
 function shortLinkView(url) {
   let suggested = '';

@@ -152,7 +152,7 @@ qs('.bnav .up').addEventListener('click', (e) => {
 });
 $('firstSample').addEventListener('click', () => {
   $('firstErr').textContent = '';
-  runPublishes([{ name: 'private-links.html', kind: 'inline', type: 'html', content: SAMPLE_PAGE, fields: { visibility: 'private', title: 'How private links work' }, slug: 'private-links', autoSlug: true }]);
+  runPublishes([{ sample: true, name: 'private-links.html', kind: 'inline', type: 'html', content: SAMPLE_PAGE, fields: { visibility: 'private', title: 'How private links work' }, slug: 'private-links', autoSlug: true }]);
 });
 
 // Said in the person's words, with what does work.
@@ -298,6 +298,7 @@ async function runPublishes(specs, fromForm = false, refused = []) {
   const joined = RUN.busy;
   if (!joined) {
     RUN.jobs = [];
+    RUN.fileDraft = '';
     RUN.owner = S.user;
     RUN.first = !hasSeen('first') && S.loaded && !S.items.length;
     PUBLISHED_NOW.clear();
@@ -357,14 +358,41 @@ async function drainRun(fromForm) {
       // Advice to empty Trash is worth nothing when Trash and the earlier versions hold nothing.
       if (r.data?.code === 'no_room_storage') r.nothingOld = await api('GET', '/api/usage').then((u) => u.data?.limits?.parts?.trash === 0 && u.data.limits.parts.versions === 0);
       showFailure(job, r);
+      if (r.status === 401) keepUnsent(job);
+      // What is in the library already needs no draft.
+      if (r.conflict?.same) dropDraft(job.spec.draft);
     }
   }
   RUN.busy = false;
   await finishRun();
 }
+// The session ended before this one went: what can be kept of it is kept (drafts.js).
+function keepUnsent(job) {
+  const { spec } = job;
+  if (spec.sample) return;
+  if (spec.draft) return changeDraft(spec.draft, { sent: false });
+  const more = { kind: 'new', vis: spec.fields.visibility, project: spec.fields.project || '', title: spec.fields.title || '' };
+  if (spec.file) {
+    // The names of one run's files, in one record.
+    spec.draft = RUN.fileDraft ||= newDraftId();
+    const files = RUN.jobs.filter((j) => j.spec.draft === spec.draft && j.state === 'err').map((j) => j.spec.name);
+    return keepDraft(spec.draft, { ...more, title: '', src: 'file', files });
+  }
+  spec.draft = newDraftId();
+  keepDraft(spec.draft, spec.type === 'redirect' ? { ...more, src: 'link', target: spec.content } : { ...more, src: 'paste', type: spec.type, content: spec.content });
+}
+// A draft goes once everything sent from it has arrived, or was let go.
+function settleDraft(id) {
+  if (!id) return;
+  const left = RUN.jobs.filter((j) => j.spec.draft === id && j.state !== 'done');
+  if (!left.length) return dropDraft(id);
+  const d = rawDraft(id);
+  if (d?.src === 'file') keepDraft(id, { ...d, files: left.map((j) => j.spec.name), sent: false });
+}
 function arrived(job, r) {
   PUBLISHED_NOW.add(r.data.slug);
   Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, note: [job.spec.said, r.data.note].filter(Boolean).join(' '), problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
+  settleDraft(job.spec.draft);
 }
 
 // The compiler's two refusals, and too many at once, in the owner's words.
@@ -474,11 +502,13 @@ async function compareJob(job, slug) {
     UNSURE.delete(job.spec.key);
     job.el.remove();
     RUN.jobs.splice(RUN.jobs.indexOf(job), 1);
+    settleDraft(job.spec.draft);
   } else if (document.body.dataset.state === 'app') openDlg($('dDone'), $('dDoneT'));
 }
 function dropJob(job) {
   job.el.remove();
   RUN.jobs.splice(RUN.jobs.indexOf(job), 1);
+  settleDraft(job.spec.draft);
   if (!RUN.jobs.length) return $('dDone').close();
   finishRun();
 }

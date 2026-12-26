@@ -3,7 +3,9 @@
 //   node scripts/check-access.mjs sign-out     # the sections named
 //   BROWSER=webkit node scripts/check-access.mjs
 import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import http from 'node:http';
 import * as playwright from 'playwright-core';
 import { startServer } from '../test/helpers/server.js';
 
@@ -117,7 +119,142 @@ function unmarked() {
   return found;
 }
 
+// A dashboard that another service signs people in to, and that service: one button that posts a
+// one-time ticket for whoever `person` names.
+async function hostedDesk() {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const desk = { person: 'owner-1' };
+  let tickets = 0;
+  const account = http.createServer((req, res) => {
+    const iat = Math.floor(Date.now() / 1000);
+    const payload = Buffer.from(JSON.stringify({ aud: desk.app.base, sub: desk.person, iat, exp: iat + 60, jti: 'ticket-number-' + ++tickets })).toString('base64url');
+    const ticket = `${payload}.${sign(null, Buffer.from(payload), privateKey).toString('base64url')}`;
+    res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<form method="post" action="${desk.app.base}/api/auth/ticket"><input type="hidden" name="ticket" value="${ticket}"><button>Open</button></form>`);
+  });
+  await new Promise((done) => account.listen(0, '127.0.0.1', done));
+  desk.url = `http://127.0.0.1:${account.address().port}/`;
+  desk.app = await startServer({ HOSTED: '1', LOGIN_TICKET_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'pem' }), LOGIN_TICKET_URL: desk.url });
+  // A ticket dated in the second the server started is refused.
+  await new Promise((done) => setTimeout(done, 2100));
+  desk.stop = async () => { account.close(); await desk.app.stop(); };
+  return desk;
+}
+// From wherever the page is, to the account page and back with a ticket.
+async function throughAccount(page) {
+  await page.click('#lockLink');
+  await page.click('button');
+  await page.waitForSelector('body[data-state=app]');
+  await page.waitForFunction(() => typeof S !== 'undefined' && S.loaded && DRAFTS.known);
+}
+const endSession = async (page) => {
+  await page.context().clearCookies();
+  await page.evaluate(() => loadData());
+  await page.waitForSelector('body[data-state=lock]');
+};
+const keptHere = (page) => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('dk-draft:')).map((k) => sessionStorage.getItem(k)).join('\n'));
+
 const sections = {
+  // What somebody typed survives a session that ended by itself, for that person only.
+  async drafts() {
+    // On a password server the page stays, so what was published or discarded must not come back.
+    const here = await open();
+    await signIn(here);
+    const again = async () => {
+      await endSession(here);
+      await here.fill('#lockUser', ADMIN.username);
+      await here.fill('#lockPass', ADMIN.password);
+      await here.click('#lockSubmit');
+      await here.waitForFunction(() => document.body.dataset.state === 'app' && S.loaded && DRAFTS.known);
+    };
+    await here.evaluate(() => openNew({ text: '# Published once' }));
+    await here.click('#publish');
+    await here.waitForSelector('#dDone [data-tcopy]');
+    await here.evaluate(() => document.getElementById('dDone').close());
+    await again();
+    assert.equal(await keptHere(here), '', 'a published draft came back');
+    await here.evaluate(() => openNew({ text: '# Let go' }));
+    await here.evaluate(() => document.getElementById('dNew').close());
+    await again();
+    await here.click('#draftBar [data-draft-discard]');
+    await here.click('#dAskOk');
+    await again();
+    assert.equal(await keptHere(here), '', 'a discarded draft came back');
+    await here.context().close();
+
+    const desk = await hostedDesk();
+    try {
+      const page = await open();
+      await page.goto(desk.app.base);
+      await throughAccount(page);
+      const secret = 'Draft words that must not be lost';
+      const paste = async (words) => {
+        await page.evaluate(() => openNew({}));
+        await page.click('#newForm input[name=src][value=paste]');
+        await page.fill('#content', words);
+      };
+      await paste('# ' + secret);
+      await page.context().clearCookies();
+      await page.click('#publish');
+      await page.waitForSelector('body[data-state=lock] #lockDraft:visible');
+      assert.ok(!(await page.locator('#lock').innerText()).includes(secret), 'the locked page shows the draft');
+      await throughAccount(page);
+      // Offered, and never put back by itself.
+      await page.waitForSelector('#draftBar [data-draft-resume]');
+      assert.equal(await page.inputValue('#content'), '');
+      await page.click('#draftBar [data-draft-resume]');
+      assert.equal(await page.inputValue('#content'), '# ' + secret);
+      await page.click('#publish');
+      await page.waitForSelector('#dDone [data-tcopy]');
+      assert.equal(await keptHere(page), '', 'the draft outlived its publishing');
+      assert.equal(await page.locator('#draftBar [data-draft]').count(), 0);
+      await page.evaluate(() => document.getElementById('dDone').close());
+
+      // The same for a new version.
+      const slug = await page.evaluate(() => S.items[0].slug);
+      await page.evaluate((s) => { newVersion(bySlug(s)); }, slug);
+      await page.click('#dAsk .paste summary');
+      await page.fill('#dAsk .paste textarea', '# A second version');
+      await endSession(page);
+      await throughAccount(page);
+      await page.click('#draftBar [data-draft-resume]');
+      await page.waitForFunction(() => document.querySelector('#dAsk[open] .paste textarea')?.value === '# A second version');
+      await page.click('#dAskOk');
+      await page.waitForFunction(() => !document.getElementById('dAsk').open);
+      assert.equal(await keptHere(page), '');
+
+      // Too large to keep: said at once, with a way to copy it.
+      await page.evaluate(() => openNew({}));
+      await page.click('#newForm input[name=src][value=paste]');
+      await page.evaluate(() => { const box = document.getElementById('content'); box.value = 'x'.repeat(12e6); box.dispatchEvent(new Event('input', { bubbles: true })); });
+      assert.ok(await page.isVisible('#contentCopy'), 'a text that was not kept is not said');
+      assert.equal(await keptHere(page), '');
+      await page.evaluate(() => { document.getElementById('content').value = ''; keepNew(); document.getElementById('dNew').close(); });
+
+      // Another account in this tab is shown nothing, and it goes.
+      await paste('# ' + secret);
+      await endSession(page);
+      desk.person = 'owner-2';
+      await throughAccount(page);
+      assert.equal(await keptHere(page), '');
+      assert.equal(await page.locator('#draftBar [data-draft]').count(), 0);
+      await page.evaluate(() => openNew({}));
+      assert.equal(await page.inputValue('#content'), '');
+
+      // Signing out leaves nothing.
+      await page.click('#newForm input[name=src][value=paste]');
+      await page.fill('#content', secret);
+      assert.ok((await keptHere(page)).includes(secret));
+      await page.evaluate(() => { document.getElementById('dNew').close(); signOutHere(); });
+      await page.waitForSelector('body[data-state=lock]');
+      await page.waitForLoadState();
+      assert.equal(await keptHere(page), '');
+      assert.ok(await page.locator('#lockDraft').isHidden());
+      await page.context().close();
+    } finally {
+      await desk.stop();
+    }
+  },
+
   // A shared computer: the next person learns nothing from a session that ended.
   async 'sign-out'() {
     for (const [slug, how] of [['quarterly-plan', 'lost'], ['salary-sheet', 'out']]) {

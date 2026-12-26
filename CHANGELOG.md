@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **What you typed survives a session that ends.** Text in New file, in the paste box of Search or run, and in a new version is kept in that browser tab. After you sign in, the dashboard offers it again. It goes when it is published, when you discard it and when you sign out, and another account never sees it. A chosen file cannot be kept, so its name is. A text too large to keep says so and can be copied.
 - **The library opens sooner.** The page asks for your files from its first lines, sends a third less before the first cards, and fetches Connect when you go there. At 400 kbit/s, 300 files show in 6 seconds instead of 9.5.
 - **Search from the first moment.** A press on "Search or run", or Cmd or Ctrl+K, opens the box before the page has finished loading, and keeps what you type. The library's search field keeps it too.
 - **Your file goes first.** Card previews are read two at a time and only for cards on the screen. Opening a file, searching or publishing goes before them, and they carry on when the line is quiet.

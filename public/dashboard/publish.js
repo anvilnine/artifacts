@@ -7,6 +7,8 @@
 // touched: the choices the person made in the form (access, project, title), as against the
 // defaults it opened with. Updating a file that already exists applies only those.
 const NEW = { files: [], typeTouched: false, touched: new Set(), tags: makeTagInput($('tags'), [], 'tagsLbl') };
+// id: the record this form is kept under (drafts.js). names: files chosen before a reload, to be chosen again.
+Object.assign(NEW, { id: '', names: [] });
 const VIS_HELP = {
   private: () => 'Anyone with the link can open it, including people it gets forwarded to. ' + linkLength() + ' To limit who opens it, use a password.',
   password: () => 'Anyone with the address and the password. Send the password separately.',
@@ -231,7 +233,9 @@ function setPicked(files) {
     return `<li${why ? ' class="out"' : ''}><span class="nm">${esc(f.name)}</span><span class="sz">${size}</span><button class="btn btn-ghost sm ib" type="button" data-drop-file="${i}" aria-label="Remove ${esc(f.name)}">${ic('x')}</button>${why ? `<span class="why">${esc(why)}</span>` : ''}</li>`;
   }).join('');
   $('pickHint').textContent = TOUCH ? (NEW.files.length ? 'Choose again to change.' : 'One file or several.') : NEW.files.length ? 'Drop or choose again to change.' : 'Drag files here, or';
+  if (NEW.files.length) NEW.names = [];
   syncNewFields();
+  if ($('dNew').open) keepNew();
 }
 $('picked').addEventListener('click', (e) => {
   const b = e.target.closest('[data-drop-file]');
@@ -292,7 +296,7 @@ $('slugVersion').addEventListener('click', async () => {
   if (!next) return;
   $('dNew').close();
   // Kept as a draft until it went: cancelling the next dialog loses nothing.
-  if (await newVersion(next.a, next.file, next.to)) NEW.draft = false;
+  if (await newVersion(next.a, next.file, next.to)) { NEW.draft = false; dropDraft(NEW.id); }
 });
 for (const id of Object.keys(CHECKS)) {
   $(id).addEventListener('blur', () => checkField(id));
@@ -373,6 +377,9 @@ function resetNew(project) {
   setPicked([]);
   setSrc('file');
   $('newClear').hidden = true;
+  NEW.id = newDraftId();
+  NEW.names = [];
+  $('contentUnkept').hidden = true;
 }
 // Whether the person has put anything into the form that closing it should not throw away.
 const typedSomething = () => NEW.files.length > 0 || NEW.tags.get().length > 0
@@ -383,6 +390,9 @@ function openNew(opts) {
   opts = opts || {};
   // Something new beside an unfinished file: the person says which one, and nothing is lost until then.
   if (NEW.draft && (opts.files || opts.text)) return void offerDraft(opts);
+  // One kept from before is asked about, never put back by itself.
+  const waiting = !NEW.draft && !opts.fresh && waitingDraft();
+  if (waiting) return void offerDraft(opts, waiting);
   // What was typed and not published is still there.
   if (!NEW.draft) {
     resetNew(opts.project);
@@ -393,14 +403,72 @@ function openNew(opts) {
   syncVis();
   $('newClear').hidden = !NEW.draft;
   openDlg($('dNew'), opts.text ? $('content') : null);
+  keepNew();
 }
-$('dNew').addEventListener('closed', () => { NEW.draft = !NEW.sending && typedSomething(); });
-async function offerDraft(opts) {
-  const way = await askTwo({ title: 'You have an unfinished file', body: 'What you typed last time is still here.', first: 'Resume draft', second: opts.text ? 'Start from clipboard' : 'Start with the new file' });
-  if (way === 'first') return openNew({});
+$('dNew').addEventListener('closed', () => { NEW.draft = !NEW.sending && (typedSomething() || NEW.names.length > 0); });
+async function offerDraft(opts, kept) {
+  const second = opts.text ? 'Start from clipboard' : opts.files ? 'Start with the new file' : 'Discard it and start new';
+  const way = await askTwo({ title: 'You have an unfinished file', body: 'What you typed last time is still here.', first: 'Resume draft', second });
+  if (way === 'first') return kept ? resumeNew(kept) : openNew({});
   if (way !== 'second') return;
+  dropDraft(kept || NEW.id);
   NEW.draft = false;
-  openNew(opts);
+  openNew({ ...opts, fresh: true });
+}
+
+// ---- kept while it is typed (drafts.js) ----
+// Never the password: it is typed again.
+const KEPT_FIELDS = ['type', 'content', 'target', 'title', 'slug', 'project', 'projectNew', 'expires', 'expiresTime', 'frame', 'description', 'ogImage', 'releaseNotes'];
+function keepNew() {
+  // While it goes up, the record says that it was sent.
+  // A closed form writes nothing: what it still shows may be published, or discarded.
+  if (!$('dNew').open || NEW.sending || document.body.dataset.state !== 'app') return;
+  const typed = NEW.files.length || NEW.names.length || NEW.tags.get().length
+    || ['content', 'target', 'title', 'slug', 'description', 'ogImage', 'releaseNotes', 'expires'].some((id) => $(id).value.trim());
+  if (typed) {
+    keepDraft(NEW.id, {
+      kind: 'new', src: srcNow(), vis: (qs('input[name=vis]:checked') || {}).value, typeTouched: NEW.typeTouched,
+      touched: [...NEW.touched], tags: NEW.tags.get(), files: NEW.files.length ? NEW.files.map((f) => f.name) : NEW.names,
+      ...Object.fromEntries(KEPT_FIELDS.map((id) => [id, $(id).value])),
+    });
+  } else dropDraft(NEW.id);
+  const unkept = UNKEPT.get(NEW.id);
+  $('contentUnkept').hidden = !unkept;
+  if (unkept) $('contentUnkeptSays').textContent = unkeptSays(unkept);
+}
+for (const event of ['input', 'change', 'keyup', 'focusout']) $('newForm').addEventListener(event, keepNew);
+$('contentCopy').addEventListener('click', () => copyInto($('contentCopy'), $('content').value, 'Copy text'));
+// The newest one that no publish on the screen holds.
+function waitingDraft() {
+  return draftIds().map((id) => [id, readDraft(id)]).filter(([id, d]) => d?.kind === 'new' && !inRun(id))
+    .sort((a, b) => b[1].at - a[1].at)[0]?.[0];
+}
+// Back into the form as it was. A chosen file cannot be kept, so it is named.
+function resumeNew(id) {
+  const blocked = publishBlock();
+  if (blocked) return toast(blocked, { error: true });
+  if (NEW.draft && NEW.id === id) return openNew({});
+  const d = readDraft(id);
+  if (!d) return;
+  resetNew(d.project);
+  NEW.id = id;
+  NEW.draft = true;
+  NEW.touched = new Set(d.touched || []);
+  setSrc(d.src || 'file');
+  for (const field of KEPT_FIELDS) if (d[field] !== undefined) $(field).value = d[field];
+  if (d.content) $('content').dispatchEvent(new Event('input'));
+  if (d.type) $('type').value = d.type;
+  NEW.typeTouched = !!d.typeTouched;
+  for (const radio of qsa('input[name=vis]')) if (d.vis) radio.checked = radio.value === d.vis;
+  NEW.tags.set(d.tags || []);
+  NEW.names = d.files || [];
+  syncNewProject();
+  syncVis();
+  syncNewFields();
+  $('moreOpts').open = !!(d.project || d.tags?.length || d.expires || d.description || d.ogImage);
+  if (NEW.names.length) $('pickHint').textContent = 'Choose ' + (NEW.names.length > 1 ? 'them' : 'it') + ' again: ' + NEW.names.join(', ');
+  $('newClear').hidden = false;
+  openDlg($('dNew'), d.src === 'paste' ? $('content') : null);
 }
 // Two plain buttons and neither one preselected: nothing happens until one is pressed.
 function askTwo({ title, body, node, first, second }) {
@@ -419,7 +487,7 @@ function askTwo({ title, body, node, first, second }) {
   });
   return ask({ title, body, node: box, noOk: true, focus: $('dAskCancel') }).then(() => way);
 }
-$('newClear').addEventListener('click', () => { resetNew(); $('fileIn').focus(); });
+$('newClear').addEventListener('click', () => { dropDraft(NEW.id); resetNew(); $('fileIn').focus(); });
 document.addEventListener('click', (e) => { if (e.target.closest('[data-new]')) openNew({}); });
 
 function commonFields() {
@@ -483,6 +551,10 @@ $('newForm').addEventListener('submit', async (e) => {
     // A titled short link gets an address from its title, like a paste does.
     specs.push({ name: title || 'short link', kind: 'inline', type: 'redirect', content: $('target').value.trim(), fields: { ...fields, ...(title ? { title } : {}) }, slug: slug || (title ? slugify(title) : undefined), autoSlug: !slug && !!title, explicit });
   }
+  const draft = NEW.id;
+  keepNew();
+  changeDraft(draft, { sent: true });
+  for (const spec of specs) spec.draft = draft;
   NEW.sending = true;
   $('dNew').close();
   let failure;
@@ -490,6 +562,7 @@ $('newForm').addEventListener('submit', async (e) => {
   if (!failure) { NEW.draft = false; return; }
   // Nothing was published: the form comes back as it was.
   NEW.draft = true;
+  changeDraft(draft, { sent: false });
   if (!$('dDone').open || document.body.dataset.state !== 'app') return;
   $('dDone').close();
   const code = failure.data.code;

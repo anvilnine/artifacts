@@ -70,6 +70,8 @@ async function loadConfig() {
   configError = '';
   const cfg = r.data;
   S.cfg = cfg;
+  adoptAccount(cfg.account);
+  keepNew();
   if (cfg.baseUrl) S.baseUrl = cfg.baseUrl;
   S.artifactUrl = cfg.artifactUrl;
   if (cfg.frame) S.frame = { enabled: !!cfg.frame.enabled, default: !!cfg.frame.default };

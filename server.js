@@ -244,6 +244,7 @@ const [config, {
   ensureSessionSecret,
   issueSession,
   sessionPrincipal,
+  sessionAccount,
   sessionCsrf,
   liveSession,
   identify,
@@ -5299,6 +5300,7 @@ app.delete('/api/projects', requireAuth('publish'), async (req, res, next) => {
 // capability token just to print a URL. It is not config: PUT ignores it.
 app.get('/api/config', requireAuth('read'), (req, res) => {
   const owner = req.principal.session ? {
+    account: sessionAccount(req),
     hosted: HOSTED,
     accountUrl: ACCOUNT_URL,
     helpUrl: HELP_URL,
