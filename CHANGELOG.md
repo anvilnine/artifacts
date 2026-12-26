@@ -18,6 +18,7 @@
 - The answer sheet asks "Add a note (optional)" after **Looks good** and "What should change?" after **Needs changes**. The sheet that drops into the fire after a yes has a tick on it.
 - On a phone the title of the file stands below **Answers**, and the hint about a signature is said once.
 - On a server that does not take pictures, a picture that is refused says what to do: save it as a PDF.
+- **Signing out leaves nothing behind.** The dashboard starts again from nothing, so the next person at the computer sees and hears no file name or client name. A session that ends by itself clears the messages and puts the focus on the way back in.
 
 ## 1.10.0
 

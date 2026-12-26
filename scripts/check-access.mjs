@@ -1,0 +1,103 @@
+// Browser check of Dropkiln without sight, without a mouse and with big letters. CI runs it. From the repo:
+//   node scripts/check-access.mjs              # all of it
+//   node scripts/check-access.mjs sign-out     # the sections named
+//   BROWSER=webkit node scripts/check-access.mjs
+import assert from 'node:assert/strict';
+import * as playwright from 'playwright-core';
+import { startServer } from '../test/helpers/server.js';
+
+const engine = process.env.BROWSER || 'chromium';
+const ADMIN = { username: 'owner', password: 'owner-password-1234' };
+const DESK = { width: 1280, height: 800 };
+const PHONE = { width: 390, height: 844 };
+
+const server = await startServer({ ARTIFACTS_ADMIN_USERNAME: ADMIN.username, ARTIFACTS_ADMIN_PASSWORD: ADMIN.password, ANSWER_RATE_LIMIT: '1000' });
+let browser;
+
+const api = async (method, path, body, headers) => {
+  const res = await server.api(method, path, body, headers);
+  assert.ok(res.ok, `${method} ${path} ${res.status} ${res.ok ? '' : await res.text()}`);
+  return res.json();
+};
+const publish = (slug, title, more = {}) => api('POST', '/api/artifacts', { slug, title, type: 'html', content: `<h1>${title}</h1>`, visibility: 'public', ...more });
+const pin = async (made, more = {}) => api('POST', `/api/artifacts/${made.slug}/pins`, { expectedRevision: made.revision, feedback: true, ...more });
+// An answer, sent the way the client's page sends it.
+async function answer(link, body) {
+  const opened = await fetch(link, { redirect: 'manual' });
+  const cookie = opened.headers.get('set-cookie').split(';')[0];
+  const page = new URL(link);
+  const token = /data-token="([^"]+)"/.exec(await (await fetch(page.origin + page.pathname, { headers: { Cookie: cookie } })).text())[1];
+  const sent = await fetch(page.origin + page.pathname + '/feedback', { method: 'POST', headers: { Cookie: cookie, 'X-Answer-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  assert.ok(sent.ok, `answer ${sent.status}`);
+}
+
+async function open(options = {}) {
+  const context = await browser.newContext({ viewport: DESK, reducedMotion: 'reduce', ...options });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', (e) => { throw e; });
+  return page;
+}
+async function signIn(page, hash = '') {
+  await page.goto(server.base + '/' + hash);
+  await page.fill('#lockUser', ADMIN.username);
+  await page.fill('#lockPass', ADMIN.password);
+  await page.click('#lockSubmit');
+  await page.waitForSelector('body[data-state=app]');
+  await page.waitForFunction(() => typeof S !== 'undefined' && S.loaded);
+}
+const focused = (page) => page.evaluate(() => {
+  const el = document.activeElement;
+  return el && el !== document.body ? (el.getAttribute('aria-label') || el.innerText || el.value || el.id || el.tagName).replace(/\s+/g, ' ').trim() : '';
+});
+
+const sections = {
+  // A shared computer: the next person learns nothing from a session that ended.
+  async 'sign-out'() {
+    for (const [slug, how] of [['quarterly-plan', 'lost'], ['salary-sheet', 'out']]) {
+      const title = slug === 'quarterly-plan' ? 'Quarterly plan' : 'Salary sheet';
+      const made = await publish(slug, title, { visibility: 'private' });
+      await answer((await pin(made)).url, { decision: 'looks-good', name: 'Robin Client' });
+      const page = await open();
+      await signIn(page);
+      await page.waitForSelector('.cheer');
+      const told = () => page.evaluate(() => [document.title, document.body.innerText, document.getElementById('live').textContent].join('\n'));
+      assert.match(await told(), new RegExp(title));
+      // A press that is answered after the session ended must not speak of the file either.
+      await page.evaluate((t) => setTimeout(() => { toast(t + ' was renamed.'); announce(t + ' is live.'); }, 1500), title);
+      if (how === 'lost') {
+        await page.context().clearCookies();
+        await page.evaluate(() => loadData());
+      } else {
+        await page.evaluate((s) => { location.hash = '#a/' + s; }, slug);
+        await page.waitForSelector('#vFile #notesHead');
+        await page.evaluate(() => signOutHere());
+      }
+      await page.waitForSelector('body[data-state=lock] #lockPass');
+      await page.waitForTimeout(1800);
+      const left = await told();
+      assert.doesNotMatch(left, new RegExp(`${title}|Robin Client`), how);
+      // Signing out leaves nothing in the page at all, hidden or not, and no name in the address.
+      if (how === 'out') assert.ok(!(await page.content()).includes(title) && !page.url().includes(slug), 'the file is still in the page');
+      assert.ok(['lockUser', 'lockPass'].includes(await page.evaluate(() => document.activeElement.id)), 'the focus is on a field of the sign-in');
+      await page.context().close();
+    }
+  },
+};
+
+const wanted = process.argv.slice(2).filter((n) => !n.startsWith('-'));
+try {
+  try {
+    browser = await playwright[engine].launch(engine === 'chromium' ? { channel: 'chrome' } : {});
+  } catch {
+    browser = await playwright[engine].launch();
+  }
+  for (const [name, run] of Object.entries(sections)) {
+    if (wanted.length && !wanted.includes(name)) continue;
+    await run();
+    console.log('ok:', name);
+  }
+} finally {
+  await browser?.close();
+  await server.stop();
+}
