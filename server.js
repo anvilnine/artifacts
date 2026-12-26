@@ -893,15 +893,22 @@ function frameDownload(meta, pdfUrl = pdfFileUrl(meta.slug)) {
 const pinDay = (at) => new Date(at).toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 const pinCutoff = (at) => `${new Date(at).toLocaleString('en-US', { month: 'long', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })} UTC`;
 
+// Which version a pinned copy keeps, and the hour its link ends.
+const pinVersion = (pin) => `<time id="pinDate" datetime="${escapeHtml(String(pin.savedAt))}">${escapeHtml(pinDay(pin.savedAt))}</time>`;
+const pinEnds = (pin) => `<time id="pinEnd" datetime="${escapeHtml(String(pin.expiresAt))}">${escapeHtml(pinCutoff(pin.expiresAt))}</time>`;
+// Where the reader is asked to answer, the line says only that and until which day. The rest is here.
+const INFO_ICON = icon('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 11v5M12 8v.01');
+const pinAbout = (pin) => `<div class="menu-note">${INFO_ICON}<p><strong>Saved copy</strong>The version from ${pinVersion(pin)}, kept as it was. You can answer until ${pinEnds(pin)}.</p></div>`;
+
 // The line that says what a reader of a pinned copy is looking at, and the page it leaves behind
 // when the link ends.
 function pinRow(pin, answers) {
   const { SENDER, FOOTER } = notFoundBrandSlots(config.current.branding);
+  const day = new Date(pin.expiresAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
   return fillShell(PIN_NOTICE, {
-    SAVED_ISO: escapeHtml(String(pin.savedAt)),
-    SAVED_DATE: escapeHtml(pinDay(pin.savedAt)),
-    ENDS_ISO: escapeHtml(String(pin.expiresAt)),
-    ENDS_AT: escapeHtml(pinCutoff(pin.expiresAt)),
+    SAYS: answers
+      ? `<strong>What do you think?</strong> <span>You can answer until <time id="pinDay">${escapeHtml(day)}</time>.</span>`
+      : `<strong>Saved copy</strong> <span>The version from ${pinVersion(pin)}, kept as it was. Open until ${pinEnds(pin)}.</span>`,
     ASK_CLASS: answers ? ' ask' : '',
     ASK_BUTTON: answers ? '\n  <button class="main-btn" id="answerOpen" type="button" aria-expanded="false" aria-controls="answer">Give your answer</button>' : '',
     SENDER,
@@ -937,6 +944,7 @@ function buildFrameHtml(meta, rawUrl, revision, { pin, pdfUrl, answerToken } = {
     // A PDF keeps its Download in view. For a page or a document it waits in the menu.
     BAR_DOWNLOAD: meta.type === 'pdf' ? download : '',
     MENU_DOWNLOAD: meta.type === 'pdf' ? '' : download,
+    ABOUT_COPY: pin && answerToken ? pinAbout(pin) : '',
     PRIVATE: isPrivate ? `<div class="menu-note" id="private">${LOCK_ICON}<p><strong>Private link</strong>To open this on another device, use the link in the message you got. The address in your browser leaves the key out.</p></div>` : '',
     COPY_BTN: isPrivate ? '' : `<button class="act" id="copy" type="button">${COPY_ICON}<span class="label" aria-live="polite">Copy link</span></button><button class="act" id="share" type="button" hidden>${SHARE_ICON}Share</button>`,
     THEME_BTN: meta.type === 'md' || meta.type === 'bpmn'
