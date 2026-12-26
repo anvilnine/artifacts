@@ -245,7 +245,7 @@ const AUTO_PREVIEW_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'zip']);
 const PDF_MAX_BYTES = 7 * 1024 * 1024;
 // Pictures travel the same way, so they have the same cap (IMAGE_MAX_BYTES in lib/image.js).
 const IMAGE_MAX_BYTES = PDF_MAX_BYTES;
-// The types whose file is sent as base64 and compared byte by byte.
+// The types whose file is no text: sent as it is and compared byte by byte.
 const isBinary = (type) => type === 'pdf' || type === 'image';
 const typeMax = (type) => (isBinary(type) ? PDF_MAX_BYTES : Infinity);
 const PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
