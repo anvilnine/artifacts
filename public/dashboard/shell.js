@@ -570,7 +570,7 @@ function accountMenu(anchor) {
     { label: isDark() ? 'Light theme' : 'Dark theme', icon: isDark() ? 'sun' : 'moon', act: toggleTheme },
     { label: 'Help and feedback', icon: 'help', act: () => { anchor.focus(); helpAction()(); } },
     { label: 'Settings', icon: 'sliders', act: () => { location.hash = '#settings'; } },
-    ...(cfg.hosted && cfg.accountUrl ? [{ label: 'Plan and billing', icon: 'open', act: () => window.open(cfg.accountUrl, '_blank', 'noopener') }] : []),
+    ...(cfg.hosted && cfg.accountUrl ? [{ label: 'Your account', icon: 'open', act: () => window.open(cfg.accountUrl, '_blank', 'noopener') }] : []),
     { sep: true },
     { label: 'Sign out here', icon: 'logout', act: () => signOutHere() },
   ], 'Account');

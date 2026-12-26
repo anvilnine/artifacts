@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
+import AdmZip from 'adm-zip';
 import * as playwright from 'playwright-core';
 import { startServer } from '../test/helpers/server.js';
 
@@ -161,6 +162,78 @@ const endSession = async (page) => {
 const keptHere = (page) => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('dk-draft:')).map((k) => sessionStorage.getItem(k)).join('\n'));
 
 const sections = {
+  // From the email: the only answer's file opens, and the good news is still there to see.
+  async yes() {
+    const made = await publish('first-yes', 'First yes', { visibility: 'private' });
+    await answer((await pin(made)).url, { decision: 'looks-good', name: 'Robin Client' });
+    const page = await open();
+    await signIn(page, '#answers');
+    await page.waitForSelector('#vFile #notesHead');
+    await page.waitForTimeout(500);
+    const news = await page.evaluate(() => {
+      const el = document.querySelector('#vFile .yes-news');
+      const box = el?.getBoundingClientRect();
+      return { text: el?.textContent, seen: !!box && box.top >= 0 && box.bottom <= innerHeight, focused: document.activeElement?.id };
+    });
+    assert.match(news.text, /Robin Client/, 'the good news left before it was seen');
+    assert.deepEqual([news.seen, news.focused], [true, 'yesHead']);
+    // The card says a yes, not a count.
+    await page.click('#vFile [data-part=crumbs] a');
+    assert.equal(await page.locator('.card[data-s=first-yes] .notes.yes').count(), 1);
+    await page.context().close();
+    await api('POST', `/api/artifacts/${made.slug}/trash`, {});
+  },
+  // A website from the New file dialog: its password never stands in an address, and what is chosen
+  // for a newer one of the same name is really set.
+  async website() {
+    const site = (words) => {
+      const zip = new AdmZip();
+      zip.addFile('index.html', Buffer.from(`<!doctype html><title>Paper boats</title><p>${words}`));
+      return { name: 'paper-boats.zip', mimeType: 'application/zip', buffer: zip.toBuffer() };
+    };
+    const page = await open();
+    await signIn(page);
+    const seen = [];
+    page.on('request', (r) => { if (/^(POST|PUT|PATCH)$/.test(r.method()) && r.url().includes('/api/artifacts')) seen.push([r.method(), r.url(), r.headers()['x-artifact-password']]); });
+    const send = async (words, vis) => {
+      await page.evaluate(() => openNew({}));
+      await page.setInputFiles('#fileIn', site(words));
+      // Only a choice that was made counts, so from the other one to this.
+      for (const v of ['public', vis]) await page.check(`#newForm input[name=vis][value=${v}]`, { force: true });
+    };
+    const done = async () => {
+      await page.waitForSelector('#dDone [data-tcopy]');
+      await page.evaluate(() => document.getElementById('dDone').close());
+      await page.waitForFunction(() => !document.querySelector('dialog[open]') && !history.state?.dkOver && !backLeaving);
+    };
+    await send('First', 'password');
+    await page.fill('#password', 'boat & päper');
+    await page.click('#publish');
+    await done();
+    assert.deepEqual(seen.map(([method, , password]) => [method, password]), [['POST', encodeURIComponent('boat & päper')]]);
+    assert.ok(!seen[0][1].includes('boat%20') && !seen[0][1].includes('boat+'), 'the password stands in the address');
+    const { slug } = (await api('GET', '/api/artifacts')).find((a) => a.type === 'zip');
+    const opens = async () => (await fetch(`${server.base}/a/${slug}/`, { redirect: 'manual' })).status;
+    assert.equal((await api('GET', '/api/artifacts')).find((a) => a.slug === slug).visibility, 'password');
+
+    // Public first, then a newer one that is to be private: at no moment do the new files stand open.
+    await api('PATCH', `/api/artifacts/${slug}`, { visibility: 'public' });
+    assert.equal(await opens(), 200);
+    await page.evaluate(() => loadData(true));
+    seen.length = 0;
+    await send('Second', 'private');
+    await page.fill('#title', 'Paper boats, May');
+    await page.click('#publish');
+    await page.click('#dAsk [data-way=first]');
+    await done();
+    assert.deepEqual(seen.map(([method]) => method), ['PATCH', 'PUT', 'PATCH']);
+    const now = (await api('GET', '/api/artifacts')).find((a) => a.slug === slug);
+    assert.deepEqual([now.visibility, now.title], ['private', 'Paper boats, May']);
+    assert.notEqual(await opens(), 200);
+    await page.context().close();
+    await api('POST', `/api/artifacts/${slug}/trash`, {});
+  },
+
   // What somebody typed survives a session that ended by itself, for that person only.
   async drafts() {
     // On a password server the page stays, so what was published or discarded must not come back.

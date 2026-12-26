@@ -180,13 +180,15 @@ document.addEventListener('error', (e) => {
 // ---------------------------------------------------------------------------------------------
 const closedNow = () => S.limits.mode === 'closed';
 const shut = (a) => a.disabled || expired(a) || closedNow();
+// While the copy is closed the banner says that nothing opens, and each card says how its own
+// file is set.
 function whoText(a) {
   if (a.disabled || expired(a)) return 'No one can open it';
-  if (closedNow()) return 'No one while closed';
-  return a.visibility === 'private' ? 'Private' : a.visibility === 'password' ? 'With password' : 'Public';
+  const set = a.visibility === 'private' ? 'Private' : a.visibility === 'password' ? 'With password' : 'Public';
+  return closedNow() ? set + ', closed' : set;
 }
-// On a narrow card "No one" says it.
-const whoShort = (a) => esc(whoText(a)).replace(/^No one( .*)$/, 'No one<span class="rest">$1</span>');
+// On a narrow card "No one" says it, and so does the closed lock's icon beside "Private".
+const whoShort = (a) => esc(whoText(a)).replace(/^(No one|Private|With password|Public)((?: |,).*)$/, '$1<span class="rest">$2</span>');
 const whoIcon = (a) => (shut(a) ? 'off' : a.visibility === 'private' ? 'lock' : a.visibility === 'password' ? 'key' : 'globe');
 function markOf(a) {
   if (expired(a)) return { tone: 'bad', icon: 'hourglass', text: 'Ended', title: 'Ended ' + fmtDate(a.expiresAt) };
@@ -217,7 +219,7 @@ function pathError(p) {
   if (segs.length > 4) return 'Projects nest four deep at most.';
   if (p.length > 200) return 'That path is over 200 characters.';
   for (const s of segs) {
-    if (!SEGMENT_RE.test(s)) return '“' + s + '” needs to start with a letter or digit and use only letters, digits, spaces and - _ . , & + ( ) \' (64 at most).';
+    if (!SEGMENT_RE.test(s)) return '“' + s + '” needs to start with a letter or number and use only letters, numbers, spaces and - _ . , & + ( ) \' (64 at most).';
   }
   return '';
 }
@@ -754,14 +756,25 @@ const noteCount = (a) => a.feedbackCount || 0;
 function notesLink(a) {
   const all = noteCount(a), unread = unreadOf(a);
   if (!all) return '';
+  if (a.yes) return yesLink(a);
   // The newest unread answer asks for work, so that is what the card says.
   const no = unread > 0 && !!a.answers.no;
-  const yes = !no && unread === 1 && a.answers.yes === 1;
-  const words = !unread ? plural(all, 'answer') : no ? 'Needs changes' : yes ? 'Looks good' : plural(unread, 'new answer');
+  const words = !unread ? plural(all, 'answer') : no ? 'Needs changes' : plural(unread, 'new answer');
   // Who answered, as they typed it. The Answers view shows it, and a screen reader hears it anywhere.
   const by = unread === 1 && a.answers.by ? '\u2068' + a.answers.by + '\u2069' : '';
   const who = by && S.route.name === 'answers' ? `<span class="by">${esc(by)}:</span>` : '';
-  return `<a tabindex="-1" class="notes${unread ? ' unread' : ''}${yes ? ' yes' : ''}" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${esc((no ? 'New answer: needs changes' : yes ? 'New answer: looks good' : words) + (by ? ', from ' + by : '') + ' on ' + nameOf(a))}">${ic(yes ? 'check' : 'note')}${unread ? '' : all}${who}<span class="word">${unread ? words : all === 1 ? 'answer' : 'answers'}</span></a>`;
+  return `<a tabindex="-1" class="notes${unread ? ' unread' : ''}" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${esc((no ? 'New answer: needs changes' : words) + (by ? ', from ' + by : '') + ' on ' + nameOf(a))}">${ic('note')}${unread ? '' : all}${who}<span class="word">${unread ? words : all === 1 ? 'answer' : 'answers'}</span></a>`;
+}
+// A yes that stands is said as a yes, however many answers there are. One about an earlier
+// version says which.
+function yesLink(a) {
+  const older = ts(a.yes.savedAt) < ts(a.contentUpdatedAt || a.updatedAt);
+  const at = new Date(a.yes.savedAt);
+  const words = !older ? 'Said yes' : 'Yes to ' + (dayOf(at) === dayOf(new Date()) ? clockFmt.format(at) : fmtDate(a.yes.savedAt));
+  const by = a.yes.by ? '\u2068' + a.yes.by + '\u2069' : '';
+  const who = by && S.route.name === 'answers' ? `<span class="by">${esc(by)}:</span>` : '';
+  const says = (by || 'Your client') + ' said yes to ' + (older ? versionFrom(a.yes.savedAt) + ' of ' : '') + nameOf(a);
+  return `<a tabindex="-1" class="notes yes${older ? ' older' : ''}${unreadOf(a) ? ' unread' : ''}" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${esc(says)}">${ic('check')}${who}<span class="word">${esc(words)}${older ? '<span class="of"> version</span>' : ''}</span></a>`;
 }
 // The file page moves focus to its list of answers.
 addEventListener('click', (e) => { const link = e.target.closest?.('[data-notes]'); if (link) S.showFeedback = link.dataset.notes; });
@@ -1629,7 +1642,7 @@ async function bulkTag() {
   const list = selected();
   const box = document.createElement('div');
   const tags = [...new Set(S.items.flatMap((a) => a.tags || []))].sort();
-  box.innerHTML = `<label class="field"><span>Tag</span><input type="text" list="bulkTags" autocapitalize="none" spellcheck="false" placeholder="e.g. launch"><span class="hint">Lowercase letters, digits and dashes. Added to every selected file; their other tags stay.</span></label><datalist id="bulkTags">${tags.map((t) => `<option value="${esc(t)}">`).join('')}</datalist>`;
+  box.innerHTML = `<label class="field"><span>Tag</span><input type="text" list="bulkTags" autocapitalize="none" spellcheck="false" placeholder="e.g. launch"><span class="hint">Lowercase letters, numbers and dashes. Added to every selected file; their other tags stay.</span></label><datalist id="bulkTags">${tags.map((t) => `<option value="${esc(t)}">`).join('')}</datalist>`;
   const input = qs('input', box);
   const tag = await ask({ title: 'Tag ' + fileNames(list), node: box, read: () => cleanTag(input.value), okText: 'Add tag', focus: input, validate: (v) => v ? '' : 'Type a tag first.' });
   if (tag) tagFiles(list, tag);
@@ -1733,7 +1746,7 @@ async function newProject(parent, opts) {
   opts = opts || {};
   const box = document.createElement('div');
   box.innerHTML = `<label class="field"><span>Inside</span><select>${['', ...allPaths().filter((p) => depthOf(p) < 4)].map((p) => `<option value="${esc(p)}"${p === parent ? ' selected' : ''}>${p ? esc(pathLabel(p)) : 'Top level'}</option>`).join('')}</select></label>
-      <label class="field"><span>Name</span><input type="text" autocomplete="off" maxlength="64" placeholder="e.g. Website"><span class="hint">Letters, digits, spaces and - _ . , &amp; + ( ) ’</span></label>`;
+      <label class="field"><span>Name</span><input type="text" autocomplete="off" maxlength="64" placeholder="e.g. Website"><span class="hint">Letters, numbers, spaces and - _ . , &amp; + ( ) ’</span></label>`;
   const sel = qs('select', box), input = qs('input', box);
   const read = () => normPath((sel.value ? sel.value + '/' : '') + input.value.replace(/\//g, ' ').trim());
   let made = '';

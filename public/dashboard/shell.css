@@ -6,6 +6,14 @@ body[data-state=lock] #lock { display: grid; }
 .lock-brand { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s6); font: var(--t-dialog); font-stretch: 88%; letter-spacing: -.02em; min-width: 0; }
 .lock-brand .wm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #lockCard h1 { margin-bottom: var(--s2); }
+/* Signing in happens somewhere else: the kiln, unlit, says which door this is. */
+#lockArt { display: flex; justify-content: center; margin-bottom: var(--s5); }
+#lockArt .kiln { width: 144px; height: 144px; border-radius: var(--r-panel) var(--r-panel) 0 0; }
+.kiln.cold .fire { display: none; }
+#lockArt:not([hidden]) ~ :is(h1, .sub) { text-align: center; }
+#lockLink { overflow-wrap: anywhere; text-align: center; }
+/* On a phone on its side the drawing gives the button its room. */
+@media (max-height: 500px) { #lockArt { margin-bottom: var(--s3); } #lockArt .kiln { width: 112px; height: 112px; } .lock-brand { margin-bottom: var(--s3); } }
 #lockCard .sub { color: var(--muted); margin-bottom: var(--s5); }
 #lockCard .own { margin: calc(var(--s2) * -1) 0 var(--s4); padding: var(--s2) var(--s3); border-radius: var(--r-ctl); background: var(--warn-bg); color: var(--ink); font: var(--t-small); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent); }
 .lock-draft { margin-bottom: var(--s4); padding: var(--s3); border-radius: var(--r-ctl); background: var(--tint); font: var(--t-body); }

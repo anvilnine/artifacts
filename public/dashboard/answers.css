@@ -10,12 +10,20 @@
 .notes.unread::before { content: ''; width: var(--s2); height: var(--s2); border-radius: var(--r-pill); background: var(--flame); }
 .notes.unread .word { display: inline; }
 .notes .by { overflow: hidden; max-width: 100px; text-overflow: ellipsis; }
+.notes.yes { color: var(--ok); }
+/* A yes to the version that is there now is the best news a card has. */
+.notes.yes:not(.older) { padding: 0 var(--s2); border-radius: var(--r-pill); background: var(--ok-bg); }
+.notes.yes .word { display: inline; }
+.card .notes.older { flex: 0 1 auto; min-width: 0; }
+.card .notes.older .word { overflow: hidden; text-overflow: ellipsis; }
 .notes.yes::before { display: none; }
 .notes.unread:not(.yes) svg.i { display: none; }
 /* The answer is the news: on a narrow card it takes the room of the date. */
-.card .can:has(.notes.unread) :is(.part.sep, .new) { display: none; }
-.card .can:has(.notes.unread) .part { flex: 0 1 auto; }
-.card .can:has(.notes.unread) .w { flex: 0 1 auto; min-width: 0; }
+.card .can:has(.notes:is(.unread, .yes)) :is(.part.sep, .new) { display: none; }
+.card .can:has(.notes:is(.unread, .yes)) .part { flex: 0 1 auto; }
+.card .can:has(.notes:is(.unread, .yes)) .w { flex: 0 1 auto; min-width: 0; }
+/* Beside an answer the lock's icon and one word say who can open it, not half a sentence. */
+.card .can:has(.notes:is(.unread, .yes)) .rest { display: none; }
 
 .welcome a.answered { color: var(--flame-t); font: var(--t-strong); }
 .welcome p .btn { margin-left: var(--s1); vertical-align: middle; }
@@ -45,7 +53,9 @@
   /* The words of a warning need the room its icon takes. */
   .flag.warn svg.i { display: none; }
   /* The lock still says who can open it. */
-  .card .can:has(.notes.unread) .w { display: none; }
+  .card .can:has(.notes:is(.unread, .yes)) .w { display: none; }
+  /* Two cards beside each other leave no room for the last word. */
+  .card .notes.older .of { display: none; }
 }
 
 .nv-words { display: grid; align-content: start; gap: var(--s2); min-width: 0; max-height: 40vh; overflow: auto; padding: var(--s3); border-radius: var(--r-panel); background: var(--warn-bg); }

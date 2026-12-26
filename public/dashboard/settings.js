@@ -279,7 +279,7 @@ function roomState(room) {
   return { files, storage };
 }
 const roomLine = (room) => [
-  room.limitFiles ? room.files + ' of ' + room.limitFiles + ' files' : plural(room.files, 'file'),
+  room.limitFiles ? room.files.toLocaleString() + ' of ' + room.limitFiles.toLocaleString() + ' files' : plural(room.files, 'file'),
   room.limitBytes ? roomSize(room.bytes) + ' of ' + roomSize(room.limitBytes) : '',
 ].filter(Boolean).join(', ');
 
@@ -311,8 +311,8 @@ function partAction(key, room) {
 
 function planHtml(cfg, low) {
   if (!cfg.hosted || !cfg.accountUrl) return '';
-  return `<div class="panel"><div class="set-row"><div><h3 class="set-h">Your plan</h3><p class="hint">${low ? 'More room comes with another plan.' : 'Plan and billing are on your account page.'}</p></div>
-    <a class="btn${low ? ' btn-blue' : ''}" href="${esc(cfg.accountUrl)}" target="_blank" rel="noopener">${low ? 'See plans' : 'Plan and billing'}${ic('open')}</a></div></div>`;
+  return `<div class="panel"><div class="set-row"><div><h3 class="set-h">Your plan</h3><p class="hint">${low ? 'More room comes with another plan.' : 'Billing is in your account.'}</p></div>
+    <a class="btn${low ? ' btn-blue' : ''}" href="${esc(cfg.accountUrl)}" target="_blank" rel="noopener">${low ? 'See plans' : 'Your account'}${ic('open')}</a></div></div>`;
 }
 
 function renderRoom() {
@@ -359,7 +359,7 @@ function renderRoom() {
   const env = !cfg.hosted && low
     ? '<p class="hint">These limits are yours to raise: set STORAGE_LIMIT_MB or MAX_LIVE_FILES on the server and restart it.</p>' : '';
   body.innerHTML = `<div class="panel">${bars}${damaged}
-      <p class="hint">${room.limitBytes ? esc(roomSize(free)) + ' of storage is free.' : ''}${esc(upload)}</p>${env}${state.files ? '<div class="set-foot"><a class="btn" href="#room">Choose files to move to Trash</a></div>' : ''}</div>
+      <p class="hint">${room.limitBytes ? esc(roomSize(free)) + ' of storage left.' : ''}${esc(upload)}</p>${env}${state.files ? '<div class="set-foot"><a class="btn" href="#room">Choose files to move to Trash</a></div>' : ''}</div>
     ${planHtml(cfg, low)}
     <div class="panel"><h3 class="set-h">What uses the storage</h3>
       <div class="stack" aria-hidden="true">${stack}</div>
@@ -384,7 +384,7 @@ $('roomBody').addEventListener('click', (e) => {
 function publishBlock() {
   const { mode } = S.limits;
   const hosted = S.cfg && S.cfg.hosted;
-  if (mode === 'closed') return (hosted ? 'Your account is closed' : 'This server is closed') + ', so nothing new can be published.';
+  if (mode === 'closed') return (hosted ? 'Your Dropkiln is closed' : 'This server is closed') + ', so nothing new can be published.';
   if (mode === 'no_uploads') return 'Uploads are paused, so nothing new can be published.';
   const room = usageData && usageData.limits;
   const state = roomState(room);
@@ -400,11 +400,11 @@ function notice() {
   if (S.limits.mode === 'closed') {
     return {
       kind: 'bad',
-      title: hosted ? 'Your account is closed. Links you shared do not open.' : 'This server is closed. Shared links do not open.',
+      title: hosted ? 'Your Dropkiln is closed. Links you shared do not open.' : 'This server is closed. Shared links do not open.',
       body: hosted
         ? 'You can still sign in and download your files. Nothing new can be published.'
         : 'You can still sign in and download your files. To open it again, set SERVICE_MODE=active and restart the server.',
-      acts: [{ href: '#settings/files', label: 'Download your files' }, ...account],
+      acts: [{ href: '#settings/files', label: 'Download my files' }, ...account],
     };
   }
   if (S.limits.mode === 'no_uploads') {
@@ -553,7 +553,9 @@ function renderAbout() {
     !cfg.hosted && typeof openHelp !== 'function' ? out(PROJECT_URL + '/issues/new/choose', 'Report a problem') : '',
   ].join('');
   $('helpActs').innerHTML = acts;
-  $('versionLine').textContent = cfg.version ? PRODUCT + ', version ' + cfg.version + '.' : PRODUCT + '.';
+  // The software has its own name here, also where the owner's name stands elsewhere.
+  if (!$('aboutArt').firstChild) $('aboutArt').innerHTML = kilnSvg();
+  $('versionLine').textContent = cfg.version ? 'Dropkiln, version ' + cfg.version : 'Dropkiln';
   renderReport();
 }
 $('helpActs').addEventListener('click', (e) => { if (e.target.closest('[data-help]')) openHelp(); });

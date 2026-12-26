@@ -726,6 +726,13 @@ function copyInto(button, url, label, message) {
     return true;
   });
 }
+// In a dialog a hint belongs with what it is about, above the dialog's own buttons and not under them.
+function intoDialog(dialog, row) {
+  const box = qs('.dlg', dialog), foot = qs(':scope > .dlg-f, :scope > form > .dlg-f', box);
+  if (foot) foot.before(row);
+  else box.append(row);
+  dialog.addEventListener('close', () => row.remove(), { once: true });
+}
 // At the first share, once: how a client will see who sent it. Gone for good once it was closed.
 function offerSender() {
   const brand = (S.cfg && S.cfg.branding) || {};
@@ -740,10 +747,8 @@ function offerSender() {
   row._done = () => row.remove();
   qs('button', row).addEventListener('click', close);
   qs('a', row).addEventListener('click', () => { close(); for (const d of qsa('dialog[open]')) d.close(); });
-  if (dialog) {
-    qs('.dlg', dialog).append(row);
-    dialog.addEventListener('close', () => row.remove(), { once: true });
-  } else {
+  if (dialog) intoDialog(dialog, row);
+  else {
     placeToasts();
     $('toasts').insertBefore(row, $('toast'));
   }
@@ -765,10 +770,8 @@ function offerFirst(a, url) {
   qs('[data-say]', row).addEventListener('click', () => copyText(message).then((ok) => { if (!ok) copyByHand(message, 'Message'); else announce('Message copied.'); }));
   row._done = () => row.remove();
   qs('[data-x]', row).addEventListener('click', () => row.remove());
-  if (dialog) {
-    qs('.dlg', dialog).append(row);
-    dialog.addEventListener('close', () => row.remove(), { once: true });
-  } else {
+  if (dialog) intoDialog(dialog, row);
+  else {
     placeToasts();
     $('toasts').insertBefore(row, $('toast'));
   }
@@ -1012,7 +1015,8 @@ function nextSteps() {
   const brand = (S.cfg && S.cfg.branding) || {};
   const done = [info.seen.includes('tried'), info.steps.versioned, info.steps.keyUsed, Boolean(brand.productName || brand.logoUrl)];
   if (!START.forced && (info.hidden || S.items.length >= 5 || done.every(Boolean))) return '';
-  const a = stepFile(), name = nameOf(a), app = APP_TYPES.has(a.type);
+  // By its title, and by more only when another file has the same one.
+  const a = stepFile(), name = '“\u2068' + labelOf(a) + '\u2069”', app = APP_TYPES.has(a.type);
   const url = canonicalLink(a);
   // Copying is not looking: the step is ticked only by the person who looked.
   const tried = START.copied === a.slug
@@ -1021,7 +1025,7 @@ function nextSteps() {
   const rows = [
     tried,
     [(TOUCH ? 'Choose a ' : 'Drop a ') + (app ? 'new build' : 'new version') + ' of ' + name + '. The link stays the same', `<button class="btn sm" type="button" data-step="version">${TOUCH ? 'Choose file' : 'Open'}</button>`],
-    ['Publish from your AI agent or terminal', '<a class="btn sm" href="#connect">Connect</a>'],
+    ['Publish from your agent or terminal', '<a class="btn sm" href="#connect">Connect</a>'],
     ['Put your name on what clients see', `<form class="step-name" data-name-form novalidate><input type="text" id="stepName" maxlength="40" autocomplete="organization" aria-label="Your name or business name" placeholder="Name or business" value="${esc(START.name || '')}"><button class="btn sm" type="submit">Save</button><span class="err" id="stepNameErr" role="alert"></span></form>`],
   ];
   return `<section class="next-strip" aria-labelledby="nextT">

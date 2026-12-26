@@ -211,12 +211,13 @@ html[data-theme=dark] #broken button { background: #6450F7; }
     <div class="lift" id="lockCard"><div class="lift-in">
       <div class="lock-brand">{{MARK}}<span class="wm" data-product>{{PRODUCT}}</span></div>
       <div class="lock-wait" aria-hidden="true"><span class="skel-line"></span><span class="skel-line"></span><span class="skel-line"></span></div>
+      <div id="lockArt" hidden></div>
       <h1 id="lockTitle" tabindex="-1">Sign in</h1>
       <p class="sub" id="lockSub">Your files, links and keys live on this server.</p>
       <div class="lock-draft" id="lockDraft" role="status" hidden><p id="lockDraftSays"></p><button class="btn wide" type="button" id="lockCopy" hidden>Copy draft</button></div>
       <p class="own" id="lockOwn" hidden>No admin exists yet. Whoever finishes this form first owns this server, so do it now.</p>
       <form id="lockForm" novalidate>
-        <label class="field"><span>Username</span><input id="lockUser" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="lockUserHint"><span class="hint" id="lockUserHint" hidden>3 to 32 letters, digits, dots, dashes or underscores.</span></label>
+        <label class="field"><span>Username</span><input id="lockUser" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="lockUserHint"><span class="hint" id="lockUserHint" hidden>3 to 32 letters, numbers, dots, dashes or underscores.</span></label>
         <label class="field"><span>Password</span><input id="lockPass" type="password" autocomplete="current-password" aria-describedby="lockPassHint"><span class="hint" id="lockPassHint" hidden>At least 8 characters.</span></label>
         <label class="check" id="lockShowRow" hidden><input type="checkbox" id="lockShow"> Show password</label>
         <label class="check" id="lockShowRow" hidden><input type="checkbox" id="lockShow"> Show password</label>
@@ -368,7 +369,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
 
       <!-- CONNECT -->
       <section class="view" id="vConnect" hidden aria-labelledby="conTitle" data-script="/dashboard/connect.js" data-style="/dashboard/connect.css">
-        <div class="page-head"><div><h1 id="conTitle">Connect</h1><p>MCP is how AI tools talk to other apps. Paste one thing and your agent can publish here for you.</p></div><a class="con-enter" href="/connect" target="_blank" rel="noopener">Enter a code from your terminal</a></div>
+        <div class="page-head"><div><h1 id="conTitle">Connect</h1><p>Paste one thing and your agent can publish here for you, over MCP.</p></div><a class="con-enter" href="/connect" target="_blank" rel="noopener">Connect your terminal</a></div>
         <div id="conLoad" role="status"></div>
         <div class="con">
           <div class="con-main">
@@ -514,7 +515,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
                 <div class="panel" id="endsPanel">
                   <h3 class="set-h">When links stop working</h3>
                   <dl class="ends">
-                    <div><dt><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>A copied private link</dt><dd id="linkWords"></dd></div>
+                    <div><dt><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>A live link you copied</dt><dd id="linkWords"></dd></div>
                     <div><dt><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg>A file with an end date</dt><dd>The file stops opening for everyone, whichever link they have. You set the date on the file's page.</dd></div>
                   </dl>
                 </div>
@@ -629,9 +630,9 @@ html[data-theme=dark] #broken button { background: #6450F7; }
             <div class="set-sec" data-sec="about" hidden>
               <h2 class="set-name">About</h2>
               <div class="panel">
+                <div class="about-name"><span id="aboutArt"></span><p class="set-h" id="versionLine"></p></div>
                 <h3 class="set-h">Help</h3>
                 <div class="acts-row" id="helpActs"></div>
-                <p class="hint" id="versionLine"></p>
               </div>
               <div class="panel" id="reportPanel" hidden>
                 <h3 class="set-h">Usage report</h3>
@@ -719,7 +720,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
     </fieldset>
     <div class="row2">
       <label class="field"><span>Title</span><input type="text" id="title" placeholder="From the file" maxlength="200"></label>
-      <div class="field"><label for="slug">Address</label><input type="text" id="slug" data-address placeholder="Made up if empty" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="slugHint slugErr"><span class="hint" id="slugHint" hidden></span><span class="err" id="slugErr" role="alert"></span><button class="linkbtn" type="button" id="slugVersion" hidden></button></div>
+      <div class="field"><label for="slug">End of the link</label><input type="text" id="slug" data-address placeholder="Made up if empty" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="slugHint slugErr"><span class="hint" id="slugHint" hidden></span><span class="err" id="slugErr" role="alert"></span><button class="linkbtn" type="button" id="slugVersion" hidden></button></div>
     </div>
     <details class="more-opts" id="moreOpts"><summary><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>Project, tags, end date and more</summary>
       <div>

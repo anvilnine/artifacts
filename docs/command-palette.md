@@ -53,7 +53,7 @@ You can write a sentence instead, such as `PDFs shared last week` or `private bu
 - **A project:** open, rename, move, pin its tab, make a project inside it, or delete it while it is empty.
 - **Keys:** find a key by name, see what it may do and when it was used, then turn it off or remove it.
 - **Trash:** find a deleted file, restore, download or delete it for good. Within ten minutes of the move, restoring is an Undo that brings its links back.
-- **Connect a tool:** choose the tool, then run the one command where there is one, or make a key and copy what to paste. These are the steps of the Connect screen, with the same key. **Enter a code from your terminal** opens the page that approves one.
+- **Connect a tool:** choose the tool, then run the one command where there is one, or make a key and copy what to paste. These are the steps of the Connect screen, with the same key. **Connect your terminal** opens the page that approves one.
 
 A change that deletes something, lets more people in or cuts off a link asks first. The question names every item, and says when pinned copies end with it. Setting a password asks for the password instead.
 

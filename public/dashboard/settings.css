@@ -35,6 +35,10 @@ body[data-nopublish] .dragmask { display: none; }
 .set-sec .row2 > .field { align-content: start; }
 .set-name { font: var(--t-section); }
 .set-h { font: var(--t-section); }
+/* About: the kiln and the name of what runs here, then where to get help. */
+.about-name { display: flex; align-items: center; gap: var(--s4); padding-bottom: var(--s4); margin-bottom: var(--s2); border-bottom: 1px solid var(--line); }
+.about-name .kiln { width: 112px; height: 112px; border-radius: var(--r-panel) var(--r-panel) 0 0; }
+.about-name p { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .set-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); min-height: 24px; }
 .set-sec .panel > .set-h + .hint, .set-head + .hint, .set-stack > .set-h + .hint { margin-top: calc(var(--s3) * -1); }
 .set-sec .hint, .set-sec .fielderr { font: var(--t-small); }

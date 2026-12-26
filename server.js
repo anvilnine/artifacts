@@ -78,7 +78,7 @@ import { artifactExpired } from './lib/expiry.js';
 import { contentRevision, readSource, readStored, rejectUnsupportedRevision } from './lib/revision.js';
 import { compareVersion, readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
 import { addFeedback, deleteFeedback, FEEDBACK_NOTICE, parseFeedback, moveFeedback, readFeedback } from './lib/review-notes.js';
-import { markAnswers, noteLinkEnd, ownerSignals, tallyAnswers } from './lib/owner-signals.js';
+import { markAnswers, noteLinkEnd, ownerSignals, standingYes, tallyAnswers } from './lib/owner-signals.js';
 import { carryHeld, heldBack, heldCount, openPins, putBackPins, setHeld, undoUntil } from './lib/undo.js';
 import { activePins, cleanPins, commitPins, createPin, endedLinks, pinEnded, pinExpiry, pinKey, pinName, retirePins, suggestedPinName } from './lib/pins.js';
 import { heldAddress, purgeTrash, trashDeadline } from './lib/trash.js';
@@ -4508,7 +4508,7 @@ async function manageFeedback(slug, { remove, seen, owner } = {}) {
     if ((meta.feedbackCount || 0) !== responses.length && !await isRenaming(meta)) await saveFeedbackCount(slug, responses);
     // Reading here marks nothing: an agent reads this list too.
     const unread = owner ? (await readMeta(slug))?.answers?.unread ?? 0 : undefined;
-    return { notice: FEEDBACK_NOTICE, responses: responses.map((response) => named(response, meta.pins)), unread };
+    return { notice: FEEDBACK_NOTICE, responses: responses.map((response) => named(response, meta.pins)), unread, ...(owner && { yes: standingYes(responses)?.id }) };
   });
 }
 

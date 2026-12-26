@@ -240,7 +240,7 @@ function rebuildText(live, hunks) {
 // what somebody has typed but not saved is carried over.
 // ---------------------------------------------------------------------------------------------
 const SOUGHT = { slug: '', at: 0, busy: false };
-const FILE = { slug: '', key: '', versions: null, pins: null, pinList: null, notes: null, fresh: '', again: '', after: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set() };
+const FILE = { slug: '', key: '', versions: null, pins: null, pinList: null, notes: null, yes: '', fresh: '', again: '', after: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set() };
 const fileApi = (a, tail = '') => '/api/artifacts/' + encodeURIComponent(a.slug) + tail;
 const current = () => bySlug(FILE.slug);
 const linkShut = (a) => a.disabled || expired(a) || S.limits.mode === 'closed';
@@ -328,7 +328,7 @@ function linkEnd(a) {
 }
 // The other of the two ends: not the file's, but that of a link copied today.
 function linksEndWords(a) {
-  if (a.visibility !== 'private' || a.disabled || expired(a)) return '';
+  if (a.visibility !== 'private' || linkShut(a)) return '';
   const end = linkEnd(a);
   const links = canAsk(a) ? 'Live links' : 'Links';
   return end ? links + ' you copy today end on ' + endsOn(end) + '.' : links + ' you copy today have no end.';
@@ -359,6 +359,22 @@ const bytesText = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 
 const DECISIONS = { 'looks-good': 'Looks good', 'needs-changes': 'Needs changes' };
 
 // ---- the parts ----
+// A client's yes stands first on the page: who, their words, and which version it was about.
+function yesHtml(a) {
+  const n = Array.isArray(FILE.notes) && FILE.notes.find((x) => x.id === FILE.yes);
+  if (!n) return '';
+  const current = currentRevision();
+  const about = !current || !n.revision ? '' : n.revision === current ? 'About the version on this page.'
+    : 'About ' + versionFrom(n.savedAt) + '. You have published a newer one since.';
+  const meta = [n.pinName ? `<span dir="auto">${esc(n.pinName)}</span>` : '', `<span>${timeHtml(n.createdAt)}</span>`].filter(Boolean).join('');
+  return `<section class="yes-news${FILE.unseen.has(n.id) ? ' new-yes' : ''}" aria-labelledby="yesHead">${flameSvg}<div>
+    <p class="yes-head" id="yesHead" tabindex="-1">${n.name ? `<bdi>${esc(n.name)}</bdi>` : 'Your client'} said yes.</p>
+    ${n.note ? `<blockquote dir="auto">${esc(n.note)}</blockquote>` : ''}
+    ${about ? `<p>${esc(about)}</p>` : ''}
+    <p class="answer-meta">${meta}</p>
+    <p class="hint">Get a signature if you need one.</p>
+  </div></section>`;
+}
 function statusHtml(a) {
   const box = (kind, text, acts, live = true) => `<div class="file-status ${kind}"${live ? ' role="status"' : ''}><p>${esc(text)}</p><div class="acts-row">${acts}</div></div>`;
   const download = `<button class="btn sm" type="button" data-act="download">${ic('download')}Download</button>`;
@@ -534,8 +550,8 @@ function notesHtml() {
   if (!FILE.notes || !FILE.notes.length) return '';
   const a = current();
   const send = a && a.type !== 'redirect' && !linkShut(a) && (!S.limits.mode || S.limits.mode === 'active');
-  // A yes is not a signature, and the owner is told beside the newest one.
-  const yes = [...FILE.notes].reverse().find((n) => n.decision === 'looks-good');
+  // A yes is not a signature. The owner is told once: at the top of the page, or else beside the newest one.
+  const yes = !FILE.notes.some((n) => n.id === FILE.yes) && [...FILE.notes].reverse().find((n) => n.decision === 'looks-good');
   const rows = [...FILE.notes].reverse().map((n) => {
     const about = n.revision && n.revision === currentRevision() ? 'About the current version' : 'About the version from ' + fmtFull(n.savedAt);
     const meta = [FILE.unseen.has(n.id) ? '<span class="new">New</span>' : '', n.note && DECISIONS[n.decision] ? `<b class="${n.decision}">${DECISIONS[n.decision]}</b>` : '', n.pinName ? `<span dir="auto">${esc(n.pinName)}</span>` : '', n.name ? `<span>Signed <bdi>${esc(n.name)}</bdi></span>` : '', `<span>${timeHtml(n.createdAt)}</span>`].filter(Boolean).join('');
@@ -544,7 +560,8 @@ function notesHtml() {
     <p class="answer-meta">${meta}</p>
     <p class="hint"${n.revision ? ` title="Version ${esc(n.revision.slice(0, 6))}"` : ''}>${esc(about)}</p>
     ${n === yes ? '<p class="hint yes-says">Get a signature if you need one.</p>' : ''}
-    <div class="acts-row">${send && n.decision === 'needs-changes' ? `<button class="btn sm" type="button" data-act="revise" data-id="${esc(n.id)}" aria-label="Publish a revision for ${esc(roundOf(n.pinName, n.pinnedAt))}, answer of ${esc(fmtFull(n.createdAt))}">${ic('upload')}Publish a revision</button>` : ''}<button class="btn btn-ghost sm" type="button" data-act="note-del" data-id="${esc(n.id)}" aria-label="Delete the answer sent ${esc(fmtFull(n.createdAt))}">${ic('trash')}Delete</button></div></li>`;
+    ${send && n.decision === 'needs-changes' ? `<div class="acts-row"><button class="btn sm" type="button" data-act="revise" data-id="${esc(n.id)}" aria-label="New version for ${esc(roundOf(n.pinName, n.pinnedAt))}, answer of ${esc(fmtFull(n.createdAt))}">${ic('upload')}New version</button></div>` : ''}
+    <button class="btn btn-ghost sm ib note-del" type="button" data-act="note-del" data-id="${esc(n.id)}" aria-label="Delete the answer sent ${esc(fmtFull(n.createdAt))}" title="Delete this answer">${ic('trash')}</button></li>`;
   }).join('');
   return `<section class="panel" aria-labelledby="notesHead"><h2 id="notesHead" tabindex="-1">Answers</h2>
     <p class="answers-of" dir="auto">${esc(titleOf(a))}</p>
@@ -554,6 +571,8 @@ function notesHtml() {
   </section>`;
 }
 const pinWords = (p) => (onlyHere(p.url) ? 'Copy for testing' : p.feedback ? REVIEW_WORDS : 'Copy link');
+// In the list each button says which round it hands out, or "this link" under a name of its own.
+const rowWords = (p) => (onlyHere(p.url) ? 'Copy for testing' : /^Round \d+$/.test(p.name || '') ? 'Copy ' + p.name + ' link' : 'Copy this link');
 const canPinNow = (a) => PINNABLE.has(a.type) && !!FILE.pins && typeof currentRevision() === 'string' && !linkShut(a) && (!S.limits.mode || S.limits.mode === 'active');
 function pinsHtml() {
   if (FILE.pins?.failed) return `<section class="panel" aria-labelledby="pinsHead"><h2 id="pinsHead" tabindex="-1">Review links and saved copies</h2><p class="hint" role="alert">Could not load your review links and saved copies. The links you sent are not affected.</p><button class="btn sm" type="button" data-act="reload">Try again</button></section>`;
@@ -574,7 +593,7 @@ function pinsHtml() {
     return `<li><p class="row-top"><b dir="auto" title="Version ${esc(String(p.revision || '').slice(0, 6))}">${esc(label)}</b></p>
     <p class="hint">${esc(what)}Ends ${esc(fmtFull(p.expiresAt))}. ${p.feedback ? 'Takes answers.' : 'The reader can only look.'}</p>
     <div class="acts-row">
-      <button class="btn sm" type="button" data-act="pin-copy" data-id="${esc(p.id)}" aria-label="${pinWords(p)}: ${esc(label)}">${ic('copy')}${pinWords(p)}</button>
+      <button class="btn sm" type="button" data-act="pin-copy" data-id="${esc(p.id)}" aria-label="${rowWords(p)}${/^Round \d+$/.test(p.name || '') ? '' : ': ' + esc(label)}">${ic('copy')}${rowWords(p)}</button>
       <button class="btn btn-ghost sm" type="button" data-act="pin-date" data-id="${esc(p.id)}" aria-label="Change the name or date: ${esc(label)}">Edit</button>
       <button class="btn btn-ghost sm" type="button" data-act="pin-answers" data-id="${esc(p.id)}" aria-label="${p.feedback ? 'Stop answers' : 'Allow answers'}: ${esc(label)}">${p.feedback ? 'Stop answers' : 'Allow answers'}</button>
       <button class="btn btn-ghost sm" type="button" data-act="pin-end" data-id="${esc(p.id)}" aria-label="End it: ${esc(label)}">End it</button>
@@ -610,13 +629,13 @@ function versionsHtml(a) {
         <button class="btn btn-ghost sm" type="button" data-version-preview data-act="v-see" data-id="${esc(v.id)}">See it</button>
         ${comparable ? `<button class="btn btn-ghost sm" type="button" data-act="v-compare" data-id="${esc(v.id)}">Compare</button>` : ''}
         <button class="btn btn-ghost sm" type="button" data-version-restore data-act="v-restore" data-id="${esc(v.id)}">Bring back</button>
-        ${PINNABLE.has(v.type) ? keep(v.id, 'Pin this version') : ''}
+        ${PINNABLE.has(v.type) ? keep(v.id, 'Save a copy of this version') : ''}
       </div></li>`;
   }).join('');
   return `<section class="panel" aria-labelledby="versionHeading">${head}
     <ul class="rows" id="versions">
       <li class="now"><p class="row-top"><b>Current version</b><span>${timeHtml(a.contentUpdatedAt || a.updatedAt)}</span></p>${note(a.app && a.app.releaseNotes)}
-        <div class="acts-row">${keep('', 'Pin this version')}</div></li>
+        <div class="acts-row">${keep('', 'Save a copy of this version')}</div></li>
       ${rows}
     </ul>
     ${versions.length ? '' : '<p class="hint">Earlier versions show up here after you send a new one.</p>'}
@@ -674,6 +693,7 @@ function rareHtml(a) {
 
 function paintFile(a) {
   qs('#vFile [data-part="crumbs"]').innerHTML = crumbsHtml(a.project);
+  put('yes', yesHtml(a));
   put('status', statusHtml(a));
   put('head', headHtml(a));
   syncTitle();
@@ -689,7 +709,13 @@ function paintFile(a) {
   syncSaves();
   // Buttons that a paused or closed server refuses look off and say why.
   if (typeof syncBlocked === 'function') syncBlocked();
-  if (S.showFeedback === a.slug && Array.isArray(FILE.notes)) { S.showFeedback = ''; focusPart('notesHead'); }
+  if (S.showFeedback === a.slug && Array.isArray(FILE.notes)) {
+    S.showFeedback = '';
+    // A yes is at the top of the page, where the person already is. Anything else is under Answers.
+    const yes = qs('#yesHead');
+    if (yes) yes.focus({ preventScroll: true });
+    else focusPart('notesHead');
+  }
   // Once everything above the field is in, or it would be pushed out of view. After the page's own
   // placing of the focus.
   if (S.showAlt === a.slug && FILE.versions && FILE.pins && FILE.notes) { S.showAlt = ''; setTimeout(focusAlt); }
@@ -754,12 +780,21 @@ async function loadFile(a) {
     const wasOpen = Array.isArray(FILE.notes);
     // With no answers on record there is nothing to say about a list that did not arrive.
     FILE.notes = r.ok ? r.data.responses : !a.feedbackCount ? [] : { error: errText(r, 'Could not read the answers') };
+    FILE.yes = (r.ok && r.data.yes) || '';
     if (r.ok) a.feedbackCount = r.data.responses.length;
+    if (r.ok) noteYes(a);
     FILE.key = fileKey(a);
     repaint();
     if (r.ok) openedAnswers(a, r.data, wasOpen);
   }));
   await Promise.all(jobs);
+}
+// The card says a yes that stands, so it hears of one as soon as this page does.
+function noteYes(a) {
+  const live = bySlug(a.slug), n = FILE.notes.find((x) => x.id === FILE.yes);
+  if (!live) return;
+  if (n) live.yes = { savedAt: n.savedAt, ...(n.name && { by: n.name }) };
+  else delete live.yes;
 }
 const fileKey = (a) => [a.createdAt, a.updatedAt, a.feedbackCount || 0].join(' ');
 // The answers are on the screen, so the owner has read them, on every device. A tab nobody is
@@ -858,10 +893,10 @@ function renderDetail(slug) {
     return;
   }
   if (FILE.slug !== slug || !qs('.detail', v)) {
-    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinList: null, notes: null, fresh: '', again: '', after: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set(), fullTitle: false, password: '', justOff: null });
+    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinList: null, notes: null, yes: '', fresh: '', again: '', after: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set(), fullTitle: false, password: '', justOff: null });
     S.detailDirty = false;
     const part = (...names) => names.map((n) => `<div data-part="${n}"></div>`).join('');
-    v.innerHTML = `${part('crumbs')}<div class="detail"><div class="lift"><div class="lift-in">${part('status', 'head', 'link', 'fresh', 'shot')}</div></div>
+    v.innerHTML = `${part('crumbs')}<div class="detail"><div class="lift"><div class="lift-in">${part('yes', 'status', 'head', 'link', 'fresh', 'shot')}</div></div>
       <div class="side">${part('access', 'notes', 'pins', 'versions', 'details', 'rare')}</div></div>`;
   }
   const key = fileKey(a);
@@ -1081,16 +1116,16 @@ async function changeLink(a) {
 async function renameSlug(a) {
   if (S.detailDirty) return toast('Save or clear what you typed first.', { error: true });
   const v = await ask({ title: 'Rename the link of ' + nameOf(a) + '?', body: 'Every link already sent, printed or made into a QR code to ' + hostOf() + '/a/' + a.slug + ' will stop opening. ' + MAY_STILL() + pinsEndText(),
-    input: { label: 'New address', value: a.slug, mono: true, address: true, hint: hostOf() + '/a/…' }, okText: 'Rename link', danger: true,
+    input: { label: 'New end of the link', value: a.slug, mono: true, address: true, hint: hostOf() + '/a/…' }, okText: 'Rename link', danger: true,
     validate: async (x) => {
       const s = x.trim();
-      if (s === a.slug) return 'That is the current address.';
-      if (!SLUG_RE.test(s)) return 'Use 3 to 64 lowercase letters, digits and dashes, starting with a letter or digit.';
+      if (s === a.slug) return 'The link already ends like that.';
+      if (!SLUG_RE.test(s)) return 'Use 3 to 64 lowercase letters, numbers and dashes, starting with a letter or number.';
       const item = { a: { ...a } };
       await sendChanges([item], { patch: () => ({ slug: s }) });
       const r = item.result;
       if (r.ok) return '';
-      if (r.data.code === 'name_taken') return 'Another file has that address.';
+      if (r.data.code === 'name_taken') return 'Another file’s link already ends like that.';
       if (r.data.code === 'changed_elsewhere') { await loadData(); return 'This file was changed somewhere else. Close this and look, then try again.'; }
       return errText(r, 'Could not rename the link');
     } });
@@ -1391,7 +1426,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     return (app && guardProblem(r)) || publishWhy(r);
   };
   $('dAskOk').disabled = false;
-  const answer = ask({ title: (asked ? 'Revision of ' : app ? 'New build of ' : 'New version of ') + nameOf(a), node: box, okText: asked ? 'Publish revision' : app ? 'Publish new build' : 'Publish new version', focus: dropped ? $('dAskOk') : input,
+  const answer = ask({ title: (app && !asked ? 'New build of ' : 'New version of ') + nameOf(a), node: box, okText: app && !asked ? 'Publish new build' : 'Publish new version', focus: dropped ? $('dAskOk') : input,
     validate: async () => (waiting ? 'Look at the other version first.' : send()) });
   // Once the dialog is up, so its opening does not clear what this says about the file.
   if (dropped) take(dropped);
@@ -1648,10 +1683,20 @@ async function linkDialog(a, pin, { title, copied, had } = {}) {
   const input = qs('input[data-name]', box);
   const body = nameOf(a) + ', the version of ' + fmtFull(pin.savedAt) + '. Anyone with this link sees that version'
     + (pin.feedback ? ' and can answer. No account needed.' : '.') + (a.visibility === 'password' ? ' This link opens without the password.' : '') + ' ' + cutoffOf(dayOf(new Date(pin.expiresAt)), { keep: pin.expiresAt }).says;
+  // One sheet at a time: the result of a publish makes room for the link it just made. It comes back
+  // only when it has other files to hand out.
+  const sheet = $('dDone'), back = sheet.open && RUN.jobs.length > 1;
+  if (sheet.open) {
+    // What was typed about a picture and not saved yet is saved, not dropped with the sheet.
+    const words = qs('#wordsNow');
+    if (words?.value.trim()) words.form.requestSubmit();
+    sheet.close();
+  }
   const closed = ask({ title: title || (here ? 'Test link ready' : 'Send this to your client'), body, node: box, noOk: true, cancelText: 'Done', focus: qs('button', link) });
   // Inside the dialog, which is open by now.
   if (copied) offerFirst(a, pin.url);
   await closed;
+  if (back && document.body.dataset.state === 'app') openDlg(sheet, $('dDoneT'));
   const name = input.value.trim();
   if (name !== (pin.name || '')) {
     const r = await api('PATCH', fileApi(a, '/pins/' + encodeURIComponent(pin.id)), { name });
@@ -1767,7 +1812,7 @@ async function pinNew(a, versionId) {
   box.insertAdjacentHTML('beforeend', '<label class="radio-card"><input type="checkbox" checked><div><b>Allow answers</b><span>The reader can say yes or no and write a few words. No account needed.</span></div></label>');
   const name = qs('input[data-name]', box);
   let pin = null, copied = false;
-  const ok = await ask({ title: 'Pin this version', body: 'You get a private link that keeps showing this version, even after you change the file. Anyone with the link can open it' + (a.visibility === 'password' ? ', without the password.' : '.') + (versionId ? ' It shows the file’s title as it is now.' : ''), node: box, okText: 'Pin this version', focus: name,
+  const ok = await ask({ title: 'Save a copy of this version', body: 'You get a private link that keeps showing this version, even after you change the file. Anyone with the link can open it' + (a.visibility === 'password' ? ', without the password.' : '.') + (versionId ? ' It shows the file’s title as it is now.' : ''), node: box, okText: 'Save copy', focus: name,
     validate: async () => {
       const cut = end.read();
       if (cut.error) return cut.error;
@@ -1869,7 +1914,7 @@ async function seeVersion(a, id, button) {
   if (!r.ok) return toast(errText(r, 'Could not read this version'), { error: true });
   const node = document.createElement('div');
   const hint = (words) => { const p = document.createElement('p'); p.className = 'hint'; p.textContent = words; node.append(p); };
-  if (r.data.excerpt === null) hint((TYPES[version.type] || version.type) + ', ' + bytesText(version.size) + '. It cannot be shown here. ' + (PINNABLE.has(version.type) ? 'Pin it to open it.' : 'Bring it back to get it.'));
+  if (r.data.excerpt === null) hint((TYPES[version.type] || version.type) + ', ' + bytesText(version.size) + '. It cannot be shown here. ' + (PINNABLE.has(version.type) ? 'Save a copy of it to open it.' : 'Bring it back to get it.'));
   else if (text !== null && version.type === 'html') {
     const shot = document.createElement('div');
     shot.className = 'live lit whole';
@@ -1878,7 +1923,7 @@ async function seeVersion(a, id, button) {
     node.append(shot);
     if (liveSizer) liveSizer.observe(shot);
   } else {
-    if (text === null) hint('Only the start of this version can be shown here.' + (PINNABLE.has(version.type) ? ' Pin it to open the whole thing.' : ''));
+    if (text === null) hint('Only the start of this version can be shown here.' + (PINNABLE.has(version.type) ? ' Save a copy of it to open the whole thing.' : ''));
     const pre = document.createElement('pre');
     pre.className = 'version-source';
     pre.textContent = text ?? r.data.excerpt;
@@ -2124,7 +2169,7 @@ async function openDuplicate(a) {
   const auto = a.app && a.app.autoTitle && a.app.autoTitle === a.title;
   const title = auto ? titleOf(a) : made.title;
   const box = document.createElement('div');
-  box.innerHTML = `<div class="row2"><label class="field"><span>Title</span><input type="text" data-k="title" maxlength="200"></label><label class="field"><span>Address</span><input type="text" data-k="slug" data-address autocapitalize="none" spellcheck="false"></label></div>
+  box.innerHTML = `<div class="row2"><label class="field"><span>Title</span><input type="text" data-k="title" maxlength="200"></label><label class="field"><span>End of the link</span><input type="text" data-k="slug" data-address autocapitalize="none" spellcheck="false"></label></div>
       <label class="field"><span>Project</span><select data-k="project"></select></label>
       <p class="shared-note" role="status" hidden></p>
       <fieldset><legend>Who can open it</legend><div class="seg" role="radiogroup" aria-label="Who can open it">${Object.entries(VIS).map(([k, l]) => `<label><input type="radio" name="dupVis" value="${k}"${(a.visibility || 'public') === k ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>
@@ -2149,10 +2194,10 @@ async function openDuplicate(a) {
       const fr = qs('[data-k=frame]', box);
       if (fr && fr.value !== 'keep') body.frame = fr.value === 'default' ? null : fr.value === 'on';
       const s = qs('[data-k=slug]', box).value.trim();
-      if (s) { if (!SLUG_RE.test(s)) return 'Use 3 to 64 lowercase letters, digits and dashes for the address.'; body.slug = s; }
+      if (s) { if (!SLUG_RE.test(s)) return 'End the link with 3 to 64 lowercase letters, numbers and dashes.'; body.slug = s; }
       if (vis === 'password') { const pw = qs('[data-k=password]', box).value; if (!pw) return 'Set a password for the copy.'; body.password = pw; }
       const r = await api('POST', '/api/artifacts/' + encodeURIComponent(a.slug) + '/duplicate', body);
-      if (!r.ok) return r.data.code === 'name_taken' ? 'Another file has that address.' : errText(r, 'Could not copy');
+      if (!r.ok) return r.data.code === 'name_taken' ? 'Another file’s link already ends like that.' : errText(r, 'Could not copy');
       result = r.data;
       return '';
     } });

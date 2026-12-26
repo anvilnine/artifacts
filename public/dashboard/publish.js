@@ -111,7 +111,7 @@ function syncNewFields() {
   $('slug').disabled = multi;
   $('title').disabled = multi;
   $('slugHint').hidden = !multi;
-  $('slugHint').textContent = multi ? 'Each file gets its own address and title from its name.' : '';
+  $('slugHint').textContent = multi ? 'Each file gets its own link and title from its name.' : '';
 }
 qsa('input[name=src]').forEach((r) => r.addEventListener('change', () => setSrc(r.value)));
 qsa('input[name=vis]').forEach((r) => r.addEventListener('change', () => { NEW.touched.add('vis'); syncVis(); }));
@@ -258,9 +258,9 @@ const CHECKS = {
   target: () => ($('target').value.trim() ? badTarget($('target').value.trim()) : ''),
   slug: () => {
     const v = $('slug').value.trim();
-    if (v && !$('slug').disabled && bySlug(v)) return 'Another file has that address.';
+    if (v && !$('slug').disabled && bySlug(v)) return 'Another file’s link already ends like that.';
     if (!v || $('slug').disabled || SLUG_RE.test(v)) return '';
-    return 'Use 3 to 64 lowercase letters, digits and dashes, for example “' + slugify(v) + '”.';
+    return 'Use 3 to 64 lowercase letters, numbers and dashes, for example “' + slugify(v) + '”.';
   },
   projectNew: () => ($('project').value === '__new__' && $('projectNew').value.trim() ? pathError(normPath($('projectNew').value)) || '' : ''),
   expires: () => ($('expires').value && Date.parse(endOfDay($('expires').value, $('expiresTime').value)) <= Date.now() ? 'That has already passed. Pick a later day or time.'
@@ -571,7 +571,7 @@ $('newForm').addEventListener('submit', async (e) => {
   if (!$('dDone').open || document.body.dataset.state !== 'app') return;
   $('dDone').close();
   const code = failure.data.code;
-  const taken = { name_taken: 'Another file has that address. Choose another.', artifact_in_trash: 'A file in Trash holds that address. Choose another, or restore it.', rename_unfinished: 'A change of this address has not finished. Try again in a minute.', record_damaged: 'The record at this address is damaged and has to be repaired in storage.' }[code];
+  const taken = { name_taken: 'Another file’s link already ends like that. Choose another.', artifact_in_trash: 'A file in Trash holds that address. Choose another, or restore it.', rename_unfinished: 'A change of this address has not finished. Try again in a minute.', record_damaged: 'The record at this address is damaged and has to be repaired in storage.' }[code];
   // A refusal of the file itself is said under the file, not at the foot of the form.
   const aboutFile = !taken && src === 'file' && specs.length === 1 && [400, 413, 415, 422].includes(failure.status);
   const room = code === 'no_room_storage' && noRoomSays(failure, specs[0]);
@@ -640,22 +640,13 @@ function queryOf(slug, fields, type) {
 }
 // A zip, an app build, a pdf and a picture go up as they are, with their fields in the address.
 const goesRaw = (spec) => spec.kind !== 'inline' || isBinary(spec.type);
-// A pdf and a picture carry their password in a header. The zip and app endpoints read only the address,
-// where it must not stand, so those go up private and get their password in a PATCH body straight after.
+// Their password goes in a header: an address lands in logs.
 const passwordHeader = (password) => ({ 'X-Artifact-Password': encodeURIComponent(password) });
 async function sendRaw(spec, slug, onProgress) {
-  const pw = spec.fields.visibility === 'password' ? spec.fields.password : '';
-  const later = pw && !isBinary(spec.type);
-  const fields = later ? { ...spec.fields, visibility: 'private' } : spec.fields;
+  const { fields } = spec;
   // What follows the file itself. A try that got no answer does it once the file is found.
-  const after = async (r) => {
-    if (later && r.data.slug) {
-      const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(r.data.slug), { visibility: 'password', password: pw });
-      if (!p.ok) r.warn = 'Published as Private: the password could not be set (' + errText(p) + '). Set it on the file’s page.';
-    }
-    await sendNotes(r, r.data.slug, spec.fields.releaseNotes);
-  };
-  const headers = { ...sending(spec, slug, { after }), ...(pw && !later && passwordHeader(pw)) };
+  const after = (r) => sendNotes(r, r.data.slug, fields.releaseNotes);
+  const headers = { ...sending(spec, slug, { after }), ...(fields.visibility === 'password' && passwordHeader(fields.password)) };
   const r = spec.kind === 'zip'
     ? await upload('POST', '/api/artifacts/zip?' + queryOf(slug, fields), spec.file, 'application/zip', onProgress, headers)
     : await upload('POST', (spec.kind === 'app' ? '/api/artifacts/app?' : '/api/artifacts?') + queryOf(slug, fields, spec.type), spec.file, 'application/octet-stream', onProgress, headers);
@@ -830,30 +821,41 @@ async function replaceInstead(spec, slug, onProgress) {
     asked.installable = !!guard?.on();
     spec.update = asked;
   }
+  // New files leave the settings of a website alone, so what was chosen goes on its own. Private and
+  // a password go before the files, which are then never open to more people than chosen. The rest
+  // follows them, or the old files would be open to more.
+  const site = spec.kind === 'zip';
+  const access = vis ? { visibility: vis, ...(vis === 'password' && { password: f.password }) } : {};
+  const closes = site && !!vis && vis !== 'public';
+  const rest = site ? { ...meta, ...(!closes && access) } : {};
   const after = async (r) => {
-    if (spec.kind !== 'inline' && vis === 'password') {
-      const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), { visibility: 'password', password: f.password });
-      if (!p.ok) r.warn = 'Updated, but the password could not be set (' + errText(p) + '). Set it on the file’s page.';
+    if (Object.keys(rest).length) {
+      const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), rest);
+      if (!p.ok) r.warn = 'Updated, but what you set could not be saved (' + errText(p) + '). Set it on the file’s page.';
     }
     if (spec.kind === 'app') await sendNotes(r, slug, f.releaseNotes);
   };
   await loadData(true);
   const live = bySlug(slug);
   if (live && !untouched(live, asked)) return liveChanged(slug, !spec.tried);
+  if (closes) {
+    const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), access);
+    if (!p.ok) return p;
+  }
   const again = spec.tried;
   spec.tried = true;
   const headers = sending(spec, slug, { replacing: { was: asked.was, createdAt: asked.createdAt }, after });
   let r;
   if (goesRaw(spec)) {
     const binary = isBinary(spec.type);
-    const q = queryOf(null, { ...meta, visibility: vis === 'password' && !binary ? 'private' : vis, ...(f.filename && { filename: f.filename }) }, spec.kind === 'zip' ? '' : spec.type);
-    if (meta.project === '') q.set('project', '');
+    const q = queryOf(null, { ...(!site && { ...meta, visibility: vis }), ...(f.filename && { filename: f.filename }) }, site ? '' : spec.type);
+    if (!site && meta.project === '') q.set('project', '');
     // A pdf and a picture name the version they go on top of; a zip and a build name the file.
     if (binary && asked.revision !== undefined) q.set('expectedRevision', asked.revision);
     else if (asked.createdAt) q.set('createdAt', asked.createdAt);
     const route = spec.kind === 'zip' ? '/zip' : spec.kind === 'app' ? '/app' + (asked.installable ? '/installable' : '') : '';
     r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + route + '?' + q, spec.file, spec.kind === 'zip' ? 'application/zip' : 'application/octet-stream', onProgress,
-      { ...headers, ...(vis === 'password' && binary && passwordHeader(f.password)) });
+      { ...headers, ...(!site && vis === 'password' && passwordHeader(f.password)) });
     if (!r.ok && asked.installable && guardProblem(r)) r.data = { ...r.data, error: guardProblem(r) };
     if (r.data.code === 'content_changed') return liveChanged(slug, !again);
   } else {

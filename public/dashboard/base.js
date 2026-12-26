@@ -690,15 +690,16 @@ function copyByHand(url, what) {
 function copyMessage(a, url) {
   const here = onlyHere(url);
   if (here) return 'Copied for testing. ' + reachText(here);
-  // A closed account answers every link as if it were not there, so nothing is promised.
+  // A closed copy answers every link as if it were not there, so nothing is promised.
   if (S.limits.mode === 'closed') return 'Link copied, but it does not open while ' + closedWhat() + ' is closed.';
   if (a.visibility === 'private') {
+    const copied = (canAsk(a) ? 'Live' : 'Private') + ' link copied.';
     // Two ends that are easy to mix up: the file's own, and this copy of its link.
     const exp = keyExpiry(url);
     const fileEnd = typeof a.expiresAt === 'string' ? Date.parse(a.expiresAt) : NaN;
-    if (fileEnd && (!exp || fileEnd <= exp)) return 'Private link copied. It ends with the file, on ' + endsOn(fileEnd) + '.';
-    if (fileEnd) return 'Private link copied. This link ends on ' + endsOn(exp) + '. The file ends later, on ' + endsOn(fileEnd) + '.';
-    return 'Private link copied.' + (exp ? ' This link ends on ' + endsOn(exp) + '. The file has no end date.' : '');
+    if (fileEnd && (!exp || fileEnd <= exp)) return copied + ' It ends with the file, on ' + endsOn(fileEnd) + '.';
+    if (fileEnd) return copied + ' This link ends on ' + endsOn(exp) + '. The file ends later, on ' + endsOn(fileEnd) + '.';
+    return copied + (exp ? ' This link ends on ' + endsOn(exp) + '. The file has no end date.' : '');
   }
   if (a.visibility === 'password') return 'Link copied. It asks for the password, so send that separately.';
   return 'Public link copied.';
@@ -715,7 +716,7 @@ async function mintLink(a, open) {
 }
 // What the link out to HELP_URL leads to. A hosted copy is given the service's questions.
 const helpPageWords = () => (S.cfg && S.cfg.hosted ? 'Common questions' : 'Help page');
-const closedWhat = () => (S.cfg && S.cfg.hosted ? 'your account' : 'this server');
+const closedWhat = () => (S.cfg && S.cfg.hosted ? 'your Dropkiln' : 'this server');
 // The share link for a card. Password files share the bare address: a ?k= link would walk
 // straight past the password. Private files need a minted key link.
 // A closed server answers every link as if it were not there, so none is handed out, from anywhere.
@@ -737,7 +738,7 @@ function copyLink(a) {
   p.catch(() => {}).then(() => mintingFor.delete(a.slug));
   copyText(p).then((ok) => {
     if (ok && minted) { toast(copyMessage(a, minted)); return offerFirst(a, minted); }
-    if (minted) return copyByHand(minted, 'Private link');
+    if (minted) return copyByHand(minted, canAsk(a) ? 'Live link' : 'Private link');
     p.catch((err) => {
       const why = err.message.replace(/\.?$/, '.');
       toast(/try again\.$/i.test(why) ? why : why + ' Try again.', { error: true });
