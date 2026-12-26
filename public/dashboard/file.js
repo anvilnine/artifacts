@@ -572,8 +572,8 @@ function pinsHtml() {
     <div class="acts-row">
       <button class="btn sm" type="button" data-act="pin-copy" data-id="${esc(p.id)}" aria-label="${pinWords(p)}: ${esc(label)}">${ic('copy')}${pinWords(p)}</button>
       <button class="btn btn-ghost sm" type="button" data-act="pin-date" data-id="${esc(p.id)}" aria-label="Change the name or date: ${esc(label)}">Edit</button>
-      <button class="btn btn-ghost sm" type="button" data-act="pin-answers" data-id="${esc(p.id)}">${p.feedback ? 'Stop answers' : 'Allow answers'}</button>
-      <button class="btn btn-ghost sm" type="button" data-act="pin-end" data-id="${esc(p.id)}">End it</button>
+      <button class="btn btn-ghost sm" type="button" data-act="pin-answers" data-id="${esc(p.id)}" aria-label="${p.feedback ? 'Stop answers' : 'Allow answers'}: ${esc(label)}">${p.feedback ? 'Stop answers' : 'Allow answers'}</button>
+      <button class="btn btn-ghost sm" type="button" data-act="pin-end" data-id="${esc(p.id)}" aria-label="End it: ${esc(label)}">End it</button>
     </div></li>`;
   }).join('');
   return `<section class="panel" aria-labelledby="pinsHead"><h2 id="pinsHead" tabindex="-1">Review links and saved copies</h2>

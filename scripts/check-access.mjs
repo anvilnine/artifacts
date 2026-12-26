@@ -93,6 +93,20 @@ const sections = {
     assert.equal(await page.evaluate(() => document.getElementById('trashList').closest('[aria-live], [role=status], [role=log], [role=alert]')), null);
     await page.context().close();
   },
+
+  // Several review links: every button says which one it is for.
+  async 'link-names'() {
+    const made = await publish('two-rounds', 'Two rounds', { visibility: 'private' });
+    await pin(made, { name: 'For the client' });
+    await pin(made, { name: 'For the printer', feedback: false });
+    const page = await open();
+    await signIn(page, '#a/two-rounds');
+    await page.waitForSelector('#pinsHead');
+    const names = await page.evaluate(() => [...document.querySelectorAll('#pinsHead ~ ul button')].map((b) => b.getAttribute('aria-label') || b.innerText.trim()));
+    assert.equal(names.length, 8);
+    assert.equal(new Set(names).size, names.length, names.join(' | '));
+    await page.context().close();
+  },
 };
 
 const wanted = process.argv.slice(2).filter((n) => !n.startsWith('-'));
