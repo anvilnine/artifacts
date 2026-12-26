@@ -63,6 +63,9 @@ test('a password comes in a header and never in the address', async (t) => {
   assert.deepEqual([inAddress.status, /X-Artifact-Password/.test(inAddress.data.error)], [400, true]);
   const garbled = await c.bytes('POST', '/api/artifacts', fields, png(), { 'X-Artifact-Password': '100%' });
   assert.equal(garbled.status, 400);
+  // As curl sends it: UTF-8 bytes, which a header is read as other letters.
+  const unencoded = await c.bytes('POST', '/api/artifacts', fields, png(), { 'X-Artifact-Password': Buffer.from('pässwörd-1').toString('latin1') });
+  assert.equal(unencoded.status, 400);
   const without = await c.bytes('POST', '/api/artifacts', fields, png());
   assert.equal(without.data.code, 'password_required');
   assert.equal((await c.list()).length, 0);

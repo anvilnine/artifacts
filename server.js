@@ -4204,6 +4204,8 @@ function headerPassword(req) {
   const sent = req.get(PASSWORD_HEADER);
   if (sent === undefined) return undefined;
   try {
+    // A letter such as ä that comes as it is was read as other letters, and the file would not open with it.
+    if (/[^\x20-\x7e]/.test(sent)) throw new URIError('not encoded');
     return decodeURIComponent(sent);
   } catch {
     throw new ApiError(400, `${PASSWORD_HEADER} must be percent-encoded, as encodeURIComponent writes it`);
