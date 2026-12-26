@@ -2508,9 +2508,10 @@ curl -sf -X DELETE "$BASE/api/artifacts/ci-qr" -H "$AUTH" > /dev/null
 echo "ok: qr for a disabled artifact"
 
 # --- preview images: upload, fetch, refuse, and follow the artifact through rename and copy ---
-# Only the bytes' magic numbers decide what an upload is, so a 64-byte PNG header is enough.
+# A preview goes through the same walk as a picture, so it is a real, small one.
 PV_DIR=$(mktemp -d)
-node -e 'process.stdout.write(Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452","hex"), Buffer.alloc(48, 7)]))' > "$PV_DIR/p.png"
+node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; process.stdout.write(png())' > "$PV_DIR/p.png"
+node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; process.stdout.write(png({ width: 20000, height: 5001 }))' > "$PV_DIR/huge.png"
 printf '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>' > "$PV_DIR/p.svg"
 head -c $((2 * 1024 * 1024 + 1)) /dev/zero > "$PV_DIR/big.png"
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
@@ -2518,7 +2519,10 @@ curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
 code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH" \
   -H "Content-Type: image/png" --data-binary @"$PV_DIR/p.png")
 expect_code 200 "$code" "preview upload"
-curl -s "$BASE/api/artifacts" -H "$AUTH" | grepq -F '"preview":{"type":"image/png","size":64,' \
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH" \
+  -H "Content-Type: image/png" --data-binary @"$PV_DIR/huge.png")
+expect_code 400 "$code" "a preview of over 100 megapixels"
+curl -s "$BASE/api/artifacts" -H "$AUTH" | grepq -F "\"preview\":{\"type\":\"image/png\",\"size\":$(wc -c < "$PV_DIR/p.png" | tr -d ' ')," \
   || fail "the list row's preview does not describe the upload"
 pv_headers=$(mktemp)
 curl -s -D "$pv_headers" -o "$PV_DIR/got.png" "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH"

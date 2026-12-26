@@ -506,6 +506,8 @@ on as `previews: {auto: true|false}`.
   For HTML and ZIP pages, if Chromium stalls for 12 seconds, it gets up to 8 seconds to try
   again at normal speed.
 - An uploaded preview is never replaced by an automatic one. Delete it first.
+- An uploaded preview is checked as a [picture](formats.md#pictures) is: at most 100 megapixels, no location, nothing after the
+  picture. One that is cut off answers `400`.
 - Disabled and expired artifacts are skipped. pdf, redirect and app builds have no automatic
   preview; upload one. jsx, tsx and bpmn are skipped too when `PREVIEW_ALLOW_HOSTS` leaves out
   the CDN their viewer needs (see [deploying](deploy.md#automatic-preview-images)).

@@ -9,8 +9,10 @@
 // A picture stands for itself on a card while it is light. A heavier one gets a small copy, which the
 // browser draws the way the build draws its icons: after an upload, or on the file's own page.
 const CARD_PICTURE_MAX = 400 * 1024;
+const CARD_PIXELS_MAX = 8_000_000; // a few kilobytes can hold pixels that take hundreds of megabytes to draw
 const SMALL_SIDE = 960;
-const hasPicture = (a) => !!a.preview || (a.type === 'image' && !!a.image && a.image.bytes <= CARD_PICTURE_MAX);
+const lightPicture = ({ image }) => image.bytes <= CARD_PICTURE_MAX && image.width * image.height <= CARD_PIXELS_MAX;
+const hasPicture = (a) => !!a.preview || (a.type === 'image' && !!a.image && lightPicture(a));
 const pvVer = (a) => (a.preview && a.preview.updatedAt) || (a.type === 'image' && a.contentUpdatedAt) || a.updatedAt || '';
 const PV = new Map(); // slug -> { v, url, p }
 function loadPreview(slug, v) {
@@ -38,7 +40,7 @@ async function keepSmall(a, file) {
   const { slug, image } = a;
   const at = a.contentUpdatedAt || a.updatedAt;
   const key = slug + ' ' + at;
-  if (a.type !== 'image' || a.preview || !image || image.bytes <= CARD_PICTURE_MAX || drawing.has(key) || (S.limits.mode && S.limits.mode !== 'active')) return;
+  if (a.type !== 'image' || a.preview || !image || lightPicture(a) || drawing.has(key) || (S.limits.mode && S.limits.mode !== 'active')) return;
   drawing.add(key);
   try {
     const img = new Image();

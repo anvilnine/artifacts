@@ -4991,6 +4991,8 @@ app.put('/api/artifacts/:slug/preview', requireAuth('publish'), accepts(), previ
     if (sniffed !== declared) {
       throw new ApiError(400, `the body is ${sniffed} but was sent as ${declared}`);
     }
+    // The same walk as a published picture: no more than 100 megapixels, no location, nothing after it.
+    const { bytes } = prepareImage(req.body, 'This preview');
     // `?drawn=` is the small copy of a picture that a browser drew, with the time its content arrived.
     // It goes with that content, as an automatic preview does, and never replaces one a person chose.
     const { drawn } = req.query;
@@ -4998,7 +5000,7 @@ app.put('/api/artifacts/:slug/preview', requireAuth('publish'), accepts(), previ
     const fits = drawn === undefined ? undefined
       : (meta) => meta.type === 'image' && contentUpdatedAt(meta) === drawn && meta.preview?.source !== 'upload';
     const preview = await withMetaChain(slug, () =>
-      limits.write({ bytes: req.body.length, record: 200 }, () => writePreview(slug, req.body, sniffed, source, fits)));
+      limits.write({ bytes: bytes.length, record: 200 }, () => writePreview(slug, bytes, sniffed, source, fits)));
     res.json({ slug, preview });
   } catch (err) {
     next(err);
