@@ -86,7 +86,8 @@
 .desk .sheet { content-visibility: auto; contain-intrinsic-size: auto var(--card-min) auto calc(var(--thumb) + var(--s8) * 2); }
 .card.sel .sheet { box-shadow: inset 0 0 0 2px var(--acc-t); }
 .card.dragging { opacity: .45; }
-.keys-say { margin: var(--s2); padding: var(--s2) var(--s3); border-radius: var(--r-ctl); background: var(--ink); color: var(--paper); font: var(--t-small); white-space: normal; }
+/* The border shows only in forced colours, where the fill is taken away. */
+.keys-say { margin: var(--s2); padding: var(--s2) var(--s3); border: 1px solid transparent; border-radius: var(--r-ctl); background: var(--ink); color: var(--paper); font: var(--t-small); white-space: normal; }
 .card.gone, .tbl tr.gone { opacity: .4; }
 
 /* No layer of its own: a press on the picture reaches the title's link underneath. */
