@@ -1653,7 +1653,7 @@ async function linkDialog(a, pin, { title, copied, had } = {}) {
   const sheet = $('dDone'), back = sheet.open && RUN.jobs.length > 1;
   if (sheet.open) {
     // What was typed about a picture and not saved yet is saved, not dropped with the sheet.
-    const words = $('wordsNow');
+    const words = qs('#wordsNow');
     if (words?.value.trim()) words.form.requestSubmit();
     sheet.close();
   }
