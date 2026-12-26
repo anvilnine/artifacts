@@ -211,7 +211,7 @@ test('CLI chooses the upload format before sending a password or replacing a rev
   const run = (...args) => promisify(execFile)(process.execPath, [script, ...args, '--visibility', 'password', '--password', password], { env });
   await assert.rejects(run('publish', file, '--alt', 'A river'));
   await run('publish', file);
-  await run('update', 'map', file, '--expected-revision', 'first', '--alt', '');
+  await run('update', 'map', file, '--expected-revision', 'first', '--alt', '', '--description', 'A map');
   assert.equal(lists, 3);
   assert.equal(writes[1].url.searchParams.get('alt'), '');
   assert.equal(writes.length, 2);

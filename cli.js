@@ -15,7 +15,8 @@ import { brandingPatchFromFlags } from './lib/branding.js';
 import { previewReach } from './lib/social.js';
 import { PREVIEW_MAX_BYTES, PREVIEW_TYPES, sniffImageType } from './lib/preview.js';
 import { artifactExpired } from './lib/expiry.js';
-import { parseAlt } from './lib/image.js';
+import { IMAGE_MAX_BYTES, imageTooLarge, parseAlt } from './lib/image.js';
+import { PDF_MAX_BYTES, pdfTooLarge } from './lib/pdf.js';
 import { deployFiles } from './lib/local-files.js';
 import { KEY_IS_DEAD, profilesDir, savedConnection } from './lib/profiles.js';
 import { EXT_TYPES, fileUpload, isUpload, REVISION_CHECK_HEADER, takesBytes, uploadParams } from './lib/publish-files.js';
@@ -413,7 +414,10 @@ function readInput(file) {
   return fs.readFile(file).catch((err) => readInputError(err, file));
 }
 
-function checkAlt(type) {
+function checkFile(file, type, bytes) {
+  if (type === 'image' && bytes.length > IMAGE_MAX_BYTES) fail(imageTooLarge(file, bytes.length));
+  if (type === 'pdf' && bytes.length > PDF_MAX_BYTES) fail(pdfTooLarge(file, bytes.length));
+  if (['image', 'pdf'].includes(type) && !bytes.length) fail(`${file} is empty.`);
   if (opts.alt === undefined) return;
   if (type !== 'image') fail('--alt only applies to a picture');
   try { opts.alt = parseAlt(opts.alt); } catch (err) { fail(err.message); }
@@ -478,9 +482,9 @@ async function tellSameFile(made, file, items) {
       const res = await fetch(`${url}/api/artifacts`, { headers: { authorization: `Bearer ${key}` }, redirect: 'manual', signal: AbortSignal.timeout(5000) });
       items = await res.json();
       made = items.find((item) => item.slug === made.slug);
-    }
-    if (made.type === undefined) {
-      made = { ...made, type: inferType(file), title: opts.title || guessArtifactTitle(inferType(file), '', file) || made.slug };
+    } else {
+      const type = inferType(file);
+      made = { ...made, type, title: opts.title || guessArtifactTitle(type, '', path.basename(file)) || made.slug };
     }
     const named = path.basename(file, path.extname(file)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     const same = items.find((item) => item.slug !== made.slug && item.type === made.type && (item.slug === named || item.title === made.title)
@@ -555,7 +559,7 @@ switch (command) {
     }
     const bytes = await readInput(args[0]);
     const publishType = inferType(args[0]);
-    checkAlt(publishType);
+    checkFile(args[0], publishType, bytes);
     warnSecretFile(args[0], bytes, publishType);
     if (isAppType(publishType)) {
       result = await sendAppBuild('POST', '/api/artifacts/app', args[0], bytes, publishType, {
@@ -598,7 +602,7 @@ switch (command) {
     if (!opts.json) for (const warning of out.warnings ?? []) console.error(warning);
     if (!opts.json && !opts.slug) await tellSameFile(out, args[0], list.items);
     if (opts.preview) await uploadPreviewImage(out.slug, opts.preview);
-    if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
+    if (!isBinary(publishType) && (opts.description || opts['og-image'])) await warnUnreachablePreview(out.slug);
     break;
   }
 
@@ -665,7 +669,7 @@ switch (command) {
     need(2, '<slug> <file> [--title t] [--type t]');
     const bytes = await readInput(args[1]);
     const updateType = inferType(args[1]);
-    checkAlt(updateType);
+    checkFile(args[1], updateType, bytes);
     warnSecretFile(args[1], bytes, updateType);
     if (isAppType(updateType)) {
       if (expectedRevision !== undefined) fail('App builds do not support --expected-revision');
@@ -703,7 +707,7 @@ switch (command) {
     if (!opts.json && out.revision) console.error('revision:', out.revision);
     if (!opts.json && out.note) console.error(out.note);
     if (!opts.json) for (const warning of out.warnings ?? []) console.error(warning);
-    if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
+    if (!isBinary(updateType) && (opts.description || opts['og-image'])) await warnUnreachablePreview(out.slug);
     break;
   }
 
