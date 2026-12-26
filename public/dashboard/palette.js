@@ -972,7 +972,7 @@ const linkOf = async (a) => (a.visibility === 'private' ? mintLink(a) : canonica
 const canDownloadDirect = (a) => a.type !== 'zip' && a.type !== 'redirect';
 async function directLink(a) {
   const u = new URL(await linkOf(a));
-  u.pathname = new URL(S.baseUrl).pathname.replace(/\/+$/, '') + '/a/' + a.slug + (a.type === 'pdf' ? '/file.pdf' : '/source');
+  u.pathname = new URL(S.baseUrl).pathname.replace(/\/+$/, '') + '/a/' + a.slug + (a.type === 'pdf' ? '/file.pdf' : a.type === 'image' && a.image ? '/file.' + a.image.kind : '/source');
   u.searchParams.set('download', '1');
   return u.href;
 }

@@ -80,7 +80,7 @@ function liveBox(a, inside) {
 // What stands for a file wherever it is shown large: the stored picture, the page itself, or the
 // drawing of its type (miniature() in library.js).
 function pagePicture(a, alt) {
-  return a.preview ? `<div class="shotwrap">${pvImg(a, 'shot', alt)}</div>` : liveBox(a, miniature(a));
+  return a.preview || a.type === 'image' ? `<div class="shotwrap">${pvImg(a, 'shot', alt)}</div>` : liveBox(a, miniature(a));
 }
 // What the frame would refuse anyway is taken out first, so a refusal does not fill the console.
 // This is for quiet only: the sandbox and the policy are what protect the dashboard.
@@ -606,8 +606,9 @@ function detailsHtml(a) {
   return `<form class="panel" id="detailForm" data-slug="${esc(a.slug)}" novalidate><h2>Details</h2>
     <div class="field"><label for="dProject">Project</label><div class="with-btn"><select data-f="project" data-auto="1" id="dProject">${projects}</select><button class="btn ib" type="button" data-act="newproj-here" aria-label="New project" title="New project">${ic('folder-plus')}</button></div></div>
     <div class="field"><span id="dTagsLbl">Tags</span><div class="tagbox" data-tags></div></div>
+    ${a.type === 'image' ? `<label class="field"><span>What does the picture show? (optional)</span><input type="text" data-f="alt" maxlength="300" value="${esc(a.alt || '')}"></label><p class="hint">Read out to somebody who cannot see it. Without it, the title is read.</p>` : ''}
     ${APP_TYPES.has(a.type) ? `<label class="field"><span>Release notes for testers</span><textarea data-f="releaseNotes" rows="5" maxlength="4000" placeholder="What changed in this build">${esc(a.app && a.app.releaseNotes || '')}</textarea></label>` : ''}
-    <details class="more-set"><summary>${ic('chev')}${frameable ? 'Toolbar, link preview and picture' : 'Link preview and picture'}</summary>
+    <details class="more-set"><summary>${ic('chev')}${a.type === 'image' ? 'Toolbar and link preview' : frameable ? 'Toolbar, link preview and picture' : 'Link preview and picture'}</summary>
       <div>
       ${frameable ? `<fieldset><legend>Toolbar over the page</legend><div class="seg" role="radiogroup" aria-label="Toolbar over the page">${[['auto', 'Usual'], ['on', 'On'], ['off', 'Off']].map(([k, l]) => `<label><input type="radio" name="dFrame" data-auto="1" value="${k}"${fstate === k ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div><p class="hint">The slim bar with the title, a theme switch and a download link. Usual is ${S.frame.enabled ? (S.frame.default ? 'on' : 'off') : 'off (turned off for every file)'}.</p></fieldset>` : ''}
       ${a.type === 'pdf' ? `<div class="row2"><label class="field"><span>PDF view</span><select data-f="pdfMode" data-auto="1">${option('standard', 'With controls', pdfMode === 'standard')}${option('presentation', 'A page at a time', pdfMode === 'presentation')}${option('minimal', 'The document only', pdfMode === 'minimal')}</select></label>
@@ -615,11 +616,11 @@ function detailsHtml(a) {
       ${a.type !== 'redirect' || a.description || a.ogImage ? `<p class="hint">${esc(previewNote(a))}</p>
         <label class="field"><span>Line under the title in chat apps</span><input type="text" data-f="description" maxlength="300" value="${esc(a.description || '')}"></label>
         <label class="field"><span>Picture address for chat apps</span><input type="url" data-f="ogImage" value="${esc(a.ogImage || '')}" placeholder="https://example.com/card.png" autocapitalize="none" spellcheck="false"></label>` : ''}
-      <div class="field"><span>Picture on this page and in your library</span><div class="acts-row">
+      ${a.type === 'image' ? '' : `<div class="field"><span>Picture on this page and in your library</span><div class="acts-row">
         <button class="btn sm" type="button" data-act="pv-up">${ic('image')}${a.preview ? 'Replace picture' : 'Upload picture'}</button>
         ${canRegen ? `<button class="btn sm" type="button" data-act="pv-regen">${ic('refresh')}${a.preview ? 'Draw again' : 'Draw one'}</button>` : ''}
         ${a.preview ? `<button class="btn btn-ghost sm" type="button" data-act="pv-rm">Remove</button>` : ''}
-      </div><span class="hint">PNG, JPEG or WebP, up to 2 MB.</span></div>
+      </div><span class="hint">PNG, JPEG or WebP, up to 2 MB.</span></div>`}
       <p class="hint">Made ${esc(fmtFull(a.createdAt))}.${a.contentUpdatedAt && a.contentUpdatedAt !== a.updatedAt ? ' Settings changed ' + esc(fmtFull(a.updatedAt)) + '.' : ''}</p>
       </div>
     </details>
@@ -680,7 +681,7 @@ function syncSaves() {
   const typed = new Set(typedFields(v).map((f) => f.dataset.f));
   const show = (sel, on) => { const el = qs(sel, v); if (el) el.hidden = !on; };
   show('[data-act="set-password"]', typed.has('password') || (FILE.pending === 'password'));
-  show('#detailForm .form-foot', ['releaseNotes', 'description', 'ogImage'].some((k) => typed.has(k)));
+  show('#detailForm .form-foot', ['releaseNotes', 'description', 'ogImage', 'alt'].some((k) => typed.has(k)));
   // A date on its way to the server is not unsaved work.
   if (FILE.savingEnd) { typed.delete('expires'); typed.delete('expTime'); }
   S.detailDirty = typed.size > 0;
@@ -1109,13 +1110,14 @@ function notKeptBox(a) {
   return box;
 }
 const acceptFor = (a) => APP_TYPES.has(a.type) ? [...APP_TYPES].map((t) => '.' + t).join(',')
-  : a.type === 'zip' ? '.zip' : a.type === 'pdf' ? '.pdf,application/pdf' : '.html,.htm,.jsx,.tsx,.md,.markdown,.bpmn';
+  : a.type === 'zip' ? '.zip' : a.type === 'pdf' ? '.pdf,application/pdf' : a.type === 'image' ? PICTURE_ACCEPT.join(',') : '.html,.htm,.jsx,.tsx,.md,.markdown,.bpmn';
 // Why this file cannot be the next version of that one, or ''.
 function wrongFile(a, file) {
   const type = TYPE_BY_EXT[extOf(file.name)];
   if (APP_TYPES.has(a.type)) return APP_TYPES.has(type) ? '' : 'Choose an app build (APK, AAB, IPA, DMG, PKG, MSIX or DEB).';
   if (a.type === 'zip') return type === 'zip' ? '' : 'Choose a zipped site (.zip).';
   if (a.type === 'pdf') return type !== 'pdf' ? 'Choose a PDF.' : file.size > PDF_MAX_BYTES ? 'That PDF is over the 7 MB limit.' : '';
+  if (a.type === 'image') return type !== 'image' ? 'Choose a PNG, JPEG, WebP or GIF picture.' : file.size > IMAGE_MAX_BYTES ? 'That picture is over the 7 MB limit.' : '';
   return TEXT_TYPES.has(type) ? '' : 'Choose an HTML, Markdown, React or BPMN file.';
 }
 // Answers true once the new version is live. `to` is a redirect's new target, when it was typed already.
@@ -1125,7 +1127,7 @@ const versionKeyOf = (a) => a.slug + '|' + a.createdAt;
 async function newVersion(a, dropped, to, asked, compare, check) {
   if (a.type === 'redirect') return retarget(a, to);
   if (S.limits.mode && S.limits.mode !== 'active') return toast(publishBlock(), { error: true });
-  const app = APP_TYPES.has(a.type), zip = a.type === 'zip', text = !app && !zip && a.type !== 'pdf';
+  const app = APP_TYPES.has(a.type), zip = a.type === 'zip', text = !app && !zip && !sentAsBase64(a.type);
   // The version the page shows now. A new one made elsewhere since is refused, not overwritten.
   // Asked from a card, there is no page to have read it: the server is asked.
   let revision = FILE.slug === a.slug ? currentRevision() : undefined;
@@ -1143,7 +1145,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     <p class="hint progress" role="status"></p>
     <div class="conflict unconfirmed" role="alert" hidden><p><b>${UNCONFIRMED}</b></p><button class="btn sm" type="button">Check this version</button></div>
     <div class="conflict changed" role="alert" hidden><p><b>This file was changed somewhere else.</b> Nothing was sent. What you chose is still here.</p><button class="btn sm" type="button">See the other version</button><div class="theirs"></div></div>`;
-  const wanted = asked ? askedHtml(revision, asked) : text || a.type === 'pdf' ? wantedChanges(a, revision) : '';
+  const wanted = asked ? askedHtml(revision, asked) : text || sentAsBase64(a.type) ? wantedChanges(a, revision) : '';
   if (wanted) {
     const mine = document.createElement('div');
     mine.className = 'nv-mine';
@@ -1296,7 +1298,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     } else if (zip) {
       r = await upload('PUT', fileApi(a, '/zip' + (createdAt ? '?createdAt=' + encodeURIComponent(createdAt) : '')), file, 'application/zip', onProgress, headers);
     } else {
-      const content = !file ? typed : a.type === 'pdf' ? await readDataUrl(file) : await file.text();
+      const content = !file ? typed : sentAsBase64(a.type) ? await readDataUrl(file) : await file.text();
       const body = { content, type: file ? TYPE_BY_EXT[extOf(file.name)] : a.type };
       // `null` says the stored file is missing and this repairs it.
       if (press.revision !== undefined) body.expectedRevision = press.revision;
@@ -1341,6 +1343,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
 // be shown is not "live": the box at the top of its page says why.
 async function published(slug, message, warn, answer, asked, found) {
   if (answer && answer.shows === false) { message = ''; warn = 'Published, but it cannot be shown yet.' + (warn ? ' ' + warn : ''); }
+  if (answer && answer.note && message) message += ' ' + answer.note;
   await loadData();
   const live = bySlug(slug);
   if (live && S.previewsAuto) pollPreviews([slug], 0);
@@ -1926,7 +1929,7 @@ $('vFile').addEventListener('submit', async (e) => {
     for (const field of typedFields(form)) {
       const k = field.dataset.f;
       if (k === 'releaseNotes') body[k] = field.value.trim();
-      else if (k === 'description') body[k] = field.value.replace(/\s+/g, ' ').trim();
+      else if (k === 'description' || k === 'alt') body[k] = field.value.replace(/\s+/g, ' ').trim();
       else if (k === 'ogImage') {
         const why = badCardImage(field.value.trim());
         if (why) { ferr.textContent = why; field.focus(); return; }
@@ -1939,7 +1942,7 @@ $('vFile').addEventListener('submit', async (e) => {
     for (const field of typedFields(qs('#detailForm') || form)) field.value = field.defaultValue;
     syncSaves();
     toast('Changes saved.');
-    qs('#vFile [data-f=description], #vFile [data-f=releaseNotes]')?.focus();
+    qs(`#vFile [data-f=${'alt' in body ? 'alt' : 'description'}], #vFile [data-f=releaseNotes]`)?.focus();
   } finally {
     delete form.dataset.busy;
     stop();

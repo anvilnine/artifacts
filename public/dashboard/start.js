@@ -111,7 +111,7 @@ function arrive() {
 function formatsText() {
   const names = [
     offers('html') && 'HTML', offers('md') && 'Markdown', (offers('jsx') || offers('tsx')) && 'React',
-    offers('pdf') && 'PDF', offers('bpmn') && 'BPMN', offers('zip') && 'a zipped site',
+    offers('pdf') && 'PDF', offers('image') && 'a picture', offers('bpmn') && 'BPMN', offers('zip') && 'a zipped site',
     [...APP_TYPES].some(offers) && 'an app build',
   ].filter(Boolean);
   return names.length > 1 ? names.slice(0, -1).join(', ') + ' or ' + names[names.length - 1] : names[0] || '';
@@ -159,12 +159,13 @@ $('firstSample').addEventListener('click', () => {
 // Said in the person's words, with what does work.
 function refusal(file) {
   const ext = extOf(file.name), type = TYPE_BY_EXT[ext];
+  if (pictureRefusal(file)) return pictureRefusal(file);
   if (!type || !offers(type)) {
     const what = ext && file.name.includes('.') ? ext.toUpperCase() + ' files' : '“' + file.name + '”';
     return `Dropkiln can’t publish ${what}. Try ${formatsText()}.`;
   }
   if (!file.size) return file.name + ' is empty.';
-  const max = Math.min(type === 'pdf' ? PDF_MAX_BYTES : Infinity, S.limits.uploadBytes || Infinity);
+  const max = Math.min(typeMax(type), S.limits.uploadBytes || Infinity);
   if (file.size > max) return `${file.name} is ${mbText(file.size)}. The limit is ${mbText(max)}. Try zipping it or shrinking its images.`;
   return '';
 }
@@ -363,7 +364,7 @@ async function drainRun(fromForm) {
 }
 function arrived(job, r) {
   PUBLISHED_NOW.add(r.data.slug);
-  Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
+  Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, note: r.data.note, problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
 }
 
 // The compiler's two refusals, and too many at once, in the owner's words.
@@ -540,6 +541,8 @@ async function finishRun() {
     else fillRow(job.el, a, job.url, job.replaced, job.stays);
     const loads = !job.problem && loadsLine(job.loads);
     if (loads) job.el.insertAdjacentHTML('beforeend', `<p class="result-loads">${esc(loads)}</p>`);
+    // Before the link is copied: what the server took out of a photo.
+    if (job.note) (qs('.result-acts, .slip-acts', job.el) || job.el.lastElementChild).insertAdjacentHTML('beforebegin', `<p class="result-loads">${esc(job.note)}</p>`);
     if (job.warn) job.el.insertAdjacentHTML('beforeend', `<p class="err" role="alert">${esc(job.warn)}</p>`);
   }
   // Several files share one place for the two lines, under the last of them.
@@ -573,6 +576,8 @@ async function finishRun() {
   if (done.length) {
     RUN.landing.push(...done.map((j) => j.slug));
     if (done.length > broken.length) markSeen('first');
+    // The browser still holds each picture it sent, so its small copy costs no download.
+    for (const job of done) if (job.spec.type === 'image' && job.spec.file) { const a = bySlug(job.slug); if (a) keepSmall(a, job.spec.file); }
     const drawn = done.filter((d) => !d.problem && AUTO_PREVIEW_TYPES.has(d.spec.type)).map((d) => d.slug);
     if (S.previewsAuto && drawn.length) pollPreviews(drawn, 0);
   }
@@ -595,10 +600,10 @@ async function finishRun() {
   if (broken.length) return readyToast(broken.length === 1 ? '“' + broken[0].spec.name + '” was published, but it cannot be shown yet.' : broken.length + ' pages cannot be shown yet.', 'Show', () => openDlg($('dDone'), $('dDoneT')));
   if (done.length) {
     const a = bySlug(done[0].slug) || { slug: done[0].slug }, url = shareUrlFor(a, done[0].url);
-    readyToast('“' + labelOf(a) + '” is ready.', liveWords(a, url), (button) => { const ready = lasting(a, url); ready.then(noteCopied); copyInto(button, ready, liveWords(a, url)).then((ok) => { if (ok) ready.then((got) => offerFirst(a, got)); }); });
+    readyToast('“' + labelOf(a) + '” is ready.' + (done[0].note ? ' ' + done[0].note : ''), liveWords(a, url), (button) => { const ready = lasting(a, url); ready.then(noteCopied); copyInto(button, ready, liveWords(a, url)).then((ok) => { if (ok) ready.then((got) => offerFirst(a, got)); }); });
   }
 }
-const nounOf = (type) => (['html', 'md', 'jsx', 'tsx'].includes(type) ? 'page' : type === 'zip' ? 'site' : type === 'redirect' ? 'short link' : 'file');
+const nounOf = (type) => (['html', 'md', 'jsx', 'tsx'].includes(type) ? 'page' : type === 'zip' ? 'site' : type === 'redirect' ? 'short link' : type === 'image' ? 'picture' : 'file');
 
 // The new cards land when the dialog is out of the way, not behind it.
 function land() {
@@ -719,7 +724,7 @@ function offerFirst(a, url) {
 // The page itself, small, drawn the way the file page draws it (file.js). `source` is what was just
 // published, when it is still at hand.
 function paintPage(box, a, source) {
-  if (a.preview) {
+  if (a.preview || a.type === 'image') {
     box.innerHTML = `<div class="shotwrap">${pvImg(a, 'shot')}</div>`;
     return wirePreviews(box);
   }

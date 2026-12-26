@@ -612,8 +612,8 @@ html[data-theme=dark] #broken button { background: #6450F7; }
     <div id="srcFile">
       <div class="drop" id="newDrop"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>
         <ul class="picked-list" id="picked" aria-label="Chosen files" hidden></ul><p class="hint" id="pickHint">Drag files here, or</p>
-        <label class="btn"><input type="file" id="fileIn" class="sr" multiple aria-describedby="fileErr" accept=".html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa,.dmg,.pkg,.msix,.deb">Choose files</label>
-        <p class="hint" id="typeHint">HTML, Markdown, React, BPMN, PDF (7 MB), a zipped site (50 MB), or an app build (APK, AAB, IPA, DMG, PKG, MSIX, DEB).</p></div>
+        <label class="btn"><input type="file" id="fileIn" class="sr" multiple aria-describedby="fileErr" accept=".html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.png,.jpg,.jpeg,.webp,.gif,.zip,.apk,.aab,.ipa,.dmg,.pkg,.msix,.deb">Choose files</label>
+        <p class="hint" id="typeHint">HTML, Markdown, React, BPMN, a PDF or a picture (7 MB), a zipped site (50 MB), or an app build (APK, AAB, IPA, DMG, PKG, MSIX, DEB).</p></div>
       <p class="err" id="fileErr" role="alert"></p>
     </div>
     <div id="srcPaste" hidden>
@@ -628,6 +628,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
           <option value="bpmn">BPMN process map</option>
           <option value="redirect">Short link (redirect)</option>
           <option value="pdf">PDF (upload)</option>
+          <option value="image">Picture, PNG, JPEG, WebP or GIF (upload)</option>
           <option value="apk">Android build, APK (upload)</option>
           <option value="aab">Android bundle, AAB (upload)</option>
           <option value="ipa">iOS build, IPA (upload)</option>

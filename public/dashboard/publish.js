@@ -69,8 +69,8 @@ function setSrc(v) {
     const want = v === 'link' ? 'public' : 'private';
     qsa('input[name=vis]').forEach((r) => { r.checked = r.value === want; });
   }
-  // Back on Paste after the type select jumped elsewhere (Redirect, PDF): show what fits.
-  if (v === 'paste' && ['redirect', 'pdf', ...APP_TYPES].includes($('type').value)) {
+  // Back on Paste after the type select jumped elsewhere (Redirect, PDF, picture): show what fits.
+  if (v === 'paste' && ['redirect', 'pdf', 'image', ...APP_TYPES].includes($('type').value)) {
     NEW.typeTouched = false;
     $('type').value = detectType($('content').value) || 'html';
     if ($('type').value === 'redirect') $('type').value = 'html';
@@ -116,8 +116,8 @@ qsa('input[name=vis]').forEach((r) => r.addEventListener('change', () => { NEW.t
 const extOf = (name) => (String(name).split('.').pop() || '').toLowerCase();
 // A server can accept fewer formats and smaller files. The form offers only what will be taken.
 const offers = (type) => !S.limits.types || S.limits.types.includes(type);
-const acceptList = () => ['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'zip', ...APP_TYPES].filter(offers)
-  .flatMap((t) => (t === 'html' ? ['.html', '.htm'] : t === 'md' ? ['.md', '.markdown'] : ['.' + t])).join(',');
+const acceptList = () => ['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'image', 'zip', ...APP_TYPES].filter(offers)
+  .flatMap((t) => (t === 'html' ? ['.html', '.htm'] : t === 'md' ? ['.md', '.markdown'] : t === 'image' ? PICTURE_ACCEPT : ['.' + t])).join(',');
 function offerTypes() {
   const { types, uploadBytes } = S.limits;
   $('fileIn').accept = acceptList();
@@ -125,14 +125,24 @@ function offerTypes() {
   for (const o of qsa('#type option')) if (!offers(o.value)) o.remove();
   if (!offers('redirect')) qs('input[name=src][value=link]').closest('label').remove();
   const mb = (uploadBytes || 0) / 1048576;
-  $('typeHint').textContent = [...new Set(types.map((t) => (t === 'tsx' ? TYPES.jsx : TYPES[t] || t)))].join(', ') + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (offers('pdf') && mb > 7 ? ', 7 MB for a PDF.' : '.') : '');
+  $('typeHint').textContent = [...new Set(types.map((t) => (t === 'tsx' ? TYPES.jsx : TYPES[t] || t)))].join(', ') + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (mb <= 7 ? '.' : offers('image') ? ', 7 MB for a PDF or a picture.' : offers('pdf') ? ', 7 MB for a PDF.' : '.') : '');
+}
+// What a picture is told where it cannot go up, and what an SVG is told, or ''.
+function pictureRefusal(file) {
+  const ext = extOf(file.name);
+  if (ext === 'svg') return 'An SVG can carry scripts, so it is not taken on its own. Put it in a page.';
+  if (TYPE_BY_EXT[ext] === 'image' && !offers('image')) return 'Dropkiln can’t publish a picture on its own yet. Save it as a PDF and choose that.';
+  if ((ext === 'heic' || ext === 'heif') && offers('image')) return 'Save this photo as a JPEG and choose that.';
+  return '';
 }
 // Why a chosen file cannot go up, in a line that fits beside its name, or ''.
 function whyLeftOut(file) {
   const type = TYPE_BY_EXT[extOf(file.name)];
+  const picture = pictureRefusal(file);
+  if (picture) return picture;
   if (!type || !offers(type)) return 'Not a format that can be published. The formats are below.';
   if (!file.size) return 'This file is empty.';
-  const max = Math.min(type === 'pdf' ? PDF_MAX_BYTES : Infinity, S.limits.uploadBytes || Infinity);
+  const max = Math.min(typeMax(type), S.limits.uploadBytes || Infinity);
   return file.size > max ? mbText(file.size) + ', over the ' + mbText(max) + ' limit.' : '';
 }
 const goodFiles = () => NEW.files.filter((f) => !whyLeftOut(f));
@@ -258,7 +268,7 @@ $('type').addEventListener('change', () => {
     setSrc('link');
     $('target').focus();
   }
-  else if (t === 'pdf' || APP_TYPES.has(t)) { setSrc('file'); $('fileIn').accept = '.' + t; $('pickHint').textContent = 'Choose the .' + t + ' file' + (TOUCH ? '.' : ', or drag it here.'); }
+  else if (sentAsBase64(t) || APP_TYPES.has(t)) { setSrc('file'); $('fileIn').accept = t === 'image' ? PICTURE_ACCEPT.join(',') : '.' + t; $('pickHint').textContent = 'Choose the ' + (t === 'image' ? 'picture' : '.' + t + ' file') + (TOUCH ? '.' : ', or drag it here.'); }
 });
 qsa('[data-preset-for]').forEach((box) => box.addEventListener('click', (e) => {
   const b = e.target.closest('[data-d]');
@@ -367,7 +377,7 @@ $('newForm').addEventListener('submit', async (e) => {
   else if (src === 'paste') {
     const type = $('type').value;
     mark($('content'), 'contentErr', !$('content').value.trim() ? 'Paste some HTML, Markdown or a component first.'
-      : type === 'pdf' || APP_TYPES.has(type) || type === 'redirect' ? 'That type is not pasted. Switch to ' + (type === 'redirect' ? 'Short link' : 'Upload') + '.' : '');
+      : sentAsBase64(type) || APP_TYPES.has(type) || type === 'redirect' ? 'That type is not pasted. Switch to ' + (type === 'redirect' ? 'Short link' : 'Upload') + '.' : '');
   } else mark($('target'), 'targetErr', badTarget($('target').value.trim()));
   if (fields.visibility === 'password') mark($('password'), 'passwordErr', fields.password ? '' : 'Set a password, or pick Private.');
   for (const id of ['slug', 'projectNew', 'expires', 'ogImage']) if (CHECKS[id]()) { checkField(id); wrong.push($(id)); }
@@ -429,9 +439,10 @@ function guessTitle(type, text) {
 function fileSpec(file, fields) {
   const ext = extOf(file.name);
   const type = TYPE_BY_EXT[ext];
+  if (pictureRefusal(file)) return { error: pictureRefusal(file) };
   // The dialog lists the formats right above, so they are not said twice.
   if (!type) return { error: '“' + file.name + '” cannot be published. Choose one of the formats above.' };
-  if (type === 'pdf' && file.size > PDF_MAX_BYTES) return { error: '“' + file.name + '” is ' + (file.size / 1048576).toFixed(1) + ' MB, over the 7 MB PDF limit.' };
+  if (file.size > typeMax(type)) return { error: '“' + file.name + '” is ' + (file.size / 1048576).toFixed(1) + ' MB, over the 7 MB ' + (type === 'pdf' ? 'PDF' : 'picture') + ' limit.' };
   const f = { ...fields };
   if (type === 'zip' || APP_TYPES.has(type)) delete f.frame;
   // nameTitle: the title is only the file name, so a heading inside the file may replace it.
@@ -532,9 +543,9 @@ async function sendSpec(spec, slug, onProgress) {
   if (slug) body.slug = slug;
   return heard(await sendJson('POST', '/api/artifacts', body, onProgress, sending(spec, slug)));
 }
-// The text of a spec, read from its file once. A PDF travels as a data URL.
+// The text of a spec, read from its file once. A PDF and a picture travel as a data URL.
 async function contentOf(spec) {
-  if (spec.content === undefined) spec.content = spec.type === 'pdf' ? await readDataUrl(spec.file) : await spec.file.text();
+  if (spec.content === undefined) spec.content = sentAsBase64(spec.type) ? await readDataUrl(spec.file) : await spec.file.text();
   return spec.content;
 }
 
@@ -574,7 +585,7 @@ async function sameContent(spec, a) {
     const res = await fetch('/api/artifacts/' + encodeURIComponent(a.slug) + '/source', { headers: csrfHeader(), credentials: 'same-origin' });
     if (!res.ok) return false;
     if (a.type === 'zip') { const list = zipList(await spec.file.arrayBuffer()); return !!list && zipList(await res.arrayBuffer()) === list; }
-    if (a.type === 'pdf' || APP_TYPES.has(a.type)) return sameBytes(await res.arrayBuffer(), await spec.file.arrayBuffer());
+    if (sentAsBase64(a.type) || APP_TYPES.has(a.type)) return sameBytes(await res.arrayBuffer(), await spec.file.arrayBuffer());
     return (await res.text()) === (await contentOf(spec));
   } catch {
     return false;
