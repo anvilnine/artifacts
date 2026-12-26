@@ -1224,7 +1224,7 @@ async function send(specs) {
   const urlOf = (j) => shareUrlFor(bySlug(j.slug) || { slug: j.slug, type: j.spec.type, visibility: j.spec.fields.visibility }, j.url);
   const links = Promise.resolve(run).then(() => { if (!done().length) throw new Error('nothing published'); return done().map(urlOf).join('\n'); });
   // Asked for inside the press, so the browser still lets the link be copied when it arrives.
-  const copied = joined ? null : copyText(links);
+  const copied = joined ? null : copyText(links, true);
   if (!copied) links.catch(() => {});
   const failure = await run;
   if (failure) {

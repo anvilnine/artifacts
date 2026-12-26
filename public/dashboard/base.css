@@ -156,11 +156,14 @@ kbd { font: var(--t-code); }
 /* Working: busy(button, 'Saving…') in base.js keeps the width and says what is happening. */
 .btn.busy { pointer-events: none; opacity: .55; }
 .btn.busy[aria-busy] { opacity: 1; padding-inline: var(--s1); overflow: hidden; }
+/* A second press lands here and nowhere behind it; base.js drops it. */
+.btn.busy[data-copying] { pointer-events: auto; cursor: progress; }
 .spin { width: var(--i-s); height: var(--i-s); flex: none; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin var(--moment-wait) linear 100; }
 @keyframes spin { to { transform: rotate(1turn); } }
-/* Copied: copyText() marks the button that was pressed. An icon button says it in a bubble. */
+/* Copied, or not: copyText() marks the button that was pressed. An icon button says it in a bubble. */
 .btn.copied:not(.ib):not(.btn-blue) { color: var(--ok); }
-.copied-tip::after { content: 'Copied'; position: absolute; left: 50%; bottom: calc(100% + var(--s1)); transform: translateX(-50%); z-index: 5; padding: var(--s1) var(--s2); border-radius: var(--r-ctl); background: var(--ink); color: var(--paper); font: var(--t-micro); white-space: nowrap; pointer-events: none; }
+.btn.not-copied:not(.ib):not(.btn-blue) { color: var(--danger); }
+.copied-tip::after { content: attr(data-said); position: absolute; left: 50%; bottom: calc(100% + var(--s1)); transform: translateX(-50%); z-index: 5; padding: var(--s1) var(--s2); border-radius: var(--r-ctl); background: var(--ink); color: var(--paper); font: var(--t-micro); white-space: nowrap; pointer-events: none; }
 .linkbtn, .linkbtn:hover { border: 0; background: none; padding: 0; color: var(--acc-t); font: var(--t-strong); text-decoration: underline; text-underline-offset: 2px; }
 
 /* ---- fields: .field is label, control, then .hint or .err under it ---- */
