@@ -53,7 +53,8 @@ test('the OpenAPI document names every field that publishing, changing and copyi
   const copy = between('async function duplicateArtifact(', 'function seedTokenEpoch(');
   assert.deepEqual(names('Duplicate'), sorted(used(copy, /\bbody\.(\w+)/g)));
   const build = doc.paths['/api/artifacts/app'].post.parameters.filter((p) => p.in === 'query').map((p) => p.name);
-  assert.deepEqual(sorted(build), sorted(destructured(between('function appQuery(', 'const newBuild'), 'query')));
+  const legacyPassword = destructured(between('function uploadPassword(', '// Everything that can be refused'), 'req.query');
+  assert.deepEqual(sorted(build), sorted([...destructured(between('function appQuery(', 'const newBuild'), 'query'), ...legacyPassword]));
 });
 
 // `artifacts connect` refuses plain http off localhost, so an agent must not be told to run it there.

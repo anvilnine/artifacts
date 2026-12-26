@@ -1328,6 +1328,9 @@ async function storeZipArtifact(buffer, finalSlug, input, replace, { handsOut = 
     meta.password = await hashPassword(password);
   } else if (vis === 'private') {
     meta.visibility = 'private';
+  } else if (password !== undefined && meta.visibility === 'password') {
+    if (typeof password !== 'string' || !password) throw new ApiError(400, 'password must be a non-empty string');
+    meta.password = await hashPassword(password);
   }
   if (!existing) seedTokenEpoch(meta);
   wrote(meta, mark && { mark, at: now, ...(replace && { version: true, previous: existing.updatedAt }) });
@@ -1481,6 +1484,9 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   } else if (effVisibility === 'public') {
     delete meta.visibility;
     delete meta.password;
+  } else if (password !== undefined && meta.visibility === 'password') {
+    if (typeof password !== 'string' || !password) throw new ApiError(400, 'password must be a non-empty string');
+    meta.password = await hashPassword(password);
   }
   seedTokenEpoch(meta, existing?.visibility);
   // Never "passed": devices, the signature and the OS version are not checked for any type.
@@ -4233,6 +4239,15 @@ function headerPassword(req) {
   }
 }
 
+function uploadPassword(req) {
+  const header = headerPassword(req);
+  const { password } = req.query;
+  if (header !== undefined && password !== undefined) {
+    throw new ApiError(400, `send the password once, in ${PASSWORD_HEADER} or in the address`);
+  }
+  return header ?? password;
+}
+
 // Everything that can be refused is refused before the file is read.
 function bytesBody(req, res, next) {
   if (!sendsBytes(req)) return next();
@@ -4307,7 +4322,9 @@ async function uploadZip(req, res, next) {
       throw new ApiError(400, `${name} is empty or unreadable. Send the ZIP file as the request body with Content-Type: application/zip.`);
     }
     const replace = req.method === 'PUT';
-    const input = replace ? { slug: req.params.slug, ttl: req.query.ttl, filename: req.query.filename } : req.query;
+    const password = uploadPassword(req);
+    const { ttl, filename } = req.query;
+    const input = replace ? { slug: req.params.slug, ttl, filename, password } : { ...req.query, password };
     res.status(replace ? 200 : 201).json(await saveZipArtifact(req.body, input, replace, { handsOut: byKey(req), upload: uploadFrom(req) }));
   } catch (err) {
     next(err);
@@ -4319,14 +4336,16 @@ async function uploadZip(req, res, next) {
 // both work. requireAuth runs first, so nobody below publish scope gets a body buffered.
 const appBody = express.raw({ type: () => true, limit: limits.uploadMax(appMaxBytes()) });
 
-function appQuery(query) {
+function appQuery(req) {
+  const { query } = req;
   rejectUnsupportedRevision(query.expectedRevision);
   // Another server version could ignore this option and replace the build, so it is a route of its own.
   if (query.requireInstallable !== undefined) throw new ApiError(400, 'send a build that must install to the /app/installable route');
-  const { slug, type, title, filename, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes, createdAt } = query;
+  const { slug, type, title, filename, description, ogImage, expiresAt, tags, project, visibility, ttl, releaseNotes, createdAt } = query;
   requirePublishText(title, 'title');
   requirePublishText(filename, 'filename');
   const fileTitle = fileStem(filename);
+  const password = uploadPassword(req);
   return { slug, type, title, filename, fileTitle, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes, createdAt };
 }
 
@@ -4336,7 +4355,7 @@ const newBuild = (mustInstall) => async (req, res, next) => {
       const name = fileName(req.query.filename) || 'This app build';
       throw new ApiError(400, `${name} is empty. Send the app build file as the request body.`);
     }
-    res.status(201).json(await saveAppArtifact(req.body, appQuery(req.query), { mustInstall, handsOut: byKey(req), upload: uploadFrom(req) }));
+    res.status(201).json(await saveAppArtifact(req.body, appQuery(req), { mustInstall, handsOut: byKey(req), upload: uploadFrom(req) }));
   } catch (err) {
     next(err);
   }
@@ -4348,7 +4367,7 @@ const nextBuild = (mustInstall) => async (req, res, next) => {
       const name = fileName(req.query.filename) || req.params.slug;
       throw new ApiError(400, `${name} is empty. Send the app build file as the request body.`);
     }
-    res.json(await saveAppArtifact(req.body, { ...appQuery(req.query), slug: req.params.slug }, { replace: true, mustInstall, handsOut: byKey(req), upload: uploadFrom(req) }));
+    res.json(await saveAppArtifact(req.body, { ...appQuery(req), slug: req.params.slug }, { replace: true, mustInstall, handsOut: byKey(req), upload: uploadFrom(req) }));
   } catch (err) {
     next(err);
   }
@@ -5225,6 +5244,7 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
   try {
     const bytes = Object.keys(BYTE_KINDS).filter((type) => limits.settings.types?.includes(type) ?? true);
     if (bytes.length) res.set('X-Takes-Bytes', bytes.join(', '));
+    res.set('X-Password-Header', PASSWORD_HEADER);
     const { tag, project, descendants, q, limit } = req.query;
     const opts = { feedback: hasScope(req.principal.scopes, 'publish'), owner: Boolean(req.principal.session) };
     if (typeof tag === 'string' && tag !== '') opts.tag = tag;

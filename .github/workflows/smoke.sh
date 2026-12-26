@@ -1100,6 +1100,20 @@ echo 'h1{color:green}' > "$ZIPDIR/site/css/s.css"
 node -e 'console.log("/* range test */\n".repeat(90))' >> "$ZIPDIR/site/css/s.css"
 cp "$(dirname "$0")/../../examples/flutter-demo/web/icons/Icon-192.png" "$ZIPDIR/site/icon.png"
 (cd "$ZIPDIR/site" && zip -qr ../site.zip .)
+curl -sD - -o /dev/null "$BASE/api/artifacts" -H "$AUTH" | grepq -i '^X-Password-Header: X-Artifact-Password' \
+  || fail "the list does not advertise the password header"
+zip_upload="$BASE/api/artifacts/zip?slug=ci-zip-password&visibility=password"
+zip_replace="$BASE/api/artifacts/ci-zip-password/zip"
+expect_code 201 "$(curl -s -o /dev/null -w '%{http_code}' "$zip_upload" -H "$AUTH" -H 'Content-Type: application/zip' \
+  -H 'X-Artifact-Password: first%20zip' --data-binary "@$ZIPDIR/site.zip")" "publish a ZIP with a password header"
+expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$zip_replace?password=old" -H "$AUTH" -H 'Content-Type: application/zip' \
+  -H 'X-Artifact-Password: new' --data-binary "@$ZIPDIR/site.zip")" "refuse both password sources on ZIP replace"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$zip_replace" -H "$AUTH" -H 'Content-Type: application/zip' \
+  -H 'X-Artifact-Password: next%20zip' --data-binary "@$ZIPDIR/site.zip")" "replace a ZIP with a password header"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/a/ci-zip-password/unlock" -H "$JSON" \
+  -d '{"password":"next zip"}')" "unlock a ZIP with its replacement password"
+curl -sf -X DELETE "$BASE/api/artifacts/ci-zip-password" -H "$AUTH" > /dev/null
+
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts/zip?slug=ci-zip&tags=zipped,site&visibility=public" -H "$AUTH" -H "Content-Type: application/zip" --data-binary @"$ZIPDIR/site.zip")
 expect_code 201 "$code" "zip deploy"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-zip/css/s.css")
@@ -3002,6 +3016,10 @@ out=$(curl -s -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-apk/app/installab
 case "$out" in *'"code":"build_not_installable"'*'}422') ;; *) fail "the install check took an aab: $out" ;; esac
 curl -sf -o "$APP_DL" "$BASE/a/ci-apk/app.apk" || fail "a refused build took the last one down"
 cmp -s "$APP_DL" "$APP_FIXTURE" || fail "a refused build changed the last one"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-apk/app/installable?visibility=password" \
+  -H "$AUTH" -H 'X-Artifact-Password: app%20password' --data-binary "@$APP_FIXTURE")" "replace an installable build with a password header"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/a/ci-apk/unlock" -H "$JSON" \
+  -d '{"password":"app password"}')" "unlock a build with its replacement password"
 rm "$APP_DL"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-apk" -H "$AUTH" > /dev/null
 echo "ok: app build upload, install page, download and install check"
