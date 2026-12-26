@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { KILN_CSS, KILN_SVG } from '../lib/page-style.js';
 
 const read = (file) => readFile(new URL('../' + file, import.meta.url), 'utf8');
-const [file, start, changes, answer, notice, base] = await Promise.all(['public/dashboard/file.js', 'public/dashboard/start.js', 'public/dashboard/changes.js', 'shells/pin-feedback.html', 'shells/pin-notice.html', 'public/dashboard/base.js'].map(read));
+const [file, start, changes, answer, notice, base, publish] = await Promise.all(['public/dashboard/file.js', 'public/dashboard/start.js', 'public/dashboard/changes.js', 'shells/pin-feedback.html', 'shells/pin-notice.html', 'public/dashboard/base.js', 'public/dashboard/publish.js'].map(read));
 const cut = (source, pattern) => pattern.exec(source)[0];
 const fn = (source, name) => cut(source, new RegExp(`function ${name}\\([^]*?\\n\\}\\n`));
 
@@ -90,7 +90,7 @@ test('a link that takes answers and a copy that does not are named apart', () =>
 });
 
 test('a refused picture says what to do, another refused file says what works', () => {
-  const refusal = new Function('TYPE_BY_EXT', 'offers', 'extOf', 'formatsText', `${fn(start, 'refusal')}; return refusal;`)(
+  const refusal = new Function('TYPE_BY_EXT', 'offers', 'extOf', 'formatsText', `${fn(publish, 'pictureRefusal')}; ${fn(start, 'refusal')}; return refusal;`)(
     {}, (type) => type === 'pdf', (name) => name.split('.').pop(), () => 'PDF');
   assert.match(refusal({ name: 'menu.svg' }), /Save it as a PDF/);
   assert.doesNotMatch(refusal({ name: 'menu.docx' }), /picture/);

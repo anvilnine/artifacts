@@ -30,7 +30,7 @@ import {
   validateCredentials,
   parseKeyInput,
 } from './lib/auth.js';
-import { SOURCE_EXT, appBuildFiles, dropOrphanObjects, dropStaleObjects, sourceKey } from './lib/artifact-files.js';
+import { SOURCE_EXT, appBuildFiles, dropOrphanObjects, dropStaleObjects, isBinary, sourceKey } from './lib/artifact-files.js';
 import { artifactGzip, entityTag, notModified, responseEncoding } from './lib/artifact-response.js';
 import {
   APP_MIME,
@@ -53,6 +53,9 @@ import { DOWNLOAD_TICKET_MS, issueDownloadTicket, takeDownloadTicket } from './l
 import { buildUniversalApk } from './lib/universal-apk.js';
 import { forgetsUploads, UPLOAD_ID_HEADER, uploadOf, uploadState, wrote } from './lib/uploads.js';
 import { prepareBpmn } from './lib/bpmn.js';
+import {
+  IMAGE_MAX_BYTES, LOCATION_NOTE, TOWN_NOTE, TYPED_NOTE, altStayedNote, imageKind, imageMime, parseAlt, parseImageContent, prepareImage, recordedKind,
+} from './lib/image.js';
 import { createZipSites, siteRoot } from './lib/zip-site.js';
 import { readZipEntry } from './lib/zip-entry.js';
 import { libraryEntries } from './lib/export.js';
@@ -313,6 +316,7 @@ const viewerAssets = await loadViewerAssets();
 const MD_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'md.html'), 'utf8');
 const FRAME_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'frame.html'), 'utf8');
 const PDF_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'pdf.html'), 'utf8');
+const IMAGE_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'image.html'), 'utf8');
 const BPMN_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'bpmn.html'), 'utf8');
 const APP_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'app.html'), 'utf8');
 const PASSWORD_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'password.html'), 'utf8');
@@ -668,6 +672,23 @@ function buildPdfHtml(meta, revision, fileUrl = pdfFileUrl(meta.slug)) {
   });
 }
 
+// A picture's file, named for its kind, the way a pdf has file.pdf.
+function imageFileUrl(slug, kind) {
+  return `/a/${slug}/file.${kind}`;
+}
+
+// The page of a picture. The words of the title stand for it until its owner says what it shows.
+function buildImageHtml(meta, revision, fileUrl) {
+  return fillShell(IMAGE_SHELL, {
+    DRAFT_NOTICE: draftNotice(revision),
+    ...frameBrandSlots(config.current.branding),
+    TITLE: escapeHtml(meta.title || meta.slug),
+    SOCIAL: pageSocial(meta),
+    ALT: escapeHtml(meta.alt || meta.title || meta.slug),
+    SRC: escapeHtml(fileUrl + (revision ? `?${REVISION_PARAM}=${revision}` : '')),
+  });
+}
+
 // The bpmn viewer page. Built per request from source.bpmn, like a markdown page, but with no
 // cache: there is no parse here, only one string substitution, and the drawing happens in the
 // reader's browser. The XML goes into a JSON script block with every "<" escaped, so a
@@ -871,22 +892,27 @@ const COPY_ICON = icon('M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-6-6l-1.5 1.5M14 10a4
 const SHARE_ICON = icon('M12 15V4M8 8l4-4 4 4M6 12v7h12v-7');
 const LOCK_ICON = icon('M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z');
 
-// The toolbar's Download: the stored file for a page or a document, the PDF unless its owner
+// The toolbar's Download: the stored file for a page, a document or a picture, the PDF unless its owner
 // turned downloads off. A PDF in presentation mode keeps its own bar, which has one already.
-function frameDownload(meta, pdfUrl = pdfFileUrl(meta.slug)) {
-  let href;
-  if (meta.type === 'html' || meta.type === 'md') {
+function frameDownload(meta, fileUrl) {
+  let href, ext = meta.type;
+  if (meta.type === 'image') {
+    // Without ?download=1, so that the file takes the title as its name, as a page does.
+    ext = recordedKind(meta);
+    if (!ext) return '';
+    href = fileUrl || imageFileUrl(meta.slug, ext);
+  } else if (meta.type === 'html' || meta.type === 'md') {
     href = `/a/${meta.slug}/source`;
   } else if (meta.type === 'pdf') {
     const flags = pdfViewerFlags(pdfSettings(meta));
     if (!flags.download || (flags.bar && !flags.hideBarInFrame)) return '';
-    href = `${pdfUrl}?download=1`;
+    href = `${fileUrl || pdfFileUrl(meta.slug)}?download=1`;
   } else {
     return '';
   }
   // Named for the title, so the file a client saves is one they can find again.
   const stem = String(meta.title || '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || meta.slug;
-  return `<a class="act" id="download" href="${href}" download="${escapeHtml(`${stem}.${meta.type}`)}" title="Download">${DOWNLOAD_ICON}<span class="label">Download</span></a>`;
+  return `<a class="act" id="download" href="${href}" download="${escapeHtml(`${stem}.${ext}`)}" title="Download">${DOWNLOAD_ICON}<span class="label">Download</span></a>`;
 }
 
 // The date as the server can say it; the page says it again in the reader's own time zone.
@@ -922,14 +948,16 @@ const MOON_ICON = '<svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><pat
 const SUN_ICON = '<svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M19 5l-1.4 1.4M6.4 17.6 5 19"/></svg>';
 
 // Parent "frame" page: a slim toolbar with the artifact loaded in an iframe.
-// `pin` is set for a fixed copy. Its Download must never hand out the live file, so only a PDF has
-// one. `answerToken` is set when this reader may send an answer.
-function buildFrameHtml(meta, rawUrl, revision, { pin, pdfUrl, answerToken } = {}) {
+// `pin` is set for a fixed copy. Its Download must never hand out the live file, so only a PDF and a
+// picture have one. `answerToken` is set when this reader may send an answer.
+function buildFrameHtml(meta, rawUrl, revision, { pin, fileUrl, answerToken } = {}) {
   // A private file's link carries a key that has left the address bar by now, so there is
   // nothing useful to copy from here. Say what does work instead.
   const isPrivate = meta.visibility === 'private';
   const { branding, md } = config.current;
-  const download = !pin || pin.type === 'pdf' ? frameDownload(meta, pdfUrl) : '';
+  const download = !pin || pin.type === 'pdf' || pin.type === 'image' ? frameDownload(meta, fileUrl) : '';
+  // A file, a PDF or a picture, keeps its Download in view. For a page or a document it waits in the menu.
+  const inBar = meta.type === 'pdf' || meta.type === 'image';
   return fillShell(FRAME_SHELL, {
     DRAFT_NOTICE: !pin && revision ? draftNotice('') : '',
     FIXED: pin ? `\n${pinRow(pin, !!answerToken)}` : '',
@@ -942,9 +970,8 @@ function buildFrameHtml(meta, rawUrl, revision, { pin, pdfUrl, answerToken } = {
     // Full screen would let an uploaded page draw over everything, this toolbar's place included,
     // so a pinned copy gets it only for a PDF. A copy that runs uploaded script runs apart.
     FRAME_ATTRS: pin && runsApart(pin.type) ? ` sandbox="${PIN_SANDBOX}"` : !pin || pin.type === 'pdf' ? ' allow="fullscreen"' : '',
-    // A PDF keeps its Download in view. For a page or a document it waits in the menu.
-    BAR_DOWNLOAD: meta.type === 'pdf' ? download : '',
-    MENU_DOWNLOAD: meta.type === 'pdf' ? '' : download,
+    BAR_DOWNLOAD: inBar ? download : '',
+    MENU_DOWNLOAD: inBar ? '' : download,
     ABOUT_COPY: pin && answerToken ? pinAbout(pin) : '',
     PRIVATE: isPrivate ? `<div class="menu-note" id="private">${LOCK_ICON}<p><strong>Private link</strong>To open this on another device, use the link in the message you got. The address in your browser leaves the key out.</p></div>` : '',
     COPY_BTN: isPrivate ? '' : `<button class="act" id="copy" type="button">${COPY_ICON}<span class="label" aria-live="polite">Copy link</span></button><button class="act" id="share" type="button" hidden>${SHARE_ICON}Share</button>`,
@@ -1624,7 +1651,7 @@ function beingWritten(existing, mark, next) {
 async function mayHaveLanded(meta) {
   const { type, writing } = meta;
   if (type === 'zip') return false;
-  if (!['md', 'pdf', 'bpmn', 'redirect', 'html'].includes(type)) return true;
+  if (!['md', 'pdf', 'bpmn', 'redirect', 'html', 'image'].includes(type)) return true;
   const was = [await readStored(storage, meta)];
   if (type === 'html') was.push(await storage.getBuffer(`${meta.slug}/index.html`));
   return was.some((bytes) => !bytes || contentRevision(type, bytes) === writing.revision);
@@ -1717,8 +1744,8 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     throw new ApiError(400, `${name} is empty. Choose a file with content and try again.`);
   }
   const current = replace ? await readToChange(finalSlug) : null;
-  // An update that names no type keeps the stored one. A pdf, a build and a zip are refused below.
-  const keepsType = TYPES.includes(current?.type) && current.type !== 'pdf' && !isAppType(current.type);
+  // An update that names no type keeps the stored one. A pdf, a picture, a build and a zip are refused below.
+  const keepsType = TYPES.includes(current?.type) && !isBinary(current.type);
   const type = input.type !== undefined ? input.type : keepsType ? current.type : 'html';
   if (frame !== undefined && typeof frame !== 'boolean') {
     throw new ApiError(400, 'frame must be a boolean');
@@ -1743,7 +1770,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     throw new ApiError(400, `type must be one of: ${TYPES.join(', ')}`);
   }
   limits.accept(type);
-  if (type !== 'pdf') limits.acceptSize(Buffer.byteLength(content), JSON_MAX_BYTES, name); // a pdf has a limit of its own
+  if (!isBinary(type)) limits.acceptSize(Buffer.byteLength(content), JSON_MAX_BYTES, name); // a pdf and a picture have their own
   // App builds run 20 to 200 MB, past what a JSON body carries, so they have an endpoint of
   // their own that takes the raw file.
   if (isAppType(type)) {
@@ -1764,10 +1791,11 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   }
   // A pdf travels as base64. Text sent without a type is more likely a mistake than new bytes,
   // and the old bytes cannot be rebuilt from a reply, so this has to be asked for out loud.
-  if (existing?.type === 'pdf' && input.type === undefined) {
+  if ((existing?.type === 'pdf' || existing?.type === 'image') && input.type === undefined) {
+    const what = existing.type === 'pdf' ? 'a pdf' : 'a picture';
     throw new ApiError(
       400,
-      'cannot replace a pdf without a type: pass type "pdf" to send new bytes, or another type to convert it and delete the file',
+      `cannot replace ${what} without a type: pass type "${existing.type}" to send new bytes, or another type to convert it and delete the file`,
       'wrong_type',
     );
   }
@@ -1787,7 +1815,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   const finalTitle = title === undefined
     ? (existing?.title || guessArtifactTitle(type, content, input.filename) || finalSlug)
     : (title || finalSlug);
-  let html, warnings, programHash, problem, loads;
+  let html, warnings, programHash, problem, loads, picture, note;
   if (type === 'html') html = content;
   else if (type === 'jsx' || type === 'tsx') {
     const revision = contentRevision(type, content);
@@ -1805,6 +1833,15 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     body = parsePdfContent(content, name);
     // The request may be twice the upload limit, so the decoded file is checked against the limit itself.
     limits.acceptSize(body.length, PDF_MAX_BYTES, name);
+  }
+  // A picture travels the same way. What is stored is what was sent, without the place it was
+  // taken and whatever followed it. See lib/image.js.
+  else if (type === 'image') {
+    const sent = parseImageContent(content, name);
+    limits.acceptSize(sent.length, IMAGE_MAX_BYTES, name);
+    picture = prepareImage(sent, name);
+    body = picture.bytes;
+    if (picture.removedLocation) note = picture.placeMayStay ? TYPED_NOTE : picture.townStays ? TOWN_NOTE : LOCATION_NOTE;
   }
   // bpmn is checked here and, when the file has no diagram layout, laid out: what is stored is
   // the drawn file, so /source opens in a modeller as a diagram. See lib/bpmn.js.
@@ -1854,6 +1891,15 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // do; converting away from pdf drops the settings, since nothing would read them again.
   if (type !== 'pdf') delete meta.pdf;
   else if (pdf !== undefined) meta.pdf = pdfSettingsForMeta(parsePdfSettings(pdf, pdfSettings(existing)));
+  if (picture) {
+    const { kind, width, height } = picture;
+    meta.image = { kind, width, height, bytes: body.length };
+    // The words about the old picture are kept for the new one, so whoever sends it is told.
+    if (existing?.type === 'image' && meta.alt) note = [note, altStayedNote(meta.alt)].filter(Boolean).join(' ');
+  } else {
+    delete meta.image;
+    delete meta.alt;
+  }
   // Nothing reaches here as an app build, so a record that was one drops what it read from it.
   delete meta.app;
   if (tagList !== undefined) meta.tags = tagList.length ? tagList : undefined;
@@ -1887,7 +1933,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   const stalePreview = settleAutoPreview(meta);
   if (existing) keepPinsOnReplace(existing, meta);
   if (handsOut) handOut(meta, ttlMs);
-  const said = { ...(warnings?.length && { warnings }), ...(loads?.length && { loads }) };
+  const said = { ...(note && { note }), ...(warnings?.length && { warnings }), ...(loads?.length && { loads }) };
   const revision = mark && contentRevision(type, body);
   wrote(meta, mark && {
     mark, at: meta.updatedAt, revision, ...(replace && { version: true, previous: existing.updatedAt }),
@@ -1902,7 +1948,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
       await storage.put(`${finalSlug}/index.html`, html, { contentType: 'text/html; charset=utf-8' });
     }
     await storage.put(`${finalSlug}/source.${SOURCE_EXT[type]}`, body, {
-      contentType: type === 'pdf' ? 'application/pdf' : 'text/plain; charset=utf-8',
+      contentType: type === 'pdf' ? 'application/pdf' : picture ? imageMime(picture.kind) : 'text/plain; charset=utf-8',
     });
   }, input.expectedRevision, roomFor(stored, address), address?.save, writing);
   // The old type's objects are unreachable now that meta names the new one, so drop them. After
@@ -1922,13 +1968,14 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // the host case-folds, a bare host gains a slash, and everything else percent-encodes. Without
   // it a caller that wants to show the target has to guess or re-fetch the list.
   if (meta.target !== undefined) out.target = meta.target;
+  if (note) out.note = note;
   if (warnings?.length) out.warnings = warnings;
   if (problem) Object.assign(out, { shows: false, problem });
   if (loads?.length) out.loads = loads;
   out.revision = contentRevision(type, body);
   out.updatedAt = meta.updatedAt;
   if (existing) out.previousUpdatedAt = existing.updatedAt;
-  return card ? artifactCard(meta, out.url, { revision: out.revision, warnings }) : out;
+  return card ? artifactCard(meta, out.url, { revision: out.revision, warnings, note }) : out;
 }
 
 // Copy an existing artifact into a new slug. Content bytes (source.* / index.html / site/*)
@@ -2083,6 +2130,10 @@ async function copyArtifact(source, sourceSlug, targetSlug, body, keyId, handsOu
   if (previewImage) meta.ogImage = previewImage;
   if (frame !== undefined) meta.frame = frame;
   if (pdfMeta !== undefined) meta.pdf = pdfMeta;
+  if (source.type === 'image') {
+    if (source.image) meta.image = { ...source.image };
+    if (source.alt) meta.alt = source.alt;
+  }
   // The image itself came across with copySlug.
   const copiedPreview = cleanPreview(source.preview);
   if (copiedPreview) meta.preview = copiedPreview;
@@ -2143,7 +2194,7 @@ function seedTokenEpoch(meta, previousVisibility) {
 // (tokenEpoch) are dropped, and hasPassword exposes state without the hash.
 const PUBLIC_META_FIELDS = [
   'slug', 'type', 'title', 'files', 'target', 'description', 'ogImage', 'createdAt', 'updatedAt',
-  'expiresAt', 'frame', 'tags', 'project', 'visibility', 'disabled', 'pdf', 'app',
+  'expiresAt', 'frame', 'tags', 'project', 'visibility', 'disabled', 'pdf', 'app', 'image', 'alt',
 ];
 // `feedback` only for a caller who may also read the responses, `owner` only for the dashboard.
 function publicMeta(meta, { feedback = false, owner = false } = {}) {
@@ -2287,6 +2338,11 @@ async function parsePatch(patch, meta) {
     changes.pdf = pdfSettingsForMeta(parsePdfSettings(patch.pdf, pdfSettings(meta)));
   }
 
+  if (patch.alt !== undefined) {
+    if (meta.type !== 'image') throw new ApiError(400, 'alt only applies to a picture', 'wrong_type');
+    changes.alt = parseAlt(patch.alt) || undefined; // '' clears it
+  }
+
   if (patch.releaseNotes !== undefined) {
     if (!isAppType(meta.type)) throw new ApiError(400, 'releaseNotes only apply to an app build');
     changes.releaseNotes = parseReleaseNotes(patch.releaseNotes) || undefined; // '' clears it
@@ -2416,6 +2472,7 @@ async function applyPatch(slug, patch, newSlug, expected, createdAt, card, hands
     else meta.frame = changes.frame;
   }
   if ('pdf' in changes) meta.pdf = changes.pdf;
+  if ('alt' in changes) meta.alt = changes.alt;
   if ('releaseNotes' in changes) meta.app = { ...meta.app, releaseNotes: changes.releaseNotes };
   if ('expiresAt' in changes) meta.expiresAt = changes.expiresAt;
   if ('tags' in changes) meta.tags = changes.tags;
@@ -2740,7 +2797,7 @@ async function firstAnswer(slug, mark, ttl, { anywhere = false } = {}) {
   // What the record keeps of an upload is about its content, so of one that was written over only the
   // link is said.
   if (state === 'newer') return { slug, url, visibility, ...hiddenState(meta), newer: true };
-  const { revision, warnings, loads, installCheck, version, previous } = meta.upload;
+  const { revision, note, warnings, loads, installCheck, version, previous } = meta.upload;
   if (meta.type === 'zip') return { slug, url, files: meta.files, visibility, ...hiddenState(meta) };
   if (isAppType(meta.type)) {
     return { slug, url, type: meta.type, visibility, ...hiddenState(meta), app: appAnswer(meta.app || {}), ...(installCheck && { installCheck }) };
@@ -2749,6 +2806,7 @@ async function firstAnswer(slug, mark, ttl, { anywhere = false } = {}) {
   return {
     slug, url, visibility, ...hiddenState(meta),
     ...(meta.target !== undefined && { target: meta.target }),
+    ...(note && { note }),
     ...(warnings && { warnings }),
     ...(problem && { shows: false, problem }),
     ...(loads && { loads }),
@@ -3372,6 +3430,20 @@ function sendArtifactPage(req, res, meta, html) {
     [VERSION, artifactRevision(meta), branding, frame, meta.frame, meta.pdf, meta.type === 'md' ? md : null]);
 }
 
+// A picture is served as what its bytes are, whatever a record says, and as nothing that can run.
+const IMAGE_HEADERS = {
+  ...ARTIFACT_HEADERS,
+  'Content-Security-Policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
+};
+
+function sendPicture(req, res, meta, bytes, { download = false, authenticated } = {}) {
+  const kind = imageKind(bytes);
+  if (!kind) return missing(req, res);
+  res.set(IMAGE_HEADERS);
+  if (download) res.set('Content-Disposition', `attachment; filename="${SLUG_RE.test(meta.slug) ? meta.slug : 'picture'}.${kind}"`);
+  return sendBytes(req, res, imageMime(kind), bytes, meta, authenticated);
+}
+
 // The route has validated meta and set ARTIFACT_HEADERS. A missing object or an unsafe key from a
 // ZIP sub-path gets a 404. So does an object of another size than `size`, when the caller names one.
 // storage.get opens the object before it answers, so a caller that holds the write lock until this
@@ -3517,7 +3589,7 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
       const answers = opened && pin.feedback === true && limits.mode === 'active'
         && (req.get('sec-fetch-dest') || 'document') === 'document';
       return res.type('html').send(buildFrameHtml(view, path + '/view', null, {
-        pin: shown, pdfUrl: path + '/file.pdf',
+        pin: shown, fileUrl: `${path}/file.${pin.type === 'image' ? recordedKind(pin) : 'pdf'}`,
         answerToken: answers ? signSession({ typ: 'pin-answer', slug, id, browser: opened.browser }, auth.sessionSecret) : '',
       }));
     }
@@ -3530,10 +3602,15 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
       const bytes = await storage.getBuffer(pinKey(slug, pin));
       return bytes ? sendBytes(req, res, 'application/pdf', bytes, view) : notFound(res);
     }
+    if (pin.type === 'image' && part === `file.${recordedKind(pin)}`) {
+      const bytes = await storage.getBuffer(pinKey(slug, pin));
+      return bytes ? sendPicture(req, res, view, bytes, { download: wantsPdfDownload(req.query.download) }) : notFound(res);
+    }
     if (part !== 'view') return notFound(res);
     if (req.get('sec-fetch-dest') === 'document') return res.redirect(302, path);
     res.type('html');
     if (pin.type === 'pdf') return res.send(buildPdfHtml(view, null, path + '/file.pdf'));
+    if (pin.type === 'image') return res.send(buildImageHtml(view, null, `${path}/file.${recordedKind(pin)}`));
     const source = await storage.getBuffer(pinKey(slug, pin));
     if (!source) return notFound(res);
     const text = source.toString('utf8');
@@ -3758,7 +3835,7 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
   const wanted = askedRevision(req);
   const inFrame = frameActive(meta) && req.get('sec-fetch-dest') === 'iframe' && req.get('sec-fetch-site') === 'same-origin';
   const isReact = meta.type === 'jsx' || meta.type === 'tsx';
-  const buf = wanted || inFrame || isReact || ['md', 'bpmn', 'pdf'].includes(meta.type)
+  const buf = wanted || inFrame || isReact || ['md', 'bpmn', 'pdf', 'image'].includes(meta.type)
     ? await readSource(storage, meta).catch(() => null)
     : null;
   const revision = buf && contentRevision(meta.type, buf);
@@ -3781,6 +3858,11 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
     // which is what the shell's <object> loads and what a direct link points at.
     if (!buf) return notFound(res);
     return sendArtifactPage(req, res, meta, buildPdfHtml(meta, revision));
+  }
+  if (meta.type === 'image') {
+    const kind = imageKind(buf);
+    if (!kind) return notFound(res);
+    return sendArtifactPage(req, res, meta, buildImageHtml(meta, revision, imageFileUrl(slug, kind)));
   }
   if (isReact) {
     if (!buf) return notFound(res);
@@ -3873,9 +3955,13 @@ async function sendOriginal(req, res, meta, authenticated) {
   }
   if (!bytes && authenticated && !wantsHtmlPage(req.headers.accept)) throw new ApiError(404, `slug "${slug}" has no readable source`, 'source_missing');
   if (!bytes) return missing(req, res);
-  // Everything but a PDF is text/plain, so an HTML or JSX source is never executed. A PDF is an
-  // attachment, which keeps a plugin from rendering it on the artifact origin.
+  // Everything but a PDF and a picture is text/plain, so an HTML or JSX source is never executed. A PDF
+  // and a picture are attachments, which keeps a plugin from rendering them on the artifact origin.
   let type = 'text/plain; charset=utf-8';
+  if (meta.type === 'image') {
+    res.set('X-Artifact-Revision', contentRevision(meta.type, bytes));
+    return sendPicture(req, res, meta, bytes, { download: true, authenticated });
+  }
   if (meta.type === 'pdf') {
     type = 'application/pdf';
     res.set(ARTIFACT_HEADERS);
@@ -3978,6 +4064,16 @@ app.get('/a/:slug/*', zipSites.track, async (req, res) => {
       return sendBytes(req, res, 'application/pdf', bytes, meta);
     }
     return serveObject(req, res, `${slug}/source.pdf`, meta);
+  }
+  if (meta.type === 'image') {
+    const bytes = await readSource(storage, meta).catch(() => null);
+    if (!bytes || req.params[0] !== `file.${imageKind(bytes)}`) return notFound(res);
+    // The page names the draft it is about, so it never shows one file under another file's label.
+    const wanted = askedRevision(req);
+    if (wanted && contentRevision('image', bytes) !== wanted) {
+      return res.set('X-Content-Type-Options', 'nosniff').status(409).type('text/plain').send('a newer draft replaced this file');
+    }
+    return sendPicture(req, res, meta, bytes, { download: wantsPdfDownload(req.query.download) });
   }
   if (meta.type !== 'zip') return notFound(res);
   res.set(ARTIFACT_HEADERS);
@@ -4378,9 +4474,9 @@ function versionAction(action) {
           const { app } = inspectAppBuild(bytes, { expect: type });
           await storeAppArtifact(bytes, slug, type, app, { releaseNotes, fileTitle, expectedRevision }, { replace: true, restoring: true });
         } else {
-          const content = bytes.toString(type === 'pdf' ? 'base64' : 'utf8');
-          const { revision, updatedAt, previousUpdatedAt, shows, problem } = await storeArtifact(slug, { type, content, expectedRevision }, { replace: true });
-          return { slug, type, revision, updatedAt, previousUpdatedAt, shows, problem };
+          const content = bytes.toString(isBinary(type) ? 'base64' : 'utf8');
+          const { revision, updatedAt, previousUpdatedAt, shows, problem, note } = await storeArtifact(slug, { type, content, expectedRevision }, { replace: true });
+          return { slug, type, revision, updatedAt, previousUpdatedAt, shows, problem, note };
         }
         return { slug, type };
       };
@@ -4909,8 +5005,16 @@ app.put('/api/artifacts/:slug/preview', requireAuth('publish'), accepts(), previ
     if (sniffed !== declared) {
       throw new ApiError(400, `the body is ${sniffed} but was sent as ${declared}`);
     }
+    // The same walk as a published picture: no more than 100 megapixels, no location, nothing after it.
+    const { bytes } = prepareImage(req.body, 'This preview');
+    // `?drawn=` is the small copy of a picture that a browser drew, with the time its content arrived.
+    // It goes with that content, as an automatic preview does, and never replaces one a person chose.
+    const { drawn } = req.query;
+    const source = drawn === undefined ? 'upload' : 'auto';
+    const fits = drawn === undefined ? undefined
+      : (meta) => meta.type === 'image' && contentUpdatedAt(meta) === drawn && meta.preview?.source !== 'upload';
     const preview = await withMetaChain(slug, () =>
-      limits.write({ bytes: req.body.length, record: 200 }, () => writePreview(slug, req.body, sniffed, 'upload')));
+      limits.write({ bytes: bytes.length, record: 200 }, () => writePreview(slug, bytes, sniffed, source, fits)));
     res.json({ slug, preview });
   } catch (err) {
     next(err);
@@ -5520,7 +5624,7 @@ const countFailure = (publish) => publish.catch((err) => {
 });
 
 // Sent once, when a client connects. Say nothing about this one server here.
-const MCP_INSTRUCTIONS = `Dropkiln turns HTML, React, Markdown, BPMN diagrams and redirects into a page with a link.
+const MCP_INSTRUCTIONS = `Dropkiln turns HTML, React, Markdown, BPMN diagrams, pictures and redirects into a page with a link.
 
 - Publish only when asked, with visibility "private" unless the person wants other access.
 - To change a draft, take its slug from this conversation or find it with list_artifacts. If several fit, ask which one. Read it with get_artifact_source and send that revision to update_artifact as expectedRevision. Never publish a second copy instead.
@@ -5645,11 +5749,11 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
       _meta: CARD_META,
       title: 'Publish artifact',
       description:
-        'Publish HTML, JSX/TSX (a single React file that exports or mounts a component), Markdown or BPMN 2.0. Returns the share link (bare for public and password, with ?k= for private) and any JSX/TSX source warnings. A password link asks for the password: give the person the link and send the password separately. Omit slug for a random one. "redirect" makes a short link that answers 301. "pdf" takes base64, which fills your context, so prefer the artifacts CLI. For "bpmn", leave out the BPMNDiagram section and the server draws the layout.',
+        'Publish HTML, JSX/TSX (a single React file that exports or mounts a component), Markdown or BPMN 2.0. Returns the share link (bare for public and password, with ?k= for private) and any JSX/TSX source warnings. A password link asks for the password: give the person the link and send the password separately. Omit slug for a random one. "redirect" makes a short link that answers 301. "pdf" and "image" (a PNG, JPEG, WebP or GIF, no SVG) take base64, which fills your context, so prefer the artifacts CLI. Where a photo was taken is removed, and the result says so. For "bpmn", leave out the BPMNDiagram section and the server draws the layout.',
       annotations: writes({ destructive: false, idempotent: false, openWorld: true }),
       inputSchema: {
-        content: z.string().describe('Full source, the target URL for "redirect", or base64 bytes for "pdf"'),
-        type: z.enum(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'redirect']).default('html'),
+        content: z.string().describe('Full source, the target URL for "redirect", or base64 bytes for "pdf" and "image"'),
+        type: z.enum(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'image', 'redirect']).default('html'),
         slug: z
           .string()
           .optional()
@@ -5711,9 +5815,9 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
         // Optional rather than .default('html') the way publish_artifact has it: the server has
         // to tell "type omitted", which keeps the stored type, from "type html".
         type: z
-          .enum(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'redirect'])
+          .enum(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'image', 'redirect'])
           .optional()
-          .describe('Omit to keep the current type. Another type converts the artifact and deletes the files the old type owned. A pdf needs it on every update'),
+          .describe('Omit to keep the current type. Another type converts the artifact and deletes the files the old type owned. A pdf or a picture needs it on every update'),
         title: z.string().optional(),
         description: z
           .string()
@@ -6009,6 +6113,9 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
       }
       if (meta.type === 'pdf') {
         throw new ApiError(400, `a pdf is binary: download it with the CLI instead (artifacts source ${slug} -o file.pdf)`, 'wrong_type');
+      }
+      if (meta.type === 'image') {
+        throw new ApiError(400, `a picture is binary: download it with the CLI instead (artifacts source ${slug} -o file.${recordedKind(meta) ?? 'png'})`, 'wrong_type');
       }
       if (isAppType(meta.type)) {
         throw new ApiError(400, `an ${meta.type} is a binary app build: download it with the CLI instead (artifacts source ${slug} -o app.${meta.type})`, 'wrong_type');

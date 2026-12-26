@@ -442,7 +442,7 @@ Every setting here is optional. Leave them all unset to keep the built-in limits
 | `MAX_LIVE_FILES` | Refuses a new file at this count. Disabled and expired files count, and so does a file whose stored record is damaged. Files in Trash do not, and restoring one needs a free place. |
 | `UPLOAD_MAX_MB` | Largest file. It can only lower the built-in limits: 10 MB for JSON, 50 MB for a zip, `APP_MAX_MB` for an app build. |
 | `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB` | Lower the zip limits of 2,000 files and 100 MB unpacked. |
-| `ALLOWED_TYPES` | Formats this server accepts, separated by commas: `html`, `jsx`, `tsx`, `md`, `pdf`, `bpmn`, `redirect`, `zip`, `apk`, `aab`, `ipa`, `dmg`, `pkg`, `msix`, `deb`. |
+| `ALLOWED_TYPES` | Formats this server accepts, separated by commas: `html`, `jsx`, `tsx`, `md`, `pdf`, `image`, `bpmn`, `redirect`, `zip`, `apk`, `aab`, `ipa`, `dmg`, `pkg`, `msix`, `deb`. |
 | `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). A new pin, restoring an earlier version and a reader's answer count as uploads. Pins you already shared follow the links. Signing in, editing details, renaming, deleting, revoking a pin and restoring from Trash work in all three. The owner can [download every file](api.md#getting-your-files-back) in all three. |
 
 A refused upload answers 403 for a format or a paused server, 409 at the file limit and 413 when it is
@@ -671,6 +671,8 @@ Files, links, keys, Trash and earlier versions still work there. Use it only to 
 
 - A ZIP site that an older version replaces counts as a file with no known size until you replace it again.
 - A React page that you published or changed on this version stays on "Opening" there. It opens again after the update. Older pages open.
+- 1.10.0 and older do not know pictures. Their links answer 404 there, **Download everything** leaves them out, and an ended
+  review link of one puts `Could not clean pins` in the log. The files stay as they are, and all of it works again after you update.
 - Links to pinned copies answer 404 there, and you do not see the answers. Both are back after you update again.
 - An older version ignores pins and revision checks. A change that ends pins does not end them there.
   [Revoke them again](api.md#private-pins) after the upgrade.

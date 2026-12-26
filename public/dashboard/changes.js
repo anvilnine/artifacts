@@ -284,7 +284,7 @@ function changeMany(list, op) {
 // What a pinned copy is called: its name, or the day of its version and when its link was made, so
 // that two never read the same.
 // ---------------------------------------------------------------------------------------------
-const PINNABLE = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf']);
+const PINNABLE = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'image']);
 const pinDayFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const pinTimeFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 const pinSecondFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', second: '2-digit' });

@@ -8,10 +8,10 @@ import AdmZip from 'adm-zip';
 
 import { parseReleaseNotes } from './lib/app-build.js';
 import { APP_TYPES, isAppType } from './lib/app-types.js';
-import { sweepOrphans, SWEEP_MIN_AGE_MS } from './lib/artifact-files.js';
+import { isBinary, sweepOrphans, SWEEP_MIN_AGE_MS } from './lib/artifact-files.js';
 import { brandingPatchFromFlags } from './lib/branding.js';
 import { previewReach } from './lib/social.js';
-import { PREVIEW_MAX_BYTES, sniffImageType } from './lib/preview.js';
+import { PREVIEW_MAX_BYTES, PREVIEW_TYPES, sniffImageType } from './lib/preview.js';
 import { artifactExpired } from './lib/expiry.js';
 import { KEY_IS_DEAD, savedConnection } from './lib/profiles.js';
 import { safeLine, safeText } from './lib/safe-text.js';
@@ -35,11 +35,11 @@ Usage:
   artifacts connect <address> [--only agent] [--expires 30d] [--no-browser] [--dry-run]
   artifacts disconnect <address> [--local-only] [--dry-run]
   artifacts doctor [address] [--json]
-  artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable]
+  artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|image|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable]
   artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
   artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
   artifacts deploy <dir|zip> --slug s --upsert [create options]
-  artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--notes text] [--require-installable]
+  artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|image|redirect|${APP_TYPES.join('|')}] [--notes text] [--require-installable]
   artifacts list [--tag t] [--project p [--descendants]] [--query text] [--limit n]
   artifacts rename <slug> <new-slug>
   artifacts disable <slug>
@@ -95,6 +95,7 @@ Minting keys (keys create/list/revoke) requires the bootstrap admin key.`;
 const EXT_TYPES = {
   '.html': 'html', '.htm': 'html', '.jsx': 'jsx', '.tsx': 'tsx', '.md': 'md', '.markdown': 'md',
   '.bpmn': 'bpmn', '.pdf': 'pdf',
+  '.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.webp': 'image', '.gif': 'image',
   ...Object.fromEntries(APP_TYPES.map((type) => ['.' + type, type])),
 };
 
@@ -401,19 +402,20 @@ function readInput(file) {
 
 function inferType(file) {
   if (opts.type) return opts.type;
+  if (path.extname(file).toLowerCase() === '.svg') fail(`An SVG can carry scripts, so it is not taken as a picture. Put it in a page: ${file}`);
   const type = EXT_TYPES[path.extname(file).toLowerCase()];
   const ext = path.extname(file).slice(1);
   if (!type && ext.toLowerCase() === 'zip') fail(`${file} is a ZIP. To publish it as a website, use: artifacts deploy ${inShell(file)}`);
   if (!type && ext) {
-    fail(`${ext.toUpperCase()} files cannot be published. Use HTML, JSX, TSX, Markdown, BPMN, PDF or an app build (${APP_TYPES.join(', ')}). If this is one of them under another name, say which with --type.`);
+    fail(`${ext.toUpperCase()} files cannot be published. Use HTML, JSX, TSX, Markdown, BPMN, PDF, a PNG, JPEG, WebP or GIF picture, or an app build (${APP_TYPES.join(', ')}). If this is one of them under another name, say which with --type.`);
   }
-  if (!type) fail(`cannot infer type from "${file}": pass --type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}`);
+  if (!type) fail(`cannot infer type from "${file}": pass --type html|jsx|tsx|md|bpmn|pdf|image|redirect|${APP_TYPES.join('|')}`);
   return type;
 }
 
-// The API takes PDF bytes as base64 in the same field as text uploads.
+// The API takes the bytes of a PDF or a picture as base64 in the same field as text uploads.
 function publishContent(bytes, type) {
-  return bytes.toString(type === 'pdf' ? 'base64' : 'utf8');
+  return bytes.toString(isBinary(type) ? 'base64' : 'utf8');
 }
 
 function need(count, hint) {
@@ -459,7 +461,7 @@ async function tellSameFile(slug, file) {
 async function uploadPreviewImage(slug, file) {
   const bytes = await readInput(file);
   const type = sniffImageType(bytes);
-  if (!type) fail(`${file} is not a PNG, JPEG or WebP image`);
+  if (!Object.hasOwn(PREVIEW_TYPES, type ?? '')) fail(`${file} is not a PNG, JPEG or WebP image`);
   if (bytes.length > PREVIEW_MAX_BYTES) fail(`${file} is over the 2 MB preview limit`);
   await api('PUT', `/api/artifacts/${encodeURIComponent(slug)}/preview`, { body: bytes, contentType: type });
   console.error(`${slug} preview image set from ${file}`);
@@ -536,6 +538,7 @@ switch (command) {
     const link = await linkToPrint(out);
     if (!opts.json) console.log(link);
     if (!opts.json && out.revision) console.error('revision:', out.revision);
+    if (!opts.json && out.note) console.error(out.note);
     if (!opts.json) for (const warning of out.warnings ?? []) console.error(warning);
     if (!opts.json && !opts.slug) await tellSameFile(out.slug, args[0]);
     if (opts.preview) await uploadPreviewImage(out.slug, opts.preview);
@@ -641,6 +644,7 @@ switch (command) {
     const link = await linkToPrint(out);
     if (!opts.json) console.log(link);
     if (!opts.json && out.revision) console.error('revision:', out.revision);
+    if (!opts.json && out.note) console.error(out.note);
     if (!opts.json) for (const warning of out.warnings ?? []) console.error(warning);
     if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
     break;

@@ -80,7 +80,7 @@ function liveBox(a, inside) {
 // What stands for a file wherever it is shown large: the stored picture, the page itself, or the
 // drawing of its type (miniature() in library.js).
 function pagePicture(a, alt) {
-  return a.preview ? `<div class="shotwrap">${pvImg(a, 'shot', alt)}</div>` : liveBox(a, miniature(a));
+  return a.preview || a.type === 'image' ? shotWrap(a, pvImg(a, 'shot', alt)) : liveBox(a, miniature(a));
 }
 // What the frame would refuse anyway is taken out first, so a refusal does not fill the console.
 // This is for quiet only: the sandbox and the policy are what protect the dashboard.
@@ -418,7 +418,24 @@ function freshHtml(a) {
   const message = a.type === 'redirect' || linkShut(a) ? '' : `<button class="btn sm" type="button" data-act="message">${ic('note')}Copy a message</button>`;
   const ask = canAsk(a) ? `<button class="btn sm" type="button" data-act="ask">${ic('note')}${REVIEW_WORDS}${FILE.again ? ' for ' + esc(FILE.again) : ''}</button>` : '';
   const copy = FILE.copy && !linkShut(a) ? `<button class="btn sm" type="button" data-act="copy">${ic('copy')}${liveWords(a)}</button>` : '';
-  return `<div class="fresh" role="status"><p>${ic('check')}<b>${esc(FILE.fresh)}</b></p>${copy || message || ask ? `<div class="acts-row">${copy}${message}${ask}</div>` : ''}<button class="btn btn-ghost sm ib fresh-x" type="button" data-act="fresh-close" aria-label="Dismiss">${ic('x')}</button></div>`;
+  const words = altButton(a);
+  return `<div class="fresh" role="status"><p>${ic('check')}<b>${esc(FILE.fresh)}</b></p>${copy || message || ask || words ? `<div class="acts-row">${copy}${message}${ask}${words}</div>` : ''}<button class="btn btn-ghost sm ib fresh-x" type="button" data-act="fresh-close" aria-label="Dismiss">${ic('x')}</button></div>`;
+}
+// A new picture keeps the words written about the one before, so their field is one press away.
+const ALT_WORDS = 'Change the description';
+const ALT_TOAST = 'Change it'; // beside a sentence that names it, in the narrow room of a phone
+const altButton = (a) => (a.type === 'image' && a.alt ? `<button class="btn sm" type="button" data-act="alt">${ic('note')}${ALT_WORDS}</button>` : '');
+function focusAlt() {
+  const field = qs('#vFile [data-f=alt]');
+  if (!field) return false;
+  field.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' });
+  field.focus({ preventScroll: true });
+  return true;
+}
+function openAlt(slug) {
+  if (FILE.slug === slug && !$('vFile').hidden && focusAlt()) return;
+  S.showAlt = slug;
+  go('#a/' + encodeURIComponent(slug));
 }
 // After a revision for somebody who answered: what their link shows now, and which link to send.
 function revisedHtml(a, { link } = FILE.revised, says = FILE.fresh, own = true) {
@@ -427,9 +444,10 @@ function revisedHtml(a, { link } = FILE.revised, says = FILE.fresh, own = true) 
   // On the file's page the lines are under the link just below; elsewhere they come with these buttons.
   const links = linkShut(a) ? '' : ask && !own ? linkPairs(a, { reviewFirst: true, live: send('send-live', liveWords(a), 'copy'), review: send('send-review', REVIEW_WORDS, 'note', true) })
     : `<div class="acts-row">${ask ? send('send-review', REVIEW_WORDS, 'note', true) : ''}${send('send-live', liveWords(a), 'copy')}</div>`;
+  const words = own && altButton(a) ? `<div class="acts-row">${altButton(a)}</div>` : '';
   const then = link && !linkShut(a) ? `<p class="sent-link" role="status">${esc(link.said)}</p><div class="acts-row">${send('send-message', 'Copy a message', 'note')}</div>` : '';
   const close = own ? `<button class="btn btn-ghost sm ib fresh-x" type="button" data-act="fresh-close" aria-label="Dismiss">${ic('x')}</button>` : '';
-  return `<div class="fresh revised"${own ? ' id="freshResult" tabindex="-1"' : ''}><p role="status">${ic('check')}<b>${esc(says)}</b></p>${links}${then}${close}</div>`;
+  return `<div class="fresh revised"${own ? ' id="freshResult" tabindex="-1"' : ''}><p role="status">${ic('check')}<b>${esc(says)}</b></p>${links}${then}${words}${close}</div>`;
 }
 // What the links sent for earlier versions still show, or null when none stays behind.
 async function staysBehind(a) {
@@ -614,8 +632,9 @@ function detailsHtml(a) {
   return `<form class="panel" id="detailForm" data-slug="${esc(a.slug)}" novalidate><h2>Details</h2>
     <div class="field"><label for="dProject">Project</label><div class="with-btn"><select data-f="project" data-auto="1" id="dProject">${projects}</select><button class="btn ib" type="button" data-act="newproj-here" aria-label="New project" title="New project">${ic('folder-plus')}</button></div></div>
     <div class="field"><span id="dTagsLbl">Tags</span><div class="tagbox" data-tags></div></div>
+    ${a.type === 'image' ? `<label class="field"><span>What does the picture show? (optional)</span><input type="text" data-f="alt" maxlength="300" value="${esc(a.alt || '')}"></label><p class="hint">Read out to somebody who cannot see it. Without it, the title is read.</p>` : ''}
     ${APP_TYPES.has(a.type) ? `<label class="field"><span>Release notes for testers</span><textarea data-f="releaseNotes" rows="5" maxlength="4000" placeholder="What changed in this build">${esc(a.app && a.app.releaseNotes || '')}</textarea></label>` : ''}
-    <details class="more-set"><summary>${ic('chev')}${frameable ? 'Toolbar, link preview and picture' : 'Link preview and picture'}</summary>
+    <details class="more-set"><summary>${ic('chev')}${a.type === 'image' ? 'Toolbar and link preview' : frameable ? 'Toolbar, link preview and picture' : 'Link preview and picture'}</summary>
       <div>
       ${frameable ? `<fieldset><legend>Toolbar over the page</legend><div class="seg" role="radiogroup" aria-label="Toolbar over the page">${[['auto', 'Usual'], ['on', 'On'], ['off', 'Off']].map(([k, l]) => `<label><input type="radio" name="dFrame" data-auto="1" value="${k}"${fstate === k ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div><p class="hint">The slim bar with the title, a theme switch and a download link. Usual is ${S.frame.enabled ? (S.frame.default ? 'on' : 'off') : 'off (turned off for every file)'}.</p></fieldset>` : ''}
       ${a.type === 'pdf' ? `<div class="row2"><label class="field"><span>PDF view</span><select data-f="pdfMode" data-auto="1">${option('standard', 'With controls', pdfMode === 'standard')}${option('presentation', 'A page at a time', pdfMode === 'presentation')}${option('minimal', 'The document only', pdfMode === 'minimal')}</select></label>
@@ -623,11 +642,11 @@ function detailsHtml(a) {
       ${a.type !== 'redirect' || a.description || a.ogImage ? `<p class="hint">${esc(previewNote(a))}</p>
         <label class="field"><span>Line under the title in chat apps</span><input type="text" data-f="description" maxlength="300" value="${esc(a.description || '')}"></label>
         <label class="field"><span>Picture address for chat apps</span><input type="url" data-f="ogImage" value="${esc(a.ogImage || '')}" placeholder="https://example.com/card.png" autocapitalize="none" spellcheck="false"></label>` : ''}
-      <div class="field"><span>Picture on this page and in your library</span><div class="acts-row">
+      ${a.type === 'image' ? '' : `<div class="field"><span>Picture on this page and in your library</span><div class="acts-row">
         <button class="btn sm" type="button" data-act="pv-up">${ic('image')}${a.preview ? 'Replace picture' : 'Upload picture'}</button>
         ${canRegen ? `<button class="btn sm" type="button" data-act="pv-regen">${ic('refresh')}${a.preview ? 'Draw again' : 'Draw one'}</button>` : ''}
         ${a.preview ? `<button class="btn btn-ghost sm" type="button" data-act="pv-rm">Remove</button>` : ''}
-      </div><span class="hint">PNG, JPEG or WebP, up to 2 MB.</span></div>
+      </div><span class="hint">PNG, JPEG or WebP, up to 2 MB.</span></div>`}
       <p class="hint">Made ${esc(fmtFull(a.createdAt))}.${a.contentUpdatedAt && a.contentUpdatedAt !== a.updatedAt ? ' Settings changed ' + esc(fmtFull(a.updatedAt)) + '.' : ''}</p>
       </div>
     </details>
@@ -667,6 +686,9 @@ function paintFile(a) {
   // Buttons that a paused or closed server refuses look off and say why.
   if (typeof syncBlocked === 'function') syncBlocked();
   if (S.showFeedback === a.slug && Array.isArray(FILE.notes)) { S.showFeedback = ''; focusPart('notesHead'); }
+  // Once everything above the field is in, or it would be pushed out of view. After the page's own
+  // placing of the focus.
+  if (S.showAlt === a.slug && FILE.versions && FILE.pins && FILE.notes) { S.showAlt = ''; setTimeout(focusAlt); }
 }
 // A long title stops at three lines, with the rest one press away.
 function syncTitle() {
@@ -688,7 +710,7 @@ function syncSaves() {
   const typed = new Set(typedFields(v).map((f) => f.dataset.f));
   const show = (sel, on) => { const el = qs(sel, v); if (el) el.hidden = !on; };
   show('[data-act="set-password"]', typed.has('password') || (FILE.pending === 'password'));
-  show('#detailForm .form-foot', ['releaseNotes', 'description', 'ogImage'].some((k) => typed.has(k)));
+  show('#detailForm .form-foot', ['releaseNotes', 'description', 'ogImage', 'alt'].some((k) => typed.has(k)));
   // A date on its way to the server is not unsaved work.
   if (FILE.savingEnd) { typed.delete('expires'); typed.delete('expTime'); }
   S.detailDirty = typed.size > 0;
@@ -1117,13 +1139,14 @@ function notKeptBox(a) {
   return box;
 }
 const acceptFor = (a) => APP_TYPES.has(a.type) ? [...APP_TYPES].map((t) => '.' + t).join(',')
-  : a.type === 'zip' ? '.zip' : a.type === 'pdf' ? '.pdf,application/pdf' : '.html,.htm,.jsx,.tsx,.md,.markdown,.bpmn';
+  : a.type === 'zip' ? '.zip' : a.type === 'pdf' ? '.pdf,application/pdf' : a.type === 'image' ? PICTURE_ACCEPT.join(',') : '.html,.htm,.jsx,.tsx,.md,.markdown,.bpmn';
 // Why this file cannot be the next version of that one, or ''.
 function wrongFile(a, file) {
   const type = TYPE_BY_EXT[extOf(file.name)];
   if (APP_TYPES.has(a.type)) return APP_TYPES.has(type) ? '' : 'Choose an app build (APK, AAB, IPA, DMG, PKG, MSIX or DEB).';
   if (a.type === 'zip') return type === 'zip' ? '' : 'Choose a zipped site (.zip).';
   if (a.type === 'pdf') return type !== 'pdf' ? 'Choose a PDF.' : file.size > PDF_MAX_BYTES ? 'That PDF is over the 7 MB limit.' : '';
+  if (a.type === 'image') return type !== 'image' ? 'Choose a PNG, JPEG, WebP or GIF picture.' : file.size > IMAGE_MAX_BYTES ? 'That picture is over the 7 MB limit.' : '';
   return TEXT_TYPES.has(type) ? '' : 'Choose an HTML, Markdown, React or BPMN file.';
 }
 // Answers true once the new version is live. `to` is a redirect's new target, when it was typed already.
@@ -1133,7 +1156,7 @@ const versionKeyOf = (a) => a.slug + '|' + a.createdAt;
 async function newVersion(a, dropped, to, asked, compare, check) {
   if (a.type === 'redirect') return retarget(a, to);
   if (S.limits.mode && S.limits.mode !== 'active') return toast(publishBlock(), { error: true });
-  const app = APP_TYPES.has(a.type), zip = a.type === 'zip', text = !app && !zip && a.type !== 'pdf';
+  const app = APP_TYPES.has(a.type), zip = a.type === 'zip', text = !app && !zip && !sentAsBase64(a.type);
   // The version the page shows now. A new one made elsewhere since is refused, not overwritten.
   // Asked from a card, there is no page to have read it: the server is asked.
   let revision = FILE.slug === a.slug ? currentRevision() : undefined;
@@ -1151,7 +1174,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     <p class="hint progress" role="status"></p>
     <div class="conflict unconfirmed" role="alert" hidden><p><b>${UNCONFIRMED}</b></p><button class="btn sm" type="button">Check this version</button></div>
     <div class="conflict changed" role="alert" hidden><p><b>This file was changed somewhere else.</b> Nothing was sent. What you chose is still here.</p><button class="btn sm" type="button">See the other version</button><div class="theirs"></div></div>`;
-  const wanted = asked ? askedHtml(revision, asked) : text || a.type === 'pdf' ? wantedChanges(a, revision) : '';
+  const wanted = asked ? askedHtml(revision, asked) : text || sentAsBase64(a.type) ? wantedChanges(a, revision) : '';
   if (wanted) {
     const mine = document.createElement('div');
     mine.className = 'nv-mine';
@@ -1304,7 +1327,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     } else if (zip) {
       r = await upload('PUT', fileApi(a, '/zip' + (createdAt ? '?createdAt=' + encodeURIComponent(createdAt) : '')), file, 'application/zip', onProgress, headers);
     } else {
-      const content = !file ? typed : a.type === 'pdf' ? await readDataUrl(file) : await file.text();
+      const content = !file ? typed : sentAsBase64(a.type) ? await readDataUrl(file) : await file.text();
       const body = { content, type: file ? TYPE_BY_EXT[extOf(file.name)] : a.type };
       // `null` says the stored file is missing and this repairs it.
       if (press.revision !== undefined) body.expectedRevision = press.revision;
@@ -1366,6 +1389,9 @@ async function published(slug, message, warn, answer, asked, found) {
       if (behind) { message = message.replace(/,? at the same link\.$/, '.') + ' ' + behind.says; again = behind.again; after = again ? behind.after : ''; }
     }
   }
+  // What the server did to a picture, said after the rest so that the words above can be rewritten.
+  const note = answer?.note || '';
+  if (note && message) message += ' ' + note;
   FILE.key = '';
   if (FILE.slug === slug) { FILE.fresh = message; FILE.again = again; FILE.after = after; FILE.revised = revised; FILE.copy = !!found; FILE.pins = null; }
   renderAll();
@@ -1376,6 +1402,7 @@ async function published(slug, message, warn, answer, asked, found) {
     const said = readyToast(message.replace(/^Your version is live\./, () => '“' + labelOf(live || { slug }) + '” is live.'), liveWords(live || { slug }), () => copyLink(bySlug(slug)));
     addEventListener('hashchange', () => said.remove(), { once: true });
   }
+  else if (FILE.slug !== slug && note && live?.alt && !warn) readyToast(message, ALT_TOAST, () => openAlt(slug));
   else if (FILE.slug !== slug) toast([message, warn].filter(Boolean).join(' '), warn ? { error: true } : undefined);
   else if (warn) toast(warn, { error: true });
   else if (!revised) announce(message);
@@ -1895,6 +1922,7 @@ $('vFile').addEventListener('click', async (e) => {
   else if (act === 'copy-both') copyText(linkAndPassword(canonicalLink(a), FILE.password)).then((ok) => ok ? toast('Link and password copied, on two lines.') : copyByHand(linkAndPassword(canonicalLink(a), FILE.password), 'Link and password'));
   else if (act === 'title-full') { FILE.fullTitle = !FILE.fullTitle; repaint(); qs('#vFile [data-act=title-full]')?.focus(); }
   else if (act === 'message') copyMessageFor(a);
+  else if (act === 'alt') focusAlt();
   else if (act === 'fresh-close') { FILE.fresh = ''; FILE.revised = null; repaint(); qs('#dTitle')?.focus(); }
   else if (act === 'reload') reloadFile();
   else if (act === 'set-password') setPassword(a);
@@ -1969,7 +1997,7 @@ $('vFile').addEventListener('submit', async (e) => {
     for (const field of typedFields(form)) {
       const k = field.dataset.f;
       if (k === 'releaseNotes') body[k] = field.value.trim();
-      else if (k === 'description') body[k] = field.value.replace(/\s+/g, ' ').trim();
+      else if (k === 'description' || k === 'alt') body[k] = field.value.replace(/\s+/g, ' ').trim();
       else if (k === 'ogImage') {
         const why = badCardImage(field.value.trim());
         if (why) { ferr.textContent = why; field.focus(); return; }
@@ -1982,7 +2010,7 @@ $('vFile').addEventListener('submit', async (e) => {
     for (const field of typedFields(qs('#detailForm') || form)) field.value = field.defaultValue;
     syncSaves();
     toast('Changes saved.');
-    qs('#vFile [data-f=description], #vFile [data-f=releaseNotes]')?.focus();
+    qs(`#vFile [data-f=${'alt' in body ? 'alt' : 'description'}], #vFile [data-f=releaseNotes]`)?.focus();
   } finally {
     delete form.dataset.busy;
     stop();

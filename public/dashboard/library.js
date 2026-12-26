@@ -6,27 +6,72 @@
 // one), kept as data: URLs per slug and version (the page's CSP allows data: images, not blob:),
 // and loaded only when a card comes near the screen. A new version replaces the old entry.
 // Anything that fails shows the drawing of its type instead.
-const pvVer = (a) => (a.preview && a.preview.updatedAt) || a.updatedAt || '';
+// A picture stands for itself on a card while it is light. A heavier one gets a small copy, which the
+// browser draws the way the build draws its icons: after an upload, or on the file's own page.
+const CARD_PICTURE_MAX = 400 * 1024;
+const CARD_PIXELS_MAX = 8_000_000; // a few kilobytes can hold pixels that take hundreds of megabytes to draw
+const SMALL_SIDE = 960;
+const lightPicture = ({ image }) => image.bytes <= CARD_PICTURE_MAX && image.width * image.height <= CARD_PIXELS_MAX;
+const hasPicture = (a) => !!a.preview || (a.type === 'image' && !!a.image && lightPicture(a));
+const pvVer = (a) => (a.preview && a.preview.updatedAt) || (a.type === 'image' && a.contentUpdatedAt) || a.updatedAt || '';
 const PV = new Map(); // slug -> { v, url, p }
 function loadPreview(slug, v) {
   let e = PV.get(slug);
   if (e && e.v === v) return e.p;
   e = { v, url: '', p: null };
   PV.set(slug, e);
-  e.p = fetch('/api/artifacts/' + encodeURIComponent(slug) + '/preview?v=' + encodeURIComponent(v), { headers: csrfHeader(), credentials: 'same-origin' })
+  const a = bySlug(slug);
+  const own = !!a && a.type === 'image' && !a.preview;
+  e.p = fetch('/api/artifacts/' + encodeURIComponent(slug) + (own ? '/source' : '/preview') + '?v=' + encodeURIComponent(v), { headers: csrfHeader(), credentials: 'same-origin' })
     .then((r) => {
       if (!r.ok || !/^image\//.test(r.headers.get('content-type') || '')) throw new Error('preview ' + r.status);
       return r.blob();
     })
-    .then(readDataUrl)
+    .then((blob) => { if (own) keepSmall(a, blob); return readDataUrl(blob); })
     .then((url) => { if (PV.get(slug) !== e) throw new Error('stale'); e.url = url; return url; });
   e.p.catch(() => { if (PV.get(slug) === e) PV.delete(slug); });
   return e.p;
 }
+// Draws a small copy of a picture and stores it for the cards. `file` is what was just sent or read.
+// The server has refused anything a browser should not be asked to decode (over 100 megapixels), and
+// refuses the copy when the content has moved on.
+const drawing = new Set();
+async function keepSmall(a, file) {
+  const { slug, image } = a;
+  const at = a.contentUpdatedAt || a.updatedAt;
+  const key = slug + ' ' + at;
+  if (a.type !== 'image' || a.preview || !image || lightPicture(a) || drawing.has(key) || (S.limits.mode && S.limits.mode !== 'active')) return;
+  drawing.add(key);
+  try {
+    const img = new Image();
+    img.src = await readDataUrl(file);
+    await img.decode();
+    const scale = Math.min(1, SMALL_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const small = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', .82));
+    if (!small) return;
+    const r = await api('PUT', '/api/artifacts/' + encodeURIComponent(slug) + '/preview?drawn=' + encodeURIComponent(at), undefined, { raw: small, type: small.type });
+    const live = bySlug(slug);
+    if (r.ok && r.data.preview && live) { live.preview = r.data.preview; renderAll(); }
+  } catch {
+    // A browser that cannot draw this one keeps the drawing of its type.
+  }
+}
+// The stored picture of a file in its box. A picture that was published lies on the box itself, whole.
+const shotWrap = (a, img) => `<div class="shotwrap${a.type === 'image' ? ' whole' : ''}">${img}</div>`;
+// A JPEG is never clear. The other kinds can be, and then white lies behind the picture and nowhere else.
+const wholeClass = (a) => (a.type !== 'image' ? '' : a.image && a.image.kind === 'jpg' ? ' whole' : ' whole clear');
 function pvImg(a, cls, alt) {
   const e = PV.get(a.slug);
   const cached = e && e.v === pvVer(a) && e.url;
-  return `<img class="${cls}" alt="${esc(alt || '')}" decoding="async" data-pv="${esc(a.slug)}" data-v="${esc(pvVer(a))}"${cached ? ` src="${cached}"` : ''}>`;
+  // A picture is shown whole. A page is cut to the card from its top.
+  return `<img class="${cls}${wholeClass(a)}" alt="${esc(alt || '')}" decoding="async" data-pv="${esc(a.slug)}" data-v="${esc(pvVer(a))}"${cached ? ` src="${cached}"` : ''}>`;
 }
 function showPreview(img) {
   loadPreview(img.dataset.pv, img.dataset.v).then((url) => { if (img.isConnected) img.src = url; }, () => pvFail(img));
@@ -58,7 +103,7 @@ function wirePreviews(root) {
 // ---------------------------------------------------------------------------------------------
 const DRAWINGS = {
   html: ['code', 'Web page'], md: ['markdown', 'Document'], jsx: ['code', 'React page'], tsx: ['code', 'React page'],
-  pdf: ['page', 'PDF'], bpmn: ['flow', 'Process map'], zip: ['zip', 'Zipped site'], redirect: ['link', 'Short link'],
+  pdf: ['page', 'PDF'], image: ['image', 'Picture'], bpmn: ['flow', 'Process map'], zip: ['zip', 'Zipped site'], redirect: ['link', 'Short link'],
   apk: ['phone', 'Android app'], aab: ['phone', 'Android bundle'], ipa: ['phone', 'iPhone app'],
   dmg: ['monitor', 'Mac app'], pkg: ['monitor', 'Mac installer'], msix: ['monitor', 'Windows app'], deb: ['monitor', 'Linux app'],
 };
@@ -72,7 +117,7 @@ function miniature(a) {
 }
 // The stored picture when there is one. A failed load falls back to the drawing (see pvFail).
 function pvInner(a) {
-  if (a.preview) return `<div class="shotwrap">${pvImg(a, 'shot')}</div>`;
+  if (hasPicture(a)) return shotWrap(a, pvImg(a, 'shot'));
   return miniature(a);
 }
 // The file page's header.

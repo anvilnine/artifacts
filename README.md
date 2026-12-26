@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  POST HTML, a React component, Markdown, a PDF, a zipped static site, or an Android, iOS or desktop build. Get back an unguessable URL on your own domain.
+  POST HTML, a React component, Markdown, a PDF, a picture, a zipped static site, or an Android, iOS or desktop build. Get back an unguessable URL on your own domain.
 </p>
 
 <p align="center">
@@ -43,7 +43,7 @@ It runs as one container with a single admin account and, by default, no databas
 
 ## Features
 
-- **Content types.** HTML, JSX/TSX (a single React component, no build step), Markdown, BPMN 2.0 process maps, PDF, zipped static sites, APK, AAB and IPA app builds, and DMG, PKG, MSIX and DEB desktop packages.
+- **Content types.** HTML, JSX/TSX (a single React component, no build step), Markdown, BPMN 2.0 process maps, PDF, PNG, JPEG, WebP and GIF pictures, zipped static sites, APK, AAB and IPA app builds, and DMG, PKG, MSIX and DEB desktop packages.
 - **Agent-native, human-friendly.** A built-in MCP server lets Claude Code, Codex, or any MCP client publish with one tool call. Humans get a drag-and-drop web UI at `/` (behind an admin login) and a [CLI](docs/cli.md).
 - **Two-tier auth.** An admin logs into the dashboard with a password; CLI and MCP carry scoped, revocable [API keys](docs/auth.md) (`read` / `publish` / `full`) with optional expiry, so you never share one master secret.
 - **Private by default, with per-artifact visibility.** A new artifact is `private`, shared through a signed capability link (`?k=…`) you can rotate to revoke. Switch any artifact to `public` (anyone with the bare link) or password-protected. Nothing is discoverable by default: unguessable slugs, `noindex` everywhere. See [visibility](docs/api.md#visibility).
@@ -51,6 +51,7 @@ It runs as one container with a single admin account and, by default, no databas
 - **Markdown render settings.** Pick the reading font, content width, base font size, and starting theme for every Markdown artifact in Settings. Markdown renders from its source on each view, so a change shows on existing artifacts too. Framed Markdown gets a light and dark button in the toolbar. A fenced `mermaid` code block is drawn as a diagram that follows the theme. See [docs/formats.md](docs/formats.md#markdown-render-settings).
 - **BPMN process maps.** Publish a BPMN 2.0 file and it gets a diagram viewer with pan, zoom, and SVG or `.bpmn` download. The XML is checked on publish, and a file with no diagram layout gets one drawn for it, pools and lanes included, so an agent can write the process and leave the coordinates to the server. See [docs/formats.md](docs/formats.md#bpmn-process-maps).
 - **PDF hosting.** Publish a PDF and it gets a viewer page plus a direct-download link. Three per-artifact viewer modes (standard, presentation, minimal) and a download toggle that removes the viewer's buttons. The toggle is a convenience, not protection: the file's URL still answers with the bytes. See [docs/formats.md](docs/formats.md#pdf).
+- **Picture hosting.** Publish a PNG, JPEG, WebP or GIF and it gets a page that shows the whole picture, full size on a tap. Where a photo was taken is removed at upload. See [docs/formats.md](docs/formats.md#pictures).
 - **Over-the-air app installs.** Drop an `.apk`, `.aab` or `.ipa` and it gets an install page. An iPhone or iPad gets an Install button, an Android phone gets the download and the steps after it, and a computer gets a QR code to move the tester to their phone. An `.aab` gets an APK and a QR code only when [conversion is enabled](docs/deploy.md#universal-apk-conversion). The page shows the version, build number, bundle or package id, minimum OS and SHA-256, all read from the build at upload. For an IPA it also reads the provisioning profile: Ad Hoc or Development with its device count, Enterprise, or App Store. A build that cannot install from a link (signed for the App Store, an expired profile, or a server on plain HTTP) says why instead of showing a button that fails. Upload a new build to the same slug and testers keep one link. Release notes tell them what changed, and the page points out a new build to anyone who downloaded an earlier one in the same browser. See [docs/formats.md](docs/formats.md#app-builds-apk-aab-ipa).
 - **Redirects.** `type: "redirect"` turns a slug into a short link that answers an HTTP 301 at the server, where other hosts fall back to a JavaScript bounce. The target must be an absolute http(s) URL and cannot carry credentials, and the response is uncacheable, so repointing the slug takes effect on the next visit. Repoint one from its page in the dashboard, or with a `PUT`. Read the cost of running an open redirector on your domain first: [docs/formats.md](docs/formats.md#redirects).
 - **Embeddable.** A public artifact drops into any page as one `<iframe>`. The row menu writes the tag for you, pointing at `?raw=1` so the frame holds the artifact and not a second toolbar. Private and password-protected artifacts stay unembeddable on purpose, and the unlock prompt refuses to be framed at all. See [docs/embedding.md](docs/embedding.md).

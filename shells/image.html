@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<title>{{TITLE}}</title>
+{{SOCIAL}}
+<style>
+{{PAGE_CSS}}
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--wall); color: var(--ink); font-family: var(--sans); }
+  /* Nothing here is newer than Safari 15.4 or Chrome 100: this is a page a visitor gets. */
+  #stage { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; overflow: hidden; }
+  /* The margins center the picture and never cut off a large one that is scrolled. */
+  #zoom { position: relative; z-index: 1; flex: 1 1 auto; margin: auto; min-width: 0; min-height: 0; height: 100%; }
+  /* The whole picture first: a small one stays its own size. A clear part of it stands on white,
+     as on paper, so that dark lines stay readable on the dark wall. */
+  #picture { display: block; position: absolute; top: 0; right: 0; bottom: 0; left: 0; margin: auto; max-width: 100%; max-height: 100%; background: #fff; }
+  #zoom:focus-visible { outline: 3px solid var(--acc-t); outline-offset: -3px; }
+  .zoomable #zoom { cursor: zoom-in; }
+  /* Full size: the picture's own pixels, and the page scrolls both ways. */
+  .full #stage { overflow: auto; -webkit-overflow-scrolling: touch; }
+  .full #zoom { flex: 0 0 auto; height: auto; cursor: zoom-out; }
+  .full #picture { position: static; max-width: none; max-height: none; }
+  #failed { margin: auto; max-width: 34ch; padding: 32px 20px; text-align: center; color: var(--muted); font-size: 14px; line-height: 1.5; }
+</style>
+{{DRAFT_NOTICE}}</head>
+<body>
+  <div class="dk-loading" id="loading" role="status">
+    <span class="leaf" aria-hidden="true"></span>
+    <p>Opening the picture</p>
+    <span class="track" aria-hidden="true"></span>
+  </div>
+  <main id="stage">
+    <div id="zoom"><img id="picture" src="{{SRC}}" alt="{{ALT}}"></div>
+    <p id="failed" role="alert" hidden>This picture did not load. Reload the page to try again.</p>
+  </main>
+  <noscript><style>#loading { display: none; }</style></noscript>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var stage = document.getElementById('stage');
+      var zoom = document.getElementById('zoom');
+      var picture = document.getElementById('picture');
+      var loading = document.getElementById('loading');
+
+      function full() { return root.classList.contains('full'); }
+      // A picture that already shows every pixel has nothing to open up.
+      function larger() { return picture.naturalWidth > stage.clientWidth + 1 || picture.naturalHeight > stage.clientHeight + 1; }
+      function offer() {
+        if (!picture.naturalWidth) return;
+        var can = full() || larger();
+        root.classList.toggle('zoomable', can);
+        if (can) {
+          zoom.setAttribute('role', 'button');
+          zoom.setAttribute('tabindex', '0');
+          zoom.setAttribute('aria-pressed', String(full()));
+          zoom.setAttribute('aria-label', (full() ? 'Show the whole picture: ' : 'Show at full size: ') + picture.alt);
+        } else {
+          zoom.removeAttribute('role');
+          zoom.removeAttribute('tabindex');
+          zoom.removeAttribute('aria-pressed');
+          zoom.removeAttribute('aria-label');
+        }
+      }
+      // `at` is where the reader pressed, as a part of the picture, so that the same spot stays in view.
+      function set(on, at) {
+        root.classList.toggle('full', on);
+        offer();
+        if (!on) { stage.scrollLeft = 0; stage.scrollTop = 0; return; }
+        var x = at ? at.x : 0.5, y = at ? at.y : 0.5;
+        stage.scrollLeft = picture.offsetWidth * x - stage.clientWidth / 2;
+        stage.scrollTop = picture.offsetHeight * y - stage.clientHeight / 2;
+      }
+      // Where on the drawn picture a press landed. Inside its box, the picture keeps its shape.
+      function spot(e) {
+        var box = picture.getBoundingClientRect();
+        var shape = picture.naturalWidth / picture.naturalHeight;
+        var width = Math.min(box.width, box.height * shape), height = width / shape;
+        var x = (e.clientX - box.left - (box.width - width) / 2) / width;
+        var y = (e.clientY - box.top - (box.height - height) / 2) / height;
+        return { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) };
+      }
+      function toggle(e) {
+        if (!root.classList.contains('zoomable')) return;
+        set(!full(), e && e.clientX ? spot(e) : null);
+      }
+      zoom.addEventListener('click', toggle);
+      zoom.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+        if (e.key === 'Escape' && full()) set(false);
+      });
+      window.addEventListener('resize', offer);
+
+      function shown() { loading.hidden = true; offer(); }
+      function failed() {
+        loading.hidden = true;
+        zoom.hidden = true;
+        document.getElementById('failed').hidden = false;
+        // The file may have been replaced meanwhile. The newer draft notice checks on this.
+        window.dispatchEvent(new Event('focus'));
+      }
+      picture.addEventListener('load', shown);
+      picture.addEventListener('error', failed);
+      if (picture.complete) { if (picture.naturalWidth) shown(); else failed(); }
+    })();
+  </script>
+</body>
+</html>

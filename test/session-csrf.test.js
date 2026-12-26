@@ -7,6 +7,7 @@ import http from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { png as picture } from './helpers/pictures.js';
 import { startServer } from './helpers/server.js';
 
 const ADMIN = { username: 'csrf-admin', password: 'csrf-admin-password' };
@@ -83,7 +84,7 @@ test('cookie-authenticated API calls need the session CSRF token', async (t) => 
   assert.equal((await asSession(srv, bare, 'GET', '/api/artifacts/csrf-one/qr')).status, 200);
 
   // The preview is content a same-origin <img> + canvas could read, so it needs the token too.
-  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(16)]);
+  const png = picture();
   const put = (who) => fetch(`${srv.base}/api/artifacts/csrf-one/preview`, {
     method: 'PUT', body: png, headers: { Cookie: who.cookie, 'Content-Type': 'image/png', ...(who.csrf ? { 'X-Artifacts-Csrf': who.csrf } : {}) },
   });

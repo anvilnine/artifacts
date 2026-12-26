@@ -222,18 +222,26 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape') hideTip(); }, true)
 // ---------------------------------------------------------------------------------------------
 const DESKTOP_TYPES = { dmg: 'macOS disk image', pkg: 'macOS installer', msix: 'Windows package', deb: 'Linux package' };
 const TYPES = {
-  html: 'HTML', md: 'Markdown', jsx: 'React', tsx: 'React (TS)', bpmn: 'BPMN', pdf: 'PDF',
+  html: 'HTML', md: 'Markdown', jsx: 'React', tsx: 'React (TS)', bpmn: 'BPMN', pdf: 'PDF', image: 'Picture',
   redirect: 'Redirect', zip: 'Zipped site', apk: 'Android app', aab: 'Android bundle', ipa: 'iPhone app', ...DESKTOP_TYPES,
 };
 const VIS = { private: 'Private', password: 'Password', public: 'Public' };
 const APP_TYPES = new Set(['apk', 'aab', 'ipa', ...Object.keys(DESKTOP_TYPES)]);
 const TEXT_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn']);
-const TYPE_BY_EXT = { html: 'html', htm: 'html', jsx: 'jsx', tsx: 'tsx', md: 'md', markdown: 'md', bpmn: 'bpmn', pdf: 'pdf', zip: 'zip', ...Object.fromEntries([...APP_TYPES].map((t) => [t, t])) };
+// A picture's extensions, and what a file chooser asks a phone for.
+const PICTURE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
+const PICTURE_ACCEPT = [...PICTURE_EXTS.map((e) => '.' + e), 'image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+const TYPE_BY_EXT = { ...Object.fromEntries(PICTURE_EXTS.map((e) => [e, 'image'])), html: 'html', htm: 'html', jsx: 'jsx', tsx: 'tsx', md: 'md', markdown: 'md', bpmn: 'bpmn', pdf: 'pdf', zip: 'zip', ...Object.fromEntries([...APP_TYPES].map((t) => [t, t])) };
 const AUTO_PREVIEW_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'zip']);
 // The server's PDF cap (PDF_MAX_BYTES in lib/pdf.js). A bigger file never reaches it: base64
 // costs 4 bytes for every 3, so past about 7.5 MB the 10 MB JSON limit answers first, with an
 // error that mentions neither PDFs nor 7 MB.
 const PDF_MAX_BYTES = 7 * 1024 * 1024;
+// Pictures travel the same way, so they have the same cap (IMAGE_MAX_BYTES in lib/image.js).
+const IMAGE_MAX_BYTES = PDF_MAX_BYTES;
+// The types whose file is sent as base64 and compared byte by byte.
+const sentAsBase64 = (type) => type === 'pdf' || type === 'image';
+const typeMax = (type) => (sentAsBase64(type) ? PDF_MAX_BYTES : Infinity);
 const PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
 const SEGMENT_RE = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._,&+()'\u2019-]{0,63}$/u;
@@ -305,6 +313,7 @@ const prettyName = (name) => String(name).replace(/\.[^.]+$/, '').replace(/[-_]+
 // What the card prints in mono at the top: the slug with the extension the type implies.
 function fileName(a) {
   if (APP_TYPES.has(a.type)) return a.slug + '.' + a.type;
+  if (a.type === 'image' && a.image) return a.slug + '.' + a.image.kind;
   const ext = { html: '.html', jsx: '.jsx', tsx: '.tsx', md: '.md', bpmn: '.bpmn', pdf: '.pdf', zip: '/' }[a.type];
   return a.slug + (ext || '');
 }
@@ -1114,7 +1123,7 @@ function badCardImage(url) {
 // Mirrors previewReach() in lib/social.js: where link-preview tags appear for this file.
 function previewNote(a, frame) {
   if (a.type === 'redirect') return 'A redirect answers with a 301 and has no page, so a link preview never shows.';
-  if (a.type === 'md' || a.type === 'pdf' || a.type === 'bpmn' || APP_TYPES.has(a.type)) return 'Shows wherever the link is pasted.';
+  if (a.type === 'md' || a.type === 'pdf' || a.type === 'bpmn' || a.type === 'image' || APP_TYPES.has(a.type)) return 'Shows wherever the link is pasted.';
   const own = frame === undefined ? a.frame : frame;
   const framed = S.frame.enabled && (typeof own === 'boolean' ? own : S.frame.default);
   if (framed) return 'Shows in chat apps while the toolbar is on for this file.';

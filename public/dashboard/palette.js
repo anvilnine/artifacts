@@ -256,7 +256,10 @@ picks.onclick = (e) => {
 // What the file page shows: the stored picture, the page itself for HTML and Markdown, else the
 // drawing of its type. Other text files show how they start.
 function preview(a, into, signal) {
-  into.innerHTML = pagePicture(a);
+  // A heavy picture with no small copy yet is not fetched for a search result.
+  into.innerHTML = a.type === 'image' && !hasPicture(a) ? liveBox(a, miniature(a)) : pagePicture(a);
+  // A picture lies on the panel itself, with no sheet around it.
+  into.parentElement.classList.toggle('whole', a.type === 'image' && hasPicture(a));
   wirePreviews(into);
   // A thumbnail is too small for words.
   if (a.preview || LIVE_TYPES.has(a.type) || !TEXT_TYPES.has(a.type) || a.disabled || expired(a) || into.clientHeight < 100) return;
@@ -972,7 +975,7 @@ const linkOf = async (a) => (a.visibility === 'private' ? mintLink(a) : canonica
 const canDownloadDirect = (a) => a.type !== 'zip' && a.type !== 'redirect';
 async function directLink(a) {
   const u = new URL(await linkOf(a));
-  u.pathname = new URL(S.baseUrl).pathname.replace(/\/+$/, '') + '/a/' + a.slug + (a.type === 'pdf' ? '/file.pdf' : '/source');
+  u.pathname = new URL(S.baseUrl).pathname.replace(/\/+$/, '') + '/a/' + a.slug + (a.type === 'pdf' ? '/file.pdf' : a.type === 'image' && a.image ? '/file.' + a.image.kind : '/source');
   u.searchParams.set('download', '1');
   return u.href;
 }
@@ -1082,7 +1085,9 @@ async function restore(a, v, c) {
     return toast(message, { error: true });
   }
   await refresh();
-  toast('The version from ' + when + ' is back, at the same link.');
+  const back = 'The version from ' + when + ' is back, at the same link.';
+  if (r.data.note && bySlug(a.slug)?.alt) readyToast(back + ' ' + r.data.note, ALT_TOAST, () => openAlt(a.slug));
+  else toast([back, r.data.note].filter(Boolean).join(' '));
   if (still()) home();
 }
 

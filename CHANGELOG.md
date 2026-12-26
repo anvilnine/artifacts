@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Publish a picture.** PNG, JPEG, WebP and GIF are a format of their own, `image`, up to 7 MB: drop, choose or paste one, or send it through the API, CLI and MCP. A visitor sees the whole picture, and one tap shows it at full size. It has review links with answers, versions, and a field for what it shows. SVG is not taken. A server with `ALLOWED_TYPES` set takes pictures only once `image` is in the list. [Pictures](docs/formats.md#pictures).
+- **A photo published on its own does not tell where it was taken.** The location in a JPEG, PNG or WebP is removed at upload, with the camera maker's notes, without encoding the picture again, and the answer says so.
 - **Hear about an answer.** Set `EVENTS_URL` and the server sends a `POST` there when a client answers, with no title, link, name or words in it. Off when unset. [How to set it up](docs/configuration.md#events). Opening `#answers` while one new answer waits now opens that file.
 - **Two links, said clearly.** A file has **Copy live link** (was Copy link) and **Copy review link** (was Ask for an answer), also in the result of a publish, in a card's menu and in the command palette. The lines under the two buttons say what each gives: the latest version with no answers, or this version with answers until a date. A password file asks first, because a review link opens without the password.
 - **A client keeps their answer.** After sending, **Copy my answer** copies the title, the date of the version, the decision and the note, with no address in it. The client is told who can read the answer and that it does not replace a signature, and the owner is told beside a yes to get one if they need it.
@@ -14,7 +16,7 @@
 - **The client is asked what they think.** Beside the answer button: "What do you think?" and until which day, with the hour when the link ends before 6 PM where the client is. The version and the hour are behind the three dots. A link that takes no answers is called **Saved copy**.
 - The answer sheet asks "Add a note (optional)" after **Looks good** and "What should change?" after **Needs changes**. The sheet that drops into the fire after a yes has a tick on it.
 - On a phone the title of the file stands below **Answers**, and the hint about a signature is said once.
-- A picture that is refused says what to do: save it as a PDF.
+- On a server that does not take pictures, a picture that is refused says what to do: save it as a PDF.
 
 ## 1.10.0
 

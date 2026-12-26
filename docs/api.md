@@ -16,14 +16,14 @@ Both hold the address from `BASE_URL`, the accepted formats (`ALLOWED_TYPES`) an
 ## Routes
 
 ```
-POST   /api/artifacts        {ttl?, content, type: html|jsx|tsx|md|bpmn|pdf|redirect, slug?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → 201 {slug, url, visibility, revision}   [publish]
+POST   /api/artifacts        {ttl?, content, type: html|jsx|tsx|md|bpmn|pdf|image|redirect, slug?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → 201 {slug, url, visibility, revision}   [publish]
 POST   /api/artifacts/zip    raw zip body (?ttl=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=) → 201 {slug, url, files, visibility}   [publish]
 POST   /api/artifacts/app    raw .apk/.aab/.ipa/.dmg/.pkg/.msix/.deb body (?ttl=&type=&slug=&filename=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=&releaseNotes=) → 201 {slug, url, type, visibility, app, installCheck?}   [publish]
 PUT    /api/artifacts/:slug/zip  raw zip body (?ttl=) → 200 {slug, url, files, visibility}   [publish]
 PUT    /api/artifacts/:slug/app  raw build body, same query fields except slug: swaps the build, keeps the link → {slug, url, type, visibility, app, installCheck?}   [publish]
 POST   /api/artifacts/app/installable, PUT /api/artifacts/:slug/app/installable  the same, but an IPA or AAB that cannot install is a 422 and stores nothing   [publish]
 PUT    /api/artifacts/:slug  {content, type, expectedRevision?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → {slug, url, visibility, revision, updatedAt, previousUpdatedAt}   [publish]
-PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, releaseNotes?, visibility?, password?, rotateToken?, undo?, ttl?} → {slug, url, visibility, updatedAt, previousUpdatedAt, note?, linksRestored?}   [publish]
+PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, alt?, releaseNotes?, visibility?, password?, rotateToken?, undo?, ttl?} → {slug, url, visibility, updatedAt, previousUpdatedAt, note?, linksRestored?}   [publish]
 POST   /api/artifacts/:slug/duplicate  {slug?, title?, visibility?, password?, and the other publish fields} → 201 {slug, url, visibility}   [publish]
 GET    /api/artifacts/:slug/versions                  → {limit, versions, type, updatedAt, revision?}   [full]
 PATCH  /api/artifacts/:slug/versions {limit: 1..10}   → {limit, versions}   [full]
@@ -62,6 +62,7 @@ GET    /api/export           one zip with the original of every file, and files.
 POST   /api/downloads        {what: "everything" | "file" | "trash", slug?} → {url, expiresIn: 60}, a one-time address   [dashboard session]
 GET    /a/:slug/source       original uploaded source, text/plain (for a redirect, the stored target; for a pdf, the file as an attachment). `?download=1` sends any single file as an attachment
 GET    /a/:slug/file.pdf     a pdf artifact's file, application/pdf (?download=1 for an attachment; a falsy value renders inline)
+GET    /a/:slug/file.<ext>   a picture's file, ext png, jpg, webp or gif, with its image type (?download=1 for an attachment)
 GET    /a/:slug/<Name>-<version>.<ext>  an app build's file as an attachment; also at /a/:slug/app.<ext> (?t=<install token> on private/password builds)
 GET    /a/:slug/manifest.plist  an ipa's install manifest for itms-services (?t=<install token> on private/password builds)
 POST   /a/:slug/unlock       {password} → sets a per-slug unlock cookie (password mode only)
@@ -83,6 +84,7 @@ Semantics:
 - `type: "pdf"` takes the file base64-encoded in `content` (a `data:application/pdf;base64,` prefix and wrapped lines are both fine). Max 7 MB measured on the decoded bytes. Two checks on the decoded body, both a `400`: it has to start with `%PDF-`, and it has to carry `%%EOF` in its last 1 KB, which is what a truncated upload fails. Nothing beyond those two is parsed. `GET /a/:slug` is a viewer page around the browser's own PDF viewer, `GET /a/:slug/file.pdf` is the file, and `?download=1` on it sends the same bytes as an attachment. Full behavior in [PDF](formats.md#pdf).
 - `PUT` on a pdf must name `type`. Where any other artifact converts, a pdf would lose bytes the caller cannot rebuild from anything it holds, so it is a `400` instead. Pass `type: "pdf"` to send new bytes, or another type to convert the artifact and drop the file.
 - PDF viewer controls: the `pdf` field takes `{mode, download}`. `mode` is `standard` (the default), `presentation` or `minimal`; `download` is a boolean, `true` by default. A patch naming one key keeps the other, `{"pdf": null}` restores both defaults, and an unknown key or value is a `400`. So is `pdf` on an artifact that is not a pdf, on any route that takes it. A `PUT` that omits `pdf` keeps the stored settings, the way it keeps `tags` and `project`; `{"pdf": null}` on a `PUT` resets them too. `POST /api/artifacts/:slug/duplicate` inherits the source's settings and takes a `pdf` override in the body, validated the same way. An artifact left on both defaults stores nothing and shows no `pdf` field in the list. `download: false` is viewer-level only: `/a/:slug/file.pdf` still answers with the bytes. See [What "disable download" actually does](formats.md#what-disable-download-actually-does).
+- `type: "image"` takes a PNG, JPEG, WebP or GIF base64-encoded in `content`, up to 7 MB. The bytes decide the kind, and the answer to the list holds it as `image: {kind, width, height, bytes}`. Where a photo was taken is removed, and then the answer carries `note`. A `PUT` on a picture must name `type`. `PATCH {"alt": "..."}` says what it shows. Full behavior in [Pictures](formats.md#pictures).
 - App builds (`apk`, `aab`, `ipa` and [desktop packages](formats.md#desktop-packages)) go up as the raw file on `POST /api/artifacts/app`, with the other fields in the query string the way the zip endpoint takes them. Any `Content-Type` is accepted, because the server decides the type from what is inside the archive. `type` in the query is optional; a file that turns out to be a different kind of build is a `400` naming both, and so is a file that is not a build at all. For desktop packages, pass `filename=Tool-1.0.dmg` to use `Tool-1.0` as the title. The slug is the fallback. An explicit `title` takes precedence. The `app` field returns the size in bytes. For mobile builds, the title defaults to the app's name and `app` holds `name`, `id`, `version`, `build` and `size`, and `GET /api/artifacts` carries the full record read from the build (for an IPA, the provisioning profile's kind, team, expiry and device count, never the device ids). `type: "apk"` and the others on `POST /api/artifacts` are a `400` pointing at this endpoint. Full behavior, the install page and its tokens in [App builds](formats.md#app-builds-apk-aab-ipa).
 - `PUT /api/artifacts/:slug/app` swaps the build under an existing app artifact and keeps its slug, link, visibility, tags, project and title. Only the [automatic title](formats.md#desktop-packages) of a desktop package changes: it follows the `filename` you send with each build. Send `title` to set a custom title. Send `createdAt` from the artifact you mean to update, and the answer is a `409` if a different file has the address now. It is a `404` on a missing slug and a `400` on a slug that holds anything other than an app build. A JSON `PUT` on an app artifact must name `type`, for the same reason a pdf must: the build cannot be rebuilt from the request. Naming another type converts the artifact and deletes the build.
 - Release notes: `releaseNotes` is plain text of at most 4,000 characters, on app builds only. Send it in the query string with the build, or in a `PATCH` body, which suits long notes better. `null` or an empty string clears it. A new build without notes drops the old ones. The list returns them as `app.releaseNotes`, and each earlier build in `/versions` keeps its own.
@@ -319,7 +321,7 @@ A long line is shortened to the part that differs, with `…` at the cut. `␍` 
 comparison reads up to 1 MiB and 20,000 lines from each side and follows up to 1,000 changed lines.
 It returns up to 400 lines, and up to about 400 characters of each.
 
-`hunks` is `null` when the type changes and for PDFs and app builds. `type` and `size` describe the
+`hunks` is `null` when the type changes and for PDFs, pictures and app builds. `type` and `size` describe the
 version, and `live` holds the same two fields for the live file. `identical` is present when both
 have the same type and are not app builds. A live app build has no `revision`. Send the returned
 `live.updatedAt` as `updatedAt` with the restore instead, and a build uploaded since gives `409`.
@@ -389,8 +391,8 @@ never sees it. An empty string removes it. `latestExpiry` is the latest end this
 `null` for none.
 A browser that opened a pin keeps access for seven days after its last visit, or until the pin ends.
 
-- HTML, JSX, TSX, Markdown, BPMN and PDF only. ZIP sites, builds and redirects return `400`.
-- Download in the toolbar of a pinned PDF saves the pinned copy. The other types have no Download there.
+- HTML, JSX, TSX, Markdown, BPMN, PDF and pictures only. ZIP sites, builds and redirects return `400`.
+- Download in the toolbar of a pinned PDF or picture saves the pinned copy. The other types have no Download there.
 - The page shows the title the file had when you made the pin, also on an earlier version. Versions do not keep their own title.
 - Use a future ISO timestamp. Creation defaults to seven days or `CAP_TOKEN_MAX_TTL_DAYS` if shorter.
   An empty, past or over-limit date returns `400`. A pin always expires, even when the server allows permanent live links.
@@ -506,6 +508,8 @@ on as `previews: {auto: true|false}`.
   For HTML and ZIP pages, if Chromium stalls for 12 seconds, it gets up to 8 seconds to try
   again at normal speed.
 - An uploaded preview is never replaced by an automatic one. Delete it first.
+- An uploaded preview is checked as a [picture](formats.md#pictures) is: at most 100 megapixels, no location, nothing after the
+  picture. One that is cut off answers `400`.
 - Disabled and expired artifacts are skipped. pdf, redirect and app builds have no automatic
   preview; upload one. jsx, tsx and bpmn are skipped too when `PREVIEW_ALLOW_HOSTS` leaves out
   the CDN their viewer needs (see [deploying](deploy.md#automatic-preview-images)).

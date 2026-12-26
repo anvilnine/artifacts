@@ -84,6 +84,9 @@
 .pal-shot.pv { height: 224px; margin: 0; border-radius: var(--r-file); background: var(--paper); box-shadow: inset 0 0 0 1px var(--line); }
 .pal-sheet .pal-shot { clip-path: polygon(0 0, calc(100% - var(--s6)) 0, 100% var(--s6), 100% 100%, 0 100%); }
 .pal-sheet::after { content: ''; position: absolute; top: 0; right: 0; width: var(--s6); height: var(--s6); background: linear-gradient(to top right, var(--fold) calc(50% - .75px), var(--hair) calc(50% - .75px) 50%, transparent 50%); border-bottom-left-radius: var(--r-file); }
+.pal-sheet.whole { box-shadow: none; }
+.pal-sheet.whole::after { content: none; }
+.pal-sheet.whole .pal-shot.pv { clip-path: none; box-shadow: none; background: var(--well); }
 .pal-shot pre { margin: 0; padding: var(--s3); font: var(--t-code); white-space: pre-wrap; overflow-wrap: anywhere; }
 .pal-shot > .hint { padding: var(--s3); }
 .pal-side h3 { margin-top: var(--s4); font: var(--t-section); overflow-wrap: anywhere; }
