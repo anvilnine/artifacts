@@ -9,6 +9,12 @@
 - What a client or a tester reads shows dates as March 17, 2027.
 - In a hosted copy, the words about keys no longer mention a password, and the link to help is called **Common questions**.
 - A hosted copy opens light or dark as the service it came from did, until the owner chooses in the dashboard. See [sign-in from another service](docs/auth.md#sign-in-from-another-service).
+- **Each link says its own end.** **Share** is now **Share live link** and stands with the live link. Under each button: what the link gives and until when.
+- **One name for the review link.** The section on a file's page is **Review links and saved copies**, and no screen says "pinned link". The API and the docs still say pin.
+- **The client is asked what they think.** Beside the answer button: "What do you think?" and until which day. The version and the hour are behind the three dots. A link that takes no answers is called **Saved copy**.
+- The answer sheet asks "Add a note (optional)" after **Looks good** and "What should change?" after **Needs changes**. The sheet that drops into the fire after a yes has a tick on it.
+- On a phone the title of the file stands below **Answers**, and the hint about a signature is said once.
+- A picture that is refused says what to do: save it as a PDF.
 
 ## 1.10.0
 
