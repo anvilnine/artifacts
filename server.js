@@ -54,7 +54,7 @@ import { buildUniversalApk } from './lib/universal-apk.js';
 import { forgetsUploads, UPLOAD_ID_HEADER, uploadOf, uploadState, wrote } from './lib/uploads.js';
 import { prepareBpmn } from './lib/bpmn.js';
 import {
-  IMAGE_MAX_BYTES, LOCATION_NOTE, TOWN_NOTE, TYPED_NOTE, altStayedNote, imageKind, imageMime, parseAlt, parseImageContent, prepareImage, recordedKind,
+  IMAGE_MAX_BYTES, LOCATION_NOTE, TOWN_NOTE, TYPED_NOTE, altStayedNote, imageKind, imageMime, imageTooLarge, parseAlt, parseImageContent, prepareImage, recordedKind,
 } from './lib/image.js';
 import { createZipSites, siteRoot } from './lib/zip-site.js';
 import { readZipEntry } from './lib/zip-entry.js';
@@ -92,6 +92,7 @@ import {
 } from './lib/preview.js';
 import {
   PDF_MAX_BYTES,
+  pdfTooLarge,
   parsePdfContent,
   parsePdfSettings,
   pdfSettings,
@@ -1741,7 +1742,8 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   const ttlMs = capLifetime(input.ttl);
   const { content, title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf, alt } = input;
   const name = fileName(input.filename) || fileName(input.slug) || 'This file';
-  if (typeof content !== 'string' || !content.trim()) {
+  // A Buffer is a pdf or a picture sent as its own bytes.
+  if (Buffer.isBuffer(content) ? !content.length : typeof content !== 'string' || !content.trim()) {
     throw new ApiError(400, `${name} is empty. Choose a file with content and try again.`);
   }
   const current = replace ? await readToChange(finalSlug) : null;
@@ -4188,10 +4190,75 @@ app.get('/api/uploads', requireAuth('publish'), async (req, res) => {
   }
 });
 
-app.post('/api/artifacts', requireAuth('publish'), async (req, res, next) => {
+// A pdf and a picture may also go up as their own bytes, with the fields in the address, as a zip and an
+// app build do. A third less goes over the line than as base64 in JSON. The kinds this server takes are
+// named in X-Takes-Bytes on the list of files, so that a client knows before it sends.
+const BYTE_KINDS = {
+  image: { max: IMAGE_MAX_BYTES, types: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'], tooLarge: imageTooLarge },
+  pdf: { max: PDF_MAX_BYTES, types: ['application/pdf'], tooLarge: pdfTooLarge },
+};
+const saidType = (req) => (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+const sendsBytes = (req) => !req.is('application/json')
+  && (Object.hasOwn(BYTE_KINDS, req.query.type) || /^(image\/|application\/(pdf|octet-stream)$)/.test(saidType(req)));
+
+// The password of a file that is sent as its bytes. It comes in a header, because an address lands in the
+// logs of a proxy, percent-encoded as encodeURIComponent writes it, so that any character fits.
+const PASSWORD_HEADER = 'X-Artifact-Password';
+function headerPassword(req) {
+  const sent = req.get(PASSWORD_HEADER);
+  if (sent === undefined) return undefined;
   try {
-    const filename = req.body?.filename ?? req.query.filename;
-    res.status(201).json(await saveArtifact({ ...req.body, filename }, { keyId: req.principal.keyId, handsOut: byKey(req), upload: uploadFrom(req) }));
+    // A letter such as ä that comes as it is was read as other letters, and the file would not open with it.
+    if (/[^\x20-\x7e]/.test(sent)) throw new URIError('not encoded');
+    return decodeURIComponent(sent);
+  } catch {
+    throw new ApiError(400, `${PASSWORD_HEADER} must be percent-encoded, as encodeURIComponent writes it`);
+  }
+}
+
+// Everything that can be refused is refused before the file is read.
+function bytesBody(req, res, next) {
+  if (!sendsBytes(req)) return next();
+  const { type, filename, slug, password } = req.query;
+  if (!Object.hasOwn(BYTE_KINDS, type)) throw new ApiError(400, 'only a pdf and a picture go up as bytes: add type=pdf or type=image to the address', 'wrong_type');
+  if (password !== undefined) throw new ApiError(400, `send the password in the header ${PASSWORD_HEADER}, not in the address: addresses land in logs`);
+  headerPassword(req);
+  const kind = BYTE_KINDS[type];
+  const said = saidType(req);
+  if (said && said !== 'application/octet-stream' && !kind.types.includes(said)) {
+    throw new ApiError(400, `Content-Type "${said}" does not go with type=${type}. Send ${kind.types.join(', ')} or application/octet-stream.`, 'wrong_type');
+  }
+  limits.accept(type);
+  const length = declaredBodySize(req);
+  const name = fileName(filename) || fileName(req.params.slug ?? slug) || 'This file';
+  limits.acceptSize(length, kind.max, name);
+  if (length > kind.max) throw new ApiError(400, kind.tooLarge(name, length));
+  // The limit here is for a body that did not say its size.
+  express.raw({ type: () => true, limit: limits.uploadMax(kind.max) })(req, res, next);
+}
+
+// What a publish was sent: the fields of its JSON body, or those of its address beside the file itself.
+function publishInput(req) {
+  if (!sendsBytes(req)) return { ...req.body, filename: req.body?.filename ?? req.query.filename };
+  const { type, frame, pdf, expectedRevision } = req.query;
+  const file = Buffer.isBuffer(req.body) ? req.body : '';
+  // The bytes decide the kind of a picture. A Content-Type that says another one is a mistake.
+  const said = saidType(req);
+  const is = type === 'image' && file && imageKind(file);
+  if (is && said.startsWith('image/') && said !== imageMime(is)) {
+    throw new ApiError(400, `Content-Type says ${said} and the file is ${imageMime(is)}. Send application/octet-stream or the right one.`, 'wrong_type');
+  }
+  const input = { ...req.query, content: file, password: headerPassword(req) };
+  // An address holds only text.
+  if (frame === 'true' || frame === 'false') input.frame = frame === 'true';
+  if (expectedRevision === 'null') input.expectedRevision = null;
+  if (typeof pdf === 'string') try { input.pdf = JSON.parse(pdf); } catch {} // what is no object is refused as in JSON
+  return input;
+}
+
+app.post('/api/artifacts', requireAuth('publish'), bytesBody, async (req, res, next) => {
+  try {
+    res.status(201).json(await saveArtifact(publishInput(req), { keyId: req.principal.keyId, handsOut: byKey(req), upload: uploadFrom(req) }));
   } catch (err) {
     next(err);
   }
@@ -4271,10 +4338,9 @@ app.post('/api/artifacts/app/installable', requireAuth('publish'), accepts('app'
 app.put('/api/artifacts/:slug/app', requireAuth('publish'), accepts('app'), appBody, nextBuild(false));
 app.put('/api/artifacts/:slug/app/installable', requireAuth('publish'), accepts('app'), appBody, nextBuild(true));
 
-app.put('/api/artifacts/:slug', requireAuth('publish'), async (req, res, next) => {
+app.put('/api/artifacts/:slug', requireAuth('publish'), bytesBody, async (req, res, next) => {
   try {
-    const filename = req.body?.filename ?? req.query.filename;
-    res.json(await saveArtifact({ ...req.body, filename, slug: req.params.slug }, { replace: true, keyId: req.principal.keyId, handsOut: byKey(req), upload: uploadFrom(req) }));
+    res.json(await saveArtifact({ ...publishInput(req), slug: req.params.slug }, { replace: true, keyId: req.principal.keyId, handsOut: byKey(req), upload: uploadFrom(req) }));
   } catch (err) {
     next(err);
   }
@@ -5135,6 +5201,8 @@ app.post('/api/artifacts/:slug/duplicate', requireAuth('publish'), async (req, r
 
 app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
   try {
+    const bytes = Object.keys(BYTE_KINDS).filter((type) => limits.settings.types?.includes(type) ?? true);
+    if (bytes.length) res.set('X-Takes-Bytes', bytes.join(', '));
     const { tag, project, descendants, q, limit } = req.query;
     const opts = { feedback: hasScope(req.principal.scopes, 'publish'), owner: Boolean(req.principal.session) };
     if (typeof tag === 'string' && tag !== '') opts.tag = tag;
