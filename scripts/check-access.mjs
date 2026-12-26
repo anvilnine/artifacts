@@ -12,6 +12,7 @@ const ADMIN = { username: 'owner', password: 'owner-password-1234' };
 const fixture = (name) => new URL('../test/fixtures/' + name, import.meta.url);
 // One blank page, the least a viewer will draw.
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF');
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const DESK = { width: 1280, height: 800 };
 const PHONE = { width: 390, height: 844 };
 
@@ -425,6 +426,37 @@ const sections = {
       await visitor.context().close();
     }
     assert.deepEqual([...bad], []);
+  },
+
+  // A picture is only its name to somebody who cannot see it, so its owner is offered the words.
+  async 'picture-words'() {
+    const picture = { name: 'IMG_2041.png', mimeType: 'image/png', buffer: PNG };
+    const page = await open({ viewport: PHONE, hasTouch: true });
+    await signIn(page);
+    // The way a drop or the upload button publishes: chosen, and gone.
+    const send = async (files) => {
+      await page.setInputFiles('#quickIn', files);
+      await page.waitForSelector('#dDone[open] [data-tcopy]');
+      await page.waitForTimeout(400);
+    };
+    await send([picture]);
+    // Offered, not asked for: the focus is elsewhere.
+    assert.notEqual(await page.evaluate(() => document.activeElement.id), 'wordsNow');
+    await page.fill('#wordsNow', 'A violet dashboard with four cards');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => S.items.some((a) => a.alt === 'A violet dashboard with four cards'));
+    assert.equal(await page.locator('#wordsNow').count(), 0);
+    await page.evaluate(() => document.getElementById('dDone').close());
+    // Left empty, it goes when the owner goes on.
+    await send([{ ...picture, name: 'second.png', buffer: Buffer.concat([PNG, Buffer.from(' ')]) }]);
+    await page.click('#dDone [data-tcopy]');
+    assert.equal(await page.locator('#wordsNow').count(), 0);
+    await page.evaluate(() => document.getElementById('dDone').close());
+    // Several at once are told where, in one line.
+    await send([{ ...picture, name: 'third.png' }, { ...picture, name: 'fourth.png' }]);
+    assert.equal(await page.locator('#wordsNow').count(), 0);
+    assert.match(await page.innerText('#tickets'), /under Details/);
+    await page.context().close();
   },
 };
 

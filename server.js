@@ -678,14 +678,14 @@ function imageFileUrl(slug, kind) {
   return `/a/${slug}/file.${kind}`;
 }
 
-// The page of a picture. The words of the title stand for it until its owner says what it shows.
+// The page of a picture. Until its owner says what it shows, it says that nobody has, and names it.
 function buildImageHtml(meta, revision, fileUrl) {
   return fillShell(IMAGE_SHELL, {
     DRAFT_NOTICE: draftNotice(revision),
     ...frameBrandSlots(config.current.branding),
     TITLE: escapeHtml(meta.title || meta.slug),
     SOCIAL: pageSocial(meta),
-    ALT: escapeHtml(meta.alt || meta.title || meta.slug),
+    ALT: escapeHtml(meta.alt || `Picture without a description: ${meta.title || meta.slug}`),
     SRC: escapeHtml(fileUrl + (revision ? `?${REVISION_PARAM}=${revision}` : '')),
   });
 }
@@ -1739,7 +1739,7 @@ const JSON_MAX_BYTES = BUILT_IN.jsonBytes;
 
 async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false, handsOut = false, mark } = {}) {
   const ttlMs = capLifetime(input.ttl);
-  const { content, title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf } = input;
+  const { content, title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf, alt } = input;
   const name = fileName(input.filename) || fileName(input.slug) || 'This file';
   if (typeof content !== 'string' || !content.trim()) {
     throw new ApiError(400, `${name} is empty. Choose a file with content and try again.`);
@@ -1756,6 +1756,9 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   if (pdf !== undefined && type !== 'pdf') {
     throw new ApiError(400, 'pdf viewer settings only apply to a pdf artifact');
   }
+  // The words about a picture, sent along with it: the same check as PATCH.
+  if (alt !== undefined && type !== 'image') throw new ApiError(400, 'alt only applies to a picture', 'wrong_type');
+  const words = alt !== undefined ? parseAlt(alt) : undefined;
   if (visibility !== undefined && !VISIBILITIES.includes(visibility)) {
     throw new ApiError(400, 'visibility must be public, private, or password');
   }
@@ -1896,7 +1899,8 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     const { kind, width, height, turned } = picture;
     meta.image = { kind, width, height, bytes: body.length, ...(turned && { turned }) };
     // The words about the old picture are kept for the new one, so whoever sends it is told.
-    if (existing?.type === 'image' && meta.alt) note = [note, altStayedNote(meta.alt)].filter(Boolean).join(' ');
+    if (words !== undefined) meta.alt = words || undefined;
+    else if (existing?.type === 'image' && meta.alt) note = [note, altStayedNote(meta.alt)].filter(Boolean).join(' ');
   } else {
     delete meta.image;
     delete meta.alt;

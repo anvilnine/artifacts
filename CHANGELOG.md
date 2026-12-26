@@ -32,6 +32,7 @@
 - Tab goes from the chosen file in the library to its menu button, and the first time somebody arrives by keyboard a line says that arrows move between files.
 - At 300% and 400% zoom, and on a phone on its side, the answer sheet opens with the first choice in sight.
 - In the forced colours of Windows, every button and field of the dashboard and of a visitor's pages has an edge, and what is chosen is filled with the system's highlight.
+- After publishing a picture, one field asks **What does the picture show?**, for a client who cannot see it. It is offered once and goes away when you go on. Until it is filled in, the client hears "Picture without a description" and the title, not the title alone. `alt` sent with a new picture through the API is kept, not dropped.
 
 ## 1.10.0
 

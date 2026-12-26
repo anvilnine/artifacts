@@ -2908,6 +2908,14 @@ grep -qi '^Content-Disposition: attachment; filename="ci-pic.jpg"' "$PIC_DIR/hea
 curl -s "$BASE/a/ci-pic?raw=1" | grepq 'src="/a/ci-pic/file.jpg' || fail "the page of a picture does not show it"
 expect_code 404 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-pic/file.png")" "the file under another kind"
 expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" --data-binary "@$PIC_DIR/svg.json")" "an SVG as a picture"
+# A client hears that nobody described it. Words sent with a new picture are kept, as PATCH keeps them.
+curl -s "$BASE/a/ci-pic?raw=1" | grepq -F 'alt="Picture without a description: Smoke photo"' || fail "an undescribed picture does not say so"
+node -e 'const fs = require("fs"); const [from, to] = process.argv.slice(1); fs.writeFileSync(to, JSON.stringify({ ...JSON.parse(fs.readFileSync(from)), slug: "ci-pic-alt", visibility: "public", alt: "A blue boat" }))' "$PIC_DIR/next.json" "$PIC_DIR/alt.json"
+curl -s -X DELETE "$BASE/api/artifacts/ci-pic-alt" -H "$AUTH" > /dev/null
+curl -s -o /dev/null -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" --data-binary "@$PIC_DIR/alt.json"
+curl -s "$BASE/a/ci-pic-alt?raw=1" | grepq -F 'alt="A blue boat"' || fail "the words sent with a picture were dropped"
+curl -s -X DELETE "$BASE/api/artifacts/ci-pic-alt" -H "$AUTH" > /dev/null
+expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d '{"content":"<p>x</p>","alt":"A boat"}')" "a description on a page that is no picture"
 echo "ok: picture published, served as its bytes, without its place"
 
 # A review link keeps its copy, also after another kind of picture took its place.
