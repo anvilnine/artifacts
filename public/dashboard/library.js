@@ -304,6 +304,13 @@ function keepPlace(slugs) {
     });
   };
 }
+// A file that came back takes the focus, unless the person is writing or answering something by now.
+function focusCameBack(list) {
+  requestAnimationFrame(() => {
+    if (!isDesk(S.route) || qs('dialog[open]') || document.activeElement?.matches('input:not([type=checkbox]), textarea, select')) return;
+    titleLink(fileElements.get(list[0]?.slug))?.focus();
+  });
+}
 function loadErrorHtml() {
   return `<div class="empty-desk"><h2>Could not load your files</h2><p>${esc(S.loadError)}</p><button class="btn" type="button" data-reload>Try again</button></div>`;
 }

@@ -209,6 +209,14 @@ function route(initial) {
       requestAnimationFrame(() => requestAnimationFrame(() => { $('items').style.overflowAnchor = ''; }));
     }
     window.scrollTo(0, y);
+    // Back from a file: the focus returns to its card, in the place the person left.
+    const held = document.activeElement;
+    if (prev.name === 'file' && (!held || held === document.body || !held.getClientRects().length)) {
+      const card = titleLink(fileElements.get(prev.slug)) || $('main');
+      card.focus({ preventScroll: true });
+      const at = card.getBoundingClientRect();
+      if (at.bottom < 0 || at.top > innerHeight) card.scrollIntoView({ block: 'center' });
+    }
     announce(r.name === 'project' ? 'Project ' + pathLabel(r.path) : views.get(r.name)?.label || 'Library');
   }
 }

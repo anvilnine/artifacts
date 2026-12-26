@@ -383,6 +383,7 @@ async function restoreFiles(list, keep) {
     message: (done) => restoredWords(done),
   });
   if (S.route.name === 'trash') await loadTrash();
+  else if (ok) focusCameBack(list);
   return ok;
 }
 // Says what came back. When private links are dead, a new one is one press away.
@@ -547,6 +548,7 @@ function deleteLater(list) {
     for (const a of batch.list) { S.pendingDeletes.delete(a.slug); if (!bySlug(a.slug)) S.items.push(a); }
     deriveProjects();
     renderAll();
+    focusCameBack(batch.list);
     toast('Kept ' + fileNames(batch.list) + '.');
   }, { onLapse: () => { if (delBatch === batch) delBatch = null; sendDeletes(batch.list); } });
   delBatch = batch;

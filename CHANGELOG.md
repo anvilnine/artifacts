@@ -25,6 +25,7 @@
 - A screen reader hears "Copied." after **Copy link** and **Copy my answer** on a client's page.
 - The words on the password page grow with the letter size a reader has set in their browser.
 - A page opened from **Search or run** takes the focus to its title.
+- After **Undo** the focus is on the file that came back, and after **Back** it is on the file that was open, at the same place in the list.
 
 ## 1.10.0
 

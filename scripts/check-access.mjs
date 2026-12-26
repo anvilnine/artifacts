@@ -195,6 +195,31 @@ const sections = {
     await onTitle('Library');
     await page.context().close();
   },
+
+  // Undo and Back leave the focus on the file they are about, not nowhere.
+  async 'focus-back'() {
+    for (let i = 0; i < 16; i++) await publish('card-' + i, 'Card ' + i);
+    const page = await open();
+    await signIn(page);
+    const card = (slug) => page.locator(`#items [data-s="${slug}"] [data-stop]`);
+    const onCard = (slug) => page.waitForFunction((s) => document.activeElement.matches('[data-stop]') && document.activeElement.closest('[data-s]').dataset.s === s, slug);
+
+    await card('card-1').focus();
+    await page.evaluate(() => trashFiles([bySlug('card-1')]));
+    await card('card-1').waitFor({ state: 'detached' });
+    await page.keyboard.press('Control+z');
+    await onCard('card-1');
+
+    await card('card-2').focus();
+    const where = await page.evaluate(() => scrollY);
+    assert.ok(where > 0, 'the list was scrolled');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#vFile #dTitle');
+    await page.goBack();
+    await onCard('card-2');
+    assert.ok(Math.abs(await page.evaluate(() => scrollY) - where) < 4, 'the place in the list is kept');
+    await page.context().close();
+  },
 };
 
 const wanted = process.argv.slice(2).filter((n) => !n.startsWith('-'));
