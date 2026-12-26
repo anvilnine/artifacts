@@ -8,7 +8,7 @@ import AdmZip from 'adm-zip';
 
 import { parseReleaseNotes } from './lib/app-build.js';
 import { APP_TYPES, isAppType } from './lib/app-types.js';
-import { sweepOrphans, SWEEP_MIN_AGE_MS } from './lib/artifact-files.js';
+import { isBinary, sweepOrphans, SWEEP_MIN_AGE_MS } from './lib/artifact-files.js';
 import { brandingPatchFromFlags } from './lib/branding.js';
 import { previewReach } from './lib/social.js';
 import { PREVIEW_MAX_BYTES, PREVIEW_TYPES, sniffImageType } from './lib/preview.js';
@@ -415,7 +415,7 @@ function inferType(file) {
 
 // The API takes the bytes of a PDF or a picture as base64 in the same field as text uploads.
 function publishContent(bytes, type) {
-  return bytes.toString(type === 'pdf' || type === 'image' ? 'base64' : 'utf8');
+  return bytes.toString(isBinary(type) ? 'base64' : 'utf8');
 }
 
 function need(count, hint) {
