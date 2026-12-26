@@ -185,8 +185,10 @@ function route(initial) {
     for (let p = r.path; p; p = parentOf(p)) S.expanded.add(p);
   }
   if (r.name !== 'expiring') SOON.week = false;
-  if (r.name === 'file') endCheer();
+  // Good news stays when its own file is what opens, and goes when the person goes on from there.
+  if (r.name === 'file' ? !cheerIsFor(r.slug) : prev.name === 'file') endCheer();
   S.route = r;
+  placeCheer();
   S.hash = location.hash;
   routed = true;
   // An opened file goes before the card previews, and takes over the one already on its way.

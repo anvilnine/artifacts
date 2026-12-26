@@ -118,6 +118,22 @@ function unmarked() {
 }
 
 const sections = {
+  // From the email: the only answer's file opens, and the good news is still there to see.
+  async yes() {
+    const made = await publish('said-yes', 'Said yes', { visibility: 'private' });
+    await answer((await pin(made)).url, { decision: 'looks-good', name: 'Robin Client' });
+    const page = await open();
+    await signIn(page, '#answers');
+    await page.waitForSelector('#vFile #notesHead');
+    await page.waitForTimeout(500);
+    assert.ok(await page.isVisible('.cheer'), 'the good news left before it was seen');
+    assert.ok(!(await page.isVisible('.cheer a.btn')), 'the button leads to the page that is open');
+    await page.click('#vFile [data-part=crumbs] a');
+    await page.waitForSelector('.cheer', { state: 'detached' });
+    await page.context().close();
+    await api('POST', `/api/artifacts/${made.slug}/trash`, {});
+  },
+
   // A shared computer: the next person learns nothing from a session that ended.
   async 'sign-out'() {
     for (const [slug, how] of [['quarterly-plan', 'lost'], ['salary-sheet', 'out']]) {
