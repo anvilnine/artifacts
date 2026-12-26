@@ -365,6 +365,8 @@ curl -X POST https://artifacts.example.com/api/artifacts \
 - What follows the picture in the file is cut off, such as the video of a motion photo or the extra picture that some phones add for
   HDR screens. Blocks that no viewer draws from, such as maker data of other programs, are left out too.
 
+This holds for a picture published on its own: a photo inside a ZIP site or an HTML page keeps its location.
+
 A place written in words, such as a city in IPTC captions, stays. So does a place that you can see in the picture.
 
 The stored file is served with its exact `Content-Type`, `X-Content-Type-Options: nosniff` and a `sandbox` content policy.
@@ -372,7 +374,8 @@ The stored file is served with its exact `Content-Type`, `X-Content-Type-Options
 ### What the picture shows
 
 The title stands for the picture for somebody who cannot see it, until you write what it shows: on the file's page under
-**What does the picture show?**, or with `PATCH {"alt": "..."}`, up to 300 characters.
+**What does the picture show?**, or with `PATCH {"alt": "..."}`, up to 300 characters. What you wrote stays when you publish a
+new picture or bring a version back, and the answer's `note` says so.
 
 ### Cards
 

@@ -321,7 +321,7 @@ A long line is shortened to the part that differs, with `…` at the cut. `␍` 
 comparison reads up to 1 MiB and 20,000 lines from each side and follows up to 1,000 changed lines.
 It returns up to 400 lines, and up to about 400 characters of each.
 
-`hunks` is `null` when the type changes and for PDFs and app builds. `type` and `size` describe the
+`hunks` is `null` when the type changes and for PDFs, pictures and app builds. `type` and `size` describe the
 version, and `live` holds the same two fields for the live file. `identical` is present when both
 have the same type and are not app builds. A live app build has no `revision`. Send the returned
 `live.updatedAt` as `updatedAt` with the restore instead, and a build uploaded since gives `409`.
