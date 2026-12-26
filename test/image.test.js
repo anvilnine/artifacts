@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import zlib from 'node:zlib';
 
 import { parseImageContent, prepareImage, sniffImageType } from '../lib/image.js';
 import {
@@ -76,6 +77,16 @@ test('where a photo was taken is taken out, and its turn and copyright stay', ()
   assert.equal(prepareImage(webpExif).bytes[20], 0x08);
   const clean = jpeg({ extra: [exifSegment(exif({ gps: false }))] });
   assert.deepEqual(prepareImage(clean), { bytes: clean, kind: 'jpg', width: 4, height: 3, removedLocation: false });
+});
+
+test('a small file cannot make the server unpack or walk without end', () => {
+  const packed = pngChunk('zTXt', Buffer.concat([Buffer.from('Comment\0\0'), zlib.deflateSync(Buffer.alloc(1024 * 1024, 'a'))]));
+  const made = prepareImage(png({ extra: Array(9).fill(packed) }));
+  assert.equal(made.bytes.length, png().length + 4 * packed.length, 'four megabytes are unpacked, the rest is left out');
+  // A list of places with more entries than a camera writes is not walked: the block goes whole.
+  const crowded = exif();
+  crowded.writeUInt16LE(0xffff, crowded.readUInt32LE(crowded.indexOf(Buffer.from([0x25, 0x88])) + 8));
+  assert.ok(!says(prepareImage(jpeg({ extra: [exifSegment(crowded)] })).bytes).includes(COPYRIGHT));
 });
 
 test('a place is found where it hides, and EXIF that cannot be read goes whole', () => {
