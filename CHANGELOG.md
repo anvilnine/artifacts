@@ -13,6 +13,7 @@
 - `artifacts publish` and `deploy` warn when a file looks like a secret.
 - The CLI and the two tools that read from disk send pictures and PDFs as bytes when supported. Older servers still get base64. Website and app passwords move out of the address when the server accepts a password header.
 - Describe a picture with `--alt` in the CLI or `alt` in the four MCP publish and update tools. The answer tells you when location data was removed or the previous description stayed.
+- **Sign-in for MCP clients, off by default.** With `MCP_OAUTH=1`, Claude Code, Codex, Hermes Agent and T3 Code can ask for access and you allow it once on your own dashboard, without a key. The client renews it by itself for up to 90 days. It can publish, works on `/mcp` only and is one row under **Connect**, where you can end it. See [Sign-in for MCP clients](docs/auth.md#sign-in-for-mcp-clients).
 - Publish and copy requests with a non-text title return `400 invalid_request`. Older files with such a title show their slug on the page and in the library.
 - ZIP and app uploads accept passwords in `X-Artifact-Password`. The artifact list advertises support, and older clients can still send a password in the query string.
 - **Download everything** works on Node 22.0 and 22.1 too.
@@ -57,10 +58,8 @@
 
 ## 1.10.0
 
-- **Older phones can open and answer.** In Safari 15.4, Chrome 100 and Firefox 100 the menu stays shut until pressed, an answer is sent, a send that fails offers **Copy my answer**, and React pages and pinned copies draw.
-- **Mermaid 11.17.2.** The diagrams in Markdown pages use the version with the published security fixes. Older phones get 10.9.8, which has them too.
-- **A newer browser, said in words.** Before Safari 16.4 the dashboard says it needs a newer browser instead of staying grey, and signing in on Firefox 97 no longer reports a lost connection.
-- **Small phone layout fixes.** A list row and the end date on a card are no longer cut, the Copy and result buttons stay on one line, lines in a text box no longer touch, a long dialog keeps its title and close button in view, the tab strip shows that it goes on, and the bpmn.io mark can be read in the dark.
+A new dashboard, answers from clients without an account, and agents that connect with one command. Read
+"Before you upgrade" first.
 
 ### Before you upgrade
 
@@ -201,6 +200,10 @@
 
 ### Fixed
 
+- **Mermaid 11.17.2.** The diagrams in Markdown pages use the version with the published security fixes. Older phones get 10.9.8, which has them too.
+- **Older phones can open and answer.** In Safari 15.4, Chrome 100 and Firefox 100 the menu stays shut until pressed, an answer is sent, a send that fails offers **Copy my answer**, and React pages and pinned copies draw.
+- **A newer browser, said in words.** Before Safari 16.4 the dashboard says it needs a newer browser instead of staying grey, and signing in on Firefox 97 no longer reports a lost connection.
+- **Small phone layout fixes.** A list row and the end date on a card are no longer cut, the Copy and result buttons stay on one line, lines in a text box no longer touch, a long dialog keeps its title and close button in view, the tab strip shows that it goes on, and the bpmn.io mark can be read in the dark.
 - **A password says what it does not cover before you set it.** With pinned links on a file, the form says they keep opening without the password, and shows them.
 - Times in the sentences about a reviewer's link are written like every other time on the page.
 - A dashboard nobody has used for five minutes stops asking your server for the list, and catches up as soon as you return.
