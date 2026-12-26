@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Older phones can open and answer.** In Safari 15.4, Chrome 100 and Firefox 100 the menu stays shut until pressed, an answer is sent, a send that fails offers **Copy my answer**, and React pages and pinned copies draw.
+- **A newer browser, said in words.** Before Safari 16.4 the dashboard says it needs a newer browser instead of staying grey, and signing in on Firefox 97 no longer reports a lost connection.
 - **Small phone layout fixes.** A list row and the end date on a card are no longer cut, the Copy and result buttons stay on one line, lines in a text box no longer touch, a long dialog keeps its title and close button in view, the tab strip shows that it goes on, and the bpmn.io mark can be read in the dark.
 
 ### Before you upgrade
