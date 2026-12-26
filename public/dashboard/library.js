@@ -860,9 +860,25 @@ const titleLink = (el) => el && qs('[data-stop]', el);
 function syncStop(slug) {
   if (slug) stopSlug = slug;
   if (!(S.shown || []).includes(stopSlug)) stopSlug = S.shown?.[0] || '';
-  const now = titleLink(fileElements.get(stopSlug));
-  for (const link of qsa('#items [data-stop][tabindex="0"]')) if (link !== now) link.tabIndex = -1;
-  if (now) now.tabIndex = 0;
+  const row = fileElements.get(stopSlug);
+  // The chosen file's title, then its menu button: Tab goes from one to the other and on past the list.
+  const now = [titleLink(row), row && qs('[data-file-menu]', row)];
+  for (const el of qsa('#items :is([data-stop], [data-file-menu])[tabindex="0"]')) if (!now.includes(el)) el.tabIndex = -1;
+  for (const el of now) if (el) el.tabIndex = 0;
+}
+// A list that is one stop for Tab looks like one file, so whoever arrives by keyboard is told once how
+// to go on. The list is described by the same words.
+let tabbed = false;
+addEventListener('keydown', (e) => { if (e.key === 'Tab') tabbed = true; }, true);
+addEventListener('pointerdown', () => { tabbed = false; }, true);
+function sayKeys(row) {
+  if (!tabbed || store.get('dk-keys-said', '')) return;
+  store.set('dk-keys-said', '1');
+  const line = document.createElement('p');
+  line.className = 'keys-say';
+  line.setAttribute('aria-hidden', 'true');
+  line.textContent = $('filesKeys').textContent;
+  (qs('.sheet', row) || qs('td.t', row))?.append(line);
 }
 let here = null;
 const markHere = (row) => {
@@ -875,8 +891,12 @@ $('items').addEventListener('focusin', (e) => {
   const row = e.target.closest('[data-s]');
   markHere(row);
   if (row && row.dataset.s !== stopSlug) syncStop(row.dataset.s);
+  if (row && e.target.matches('[data-stop]')) sayKeys(row);
 });
-$('items').addEventListener('focusout', (e) => { if (!here?.contains(e.relatedTarget)) markHere(null); });
+$('items').addEventListener('focusout', (e) => {
+  if (!here?.contains(e.relatedTarget)) markHere(null);
+  if (!$('items').contains(e.relatedTarget)) qs('#items .keys-say')?.remove();
+});
 // The file one row up or down: the nearest across, in the next line of cards.
 function rowAway(shown, at, step) {
   const here = fileElements.get(shown[at]);
@@ -1135,9 +1155,9 @@ function renderLibrary() {
       const add = depthOf(r.path) < 4 ? `<button class="btn btn-ghost sm" type="button" data-newproj="${esc(r.path)}">${ic('folder-plus')}New sub-project</button>` : '';
       if (folders.length) html += `<div data-sec="folders"><div class="sec-label"><h2>Projects inside</h2>${add}</div><ul class="desk folders" aria-label="Projects inside">${folders.map(folderCardHtml).join('')}</ul></div><div class="sec-label" data-sec="fileslabel"><h2>Files</h2></div>`;
     }
-    html += `<ul class="desk files" aria-label="Files" data-sec="files"></ul>`;
+    html += `<ul class="desk files" aria-label="Files" aria-describedby="filesKeys" data-sec="files"></ul>`;
   } else {
-    html = `<div class="tbl-wrap" data-sec="files"><table class="tbl${r.name === 'room' ? ' tbl-room' : ''}"><caption class="sr">Files</caption><thead><tr><th class="c-pick"><label class="pick" title="Select all"><input type="checkbox" data-pickall aria-label="Select all files shown"></label></th><th>Name</th><th class="c-who">Who can open it</th><th class="c-proj">Project</th><th class="c-upd">Changed</th><th class="act"><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}</tbody></table></div>`;
+    html = `<div class="tbl-wrap" data-sec="files"><table class="tbl${r.name === 'room' ? ' tbl-room' : ''}" aria-describedby="filesKeys"><caption class="sr">Files</caption><thead><tr><th class="c-pick"><label class="pick" title="Select all"><input type="checkbox" data-pickall aria-label="Select all files shown"></label></th><th>Name</th><th class="c-who">Who can open it</th><th class="c-proj">Project</th><th class="c-upd">Changed</th><th class="act"><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}</tbody></table></div>`;
   }
   html += `<div data-sec="empty" hidden></div>`;
   box.innerHTML = html;

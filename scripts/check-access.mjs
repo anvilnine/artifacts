@@ -220,6 +220,44 @@ const sections = {
     assert.ok(Math.abs(await page.evaluate(() => scrollY) - where) < 4, 'the place in the list is kept');
     await page.context().close();
   },
+
+  // The list is one stop for Tab: its menu button must be within reach, and somebody has to say how to move.
+  async 'library-keys'() {
+    for (let i = 0; i < 3; i++) await publish('keys-' + i, 'Keys ' + i);
+    const page = await open();
+    await signIn(page);
+    const tabToFile = async () => {
+      for (let i = 0; i < 40; i++) {
+        await page.keyboard.press('Tab');
+        if (await page.evaluate(() => document.activeElement.matches('#items [data-s] [data-stop]'))) return;
+      }
+      assert.fail('Tab never reached a file');
+    };
+    const hints = () => page.locator('#items .keys-say').count();
+    await page.click('#items [data-s] .ttl >> nth=0', { trial: true });
+    await page.focus('#search');
+    await tabToFile();
+    assert.equal(await hints(), 1, 'the hint shows under the first file reached by keyboard');
+    assert.equal(await page.evaluate(() => document.querySelector('#items [aria-describedby]').getAttribute('aria-describedby') && document.getElementById('filesKeys').textContent), await page.innerText('#items .keys-say'));
+    await page.keyboard.press('Tab');
+    assert.match(await focused(page), /^File menu for /);
+    await page.keyboard.press('Tab');
+    assert.ok(!(await page.evaluate(() => !!document.activeElement.closest('#items'))), 'the next Tab leaves the list');
+    // Once for each browser.
+    await page.reload();
+    await page.waitForFunction(() => typeof S !== 'undefined' && S.loaded);
+    await page.focus('#search');
+    await tabToFile();
+    assert.equal(await hints(), 0);
+    await page.context().close();
+    // Never for a mouse or a finger.
+    const mouse = await open();
+    await signIn(mouse);
+    await mouse.click('#items [data-s] [data-file-menu] >> nth=0');
+    await mouse.keyboard.press('Escape');
+    assert.equal(await mouse.locator('#items .keys-say').count(), 0);
+    await mouse.context().close();
+  },
 };
 
 const wanted = process.argv.slice(2).filter((n) => !n.startsWith('-'));
