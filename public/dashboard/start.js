@@ -541,8 +541,12 @@ async function finishRun() {
     else fillRow(job.el, a, job.url, job.replaced, job.stays);
     const loads = !job.problem && loadsLine(job.loads);
     if (loads) job.el.insertAdjacentHTML('beforeend', `<p class="result-loads">${esc(loads)}</p>`);
-    // Before the link is copied: what the server took out of a photo.
-    if (job.note) (qs('.result-acts, .slip-acts', job.el) || job.el.lastElementChild).insertAdjacentHTML('beforebegin', `<p class="result-loads">${esc(job.note)}</p>`);
+    // Before the link is copied: what the server did to a picture.
+    if (job.note) {
+      const words = job.replaced && a.alt ? ` <a href="#a/${encodeURIComponent(a.slug)}" data-close data-alt>${ALT_WORDS}</a>` : '';
+      (qs('.result-acts, .slip-acts', job.el) || job.el.lastElementChild).insertAdjacentHTML('beforebegin', `<p class="result-loads">${esc(job.note)}${words}</p>`);
+      qs('[data-alt]', job.el)?.addEventListener('click', () => { S.showAlt = a.slug; });
+    }
     if (job.warn) job.el.insertAdjacentHTML('beforeend', `<p class="err" role="alert">${esc(job.warn)}</p>`);
   }
   // Several files share one place for the two lines, under the last of them.

@@ -413,16 +413,34 @@ function freshHtml(a) {
   const message = a.type === 'redirect' || linkShut(a) ? '' : `<button class="btn sm" type="button" data-act="message">${ic('note')}Copy a message</button>`;
   const ask = canAsk(a) ? `<button class="btn sm" type="button" data-act="ask">${ic('note')}${REVIEW_WORDS}${FILE.again ? ' for ' + esc(FILE.again) : ''}</button>` : '';
   const copy = FILE.copy && !linkShut(a) ? `<button class="btn sm" type="button" data-act="copy">${ic('copy')}${liveWords(a)}</button>` : '';
-  return `<div class="fresh" role="status"><p>${ic('check')}<b>${esc(FILE.fresh)}</b></p>${copy || message || ask ? `<div class="acts-row">${copy}${message}${ask}</div>` : ''}<button class="btn btn-ghost sm ib fresh-x" type="button" data-act="fresh-close" aria-label="Dismiss">${ic('x')}</button></div>`;
+  const words = altButton(a);
+  return `<div class="fresh" role="status"><p>${ic('check')}<b>${esc(FILE.fresh)}</b></p>${copy || message || ask || words ? `<div class="acts-row">${copy}${message}${ask}${words}</div>` : ''}<button class="btn btn-ghost sm ib fresh-x" type="button" data-act="fresh-close" aria-label="Dismiss">${ic('x')}</button></div>`;
+}
+// A new picture keeps the words written about the one before, so their field is one press away.
+const ALT_WORDS = 'Change the description';
+const ALT_TOAST = 'Change it'; // beside a sentence that names it, in the narrow room of a phone
+const altButton = (a) => (a.type === 'image' && a.alt ? `<button class="btn sm" type="button" data-act="alt">${ic('note')}${ALT_WORDS}</button>` : '');
+function focusAlt() {
+  const field = qs('#vFile [data-f=alt]');
+  if (!field) return false;
+  field.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' });
+  field.focus({ preventScroll: true });
+  return true;
+}
+function openAlt(slug) {
+  if (FILE.slug === slug && !$('vFile').hidden && focusAlt()) return;
+  S.showAlt = slug;
+  go('#a/' + encodeURIComponent(slug));
 }
 // After a revision for somebody who answered: what their link shows now, and which link to send.
 function revisedHtml(a, { link } = FILE.revised, says = FILE.fresh, own = true) {
   const ask = canAsk(a);
   const send = (act, words, icon, first) => `<button class="btn sm${first ? ' btn-blue' : ''}" type="button" data-act="${act}">${ic(icon)}${words}</button>`;
   const links = linkShut(a) ? '' : `<div class="acts-row">${ask ? send('send-review', REVIEW_WORDS, 'note', true) : ''}${send('send-live', liveWords(a), 'copy')}</div>`;
+  const words = own && altButton(a) ? `<div class="acts-row">${altButton(a)}</div>` : '';
   const then = link && !linkShut(a) ? `<p class="sent-link" role="status">${esc(link.said)}</p><div class="acts-row">${send('send-message', 'Copy a message', 'note')}</div>` : '';
   const close = own ? `<button class="btn btn-ghost sm ib fresh-x" type="button" data-act="fresh-close" aria-label="Dismiss">${ic('x')}</button>` : '';
-  return `<div class="fresh revised"${own ? ' id="freshResult" tabindex="-1"' : ''}><p role="status">${ic('check')}<b>${esc(says)}</b></p>${links}${then}${close}</div>`;
+  return `<div class="fresh revised"${own ? ' id="freshResult" tabindex="-1"' : ''}><p role="status">${ic('check')}<b>${esc(says)}</b></p>${links}${then}${words}${close}</div>`;
 }
 // What the links sent for earlier versions still show, or null when none stays behind.
 async function staysBehind(a) {
@@ -660,6 +678,9 @@ function paintFile(a) {
   // Buttons that a paused or closed server refuses look off and say why.
   if (typeof syncBlocked === 'function') syncBlocked();
   if (S.showFeedback === a.slug && Array.isArray(FILE.notes)) { S.showFeedback = ''; focusPart('notesHead'); }
+  // Once everything above the field is in, or it would be pushed out of view. After the page's own
+  // placing of the focus.
+  if (S.showAlt === a.slug && FILE.versions && FILE.pins && FILE.notes) { S.showAlt = ''; setTimeout(focusAlt); }
 }
 // A long title stops at three lines, with the rest one press away.
 function syncTitle() {
@@ -1343,7 +1364,6 @@ async function newVersion(a, dropped, to, asked, compare, check) {
 // be shown is not "live": the box at the top of its page says why.
 async function published(slug, message, warn, answer, asked, found) {
   if (answer && answer.shows === false) { message = ''; warn = 'Published, but it cannot be shown yet.' + (warn ? ' ' + warn : ''); }
-  if (answer && answer.note && message) message += ' ' + answer.note;
   await loadData();
   const live = bySlug(slug);
   if (live && S.previewsAuto) pollPreviews([slug], 0);
@@ -1361,6 +1381,9 @@ async function published(slug, message, warn, answer, asked, found) {
       if (behind) { message = message.replace(/,? at the same link\.$/, '.') + ' ' + behind.says; again = behind.again; after = again ? behind.after : ''; }
     }
   }
+  // What the server did to a picture, said after the rest so that the words above can be rewritten.
+  const note = answer?.note || '';
+  if (note && message) message += ' ' + note;
   FILE.key = '';
   if (FILE.slug === slug) { FILE.fresh = message; FILE.again = again; FILE.after = after; FILE.revised = revised; FILE.copy = !!found; FILE.pins = null; }
   renderAll();
@@ -1371,6 +1394,7 @@ async function published(slug, message, warn, answer, asked, found) {
     const said = readyToast(message.replace(/^Your version is live\./, () => '“' + labelOf(live || { slug }) + '” is live.'), liveWords(live || { slug }), () => copyLink(bySlug(slug)));
     addEventListener('hashchange', () => said.remove(), { once: true });
   }
+  else if (FILE.slug !== slug && note && live?.alt && !warn) readyToast(message, ALT_TOAST, () => openAlt(slug));
   else if (FILE.slug !== slug) toast([message, warn].filter(Boolean).join(' '), warn ? { error: true } : undefined);
   else if (warn) toast(warn, { error: true });
   else if (!revised) announce(message);
@@ -1855,6 +1879,7 @@ $('vFile').addEventListener('click', async (e) => {
   else if (act === 'copy-both') copyText(linkAndPassword(canonicalLink(a), FILE.password)).then((ok) => ok ? toast('Link and password copied, on two lines.') : copyByHand(linkAndPassword(canonicalLink(a), FILE.password), 'Link and password'));
   else if (act === 'title-full') { FILE.fullTitle = !FILE.fullTitle; repaint(); qs('#vFile [data-act=title-full]')?.focus(); }
   else if (act === 'message') copyMessageFor(a);
+  else if (act === 'alt') focusAlt();
   else if (act === 'fresh-close') { FILE.fresh = ''; FILE.revised = null; repaint(); qs('#dTitle')?.focus(); }
   else if (act === 'reload') reloadFile();
   else if (act === 'set-password') setPassword(a);

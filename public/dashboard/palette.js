@@ -1085,7 +1085,9 @@ async function restore(a, v, c) {
     return toast(message, { error: true });
   }
   await refresh();
-  toast('The version from ' + when + ' is back, at the same link.');
+  const back = 'The version from ' + when + ' is back, at the same link.';
+  if (r.data.note && bySlug(a.slug)?.alt) readyToast(back + ' ' + r.data.note, ALT_TOAST, () => openAlt(a.slug));
+  else toast([back, r.data.note].filter(Boolean).join(' '));
   if (still()) home();
 }
 

@@ -54,7 +54,7 @@ import { buildUniversalApk } from './lib/universal-apk.js';
 import { forgetsUploads, UPLOAD_ID_HEADER, uploadOf, uploadState, wrote } from './lib/uploads.js';
 import { prepareBpmn } from './lib/bpmn.js';
 import {
-  IMAGE_MAX_BYTES, LOCATION_NOTE, imageKind, imageMime, parseAlt, parseImageContent, prepareImage, recordedKind,
+  IMAGE_MAX_BYTES, LOCATION_NOTE, altStayedNote, imageKind, imageMime, parseAlt, parseImageContent, prepareImage, recordedKind,
 } from './lib/image.js';
 import { createZipSites, siteRoot } from './lib/zip-site.js';
 import { readZipEntry } from './lib/zip-entry.js';
@@ -1885,6 +1885,8 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   if (picture) {
     const { kind, width, height } = picture;
     meta.image = { kind, width, height, bytes: body.length };
+    // The words about the old picture are kept for the new one, so whoever sends it is told.
+    if (existing?.type === 'image' && meta.alt) note = [note, altStayedNote(meta.alt)].filter(Boolean).join(' ');
   } else {
     delete meta.image;
     delete meta.alt;
@@ -4459,8 +4461,8 @@ function versionAction(action) {
           await storeAppArtifact(bytes, slug, type, app, { releaseNotes, fileTitle, expectedRevision }, { replace: true, restoring: true });
         } else {
           const content = bytes.toString(isBinary(type) ? 'base64' : 'utf8');
-          const { revision, updatedAt, previousUpdatedAt, shows, problem } = await storeArtifact(slug, { type, content, expectedRevision }, { replace: true });
-          return { slug, type, revision, updatedAt, previousUpdatedAt, shows, problem };
+          const { revision, updatedAt, previousUpdatedAt, shows, problem, note } = await storeArtifact(slug, { type, content, expectedRevision }, { replace: true });
+          return { slug, type, revision, updatedAt, previousUpdatedAt, shows, problem, note };
         }
         return { slug, type };
       };

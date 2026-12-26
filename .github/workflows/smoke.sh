@@ -2900,8 +2900,9 @@ echo "ok: picture published, served as its bytes, without its place"
 # A review link keeps its copy, also after another kind of picture took its place.
 revision=$(curl -s "$BASE/api/artifacts/ci-pic/versions" -H "$AUTH" | node -pe 'JSON.parse(require("fs").readFileSync(0)).revision')
 link=$(curl -s -X POST "$BASE/api/artifacts/ci-pic/pins" -H "$AUTH" -H "$JSON" -d "{\"expectedRevision\":\"$revision\",\"feedback\":true}" | node -pe 'JSON.parse(require("fs").readFileSync(0)).url')
-code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pic" -H "$AUTH" -H "$JSON" --data-binary "@$PIC_DIR/next.json")
-expect_code 200 "$code" "replace a JPEG with a PNG"
+curl -s -o /dev/null -X PATCH "$BASE/api/artifacts/ci-pic" -H "$AUTH" -H "$JSON" -d '{"alt":"A red boat"}'
+replaced=$(curl -s -X PUT "$BASE/api/artifacts/ci-pic" -H "$AUTH" -H "$JSON" --data-binary "@$PIC_DIR/next.json")
+printf '%s' "$replaced" | grepq 'The description of the picture stayed: “A red boat”.' || fail "replace a JPEG with a PNG, the description unsaid: $replaced"
 expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-pic/file.png")" "the new picture"
 expect_code 404 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-pic/file.jpg")" "the old kind"
 pin_path="${link#*://*/}"; pin_path="/${pin_path%%\?*}"
