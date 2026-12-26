@@ -5606,7 +5606,7 @@ const countFailure = (publish) => publish.catch((err) => {
 });
 
 // Sent once, when a client connects. Say nothing about this one server here.
-const MCP_INSTRUCTIONS = `Dropkiln turns HTML, React, Markdown, BPMN diagrams and redirects into a page with a link.
+const MCP_INSTRUCTIONS = `Dropkiln turns HTML, React, Markdown, BPMN diagrams, pictures and redirects into a page with a link.
 
 - Publish only when asked, with visibility "private" unless the person wants other access.
 - To change a draft, take its slug from this conversation or find it with list_artifacts. If several fit, ask which one. Read it with get_artifact_source and send that revision to update_artifact as expectedRevision. Never publish a second copy instead.
@@ -5731,11 +5731,11 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
       _meta: CARD_META,
       title: 'Publish artifact',
       description:
-        'Publish HTML, JSX/TSX (a single React file that exports or mounts a component), Markdown or BPMN 2.0. Returns the share link (bare for public and password, with ?k= for private) and any JSX/TSX source warnings. A password link asks for the password: give the person the link and send the password separately. Omit slug for a random one. "redirect" makes a short link that answers 301. "pdf" takes base64, which fills your context, so prefer the artifacts CLI. For "bpmn", leave out the BPMNDiagram section and the server draws the layout.',
+        'Publish HTML, JSX/TSX (a single React file that exports or mounts a component), Markdown or BPMN 2.0. Returns the share link (bare for public and password, with ?k= for private) and any JSX/TSX source warnings. A password link asks for the password: give the person the link and send the password separately. Omit slug for a random one. "redirect" makes a short link that answers 301. "pdf" and "image" (a PNG, JPEG, WebP or GIF, no SVG) take base64, which fills your context, so prefer the artifacts CLI. Where a photo was taken is removed, and the result says so. For "bpmn", leave out the BPMNDiagram section and the server draws the layout.',
       annotations: writes({ destructive: false, idempotent: false, openWorld: true }),
       inputSchema: {
-        content: z.string().describe('Full source, the target URL for "redirect", or base64 bytes for "pdf"'),
-        type: z.enum(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'redirect']).default('html'),
+        content: z.string().describe('Full source, the target URL for "redirect", or base64 bytes for "pdf" and "image"'),
+        type: z.enum(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'image', 'redirect']).default('html'),
         slug: z
           .string()
           .optional()
@@ -5797,9 +5797,9 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
         // Optional rather than .default('html') the way publish_artifact has it: the server has
         // to tell "type omitted", which keeps the stored type, from "type html".
         type: z
-          .enum(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'redirect'])
+          .enum(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'image', 'redirect'])
           .optional()
-          .describe('Omit to keep the current type. Another type converts the artifact and deletes the files the old type owned. A pdf needs it on every update'),
+          .describe('Omit to keep the current type. Another type converts the artifact and deletes the files the old type owned. A pdf or a picture needs it on every update'),
         title: z.string().optional(),
         description: z
           .string()
@@ -6095,6 +6095,9 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
       }
       if (meta.type === 'pdf') {
         throw new ApiError(400, `a pdf is binary: download it with the CLI instead (artifacts source ${slug} -o file.pdf)`, 'wrong_type');
+      }
+      if (meta.type === 'image') {
+        throw new ApiError(400, `a picture is binary: download it with the CLI instead (artifacts source ${slug} -o file.${recordedKind(meta) ?? 'png'})`, 'wrong_type');
       }
       if (isAppType(meta.type)) {
         throw new ApiError(400, `an ${meta.type} is a binary app build: download it with the CLI instead (artifacts source ${slug} -o app.${meta.type})`, 'wrong_type');
