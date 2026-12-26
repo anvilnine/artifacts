@@ -15,12 +15,12 @@
 - The answer sheet asks "Add a note (optional)" after **Looks good** and "What should change?" after **Needs changes**. The sheet that drops into the fire after a yes has a tick on it.
 - On a phone the title of the file stands below **Answers**, and the hint about a signature is said once.
 - A picture that is refused says what to do: save it as a PDF.
-- **Older phones can open and answer.** In Safari 15.4, Chrome 100 and Firefox 100 the menu stays shut until pressed, an answer is sent, a send that fails offers **Copy my answer**, and React pages and pinned copies draw.
-- **Mermaid 11.17.2.** The diagrams in Markdown pages use the version with the published security fixes. Older phones get 10.9.8, which has them too.
-- **A newer browser, said in words.** Before Safari 16.4 the dashboard says it needs a newer browser instead of staying grey, and signing in on Firefox 97 no longer reports a lost connection.
 
 ## 1.10.0
 
+- **Older phones can open and answer.** In Safari 15.4, Chrome 100 and Firefox 100 the menu stays shut until pressed, an answer is sent, a send that fails offers **Copy my answer**, and React pages and pinned copies draw.
+- **Mermaid 11.17.2.** The diagrams in Markdown pages use the version with the published security fixes. Older phones get 10.9.8, which has them too.
+- **A newer browser, said in words.** Before Safari 16.4 the dashboard says it needs a newer browser instead of staying grey, and signing in on Firefox 97 no longer reports a lost connection.
 - **Small phone layout fixes.** A list row and the end date on a card are no longer cut, the Copy and result buttons stay on one line, lines in a text box no longer touch, a long dialog keeps its title and close button in view, the tab strip shows that it goes on, and the bpmn.io mark can be read in the dark.
 
 ### Before you upgrade

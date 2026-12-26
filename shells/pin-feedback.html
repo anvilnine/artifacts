@@ -200,11 +200,14 @@
   });
   note.addEventListener('input', () => { calm(); measure(); keep(); });
   name.addEventListener('input', keep);
-  // The choice and the words as one text: what the reader sends another way.
-  const answerText = () => [choices.find(c => c.dataset.decision === decision())?.textContent.trim(), note.value.trim()]
-    .filter(Boolean).join('\n\n');
+  const said = () => Boolean(decision() || note.value.trim());
+  // What both copy buttons give: the work, which version of it, the choice and the words. No address.
+  const asText = (choice, words) => [
+    form.dataset.title, 'Version of ' + $('pinDate').textContent,
+    choices.find(c => c.dataset.decision === choice)?.textContent.trim(), words.trim(),
+  ].filter(Boolean).join('\n');
   copy.addEventListener('click', async () => {
-    const text = answerText();
+    const text = asText(decision(), note.value);
     let done = true;
     try {
       await navigator.clipboard.writeText(text);
@@ -262,7 +265,7 @@
     // Refusals that leave a note with nowhere to go also offer to copy it.
     const refuse = (message, offerCopy) => {
       state.textContent = message;
-      copy.hidden = !offerCopy || !answerText();
+      copy.hidden = !offerCopy || !said();
     };
     let asked = false, timer;
     try {
@@ -287,7 +290,7 @@
         const word = choices.find(c => c.dataset.decision === mine.decision)?.textContent.trim();
         $('sentText').textContent = [word, mine.note.trim()].filter(Boolean).join('\n\n');
         sent.classList.toggle('yes', mine.decision === 'looks-good');
-        kept = [form.dataset.title, 'Version of ' + $('pinDate').textContent, word, mine.note.trim()].filter(Boolean).join('\n');
+        kept = asText(mine.decision, mine.note);
         receipt.textContent = 'Copy my answer';
         $('receiptState').textContent = '';
         form.hidden = true;
