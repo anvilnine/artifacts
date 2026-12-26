@@ -679,14 +679,14 @@ function imageFileUrl(slug, kind) {
   return `/a/${slug}/file.${kind}`;
 }
 
-// The page of a picture. The words of the title stand for it until its owner says what it shows.
+// The page of a picture. Until its owner says what it shows, it says that nobody has, and names it.
 function buildImageHtml(meta, revision, fileUrl) {
   return fillShell(IMAGE_SHELL, {
     DRAFT_NOTICE: draftNotice(revision),
     ...frameBrandSlots(config.current.branding),
     TITLE: escapeHtml(meta.title || meta.slug),
     SOCIAL: pageSocial(meta),
-    ALT: escapeHtml(meta.alt || meta.title || meta.slug),
+    ALT: escapeHtml(meta.alt || `Picture without a description: ${meta.title || meta.slug}`),
     SIZE: meta.image?.bytes ? `, ${formatBytes(meta.image.bytes)}` : '',
     SRC: escapeHtml(fileUrl + (revision ? `?${REVISION_PARAM}=${revision}` : '')),
   });
@@ -977,7 +977,7 @@ function buildFrameHtml(meta, rawUrl, revision, { pin, fileUrl, answerToken } = 
     MENU_DOWNLOAD: inBar ? '' : download,
     ABOUT_COPY: pin && answerToken ? pinAbout(pin) : '',
     PRIVATE: isPrivate ? `<div class="menu-note" id="private">${LOCK_ICON}<p><strong>Private link</strong>To open this on another device, use the link in the message you got. The address in your browser leaves the key out.</p></div>` : '',
-    COPY_BTN: isPrivate ? '' : `<button class="act" id="copy" type="button">${COPY_ICON}<span class="label" aria-live="polite">Copy link</span></button><button class="act" id="share" type="button" hidden>${SHARE_ICON}Share</button>`,
+    COPY_BTN: isPrivate ? '' : `<button class="act" id="copy" type="button">${COPY_ICON}<span class="label">Copy link</span></button><button class="act" id="share" type="button" hidden>${SHARE_ICON}Share</button>`,
     THEME_BTN: meta.type === 'md' || meta.type === 'bpmn'
       ? `<button class="act" id="theme" type="button" aria-label="Dark colors" aria-pressed="false">${MOON_ICON}${SUN_ICON}</button>`
       : '',
@@ -1741,7 +1741,7 @@ const JSON_MAX_BYTES = BUILT_IN.jsonBytes;
 
 async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false, handsOut = false, mark } = {}) {
   const ttlMs = capLifetime(input.ttl);
-  const { content, title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf } = input;
+  const { content, title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf, alt } = input;
   const name = fileName(input.filename) || fileName(input.slug) || 'This file';
   // A Buffer is a pdf or a picture sent as its own bytes.
   if (Buffer.isBuffer(content) ? !content.length : typeof content !== 'string' || !content.trim()) {
@@ -1759,6 +1759,9 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   if (pdf !== undefined && type !== 'pdf') {
     throw new ApiError(400, 'pdf viewer settings only apply to a pdf artifact');
   }
+  // The words about a picture, sent along with it: the same check as PATCH.
+  if (alt !== undefined && type !== 'image') throw new ApiError(400, 'alt only applies to a picture', 'wrong_type');
+  const words = alt !== undefined ? parseAlt(alt) : undefined;
   if (visibility !== undefined && !VISIBILITIES.includes(visibility)) {
     throw new ApiError(400, 'visibility must be public, private, or password');
   }
@@ -1899,7 +1902,8 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
     const { kind, width, height, turned } = picture;
     meta.image = { kind, width, height, bytes: body.length, ...(turned && { turned }) };
     // The words about the old picture are kept for the new one, so whoever sends it is told.
-    if (existing?.type === 'image' && meta.alt) note = [note, altStayedNote(meta.alt)].filter(Boolean).join(' ');
+    if (words !== undefined) meta.alt = words || undefined;
+    else if (existing?.type === 'image' && meta.alt) note = [note, altStayedNote(meta.alt)].filter(Boolean).join(' ');
   } else {
     delete meta.image;
     delete meta.alt;

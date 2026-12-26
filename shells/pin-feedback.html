@@ -19,6 +19,7 @@
       <button class="main-btn" id="answerSend" type="submit">Send answer</button>
       <p class="send-state" id="answerState" role="status"></p>
       <button class="line-btn" id="answerCopy" type="button" hidden>Copy my answer</button>
+      <p class="dk-said" id="copySaid" role="status"></p>
     </div>
   </form>
   <div class="sent" id="answerSent" hidden>
@@ -37,6 +38,8 @@
 <noscript><style>#answerOpen { display: none !important; }</style></noscript>
 <style>
   .answer {
+    /* Positioned, so what is hidden inside it cannot stretch the page. */
+    position: relative;
     flex: 0 0 auto; display: flex; flex-direction: column; gap: var(--s3); overflow: auto; overscroll-behavior: contain;
     max-height: 72%; padding: var(--s2) var(--s4) 0; scroll-padding-bottom: 6rem;
     background: var(--paper); border-top: 1px solid var(--hair);
@@ -60,6 +63,10 @@
   .choice:hover { background: var(--hover); }
   .choice[aria-pressed="true"] { box-shadow: inset 0 0 0 2.5px var(--acc-t); color: var(--acc-t); }
   .choice[aria-pressed="true"]::before { content: '✓'; }
+  @media (forced-colors: active) {
+    .choice { border: 1px solid ButtonText; }
+    .choice[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  }
   .answer label { margin: var(--s3) 0 var(--s1); font-weight: 600; }
   /* 16px or more, or iOS zooms the page when the field takes focus. */
   .answer textarea {
@@ -81,6 +88,12 @@
   .send-row { position: sticky; bottom: 0; display: flex; flex-direction: column; margin-top: var(--s2); padding: var(--s2) 0 max(var(--s3), env(safe-area-inset-bottom)); background: var(--paper); }
   /* While a phone keyboard is up there is little room, and the sheet takes all of it. */
   .keyboard .answer { max-height: 100%; }
+  /* Little height, as at 400% zoom or on a phone on its side: the sheet takes all of it, and Send
+     stays in its place at the end instead of lying over the choices. */
+  @media (max-height: 500px) {
+    .answer { max-height: 100%; }
+    .send-row { position: relative; }
+  }
   .send-state { margin: var(--s2) 0 0; }
   .send-state:empty { margin: 0; }
   #answerCopy { margin-top: var(--s2); }
@@ -157,8 +170,18 @@
     document.body.classList.toggle('answering', on);
     open.setAttribute('aria-expanded', String(on));
     fit();
-    if (on) (to || (form.hidden ? $('sentTitle') : choices[0])).focus({ preventScroll: true });
-    else open.focus({ preventScroll: true });
+    if (!on) return open.focus({ preventScroll: true });
+    const first = to || (form.hidden ? $('sentTitle') : choices[0]);
+    first.focus({ preventScroll: true });
+    reveal(first);
+  }
+  // Brings what has the focus into sight by scrolling the sheet, never the page behind it.
+  function reveal(el) {
+    const foot = form.querySelector('.send-row');
+    const under = !form.hidden && getComputedStyle(foot).position === 'sticky' ? foot.offsetHeight : 0;
+    // With room under it for the ring around it.
+    const over = el.getBoundingClientRect().bottom + 8 - (panel.getBoundingClientRect().bottom - under);
+    if (over > 0) panel.scrollTop += over;
   }
   function again() {
     receipt.textContent = 'Copy my answer';
@@ -225,7 +248,9 @@
       if (!done) note.select();
     }
     copy.textContent = done ? 'Copied' : 'Select your words and copy them';
-    setTimeout(() => { copy.textContent = 'Copy my answer'; }, 2000);
+    // A button that has the focus is mostly not read again when its words change.
+    $('copySaid').textContent = done ? 'Copied.' : 'Select your words and copy them.';
+    setTimeout(() => { copy.textContent = 'Copy my answer'; $('copySaid').textContent = ''; }, 2000);
   });
 
   receipt.addEventListener('click', async () => {
@@ -249,6 +274,7 @@
       }
     }
     receipt.textContent = 'Copied';
+    $('receiptState').textContent = 'Copied.';
   });
 
   form.addEventListener('submit', async e => {

@@ -539,6 +539,8 @@ function focusAfterToast() {
 
 function toast(msg, opts) {
   opts = opts || {};
+  // Signed out, a late answer to an earlier press would name a file to whoever sits here now.
+  if (document.body.dataset.state === 'lock') return;
   if (opts.action) return undoToast(msg, opts.action, opts);
   placeToasts();
   const t = $('toast');
@@ -614,7 +616,12 @@ addEventListener('keydown', (e) => {
   e.preventDefault();
   rows[rows.length - 1]._done('undo');
 });
-function announce(msg) { $('live').textContent = ''; setTimeout(() => { $('live').textContent = msg; }, 30); }
+let announcing;
+function announce(msg) {
+  $('live').textContent = '';
+  clearTimeout(announcing);
+  announcing = setTimeout(() => { if (document.body.dataset.state !== 'lock') $('live').textContent = msg; }, 30);
+}
 
 function fallbackCopy(text) {
   const ta = document.createElement('textarea');

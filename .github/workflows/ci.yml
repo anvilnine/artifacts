@@ -17,6 +17,19 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # What somebody meets who cannot see the screen, uses no mouse or needs big letters. In the runner's
+  # own Chrome, so nothing is downloaded.
+  access:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/check-access.mjs
+
   smoke:
     runs-on: ubuntu-latest
     env:

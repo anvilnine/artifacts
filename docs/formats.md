@@ -386,8 +386,8 @@ The stored file is served with its exact `Content-Type`, `X-Content-Type-Options
 
 ### What the picture shows
 
-The title stands for the picture for somebody who cannot see it, until you write what it shows: on the file's page under
-**What does the picture show?**, or with `PATCH {"alt": "..."}`, up to 300 characters. What you wrote stays when you publish a
+Somebody who cannot see the picture hears "Picture without a description" and the title, until you write what it shows: after
+publishing, on the file's page under **What does the picture show?**, or as `alt` with the upload or a `PATCH`, up to 300 characters. What you wrote stays when you publish a
 new picture or bring a version back, and the answer's `note` says so.
 
 ### Cards

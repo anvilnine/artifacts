@@ -214,6 +214,14 @@ function route(initial) {
       requestAnimationFrame(() => requestAnimationFrame(() => { $('items').style.overflowAnchor = ''; }));
     }
     window.scrollTo(0, y);
+    // Back from a file: the focus returns to its card, in the place the person left.
+    const held = document.activeElement;
+    if (prev.name === 'file' && (!held || held === document.body || !held.getClientRects().length)) {
+      const card = titleLink(fileElements.get(prev.slug)) || $('main');
+      card.focus({ preventScroll: true });
+      const at = card.getBoundingClientRect();
+      if (at.bottom < 0 || at.top > innerHeight) card.scrollIntoView({ block: 'center' });
+    }
     announce(r.name === 'project' ? 'Project ' + pathLabel(r.path) : views.get(r.name)?.label || 'Library');
   }
 }
@@ -524,28 +532,34 @@ async function stillConnected() {
   const said = names.length > 3 ? names.length + ' computers' : names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
   return ' ' + said.replace(/^./, (c) => c.toUpperCase()) + (names.length === 1 ? ' stays' : ' stay') + ' connected. Remove a computer on Connect.';
 }
+// Signing out starts the page again from nothing, at the bare address: the lists, the file that was
+// open and whatever was typed go with it.
+function leave(note) {
+  if (note) { try { sessionStorage.setItem('dk-lock-note', note); } catch {} }
+  SETUP = false;
+  CSRF = '';
+  forgetUploads();
+  showLock(note);
+  location.replace(location.pathname);
+}
 async function signOut() {
   const ok = await confirmDlg('Sign out everywhere?', 'This signs out every browser you are signed in on, this one too. Your links keep working.' + await stillConnected(), 'Sign out');
   if (!ok) return;
+  // A delete still waiting on its Undo goes now: afterwards there is nobody to send it.
+  await flushDeletes(() => true);
   // No answer means nothing was revoked; a failed answer still cleared this browser's cookie.
   const r = await api('POST', '/api/auth/logout');
   if (r.status === 0) return toast(NO_CONNECTION, { error: true });
-  forgetUploads();
-  SETUP = false;
-  showLock(r.ok ? '' : 'Signed out here, but the other devices could not be signed out. Sign in and try again.');
+  leave(r.ok ? '' : 'Signed out here, but the other devices could not be signed out. Sign in and try again.');
 }
 $('logout').addEventListener('click', signOut);
 async function signOutHere(button) {
   const done = busy(button, 'Signing out…');
+  await flushDeletes(() => true);
   const r = await api('POST', '/api/auth/logout', { here: true });
   done();
   if (!r.ok) return toast(r.status === 0 ? NO_CONNECTION : 'Sign out failed. Try again.', { error: true });
-  forgetUploads();
-  SETUP = false;
-  CSRF = '';
-  $('pwForm').reset();
-  $('pwFoot').hidden = true;
-  showLock('');
+  leave('');
 }
 function accountMenu(anchor) {
   const cfg = S.cfg || {};

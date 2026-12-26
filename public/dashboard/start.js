@@ -554,6 +554,8 @@ async function finishRun() {
       qs('[data-alt]', job.el)?.addEventListener('click', () => { S.showAlt = a.slug; });
     }
     if (job.warn) job.el.insertAdjacentHTML('beforeend', `<p class="err" role="alert">${esc(job.warn)}</p>`);
+    // Several pictures are told where the words go, in one line under them all (saySeveral).
+    if (!job.problem && a.type === 'image' && !a.alt) alone ? offerWords(job.el, a) : (job.el.undescribed = true);
   }
   saySeveral();
   const every = (key) => failed.every((j) => j[key]);
@@ -829,8 +831,37 @@ function saySeveral() {
   });
   const box = document.createElement('div');
   box.className = 'result-shared';
+  if (rows.some((el) => el.undescribed)) all.push('To say what a picture shows, for a client who cannot see it, open it and look under Details.');
   box.innerHTML = all.map((words) => `<p>${esc(words)}</p>`).join('') + (facts.some((f) => f.two) ? hearsLine() : '');
   if (box.innerHTML) $('tickets').append(box);
+}
+// A picture nobody has described is only a name to somebody who cannot see it. Its owner is offered the
+// words here, once: they are not asked for, and the field goes with the sheet.
+function offerWords(el, a) {
+  const form = document.createElement('form');
+  form.className = 'result-words';
+  form.noValidate = true;
+  form.innerHTML = `<label for="wordsNow">What does the picture show?</label><p class="hint" id="wordsNowSays">Read out to a client who cannot see it.</p>
+    <div class="with-btn"><input type="text" id="wordsNow" maxlength="300" autocomplete="off" aria-describedby="wordsNowSays"><button class="btn" type="submit">Save</button></div><p class="err" role="alert"></p>`;
+  // Last, so nothing above it moves and the links stay the first thing to press.
+  el.append(form);
+  const input = qs('input', form);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const alt = input.value.trim();
+    if (!alt) return input.focus();
+    const done = busy(qs('button', form), 'Saving…');
+    const r = await api('PATCH', fileApi(a), { alt });
+    done();
+    if (!r.ok) { qs('.err', form).textContent = errText(r, 'Could not save. Try again.'); return; }
+    const live = bySlug(a.slug);
+    if (live) live.alt = alt;
+    const held = form.contains(document.activeElement);
+    form.innerHTML = '<p class="hint">Saved. A client who cannot see the picture hears it.</p>';
+    announce('Description saved.');
+    if (held) qs('[data-tcopy]', el)?.focus({ preventScroll: true });
+  });
+  $('dDone').addEventListener('closed', () => form.remove(), { once: true });
 }
 // A published page that cannot be shown: what is wrong, and the way to put it right.
 function fillBroken(el, a, mintedUrl, problem, alone) {

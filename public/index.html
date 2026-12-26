@@ -211,7 +211,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
     <div class="lift" id="lockCard"><div class="lift-in">
       <div class="lock-brand">{{MARK}}<span class="wm" data-product>{{PRODUCT}}</span></div>
       <div class="lock-wait" aria-hidden="true"><span class="skel-line"></span><span class="skel-line"></span><span class="skel-line"></span></div>
-      <h1 id="lockTitle">Sign in</h1>
+      <h1 id="lockTitle" tabindex="-1">Sign in</h1>
       <p class="sub" id="lockSub">Your files, links and keys live on this server.</p>
       <p class="own" id="lockOwn" hidden>No admin exists yet. Whoever finishes this form first owns this server, so do it now.</p>
       <form id="lockForm" novalidate>
@@ -332,6 +332,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
             <button class="btn" type="button" id="bMore" aria-label="More actions" aria-haspopup="menu" aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg><span>More</span></button>
             <button class="btn ib" type="button" id="bClear" aria-label="Clear selection"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
           </div>
+          <p id="filesKeys" hidden>Arrows move between files. Shift F10 opens the menu.</p>
           <div id="items"><p class="sr" role="status">Loading your files…</p><ul class="desk" aria-hidden="true"><li class="skel"></li><li class="skel"></li><li class="skel"></li><li class="skel"></li><li class="skel"></li><li class="skel"></li><li class="skel"></li><li class="skel"></li></ul></div>
         </div>
       </section>
@@ -359,7 +360,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
       <!-- FILE DETAIL -->
       <section class="view" id="vTrash" hidden>
         <div class="page-head"><div><h1 tabindex="-1">Trash</h1><p>Links stop working in Trash. Undo within 10 minutes keeps the links you sent. Restore within 30 days to keep the address.</p></div><div class="head-acts"><button class="btn btn-danger" type="button" id="emptyTrash" hidden><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Empty Trash</button></div></div>
-        <div id="trashList" class="panel" aria-live="polite"></div>
+        <div id="trashList" class="panel"></div>
       </section>
       <section class="view" id="vFile" hidden><nav class="crumbs" aria-label="Breadcrumb"><a href="#library">Library</a></nav><div class="skel file-skel"></div></section>
 
