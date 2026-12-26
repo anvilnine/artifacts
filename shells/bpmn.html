@@ -15,12 +15,15 @@
     --bar-bg: var(--paper); --bar-fg: var(--ink); --bar-muted: var(--muted); --bar-border: var(--hair); --bar-hover: var(--hover);
     /* The diagram's own colours, handed to the renderer rather than read from CSS. */
     --shape-fill: #ffffff; --shape-stroke: #0c0b15; --shape-label: #0c0b15; --page-bg: #faf9fa;
+    /* The colour of the bpmn.io mark. Its form, link and place stay as the viewer draws them. */
+    --mark: #404040;
   }
   @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) { --shape-fill: #201f37; --shape-stroke: #d7d5e7; --shape-label: #f0eff7; --page-bg: #0c0b15; }
+    :root:not([data-theme="light"]) { --shape-fill: #201f37; --shape-stroke: #d7d5e7; --shape-label: #f0eff7; --page-bg: #0c0b15; --mark: #d7d5e7; }
   }
-  :root[data-theme="dark"] { --shape-fill: #201f37; --shape-stroke: #d7d5e7; --shape-label: #f0eff7; --page-bg: #0c0b15; }
+  :root[data-theme="dark"] { --shape-fill: #201f37; --shape-stroke: #d7d5e7; --shape-label: #f0eff7; --page-bg: #0c0b15; --mark: #d7d5e7; }
   * { box-sizing: border-box; }
+  .bjs-powered-by { color: var(--mark) !important; }
   html, body { margin: 0; height: 100%; }
   body {
     background: var(--page-bg); color: var(--bar-fg);

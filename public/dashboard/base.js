@@ -22,7 +22,18 @@ const store = {
 let CSRF = document.querySelector('meta[name="artifacts-csrf"]')?.content || '';
 const csrfHeader = () => ({ 'X-Artifacts-Csrf': CSRF });
 
+// Missing before Firefox 100 and Chrome 103, where every read below would report no connection.
+AbortSignal.timeout ||= (ms) => { const stop = new AbortController(); setTimeout(() => stop.abort(), ms); return stop.signal; };
+
 const READ_WAIT = 45000;
+// Requests of the person's that are out. The card previews wait for none (library.js).
+let lineBusy = 0;
+// The first lines of the page asked for what it needs first (index.html). Each answer is taken
+// once; one that was lost on the way is asked for again.
+function answerOf(url, ask) {
+  const early = globalThis.EARLY?.take(url);
+  return early ? early.catch(ask) : ask();
+}
 // The one sentence for a request that got no answer. An upload has its own: it may have arrived.
 const NO_CONNECTION = 'No connection. Nothing was changed. Try again.';
 const UNCONFIRMED = 'We could not confirm the upload.';
@@ -43,8 +54,9 @@ async function api(method, url, body, opts) {
   // A read that never answers says so in the end. A change is left alone: giving up on it would
   // not stop it.
   if (method === 'GET') init.signal = AbortSignal.timeout(READ_WAIT);
+  lineBusy++;
   try {
-    const res = await fetch(url, init);
+    const res = await (method === 'GET' ? answerOf(url, () => fetch(url, init)) : fetch(url, init));
     let data = {};
     // A good answer cut off halfway is no answer. Taken as one, it reads as "there is nothing".
     try { data = await res.json(); } catch { if (res.ok) throw new Error('cut'); }
@@ -55,16 +67,24 @@ async function api(method, url, body, opts) {
     return { ok: res.ok, status: res.status, data };
   } catch {
     return { ok: false, status: 0, data: { error: NO_CONNECTION } };
+  } finally {
+    lineBusy--;
   }
 }
 // A server fault has no words for a person ("internal error"), so ours are said: that it failed,
 // and what the caller names.
-const errText = (r, fallback) => (r.status >= 500 ? 'The server had a problem. ' + (fallback ? fallback.replace(/\.?$/, '.') : 'Try again.')
+const errText = (r, fallback) => storageText(r) || (r.status >= 500 ? 'The server had a problem. ' + (fallback ? fallback.replace(/\.?$/, '.') : 'Try again.')
   : (r.data && r.data.error) || fallback || ('Request failed (HTTP ' + r.status + ')'));
+// Except this one: the storage took no more. Whoever runs the server can act on the server's words. In a
+// hosted copy the storage only stops when far more was saved in a day than anyone needs.
+const storageText = (r) => (r.data?.code !== 'storage_refused' ? ''
+  : hosted() ? 'Too much was saved in one day, so your Dropkiln stopped saving. Check your last change, then try again tomorrow or write to us.' : r.data.error);
 
 // fetch() reports no upload progress, and a build can run to hundreds of megabytes, so builds go
 // through XHR and their ticket shows a percentage while they upload.
 function upload(method, url, file, type, onProgress, headers) {
+  holdPreviews(); // what is being published goes first
+  lineBusy++;
   return new Promise((resolve) => {
     // No answer, or one that was cut off: not a refusal, and it may well be done.
     const lost = () => resolve({ ok: false, status: 0, data: { code: 'answer_lost', error: UNCONFIRMED } });
@@ -87,6 +107,7 @@ function upload(method, url, file, type, onProgress, headers) {
       resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data });
     };
     xhr.onerror = lost;
+    xhr.onloadend = () => { lineBusy--; };
     xhr.send(file);
   });
 }
@@ -150,17 +171,36 @@ function busy(btn, words) {
 
 // The button pressed last, for "Copied" and for keeping a toast off it.
 let pressed = null;
-addEventListener('click', (e) => { pressed = e.target.closest?.('button, a.btn') || null; }, true);
+addEventListener('click', (e) => {
+  const b = e.target.closest?.('button, a.btn') || null;
+  // A copy that is under way takes no second press.
+  if (b?.hasAttribute('data-copying')) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+  pressed = b;
+}, true);
 addEventListener('keydown', (e) => { if (e.key !== 'Enter' && e.key !== ' ') pressed = null; }, true);
-function markCopied(btn) {
+function markCopied(btn, words = 'Copied') {
   if (!btn || !btn.isConnected || !btn.classList.contains('btn') || btn.classList.contains('busy')) return;
   clearTimeout(btn._copied?.timer);
   btn._copied?.back();
   const iconOnly = !btn.textContent.trim();
-  const back = swapContent(btn, fromHtml(ic('check') + (iconOnly ? '' : '<span>Copied</span>')), 'copied');
-  if (iconOnly) btn.classList.add('copied-tip');
+  const failed = words !== 'Copied';
+  const back = swapContent(btn, fromHtml(ic(failed ? 'x' : 'check') + (iconOnly ? '' : `<span>${esc(words)}</span>`)), failed ? 'not-copied' : 'copied');
+  if (iconOnly) { btn.classList.add('copied-tip'); btn.dataset.said = words; }
   btn._copied = { back: () => { btn.classList.remove('copied-tip'); back(); btn._copied = null; } };
-  btn._copied.timer = setTimeout(() => btn._copied?.back(), 1600);
+  btn._copied.timer = setTimeout(() => btn._copied?.back(), failed ? 4000 : 1600);
+}
+// "Copying…" in the button that was pressed. Where there is none to say it in (a menu, a key), the
+// message line says it. Returns what takes it away again.
+function copying(btn) {
+  if (btn?.classList.contains('busy')) return () => {}; // it already says what it is doing
+  if (btn?.classList.contains('btn') && btn.getClientRects().length) {
+    btn._copied?.back();
+    const done = busy(btn, 'Copying…');
+    btn.dataset.copying = '';
+    return () => { delete btn.dataset.copying; done(); };
+  }
+  toast('Copying…');
+  return () => { if ($('toastMsg').textContent === 'Copying…') hideToast(); };
 }
 
 // Tooltips: a title drawn in our own type, on hover and on keyboard focus. Touch has none. The
@@ -219,18 +259,26 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape') hideTip(); }, true)
 // ---------------------------------------------------------------------------------------------
 const DESKTOP_TYPES = { dmg: 'macOS disk image', pkg: 'macOS installer', msix: 'Windows package', deb: 'Linux package' };
 const TYPES = {
-  html: 'HTML', md: 'Markdown', jsx: 'React', tsx: 'React (TS)', bpmn: 'BPMN', pdf: 'PDF',
+  html: 'HTML', md: 'Markdown', jsx: 'React', tsx: 'React (TS)', bpmn: 'BPMN', pdf: 'PDF', image: 'Picture',
   redirect: 'Redirect', zip: 'Zipped site', apk: 'Android app', aab: 'Android bundle', ipa: 'iPhone app', ...DESKTOP_TYPES,
 };
 const VIS = { private: 'Private', password: 'Password', public: 'Public' };
 const APP_TYPES = new Set(['apk', 'aab', 'ipa', ...Object.keys(DESKTOP_TYPES)]);
 const TEXT_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn']);
-const TYPE_BY_EXT = { html: 'html', htm: 'html', jsx: 'jsx', tsx: 'tsx', md: 'md', markdown: 'md', bpmn: 'bpmn', pdf: 'pdf', zip: 'zip', ...Object.fromEntries([...APP_TYPES].map((t) => [t, t])) };
+// A picture's extensions, and what a file chooser asks a phone for.
+const PICTURE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
+// A computer greys out what is not listed, so a HEIC photo is listed there: it is made a JPEG or told what
+// to do. An iPhone makes the JPEG itself, but only while HEIC is not listed.
+const PICTURE_ACCEPT = [...PICTURE_EXTS.map((e) => '.' + e), 'image/png', 'image/jpeg', 'image/webp', 'image/gif', ...(TOUCH ? [] : ['.heic', '.heif'])];
+const TYPE_BY_EXT = { ...Object.fromEntries(PICTURE_EXTS.map((e) => [e, 'image'])), html: 'html', htm: 'html', jsx: 'jsx', tsx: 'tsx', md: 'md', markdown: 'md', bpmn: 'bpmn', pdf: 'pdf', zip: 'zip', ...Object.fromEntries([...APP_TYPES].map((t) => [t, t])) };
 const AUTO_PREVIEW_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'zip']);
-// The server's PDF cap (PDF_MAX_BYTES in lib/pdf.js). A bigger file never reaches it: base64
-// costs 4 bytes for every 3, so past about 7.5 MB the 10 MB JSON limit answers first, with an
-// error that mentions neither PDFs nor 7 MB.
+// The server's PDF cap (PDF_MAX_BYTES in lib/pdf.js), known here so that a larger file is refused before it goes up.
 const PDF_MAX_BYTES = 7 * 1024 * 1024;
+// Pictures have the same cap (IMAGE_MAX_BYTES in lib/image.js).
+const IMAGE_MAX_BYTES = PDF_MAX_BYTES;
+// The types whose file is no text: sent as it is and compared byte by byte.
+const isBinary = (type) => type === 'pdf' || type === 'image';
+const typeMax = (type) => (isBinary(type) ? PDF_MAX_BYTES : Infinity);
 const PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
 const SEGMENT_RE = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._,&+()'\u2019-]{0,63}$/u;
@@ -302,6 +350,7 @@ const prettyName = (name) => String(name).replace(/\.[^.]+$/, '').replace(/[-_]+
 // What the card prints in mono at the top: the slug with the extension the type implies.
 function fileName(a) {
   if (APP_TYPES.has(a.type)) return a.slug + '.' + a.type;
+  if (a.type === 'image' && a.image) return a.slug + '.' + a.image.kind;
   const ext = { html: '.html', jsx: '.jsx', tsx: '.tsx', md: '.md', bpmn: '.bpmn', pdf: '.pdf', zip: '/' }[a.type];
   return a.slug + (ext || '');
 }
@@ -346,7 +395,7 @@ const canonicalLink = (a) => (S.artifactUrl || S.baseUrl) + '/a/' + a.slug + (a.
 const hostOf = () => { try { return new URL(S.baseUrl).host; } catch { return location.host; } };
 
 // Can somebody else open this address? This is the one answer every Copy, Share, QR code, embed and
-// "Ask for an answer" goes by. Asked of the text being shared, wherever the owner is working.
+// "Copy review link" goes by. Asked of the text being shared, wherever the owner is working.
 function localAddress(hostname) {
   const host = hostname.replace(/\.$/, '');
   return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || host === '[::]'
@@ -368,8 +417,6 @@ function reachText(host) {
   const content = S.artifactUrl && S.artifactUrl !== S.baseUrl && S.artifactUrl.endsWith('//' + host);
   return says + ' Set ' + (content ? 'CONTENT_URL' : 'BASE_URL') + ' to a reachable address and restart the server.';
 }
-// A link that nobody else can open is offered for what it is good for.
-const copyWords = (url) => (onlyHere(url) ? 'Copy for testing' : 'Copy link');
 // The same answer for the addresses this server hands out, before any one link is made.
 const localServer = () => onlyHere((S.artifactUrl || S.baseUrl) + '/');
 const reachHelp = () => (S.cfg && S.cfg.hosted ? '' : ' <a href="https://github.com/anvilnine/artifacts/blob/main/docs/deploy.md#links-point-to-localhost" target="_blank" rel="noopener noreferrer">How to set it</a>');
@@ -390,6 +437,10 @@ function keyEndsAt(a) {
   return days ? Date.now() + Math.min(days, max) * DAY : NaN;
 }
 const endsOn = (at) => fmtDate(at, true);
+const longDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+const dayMonth = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long' });
+// When a link ends: the year only when the day is far off, and the date never breaks over two lines.
+const linkDay = (at) => (at - Date.now() < 300 * DAY ? dayMonth : longDate).format(at).replace(/ /g, '\u00a0');
 
 // A capability link's key is a signed JSON payload; its exp is the honest "works until".
 function keyExpiry(url) {
@@ -488,12 +539,21 @@ function focusAfterToast() {
 
 function toast(msg, opts) {
   opts = opts || {};
+  // Signed out, a late answer to an earlier press would name a file to whoever sits here now.
+  if (document.body.dataset.state === 'lock') return;
   if (opts.action) return undoToast(msg, opts.action, opts);
   placeToasts();
   const t = $('toast');
   $('toastMsg').textContent = msg;
   t.classList.toggle('err', !!opts.error);
   t.setAttribute('role', opts.error ? 'alert' : 'status');
+  t.setAttribute('aria-live', 'polite');
+  // A message that was not on screen is not always read, so `said` hands it to the standing region.
+  if (opts.said) {
+    t.removeAttribute('role');
+    t.setAttribute('aria-live', 'off');
+    announce(msg);
+  }
   t.classList.remove('on');
   void t.offsetWidth;
   t.classList.add('on');
@@ -556,7 +616,12 @@ addEventListener('keydown', (e) => {
   e.preventDefault();
   rows[rows.length - 1]._done('undo');
 });
-function announce(msg) { $('live').textContent = ''; setTimeout(() => { $('live').textContent = msg; }, 30); }
+let announcing;
+function announce(msg) {
+  $('live').textContent = '';
+  clearTimeout(announcing);
+  announcing = setTimeout(() => { if (document.body.dataset.state !== 'lock') $('live').textContent = msg; }, 30);
+}
 
 function fallbackCopy(text) {
   const ta = document.createElement('textarea');
@@ -575,10 +640,22 @@ function fallbackCopy(text) {
 // Called synchronously from the click. A string is written at once. A promise (a private link
 // still being minted) goes into a ClipboardItem, so the write starts inside the gesture and
 // Safari keeps the permission; browsers without one get the await-then-write path.
-// Success is marked on the button that was pressed.
-function copyText(textOrPromise) {
+// Success is marked on the button that was pressed, and so are the wait and a link that did not
+// come. `quiet` is for a caller whose wait is not the link's (publishing says its own).
+function copyText(textOrPromise, quiet) {
   const from = pressed;
-  return writeClipboard(textOrPromise).then((ok) => { if (ok) markCopied(from); return ok; });
+  let ready = typeof textOrPromise === 'string', failed = false, over = false, stop = null;
+  if (!ready) textOrPromise.then(() => { ready = true; }, () => { ready = failed = true; });
+  const wrote = writeClipboard(textOrPromise);
+  // In a task of its own: a link that is already there never shows a wait.
+  if (!ready && !quiet) setTimeout(() => { if (!ready && !over) stop = copying(from); });
+  return wrote.then((ok) => {
+    over = true;
+    stop?.();
+    if (ok) markCopied(from);
+    else if (failed) markCopied(from, 'Not copied');
+    return ok;
+  });
 }
 async function writeClipboard(textOrPromise) {
   if (typeof textOrPromise === 'string') {
@@ -636,24 +713,30 @@ async function mintLink(a, open) {
   // Opening a password file on another address needs the key, which the server names apart.
   return (open && r.data.url_without_password) || r.data.url;
 }
+// What the link out to HELP_URL leads to. A hosted copy is given the service's questions.
+const helpPageWords = () => (S.cfg && S.cfg.hosted ? 'Common questions' : 'Help page');
 const closedWhat = () => (S.cfg && S.cfg.hosted ? 'your account' : 'this server');
 // The share link for a card. Password files share the bare address: a ?k= link would walk
 // straight past the password. Private files need a minted key link.
 // A closed server answers every link as if it were not there, so none is handed out, from anywhere.
 const closedWords = () => 'Links do not open while ' + closedWhat() + ' is closed. You can still download your files.';
+const mintingFor = new Set(); // slugs whose link to copy is on its way
 function copyLink(a) {
   if (S.limits.mode === 'closed') return toast(closedWords(), { error: true });
-  if (a.disabled) return toast('“' + titleOf(a) + '” is turned off. Turn it on before sharing it.', { error: true });
-  if (expired(a)) return toast('“' + titleOf(a) + '” has ended. Set a later end date, or remove it, before sharing it.', { error: true });
+  if (a.disabled) return toast(nameOf(a) + ' is turned off. Turn it on before sharing it.', { error: true });
+  if (expired(a)) return toast(nameOf(a) + ' has ended. Set a later end date, or remove it, before sharing it.', { error: true });
   if (a.visibility !== 'private') {
     const url = canonicalLink(a);
-    copyText(url).then((ok) => { if (!ok) return copyByHand(url); toast(copyMessage(a, url)); offerSender(); });
+    copyText(url).then((ok) => { if (!ok) return copyByHand(url); toast(copyMessage(a, url)); offerFirst(a, url); });
     return;
   }
+  if (mintingFor.has(a.slug)) return;
+  mintingFor.add(a.slug);
   let minted = null;
   const p = mintLink(a).then((u) => (minted = u));
+  p.catch(() => {}).then(() => mintingFor.delete(a.slug));
   copyText(p).then((ok) => {
-    if (ok && minted) { toast(copyMessage(a, minted)); return offerSender(); }
+    if (ok && minted) { toast(copyMessage(a, minted)); return offerFirst(a, minted); }
     if (minted) return copyByHand(minted, 'Private link');
     p.catch((err) => {
       const why = err.message.replace(/\.?$/, '.');
@@ -664,7 +747,7 @@ function copyLink(a) {
 // The phone's own share sheet. Closing it is not a failure.
 function shareFile(a) {
   if (S.limits.mode === 'closed') return toast('Shared links do not open while ' + closedWhat() + ' is closed.', { error: true });
-  if (a.disabled || expired(a)) return toast('“' + titleOf(a) + '” is ' + (a.disabled ? 'turned off' : 'ended') + ' and cannot be shared.', { error: true });
+  if (a.disabled || expired(a)) return toast(nameOf(a) + ' is ' + (a.disabled ? 'turned off' : 'ended') + ' and cannot be shared.', { error: true });
   const send = (url) => navigator.share({ title: titleOf(a), url });
   const failed = (err) => { if (err.name !== 'AbortError') toast('Could not share this file. Copy its link instead.', { error: true }); };
   const share = () => (a.visibility === 'private' ? mintLink(a).then(send) : send(canonicalLink(a))).then(offerSender).catch(failed);
@@ -746,8 +829,9 @@ qsa('dialog').forEach((d) => {
 // with its message when it has a mistake.
 function showInSheet(el) {
   const sheet = el.closest?.('.dlg'), foot = sheet && qs('.dlg-f', sheet);
-  if (!foot || foot.contains(el)) return;
+  if (!foot || foot.contains(el) || el.closest('.dlg-h')) return;
   requestAnimationFrame(() => {
+    sheet.style.scrollPaddingTop = (qs('.dlg-h', sheet)?.offsetHeight || 0) + 'px';
     sheet.style.scrollPaddingBottom = foot.offsetHeight + 'px';
     (el.getAttribute('aria-invalid') ? el.closest('.field') || el : el).scrollIntoView({ block: 'nearest' });
   });
@@ -982,6 +1066,15 @@ function openMenu(anchor, items, label) {
     b.setAttribute('role', 'menuitem');
     b.innerHTML = ic(it.icon || 'chev') + '<span></span>';
     b.lastChild.textContent = it.label;
+    // A second line says what the item gives; `later` rewrites it once that is known.
+    if (it.sub) {
+      b.lastChild.className = 'mi-tx';
+      const line = document.createElement('span');
+      line.className = 'mi-sub';
+      line.textContent = it.sub;
+      b.lastChild.append(line);
+      it.later?.((words) => { line.textContent = words; });
+    }
     b.addEventListener('click', () => { closeMenu(true); it.act(); });
     m.appendChild(b);
   }
@@ -1090,7 +1183,7 @@ function badCardImage(url) {
 // Mirrors previewReach() in lib/social.js: where link-preview tags appear for this file.
 function previewNote(a, frame) {
   if (a.type === 'redirect') return 'A redirect answers with a 301 and has no page, so a link preview never shows.';
-  if (a.type === 'md' || a.type === 'pdf' || a.type === 'bpmn' || APP_TYPES.has(a.type)) return 'Shows wherever the link is pasted.';
+  if (a.type === 'md' || a.type === 'pdf' || a.type === 'bpmn' || a.type === 'image' || APP_TYPES.has(a.type)) return 'Shows wherever the link is pasted.';
   const own = frame === undefined ? a.frame : frame;
   const framed = S.frame.enabled && (typeof own === 'boolean' ? own : S.frame.default);
   if (framed) return 'Shows in chat apps while the toolbar is on for this file.';

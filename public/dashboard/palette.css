@@ -27,7 +27,8 @@
 .pal-name, .pal-sub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pal-sub.which { white-space: normal; overflow-wrap: anywhere; color: var(--ink); }
 .pal-name { font: var(--t-strong); }
-.pal-sub { font: var(--t-small); line-height: 16px; color: var(--muted); }
+.pal-sub { font: var(--t-small); color: var(--muted); }
+.pal-sub.wraps { white-space: normal; }
 .pal-meta { display: flex; gap: var(--s3); flex: none; max-width: 48%; overflow: hidden; white-space: nowrap; font: var(--t-small); color: var(--muted); }
 .command-list .on { background: var(--tint); }
 .command-list .on .pal-name, .command-list .on svg.i { color: var(--acc-t); }
@@ -72,7 +73,8 @@
 
 /* ---- the new key form of Connect, in this dialog ---- */
 #commandKey { padding: var(--s5) var(--s6) var(--s6); }
-#commandKey .dlg-h { align-items: center; }
+/* The frame has no padding here, the form has its own. */
+#commandKey .dlg-h { --pad: var(--s6); --pad-top: var(--s5); top: 0; align-items: center; }
 #commandKey h2 { padding: 0; }
 #commandKey .linkchip code { white-space: normal; overflow-wrap: anywhere; }
 
@@ -82,6 +84,9 @@
 .pal-shot.pv { height: 224px; margin: 0; border-radius: var(--r-file); background: var(--paper); box-shadow: inset 0 0 0 1px var(--line); }
 .pal-sheet .pal-shot { clip-path: polygon(0 0, calc(100% - var(--s6)) 0, 100% var(--s6), 100% 100%, 0 100%); }
 .pal-sheet::after { content: ''; position: absolute; top: 0; right: 0; width: var(--s6); height: var(--s6); background: linear-gradient(to top right, var(--fold) calc(50% - .75px), var(--hair) calc(50% - .75px) 50%, transparent 50%); border-bottom-left-radius: var(--r-file); }
+.pal-sheet.whole { box-shadow: none; }
+.pal-sheet.whole::after { content: none; }
+.pal-sheet.whole .pal-shot.pv { clip-path: none; box-shadow: none; background: var(--well); }
 .pal-shot pre { margin: 0; padding: var(--s3); font: var(--t-code); white-space: pre-wrap; overflow-wrap: anywhere; }
 .pal-shot > .hint { padding: var(--s3); }
 .pal-side h3 { margin-top: var(--s4); font: var(--t-section); overflow-wrap: anywhere; }
@@ -136,6 +141,7 @@
   .command-foot { display: none; }
   .pal-body { --pad: var(--s4); padding-bottom: calc(var(--pad) + env(safe-area-inset-bottom)); }
   #commandKey { padding: var(--s4) var(--s4) calc(var(--s4) + env(safe-area-inset-bottom)); }
+  #commandKey .dlg-h { --pad: var(--s4); --pad-top: var(--s4); }
   .pal-side { position: absolute; inset: 0; z-index: 2; }
   .pal-side-acts { position: sticky; bottom: 0; padding: var(--s2) 0; background: var(--well); }
   .pal-side-acts .btn { flex: 1; }

@@ -12,6 +12,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import AdmZip from 'adm-zip';
 
 import { SOURCE_EXT } from '../lib/artifact-files.js';
+import { png } from './helpers/pictures.js';
 import { CSRF_HEADER } from '../lib/auth.js';
 import { fixture, makeIpa } from './helpers/app-builds.js';
 import { startServer } from './helpers/server.js';
@@ -71,6 +72,7 @@ const TEXTS = {
   tsx: 'const n: number = 1;\nexport default () => <h1>offline {n}</h1>;',
   bpmn: readFileSync(new URL('./fixtures/bpmn/order-pools.bpmn', import.meta.url), 'utf8'),
   pdf: Buffer.from('%PDF-1.4\noffline\n%%EOF\n').toString('base64'),
+  image: png().toString('base64'),
   // Publishing a redirect must not call the address it points at.
   redirect: 'https://redirect.invalid/page',
 };

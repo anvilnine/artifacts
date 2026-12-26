@@ -14,7 +14,51 @@
 
 ## Unreleased
 
-- **A revision reaches the client who asked for it.** "Publish a revision" under an answer shows what was asked, says what their pinned link still shows, and copies a new review link or the live one. Send stays in view on a small phone. Undo after making a private file public brings the sent links back.
+- **The library opens sooner.** The page asks for your files from its first lines, sends a third less before the first cards, and fetches Connect when you go there. At 400 kbit/s, 300 files show in 6 seconds instead of 9.5.
+- **Search from the first moment.** A press on "Search or run", or Cmd or Ctrl+K, opens the box before the page has finished loading, and keeps what you type. The library's search field keeps it too.
+- **Your file goes first.** Card previews are read two at a time and only for cards on the screen. Opening a file, searching or publishing goes before them, and they carry on when the line is quiet.
+- **A lighter headline font.** The font of the headings is half the size, 42 KB, so pages arrive sooner on a slow line. The letters look the same.
+- **Copy answers at once.** While a private link is being made, the button says "Copying…" and a second press does nothing. A link that does not come says "Not copied" there, and you can press again.
+- **A large picture on a slow line.** The page of a picture says "Opening the picture, 4.8 MB" over its lower edge while it comes down, and what has arrived stays in sight.
+- **Pictures and PDFs upload faster.** The dashboard sends the file as it is, not as text a third larger. The API takes it so too, on `POST /api/artifacts` and `PUT /api/artifacts/:slug`, and JSON works as before.
+- **An iPhone photo goes up from Safari.** A HEIC photo that you give the dashboard in Safari is saved as a JPEG, without its location. Other browsers say what to do, as before.
+- **Your first month.** On the first visit a month after the first file, the dashboard says once how many files and answers there were. A server that is already older than 60 days says nothing.
+- **A public picture shows itself in a chat.** A link to a public picture shows the picture in Slack, WhatsApp or iMessage, unless you set a preview address of your own. A large one needs the small copy the dashboard draws, when you publish it there or open its page. A private, password, turned off or ended file shows what it did before.
+- **A full or read-only storage says so.** When the storage refuses a change, the API, MCP and CLI answer `507` with the code `storage_refused` instead of "internal server error", and the log has the reason. An S3 store that answers `507` is not asked again for half a minute. [All codes](docs/api.md#errors).
+- **Publish a picture.** PNG, JPEG, WebP and GIF are a format of their own, `image`, up to 7 MB: drop, choose or paste one, or send it through the API, CLI and MCP. A visitor sees the whole picture, and one tap shows it at full size. It has review links with answers, versions, and a field for what it shows. SVG is not taken. A server with `ALLOWED_TYPES` set takes pictures only once `image` is in the list. [Pictures](docs/formats.md#pictures).
+- **A photo published on its own does not tell where it was taken.** The location in a JPEG, PNG or WebP is removed at upload, with the camera maker's notes, without encoding the picture again, and the answer says so.
+- **Hear about an answer.** Set `EVENTS_URL` and the server sends a `POST` there when a client answers, with no title, link, name or words in it. Off when unset. [How to set it up](docs/configuration.md#events). Opening `#answers` while one new answer waits now opens that file.
+- **Two links, said clearly.** A file has **Copy live link** (was Copy link) and **Copy review link** (was Ask for an answer), also in the result of a publish, in a card's menu and in the command palette. The lines under the two buttons say what each gives: the latest version with no answers, or this version with answers until a date. A password file asks first, because a review link opens without the password.
+- **A client keeps their answer.** After sending, **Copy my answer** copies the title, the date of the version, the decision and the note, with no address in it. The client is told who can read the answer and that it does not replace a signature, and the owner is told beside a yes to get one if they need it.
+- **The first link comes with its message.** After the first link a library copies, **Copy with a message** puts the title, the link and "no account needed" on the clipboard, once.
+- What a client or a tester reads shows dates as March 17, 2027.
+- In a hosted copy, the words about keys no longer mention a password, and the link to help is called **Common questions**.
+- A hosted copy opens light or dark as the service it came from did, until the owner chooses in the dashboard. See [sign-in from another service](docs/auth.md#sign-in-from-another-service).
+- **Each link says its own end.** **Share** is now **Share live link** and stands with the live link. Under each button: what the link gives and until when. A date less than 300 days away has no year. Several files published at once say what they share once, and each row only what differs.
+- **One name for the review link.** The section on a file's page is **Review links and saved copies**, and no screen says "pinned link". The API and the docs still say pin.
+- **The client is asked what they think.** Beside the answer button: "What do you think?" and until which day, with the hour when the link ends before 6 PM where the client is. The version and the hour are behind the three dots. A link that takes no answers is called **Saved copy**.
+- The answer sheet asks "Add a note (optional)" after **Looks good** and "What should change?" after **Needs changes**. The sheet that drops into the fire after a yes has a tick on it.
+- On a phone the title of the file stands below **Answers**, and the hint about a signature is said once.
+- On a server that does not take pictures, a picture that is refused says what to do: save it as a PDF.
+- **Signing out leaves nothing behind.** The dashboard starts again from nothing, so the next person at the computer sees and hears no file name or client name. A session that ends by itself clears the messages and puts the focus on the way back in.
+- Opening Trash is no longer read out from top to bottom by a screen reader.
+- With several review links, a screen reader hears which link **Stop answers** and **End it** are for.
+- At 400% zoom, the bars at the top and bottom no longer cover what has the focus.
+- A screen reader hears "Copied." after **Copy link** and **Copy my answer** on a client's page.
+- The words on the password page grow with the letter size a reader has set in their browser.
+- A page opened from **Search or run** takes the focus to its title.
+- After **Undo** the focus is on the file that came back, and after **Back** it is on the file that was open, at the same place in the list.
+- Tab goes from the chosen file in the library to its menu button, and the first time somebody arrives by keyboard a line says that arrows move between files.
+- At 300% and 400% zoom, and on a phone on its side, the answer sheet opens with the first choice in sight.
+- In the forced colours of Windows, every button and field of the dashboard and of a visitor's pages has an edge, and what is chosen is filled with the system's highlight.
+- After publishing a picture, one field asks **What does the picture show?**, for a client who cannot see it. It is offered once and goes away when you go on. Until it is filled in, the client hears "Picture without a description" and the title, not the title alone. `alt` sent with a new picture through the API is kept, not dropped.
+
+## 1.10.0
+
+- **Older phones can open and answer.** In Safari 15.4, Chrome 100 and Firefox 100 the menu stays shut until pressed, an answer is sent, a send that fails offers **Copy my answer**, and React pages and pinned copies draw.
+- **Mermaid 11.17.2.** The diagrams in Markdown pages use the version with the published security fixes. Older phones get 10.9.8, which has them too.
+- **A newer browser, said in words.** Before Safari 16.4 the dashboard says it needs a newer browser instead of staying grey, and signing in on Firefox 97 no longer reports a lost connection.
+- **Small phone layout fixes.** A list row and the end date on a card are no longer cut, the Copy and result buttons stay on one line, lines in a text box no longer touch, a long dialog keeps its title and close button in view, the tab strip shows that it goes on, and the bpmn.io mark can be read in the dark.
 
 ### Before you upgrade
 
@@ -30,6 +74,8 @@
 
 ### Added
 
+- **One press is one version.** A new version whose answer got lost is checked by its own id: "Your version is live." only when it is, "Compare versions" when somebody else wrote, and no second version on another try. Sending a file whose name is taken asks first, also when the file is new to this tab, and the same content says it is already in your library. Replacing a file with review links from the library says what they still show and copies a new one.
+- **A revision reaches the client who asked for it.** "Publish a revision" under an answer shows what was asked, says what their pinned link still shows, and copies a new review link or the live one. Send stays in view on a small phone. Undo after making a private file public brings the sent links back.
 - **Answers you cannot miss.** New answers from clients show in the sidebar, the tab title and the greeting, a "Looks good" arrives once with the flame, and a sent link that is about to end is named with a button that copies a new one.
 - **The command palette.** Cmd+K or Ctrl+K now searches with filters and plain sentences, previews the file you point at, and offers its actions: share, rename, move, tag, access, end date, versions and Trash, for one file or several. It manages projects and keys, restores from Trash, makes short links, publishes what you paste or drop, and walks through connecting a tool. On a phone it is a sheet from the bottom. [What it can do](docs/command-palette.md).
 - **Every server explains itself.** `/llms.txt` tells an agent how to connect and what the server accepts, and `/openapi.json` describes the routes a key can call. Both answer without a key and show only the address, the formats and the upload limits. `AGENT_DOCS=off` turns both off. `node scripts/agent-docs.mjs <folder>` writes the same answers as files, for something that answers in the server's place. `robots.txt` lets a reader fetch those two. See [what a server says about itself](docs/api.md#what-a-server-says-about-itself).
@@ -153,6 +199,23 @@
 
 ### Fixed
 
+- **A password says what it does not cover before you set it.** With pinned links on a file, the form says they keep opening without the password, and shows them.
+- Times in the sentences about a reviewer's link are written like every other time on the page.
+- A dashboard nobody has used for five minutes stops asking your server for the list, and catches up as soon as you return.
+- Move, Turn off and Move to Trash from a file's menu leave the keyboard on that file, or the next one when it left the list.
+- A client reads who can see their answer, and that it cannot be changed, above the choices. On a small phone the send button used to cover it.
+- With large text, the labels at the bottom of a phone grow too and take two lines.
+- With large text, the lines of a search result no longer run into each other.
+- Connect, Settings and Trash show their heading at once on a slow line.
+- A pinned link that ended keeps its line for 30 days, says when nobody answered, and makes a new one under the same name.
+- The next review link for somebody keeps their link's name: "Acme, June, round 2".
+- A card says "Needs changes" when the newest unread answer asks for them, instead of "1 new answer".
+- On a file's page each change is said once: a typed end date and a change of who can open it no longer add "Saved" to their message, and the Undo of Turn off sits in the warning itself.
+- Undo after "Now private" says that the file is public again.
+- A file that is too big for the server says so and names the limit, instead of asking you to empty a Trash that holds nothing.
+- **A link past its date says it ended.** A client who opens a private or pinned link after its end reads "This link has ended" instead of "This link does not work". Any other link answers as before.
+- **The first file an agent publishes shows up.** An empty library that is open shows it as soon as it sees it and says it is there, instead of keeping it behind a button nobody could see.
+- **A yes says who and to what.** The message, the page title and search name a file as its card does, so two files with one title stay apart, and they name the client when the client typed a name.
 - **One press is one file, and you see whose file you copy.** An upload that gets no answer is never called nothing: "Check the library" says whether it is there, and a second try makes no second file. Files with the same title show their project on every screen, a React page called `App` takes its file name, and Trash can be emptied in one step.
 - A private link that a rename had ended worked again when the file was renamed back. It stays ended now.
 - With SQLite, a copy of `artifacts.db` alone could be empty, also after a clean stop. A clean stop of this version puts everything into that file.

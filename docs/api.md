@@ -16,14 +16,14 @@ Both hold the address from `BASE_URL`, the accepted formats (`ALLOWED_TYPES`) an
 ## Routes
 
 ```
-POST   /api/artifacts        {ttl?, content, type: html|jsx|tsx|md|bpmn|pdf|redirect, slug?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → 201 {slug, url, visibility, revision}   [publish]
+POST   /api/artifacts        {ttl?, content, type: html|jsx|tsx|md|bpmn|pdf|image|redirect, slug?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → 201 {slug, url, visibility, revision}   [publish]
 POST   /api/artifacts/zip    raw zip body (?ttl=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=) → 201 {slug, url, files, visibility}   [publish]
 POST   /api/artifacts/app    raw .apk/.aab/.ipa/.dmg/.pkg/.msix/.deb body (?ttl=&type=&slug=&filename=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=&releaseNotes=) → 201 {slug, url, type, visibility, app, installCheck?}   [publish]
 PUT    /api/artifacts/:slug/zip  raw zip body (?ttl=) → 200 {slug, url, files, visibility}   [publish]
 PUT    /api/artifacts/:slug/app  raw build body, same query fields except slug: swaps the build, keeps the link → {slug, url, type, visibility, app, installCheck?}   [publish]
 POST   /api/artifacts/app/installable, PUT /api/artifacts/:slug/app/installable  the same, but an IPA or AAB that cannot install is a 422 and stores nothing   [publish]
 PUT    /api/artifacts/:slug  {content, type, expectedRevision?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → {slug, url, visibility, revision, updatedAt, previousUpdatedAt}   [publish]
-PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, releaseNotes?, visibility?, password?, rotateToken?, undo?, ttl?} → {slug, url, visibility, updatedAt, previousUpdatedAt, note?, linksRestored?}   [publish]
+PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, alt?, releaseNotes?, visibility?, password?, rotateToken?, undo?, ttl?} → {slug, url, visibility, updatedAt, previousUpdatedAt, note?, linksRestored?}   [publish]
 POST   /api/artifacts/:slug/duplicate  {slug?, title?, visibility?, password?, and the other publish fields} → 201 {slug, url, visibility}   [publish]
 GET    /api/artifacts/:slug/versions                  → {limit, versions, type, updatedAt, revision?}   [full]
 PATCH  /api/artifacts/:slug/versions {limit: 1..10}   → {limit, versions}   [full]
@@ -36,7 +36,7 @@ POST   /api/artifacts/:slug/trash         [full]
 POST   /api/trash/:slug/restore           optional ?trashedAt=<ISO>, or ?undo=1&trashedAt=<ISO> to take a move back   [full]
 DELETE /api/trash/:slug?trashedAt=<ISO>   [full]
 DELETE /api/artifacts/:slug                                                  → {deleted}   [full]
-GET    /api/uploads          did an upload arrive? (?slug=, header X-Upload-Id) → {state: published|running|absent|trash, ...}   [publish]
+GET    /api/uploads          did an upload arrive? (?slug=, ?of=version, header X-Upload-Id) → {state: published|newer|running|absent|unknown|trash, ...}   [publish]
 GET    /api/artifacts        list (?tag=, project=, descendants=1, q=, limit=) → [...]   [read]
 GET    /api/artifacts/:slug/link  optional ?ttl=90, mint a fresh share link, no mutation; ?open=1 for a key that ends in 5 minutes → {url, visibility}; a password file adds url_without_password   [read]
 POST   /api/artifacts/:slug/link/copied  {until} → 204   [dashboard only]
@@ -62,6 +62,7 @@ GET    /api/export           one zip with the original of every file, and files.
 POST   /api/downloads        {what: "everything" | "file" | "trash", slug?} → {url, expiresIn: 60}, a one-time address   [dashboard session]
 GET    /a/:slug/source       original uploaded source, text/plain (for a redirect, the stored target; for a pdf, the file as an attachment). `?download=1` sends any single file as an attachment
 GET    /a/:slug/file.pdf     a pdf artifact's file, application/pdf (?download=1 for an attachment; a falsy value renders inline)
+GET    /a/:slug/file.<ext>   a picture's file, ext png, jpg, webp or gif, with its image type (?download=1 for an attachment)
 GET    /a/:slug/<Name>-<version>.<ext>  an app build's file as an attachment; also at /a/:slug/app.<ext> (?t=<install token> on private/password builds)
 GET    /a/:slug/manifest.plist  an ipa's install manifest for itms-services (?t=<install token> on private/password builds)
 POST   /a/:slug/unlock       {password} → sets a per-slug unlock cookie (password mode only)
@@ -83,6 +84,7 @@ Semantics:
 - `type: "pdf"` takes the file base64-encoded in `content` (a `data:application/pdf;base64,` prefix and wrapped lines are both fine). Max 7 MB measured on the decoded bytes. Two checks on the decoded body, both a `400`: it has to start with `%PDF-`, and it has to carry `%%EOF` in its last 1 KB, which is what a truncated upload fails. Nothing beyond those two is parsed. `GET /a/:slug` is a viewer page around the browser's own PDF viewer, `GET /a/:slug/file.pdf` is the file, and `?download=1` on it sends the same bytes as an attachment. Full behavior in [PDF](formats.md#pdf).
 - `PUT` on a pdf must name `type`. Where any other artifact converts, a pdf would lose bytes the caller cannot rebuild from anything it holds, so it is a `400` instead. Pass `type: "pdf"` to send new bytes, or another type to convert the artifact and drop the file.
 - PDF viewer controls: the `pdf` field takes `{mode, download}`. `mode` is `standard` (the default), `presentation` or `minimal`; `download` is a boolean, `true` by default. A patch naming one key keeps the other, `{"pdf": null}` restores both defaults, and an unknown key or value is a `400`. So is `pdf` on an artifact that is not a pdf, on any route that takes it. A `PUT` that omits `pdf` keeps the stored settings, the way it keeps `tags` and `project`; `{"pdf": null}` on a `PUT` resets them too. `POST /api/artifacts/:slug/duplicate` inherits the source's settings and takes a `pdf` override in the body, validated the same way. An artifact left on both defaults stores nothing and shows no `pdf` field in the list. `download: false` is viewer-level only: `/a/:slug/file.pdf` still answers with the bytes. See [What "disable download" actually does](formats.md#what-disable-download-actually-does).
+- `type: "image"` takes a PNG, JPEG, WebP or GIF base64-encoded in `content`, up to 7 MB. The bytes decide the kind, and the answer to the list holds it as `image: {kind, width, height, bytes}`. Where a photo was taken is removed, and then the answer carries `note`. A `PUT` on a picture must name `type`. `PATCH {"alt": "..."}` says what it shows. Full behavior in [Pictures](formats.md#pictures).
 - App builds (`apk`, `aab`, `ipa` and [desktop packages](formats.md#desktop-packages)) go up as the raw file on `POST /api/artifacts/app`, with the other fields in the query string the way the zip endpoint takes them. Any `Content-Type` is accepted, because the server decides the type from what is inside the archive. `type` in the query is optional; a file that turns out to be a different kind of build is a `400` naming both, and so is a file that is not a build at all. For desktop packages, pass `filename=Tool-1.0.dmg` to use `Tool-1.0` as the title. The slug is the fallback. An explicit `title` takes precedence. The `app` field returns the size in bytes. For mobile builds, the title defaults to the app's name and `app` holds `name`, `id`, `version`, `build` and `size`, and `GET /api/artifacts` carries the full record read from the build (for an IPA, the provisioning profile's kind, team, expiry and device count, never the device ids). `type: "apk"` and the others on `POST /api/artifacts` are a `400` pointing at this endpoint. Full behavior, the install page and its tokens in [App builds](formats.md#app-builds-apk-aab-ipa).
 - `PUT /api/artifacts/:slug/app` swaps the build under an existing app artifact and keeps its slug, link, visibility, tags, project and title. Only the [automatic title](formats.md#desktop-packages) of a desktop package changes: it follows the `filename` you send with each build. Send `title` to set a custom title. Send `createdAt` from the artifact you mean to update, and the answer is a `409` if a different file has the address now. It is a `404` on a missing slug and a `400` on a slug that holds anything other than an app build. A JSON `PUT` on an app artifact must name `type`, for the same reason a pdf must: the build cannot be rebuilt from the request. Naming another type converts the artifact and deletes the build.
 - Release notes: `releaseNotes` is plain text of at most 4,000 characters, on app builds only. Send it in the query string with the build, or in a `PATCH` body, which suits long notes better. `null` or an empty string clears it. A new build without notes drops the old ones. The list returns them as `app.releaseNotes`, and each earlier build in `/versions` keeps its own.
@@ -98,7 +100,7 @@ Semantics:
 - `POST` with an existing slug → `409` (use `PUT` to update).
 - A `404` from `PUT` or `DELETE` on `/api/artifacts/:slug` and from its `/app` and `/zip` routes has the `code` `artifact_not_found` only if the address is free. `artifact_in_trash` and `record_damaged` mean that something is still stored there. A record that cannot be read answers `409` to a create or delete, so nothing overwrites it. So does a replace if the record names another file. `rename_unfinished` (`409`) means that a rename stopped halfway. The server settles it at its next start or within the hour, so try again later. The answer to an upload has `disabled` or `expired` set to `true` if its link does not open.
 - Disabled artifacts return `404`; expired ones (`expiresAt` in the past, or holding a value that cannot be read as a date at all) return `410`. Both keep their content: re-enable or clear/extend the expiry to serve again.
-- What those two statuses look like depends on who asked. A request whose `Accept` header names `text/html`, which is what a browser sends for a navigation, gets the branded page built from `shells/not-found.html`: "This link does not work" for a 404, or "This link has ended" for a 410. The page shows no status number. Anything else (curl, `fetch()`, an `<img>`, a range read) keeps the one-line `not found` / `artifact expired` body, so an asset request never gets an HTML page in place of the asset. `GET /a/:slug` itself always answers with the card, the way it always has for a miss. A browser that once opened a private link, and asks again without its key, gets "This private link needs its key" instead. The server reads that from a cookie on the visitor's own browser, so the answer is the same whether the file is there, turned off or gone. The JSON API routes are unaffected and keep their `{error}` bodies.
+- What those two statuses look like depends on who asked. A request whose `Accept` header names `text/html`, which is what a browser sends for a navigation, gets the branded page built from `shells/not-found.html`: "This link does not work" for a 404, or "This link has ended" for a 410. The page shows no status number. Anything else (curl, `fetch()`, an `<img>`, a range read) keeps the one-line `not found` / `artifact expired` body, so an asset request never gets an HTML page in place of the asset. `GET /a/:slug` itself always answers with the card, the way it always has for a miss. A browser that once opened a private link, and asks again without its key, gets "This private link needs its key" instead. The server reads that from a cookie on the visitor's own browser, so the answer is the same whether the file is there, turned off or gone. The JSON API routes are unaffected and keep their `{error}` bodies. A private or pinned link whose key is right and whose date has passed (the link's own or the file's) gets the `410` too. A wrong key, a changed link, a revoked pin, and a file that is turned off, in Trash or deleted keep the `404`.
 - Tags: an array of strings, or one comma-separated string (the only form the zip endpoint's `?tags=` accepts). Each tag must match `[a-z0-9][a-z0-9-]{0,31}`; max 10 per artifact. Input is lowercased and deduplicated. `PATCH` replaces the whole list; an empty list clears it. `PUT` without `tags` keeps the existing ones. Artifacts published before tags existed list as `"tags": []`. In the web UI, tags render as chips — click one to filter the list.
 - Search with `GET /api/artifacts?project=Acme&descendants=1&q=launch+plan&limit=10`. Every word must occur in the title, slug, project path or tags. Search ignores case and normalizes Unicode to NFC. It skips file contents, redirect targets and access settings. An exact title, slug or file name comes first. Then files with more of the words at the start of a word in the title, then in the slug, then in the project or tags, then words found only inside another word. A title or slug that begins with the query wins the next tie, and the latest update the last one. Without `q`, rows stay in update order, newest first.
 - `limit` takes a positive integer. The server filters and ranks before applying it. With `q` or `limit`, `X-More-Matches` says `true` if more rows match and `false` if not. An older server sends no such header and ignores both. The body stays a JSON array. Omit `limit` for all matches.
@@ -112,30 +114,46 @@ Semantics:
 
 ## Sending an upload again
 
-A connection can drop after the server stored a file and before you got the answer. To send it again
-without making a second file, give each new upload an id and repeat it on every try:
+A connection can drop after the server stored your upload and before you got the answer. To send it
+again without making a second file or a second version, give each upload an id and repeat it on every
+try:
 
 ```
 X-Upload-Id: 9f1c2b7e4a5d4c0f8e3a6b1d2c4f5a90
 ```
 
 The id is 32 to 64 letters, digits, dashes or underscores. Use a random one, one for each upload. It
-works on `POST /api/artifacts`, `/api/artifacts/zip`, `/api/artifacts/app` and `/app/installable`.
+works on a new file (`POST /api/artifacts`, `/api/artifacts/zip`, `/api/artifacts/app` and
+`/app/installable`) and on a new version (`PUT` on the same routes under a `slug`).
 
-- The second try answers `201` with the file of the first and writes nothing, also when the server is
-  full. It needs the same id, the same `slug` or none, and the same key.
-- Without a `slug` the server makes the address from the id, so both tries meet at one address.
+- The second try answers as the first did, with `201` for a new file and `200` for a new version, and
+  writes nothing, also when the server is full. It needs the same id, the same `slug` or none, and the
+  same key.
+- A second try of a new version does this also when its `expectedRevision` is old by then.
+- If something newer is live by then, the answer has `newer: true` and the link, and nothing about the
+  content. The newer content stays.
+- The id of a new file never answers for a new version, and the other way round.
+- Without a `slug` the server makes the address of a new file from the id, so both tries meet there.
 - While the first try is still running, the second one waits, or gets `409` `upload_running`.
 - If the file is in Trash by then, the answer is `409` `artifact_in_trash`.
 
-`GET /api/uploads` with the same header, and `?slug=` if you named one, asks without sending the file.
-The answer has a `state`: `published` (with the fields of the first answer), `running`, `absent` or
-`trash`. It says `absent` for every file that this key did not send with this id.
+`GET /api/uploads` with the same header asks without sending the file. For a new file add `?slug=` if
+you named one. For a new version add `?of=version&slug=`. The answer has a `state`:
 
-Ask this first when you do not know what happened. It also finds a file that was renamed since, and it works while
-uploads are paused. A second try finds a renamed file only when its old address is taken again.
+| `state` | What it says |
+| --- | --- |
+| `published` | What this upload sent is what the file holds. The fields of the first answer come with it. |
+| `newer` | It arrived, and something newer is live now. |
+| `running` | It is still being stored. |
+| `absent` | No file of this key holds it. |
+| `unknown` | The server cannot tell. This happens to a version after more than ten later ones with an id, or after a server stopped while it wrote one. |
+| `trash` | It arrived, and the file is in Trash now. |
 
-An older server ignores the header and stores a second file.
+Ask this first when you do not know what happened. It also finds a file that was renamed since, and it
+works while uploads are paused. A second try of a new file finds a renamed one only when its old
+address is taken again.
+
+An older server ignores the header: it stores a second file or a second version.
 
 ## Errors
 
@@ -214,6 +232,7 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `server_error` | 500 | The server failed. Its log has the reason. |
 | `preview_failed` | 502 | The browser on the server could not draw the preview. |
 | `storage_timeout` | 503 | The storage did not answer in time. The change may still have been saved. |
+| `storage_refused` | 507 | The storage is full, or the server may not write to it. The change was not finished. The log has the reason. |
 
 These come only from [`artifacts connect`](auth.md#connect-a-terminal), its page and its routes under `/api/auth/connect`:
 
@@ -303,7 +322,7 @@ A long line is shortened to the part that differs, with `…` at the cut. `␍` 
 comparison reads up to 1 MiB and 20,000 lines from each side and follows up to 1,000 changed lines.
 It returns up to 400 lines, and up to about 400 characters of each.
 
-`hunks` is `null` when the type changes and for PDFs and app builds. `type` and `size` describe the
+`hunks` is `null` when the type changes and for PDFs, pictures and app builds. `type` and `size` describe the
 version, and `live` holds the same two fields for the live file. `identical` is present when both
 have the same type and are not app builds. A live app build has no `revision`. Send the returned
 `live.updatedAt` as `updatedAt` with the restore instead, and a build uploaded since gives `409`.
@@ -341,7 +360,9 @@ in between, what was held is dropped.
 
 ## Private pins
 
-Press **Ask for an answer** on a file in the dashboard, use the routes below or the `pin_artifact`
+The dashboard calls a pin that takes answers a **review link**. The API and MCP tools call it a pin with `feedback: true`.
+
+Press **Copy review link** on a file in the dashboard, use the routes below or the `pin_artifact`
 [MCP tool](mcp.md). The signed link opens a pinned copy that says which day's version it is and until
 when it is open.
 
@@ -353,7 +374,7 @@ It identifies no person. The address after the redirect only works in an unlocke
 
 ```
 POST   /api/artifacts/:slug/pins      {expectedRevision, versionId?, expiresAt?, feedback?, name?} → 201   [publish, full for versionId]
-GET    /api/artifacts/:slug/pins      → {pins, defaultExpiry, latestExpiry, suggestedName}  [full]
+GET    /api/artifacts/:slug/pins      → {pins, ended, defaultExpiry, latestExpiry, suggestedName}  [full]
 PATCH  /api/artifacts/:slug/pins/:id  {expiresAt?, feedback?, name?} → same link, changed settings [full]
 DELETE /api/artifacts/:slug/pins/:id  → {revoked}                                         [full]
 ```
@@ -362,15 +383,17 @@ Send the live `expectedRevision` from the source read, even when selecting an ea
 from the version list. A save in between returns `409` with `currentRevision`. A missing version
 returns `404`. The create and edit responses include `id`, `type`, `revision`, `size` in bytes,
 `savedAt` for the draft it holds, `createdAt`, `expiresAt`, `feedback`, `url` and `name` when it has one. Listing returns
-active pins with their signed URLs. Pin changes leave the file's `updatedAt` and content revision alone.
+active pins with their signed URLs. `ended` holds the links whose date passed in the last 30 days, each
+with `id`, `end`, `createdAt`, `name` when it had one and `feedback` when it took answers, and no URL.
+Pin changes leave the file's `updatedAt` and content revision alone.
 
 `name` is up to 40 characters for the owner to tell links apart, such as who it is for. The reader
 never sees it. An empty string removes it. `latestExpiry` is the latest end this server allows, or
 `null` for none.
 A browser that opened a pin keeps access for seven days after its last visit, or until the pin ends.
 
-- HTML, JSX, TSX, Markdown, BPMN and PDF only. ZIP sites, builds and redirects return `400`.
-- Download in the toolbar of a pinned PDF saves the pinned copy. The other types have no Download there.
+- HTML, JSX, TSX, Markdown, BPMN, PDF and pictures only. ZIP sites, builds and redirects return `400`.
+- Download in the toolbar of a pinned PDF or picture saves the pinned copy. The other types have no Download there.
 - The page shows the title the file had when you made the pin, also on an earlier version. Versions do not keep their own title.
 - Use a future ISO timestamp. Creation defaults to seven days or `CAP_TOKEN_MAX_TTL_DAYS` if shorter.
   An empty, past or over-limit date returns `400`. A pin always expires, even when the server allows permanent live links.
@@ -486,6 +509,8 @@ on as `previews: {auto: true|false}`.
   For HTML and ZIP pages, if Chromium stalls for 12 seconds, it gets up to 8 seconds to try
   again at normal speed.
 - An uploaded preview is never replaced by an automatic one. Delete it first.
+- An uploaded preview is checked as a [picture](formats.md#pictures) is: at most 100 megapixels, no location, nothing after the
+  picture. One that is cut off answers `400`.
 - Disabled and expired artifacts are skipped. pdf, redirect and app builds have no automatic
   preview; upload one. jsx, tsx and bpmn are skipped too when `PREVIEW_ALLOW_HOSTS` leaves out
   the CDN their viewer needs (see [deploying](deploy.md#automatic-preview-images)).
@@ -658,12 +683,14 @@ Calls without both receive `401` with the `code` `sign_in_required`.
   "accountUrl": null,
   "helpUrl": null,
   "feedback": "github",
+  "events": false,
   "version": "1.9.2",
   "localOnly": true
 }
 ```
 
-`feedback` is `"send"` when `FEEDBACK_URL` is set. `localOnly` indicates a loopback
+`feedback` is `"send"` when `FEEDBACK_URL` is set. `events` is `true` when
+[`EVENTS_URL`](configuration.md#events) is set. `localOnly` indicates a loopback
 address in the artifact share URL.
 
 `GET /api/artifacts/:slug/page` gives the finished page of a Markdown file as text, with `no-store`,
@@ -676,7 +703,7 @@ visit times. Both times are UTC. `previousVisitAt` stays the same for the rest o
 and is `null` until a second visit counts. `PUT /api/start` takes `{"hidden":true}` or
 `{"hidden":false}` and returns the same shape. It saves a change to the visibility of the
 steps as soon as the owner makes it. It also takes `{"seen":"door"}`, `{"seen":"first"}` or
-`{"seen":"tried"}`, which the dashboard sends so that a first-run moment plays only once. `seen`
+`{"seen":"tried"}`, `{"seen":"sender"}` or `{"seen":"message"}`, which the dashboard sends so that a moment plays only once. `seen`
 lists the marks saved so far.
 
 ```json

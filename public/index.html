@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="robots" content="noindex, nofollow">
+<!--session-->
 <title>{{DOC_TITLE}}</title>{{FAVICON}}
 <script>
   // Signing in elsewhere ends at /#connect/code. The code is typed on /connect, so go there before
@@ -19,18 +20,87 @@
   })();
 </script>
 <script>
+  // The first lines of the page ask who is signed in and, for a browser that holds the token, for
+  // the library: beside the stylesheets and scripts, not after them. The scripts take each answer up
+  // once. A signed-out browser asks only who it is.
+  (function () {
+    if (document.documentElement.hidden) return; // on its way to /connect
+    var asked = {};
+    var token = document.querySelector('meta[name="artifacts-csrf"]');
+    function ask(url) {
+      var stop = new AbortController();
+      setTimeout(function () { stop.abort(); }, 45000);
+      asked[url] = fetch(url, { headers: token && url !== '/api/auth/session' ? { 'X-Artifacts-Csrf': token.content } : {}, cache: 'no-store', signal: stop.signal });
+      asked[url].catch(function () {});
+    }
+    // "Search or run" answers before the scripts are here: the box opens and keeps what is typed.
+    function search(event) {
+      var box = document.getElementById('dCommands'), key = event.type === 'keydown';
+      if (!box) return;
+      if (!key && event.target.closest('#dCommands [data-close]')) return box.close();
+      if (key ? !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k' : !event.target.closest('[data-commands]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!box.open) box.showModal();
+      var wait = box.querySelector('.pal-wait');
+      wait.textContent = 'Loading…';
+      wait.hidden = false;
+      document.getElementById('commandQuery').focus();
+    }
+    window.EARLY = {
+      take: function (url) { var read = asked[url]; delete asked[url]; return read; },
+      drop: function () { asked = {}; },
+      // Every script is here: search is theirs from now. True when the box is open and waiting.
+      handOver: function () {
+        removeEventListener('click', search, true);
+        removeEventListener('keydown', search, true);
+        var box = document.getElementById('dCommands');
+        return !!box && box.open;
+      }
+    };
+    ask('/api/auth/session');
+    if (!token) return;
+    ['/api/config', '/api/artifacts', '/api/projects', '/api/trash', '/api/start'].forEach(ask);
+    addEventListener('click', search, true);
+    addEventListener('keydown', search, true);
+  })();
+</script>
+<script>
   // Theme before first paint, so a dark-theme reader never sees a flash of paper. A stored choice
-  // wins over the OS; storage can throw (private mode, blocked cookies), which means "no choice".
+  // wins, then the look sent with the sign-in ticket, then the OS; storage can throw (private mode,
+  // blocked cookies), which means "no choice".
   (function () {
     var t = null;
-    try { t = localStorage.getItem('dk-theme'); } catch (e) {}
+    try {
+      var door = /(?:^|; )artifacts_door_theme=(light|dark|device)(?:;|$)/.exec(document.cookie);
+      if (door) {
+        document.cookie = 'artifacts_door_theme=; Max-Age=0; Path=/';
+        if (door[1] === 'device') localStorage.removeItem('dk-door-theme');
+        else localStorage.setItem('dk-door-theme', door[1]);
+      }
+      t = localStorage.getItem('dk-theme') || localStorage.getItem('dk-door-theme');
+    } catch (e) {}
     if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     document.documentElement.dataset.theme = t;
     // The sidebar as it was left, so the first drawing has it (syncRail in shell.js).
     var narrow = !matchMedia('(width > 1100px)').matches, closed = false;
     try { closed = localStorage.getItem('dk-rail-collapsed') === 'true'; } catch (e) {}
     document.documentElement.classList.toggle('compact', narrow || closed);
+    // Until this browser holds the headline and code fonts, a signed-in one asks for them after the
+    // cards, not beside the scripts (laterFonts in boot.js).
+    try { if (document.querySelector('meta[name="artifacts-csrf"]') && localStorage.getItem('dk-fonts') !== '2') document.documentElement.classList.add('fonts-later'); } catch (e) {}
   })();
+</script>
+<script>
+  // Before Safari 16.4 the scripts below cannot be read at all, and the grey boxes would stay. That
+  // release also brought lookbehind to regular expressions, so this asks for it.
+  try { new RegExp('(?<=a)'); } catch (e) {
+    addEventListener('DOMContentLoaded', function () {
+      var box = document.getElementById('broken');
+      box.innerHTML = '<p>Open your dashboard in Safari 16.4 or newer, or in an up to date Chrome or Firefox.</p>';
+      box.hidden = false;
+    });
+  }
 </script>
 <script>
   // A script or stylesheet that never arrived would leave grey boxes for ever.
@@ -55,7 +125,6 @@ html[data-theme=dark] #broken button { background: #6450F7; }
 <link rel="stylesheet" href="/dashboard/shell.css">
 <link rel="stylesheet" href="/dashboard/library.css">
 <link rel="stylesheet" href="/dashboard/file.css">
-<link rel="stylesheet" href="/dashboard/connect.css">
 <link rel="stylesheet" href="/dashboard/settings.css">
 <link rel="stylesheet" href="/dashboard/start.css">
 <link rel="stylesheet" href="/dashboard/answers.css">
@@ -69,7 +138,8 @@ html[data-theme=dark] #broken button { background: #6450F7; }
     var b = document.body;
     b.dataset.frame = document.querySelector('meta[name="artifacts-csrf"]') ? 'app' : 'lock';
     var h = location.hash;
-    b.dataset.boot = /^(#(library)?)?$/.test(h) ? 'library' : h.indexOf('#a/') === 0 ? 'file' : 'other';
+    var page = /^#(connect|settings|trash)(\/|$)/.exec(h);
+    b.dataset.boot = /^(#(library)?)?$/.test(h) ? 'library' : h.indexOf('#a/') === 0 ? 'file' : page ? page[1] : 'other';
     try { if (!localStorage.getItem('dk-has-files')) b.classList.add('dk-arriving'); } catch (e) {}
   })();
 </script>
@@ -141,7 +211,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
     <div class="lift" id="lockCard"><div class="lift-in">
       <div class="lock-brand">{{MARK}}<span class="wm" data-product>{{PRODUCT}}</span></div>
       <div class="lock-wait" aria-hidden="true"><span class="skel-line"></span><span class="skel-line"></span><span class="skel-line"></span></div>
-      <h1 id="lockTitle">Sign in</h1>
+      <h1 id="lockTitle" tabindex="-1">Sign in</h1>
       <p class="sub" id="lockSub">Your files, links and keys live on this server.</p>
       <p class="own" id="lockOwn" hidden>No admin exists yet. Whoever finishes this form first owns this server, so do it now.</p>
       <form id="lockForm" novalidate>
@@ -262,6 +332,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
             <button class="btn" type="button" id="bMore" aria-label="More actions" aria-haspopup="menu" aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg><span>More</span></button>
             <button class="btn ib" type="button" id="bClear" aria-label="Clear selection"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
           </div>
+          <p id="filesKeys" hidden>Arrows move between files. Shift F10 opens the menu.</p>
           <div id="items"><p class="sr" role="status">Loading your files…</p><ul class="desk" aria-hidden="true"><li class="skel"></li><li class="skel"></li><li class="skel"></li><li class="skel"></li><li class="skel"></li><li class="skel"></li><li class="skel"></li><li class="skel"></li></ul></div>
         </div>
       </section>
@@ -289,13 +360,14 @@ html[data-theme=dark] #broken button { background: #6450F7; }
       <!-- FILE DETAIL -->
       <section class="view" id="vTrash" hidden>
         <div class="page-head"><div><h1 tabindex="-1">Trash</h1><p>Links stop working in Trash. Undo within 10 minutes keeps the links you sent. Restore within 30 days to keep the address.</p></div><div class="head-acts"><button class="btn btn-danger" type="button" id="emptyTrash" hidden><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Empty Trash</button></div></div>
-        <div id="trashList" class="panel" aria-live="polite"></div>
+        <div id="trashList" class="panel"></div>
       </section>
       <section class="view" id="vFile" hidden><nav class="crumbs" aria-label="Breadcrumb"><a href="#library">Library</a></nav><div class="skel file-skel"></div></section>
 
       <!-- CONNECT -->
-      <section class="view" id="vConnect" hidden aria-labelledby="conTitle">
+      <section class="view" id="vConnect" hidden aria-labelledby="conTitle" data-script="/dashboard/connect.js" data-style="/dashboard/connect.css">
         <div class="page-head"><div><h1 id="conTitle">Connect</h1><p>MCP is how AI tools talk to other apps. Paste one thing and your agent can publish here for you.</p></div><a class="con-enter" href="/connect" target="_blank" rel="noopener">Enter a code from your terminal</a></div>
+        <div id="conLoad" role="status"></div>
         <div class="con">
           <div class="con-main">
             <div class="con-phone" id="conPhone" hidden>
@@ -539,7 +611,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
                 <ul class="inzip">
                   <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Projects and zipped sites are folders.</li>
                   <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Turned off and ended files are included. Trash has its own folder.</li>
-                  <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>It includes each file’s pinned copies and clients’ answers, next to the file.</li>
+                  <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>It includes each file’s saved copies and clients’ answers, next to the file.</li>
                   <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><code>files.json</code> lists what each file is.</span></li>
                   <li class="no"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg>Earlier versions, preview pictures, passwords and settings are not in it.</li>
                 </ul>
@@ -574,11 +646,11 @@ html[data-theme=dark] #broken button { background: #6450F7; }
   </div>
 
   <nav class="bnav" aria-label="Main">
-    <a href="#library" data-r="library"><svg class="i" aria-hidden="true"><use href="#i-files"/></svg>Library</a>
-    <button type="button" data-projects><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg>Projects</button>
+    <a href="#library" data-r="library"><svg class="i" aria-hidden="true"><use href="#i-files"/></svg>Li&shy;brary</a>
+    <button type="button" data-projects><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg>Pro&shy;jects</button>
     <button class="up" type="button" data-new aria-label="Upload a file"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg></button>
-    <a href="#connect" data-r="connect"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg>Connect</a>
-    <a href="#settings" data-r="settings"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg>Settings</a>
+    <a href="#connect" data-r="connect"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg>Con&shy;nect</a>
+    <a href="#settings" data-r="settings"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg>Set&shy;tings</a>
   </nav>
 </div>
 
@@ -602,8 +674,8 @@ html[data-theme=dark] #broken button { background: #6450F7; }
     <div id="srcFile">
       <div class="drop" id="newDrop"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>
         <ul class="picked-list" id="picked" aria-label="Chosen files" hidden></ul><p class="hint" id="pickHint">Drag files here, or</p>
-        <label class="btn"><input type="file" id="fileIn" class="sr" multiple aria-describedby="fileErr" accept=".html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.zip,.apk,.aab,.ipa,.dmg,.pkg,.msix,.deb">Choose files</label>
-        <p class="hint" id="typeHint">HTML, Markdown, React, BPMN, PDF (7 MB), a zipped site (50 MB), or an app build (APK, AAB, IPA, DMG, PKG, MSIX, DEB).</p></div>
+        <label class="btn"><input type="file" id="fileIn" class="sr" multiple aria-describedby="fileErr" accept=".html,.htm,.jsx,.tsx,.md,.markdown,.bpmn,.pdf,.png,.jpg,.jpeg,.webp,.gif,.zip,.apk,.aab,.ipa,.dmg,.pkg,.msix,.deb">Choose files</label>
+        <p class="hint" id="typeHint">HTML, a picture (PNG, JPG, WebP, GIF) or a PDF (7 MB), Markdown, React, BPMN, a zipped site (50 MB), or an app build (APK, AAB, IPA, DMG, PKG, MSIX, DEB).</p></div>
       <p class="err" id="fileErr" role="alert"></p>
     </div>
     <div id="srcPaste" hidden>
@@ -618,6 +690,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
           <option value="bpmn">BPMN process map</option>
           <option value="redirect">Short link (redirect)</option>
           <option value="pdf">PDF (upload)</option>
+          <option value="image">Picture, PNG, JPEG, WebP or GIF (upload)</option>
           <option value="apk">Android build, APK (upload)</option>
           <option value="aab">Android bundle, AAB (upload)</option>
           <option value="ipa">iOS build, IPA (upload)</option>
@@ -760,7 +833,6 @@ html[data-theme=dark] #broken button { background: #6450F7; }
 <script defer src="/dashboard/library.js"></script>
 <script defer src="/dashboard/publish.js"></script>
 <script defer src="/dashboard/file.js"></script>
-<script defer src="/dashboard/connect.js"></script>
 <script defer src="/dashboard/settings.js"></script>
 <script defer src="/dashboard/start.js"></script>
 <script defer src="/dashboard/boot.js"></script>

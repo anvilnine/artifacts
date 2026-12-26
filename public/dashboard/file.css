@@ -28,8 +28,10 @@
 .linkchip.big { margin: 0 0 var(--s3); min-height: var(--ctl); padding-right: var(--s3); }
 .go-row { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .who-can { margin-top: var(--s3); font: var(--t-lead); }
+.answers-of { display: none; margin: calc(var(--s2) * -1) 0 var(--s3); color: var(--muted); font: var(--t-strong); overflow-wrap: anywhere; }
 .with-password { margin-top: var(--s2); }
 .local { margin-top: var(--s2); color: var(--warn); font: var(--t-small); overflow-wrap: anywhere; }
+.local + .acts-row { margin-top: var(--s2); }
 .waiting { margin-top: var(--s2); color: var(--muted); }
 .fresh, .file-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); padding: var(--s3) var(--s4); border-radius: var(--r-panel); }
 /* The words get the width and the buttons go under them: beside them the words were squeezed thin. */
@@ -78,18 +80,21 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
 .row-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s1) var(--s3); }
 .row-top span { color: var(--muted); font: var(--t-small); }
 /* A client's words first and large; the choice, the link's name and the time under them. */
+.ask-says { margin-top: var(--s2); }
 .answer-words { font: var(--t-lead); white-space: pre-wrap; overflow-wrap: anywhere; }
 .answer-meta { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); margin-top: var(--s1); color: var(--muted); font: var(--t-small); overflow-wrap: anywhere; }
 .looks-good { color: var(--ok); }
 .needs-changes { color: var(--warn); }
 .answer-meta b { font: var(--t-label); }
-.ask-says { margin-top: var(--s2); }
 .links-end { display: block; margin-top: var(--s2); }
 .note { margin-top: var(--s2); padding-left: var(--s3); border-left: 2px solid var(--edge); white-space: pre-wrap; overflow-wrap: anywhere; }
 .vid { font: var(--t-code); color: var(--faint); }
 .rows .acts-row { gap: var(--s1); margin-top: var(--s2); }
 /* A row of quiet buttons lines its words up with the text above, also on the lines it wraps to. */
 .rows .acts-row:has(> .btn-ghost:first-child) { margin-left: calc(var(--s3) * -1); }
+/* Four buttons do not fit one line of this panel: Copy takes its own, the quiet three share the next. */
+.rows [data-act=pin-copy] { flex: 1 0 100%; }
+.rows [data-act=pin-date] { margin-left: calc(var(--s3) * -1); }
 .side .rows:has(+ .btn-ghost) { margin-bottom: 0; }
 .rows li > .btn-ghost, .panel > .btn-ghost { margin: var(--s1) 0 0 calc(var(--s3) * -1); }
 .keep .field { margin-top: var(--s2); }
@@ -155,8 +160,10 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
   .lift-in { padding: var(--s4); }
   .title-row, .title-form { padding-right: var(--s6); }
   .go-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); }
-  .go-row :is(.btn-blue, .ask-btn, [data-act=retarget]) { grid-column: 1 / -1; }
+  .go-row :is(.btn-blue, [data-act=copy], .ask-btn, [data-act=open]:has(+ [data-act=retarget]), [data-act=retarget]) { grid-column: 1 / -1; }
   .who-can { font: var(--t-body); }
+  /* Arriving at the answers leaves the title of the file far above, so it is said again here. */
+  .answers-of { display: block; }
 }
 /* Said before a change that cannot be taken back, beside the way to keep a copy. */
 .not-kept { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin: 0 0 var(--s4); padding: var(--s3); border-radius: var(--r-ctl); background: var(--warn-bg); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent); }

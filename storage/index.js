@@ -91,6 +91,34 @@ export class UnsafeKeyError extends Error {
   }
 }
 
+// What a store says when it is full or may not be written to: the file system, SQLite (by number),
+// Postgres and an S3 status. None of these wrote the object they were about.
+const REFUSALS = new Set([
+  'ENOSPC', 'EDQUOT', 'EROFS', 'EACCES', 'EPERM',
+  'SQLITE_8', 'SQLITE_13',
+  '53100', '25006', '42501',
+  'S3_403', 'S3_507',
+]);
+const refusalCode = (err) => (err?.code === 'ERR_SQLITE_ERROR' ? `SQLITE_${err.errcode}` : err?.code);
+
+// Marks such an error, so that lib/errors.js can tell the caller. Only calls that change the store: a
+// refused read is a fault of its own.
+export function markRefusals(storage) {
+  for (const name of ['put', 'move', 'copySlug', 'delete', 'deleteSlug', 'flush']) {
+    const run = storage[name];
+    if (!run) continue;
+    storage[name] = async (...args) => {
+      try {
+        return await run.apply(storage, args);
+      } catch (err) {
+        if (REFUSALS.has(refusalCode(err))) err.storageRefused = true;
+        throw err;
+      }
+    };
+  }
+  return storage;
+}
+
 // NUL, other C0 control chars, and DEL — never legitimate in an artifact key.
 const CONTROL_RE = /[\x00-\x1f\x7f]/;
 
@@ -161,7 +189,7 @@ export async function createStorage() {
       `storage backend "${name}" could not be loaded — is its dependency installed? (${err.message})`,
     );
   }
-  const storage = assertComplete(name, await mod.create());
+  const storage = markRefusals(assertComplete(name, await mod.create()));
   await storage.init?.();
   return storage;
 }

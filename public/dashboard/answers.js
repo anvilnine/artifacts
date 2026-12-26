@@ -29,6 +29,15 @@ function dayWords(at) {
 // Short, for the mark on a card: "Link ends Fri".
 const shortDay = (at) => (dayWords(at) === 'today' ? 'today' : new Intl.DateTimeFormat('en', { weekday: 'short' }).format(at));
 
+// Arriving at Answers from outside, such as from an email: when one answer waits, its file opens, as the
+// link in the greeting does. Back then shows the answers.
+function openOnlyAnswer() {
+  if (S.route.name !== 'answers' || unreadTotal() !== 1) return;
+  const { slug } = S.items.find(unreadOf);
+  S.showFeedback = slug;
+  location.hash = '#a/' + encodeURIComponent(slug);
+}
+
 // ---------------------------------------------------------------------------------------------
 // The sidebar, the phone's bar and the tab's title.
 // ---------------------------------------------------------------------------------------------
@@ -58,11 +67,13 @@ function cheer() {
   if (!news.length) return;
   for (const a of news) {
     CHEER.said.add(a.slug + ' ' + a.answers.at);
-    CHEER.files.set(a.slug, titleOf(a));
+    // The file as its card names it, and the client by the name they typed.
+    CHEER.files.set(a.slug, { file: labelOf(a), by: a.answers.by });
     api('POST', fileApi(a, '/feedback/seen'), { cheered: a.answers.at });
   }
   const one = CHEER.files.size === 1 ? [...CHEER.files][0] : null;
-  const words = one ? 'Your client said yes to ' + one[1] + '.' : 'Your clients said yes to ' + CHEER.files.size + ' files.';
+  const who = one && one[1].by ? '\u2068' + one[1].by + '\u2069' : 'Your client';
+  const words = one ? who + ' said yes to ' + one[1].file + '.' : 'Your clients said yes to ' + CHEER.files.size + ' files.';
   let box = qs('.cheer');
   if (!box) {
     box = document.createElement('aside');
@@ -72,10 +83,10 @@ function cheer() {
     box.addEventListener('keydown', (e) => { if (e.key === 'Escape') endCheer(); });
     document.body.append(box);
   }
-  box.innerHTML = `${flameSvg}<p dir="auto">${esc(words)}</p>
+  box.innerHTML = `${flameSvg}<p dir="auto">${esc(words)}<span class="hint">Get a signature if you need one.</span></p>
     <button class="btn btn-ghost sm ib" type="button" aria-label="Dismiss">${ic('x')}</button>
     <a class="btn sm" href="${one ? '#a/' + encodeURIComponent(one[0]) : '#answers'}">${one ? 'See the answer' : 'See the answers'}</a>`;
-  announce(words);
+  announce(words + ' Get a signature if you need one.');
 }
 function endCheer() {
   const box = qs('.cheer');
