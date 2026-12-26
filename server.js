@@ -974,7 +974,7 @@ function buildFrameHtml(meta, rawUrl, revision, { pin, fileUrl, answerToken } = 
     MENU_DOWNLOAD: inBar ? '' : download,
     ABOUT_COPY: pin && answerToken ? pinAbout(pin) : '',
     PRIVATE: isPrivate ? `<div class="menu-note" id="private">${LOCK_ICON}<p><strong>Private link</strong>To open this on another device, use the link in the message you got. The address in your browser leaves the key out.</p></div>` : '',
-    COPY_BTN: isPrivate ? '' : `<button class="act" id="copy" type="button">${COPY_ICON}<span class="label" aria-live="polite">Copy link</span></button><button class="act" id="share" type="button" hidden>${SHARE_ICON}Share</button>`,
+    COPY_BTN: isPrivate ? '' : `<button class="act" id="copy" type="button">${COPY_ICON}<span class="label">Copy link</span></button><button class="act" id="share" type="button" hidden>${SHARE_ICON}Share</button>`,
     THEME_BTN: meta.type === 'md' || meta.type === 'bpmn'
       ? `<button class="act" id="theme" type="button" aria-label="Dark colors" aria-pressed="false">${MOON_ICON}${SUN_ICON}</button>`
       : '',

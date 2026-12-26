@@ -136,6 +136,29 @@ const sections = {
     }
     await page.context().close();
   },
+
+  // "Copied" must be heard, not only seen: a button with the focus is mostly not read again.
+  async copied() {
+    const made = await publish('said-copied', 'Said copied');
+    const link = (await pin(made)).url;
+    const page = await open({ viewport: PHONE, permissions: engine === 'chromium' ? ['clipboard-write'] : [] });
+    const said = (id) => page.waitForFunction((i) => /^Copied\.$/.test(document.getElementById(i).textContent.trim()), id);
+    await page.goto(server.base + '/a/said-copied');
+    await page.click('#more');
+    await page.click('#copy');
+    await said('copied');
+    await page.goto(link);
+    await page.click('#answerOpen');
+    await page.click('.choice[data-decision="looks-good"]');
+    await page.route('**/feedback', (route) => route.fulfill({ status: 409, json: {} }), { times: 1 });
+    await page.click('#answerSend');
+    await page.click('#answerCopy');
+    await said('copySaid');
+    await page.click('#answerSend');
+    await page.click('#receiptCopy');
+    await said('receiptState');
+    await page.context().close();
+  },
 };
 
 const wanted = process.argv.slice(2).filter((n) => !n.startsWith('-'));

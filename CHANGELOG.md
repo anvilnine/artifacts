@@ -22,6 +22,7 @@
 - Opening Trash is no longer read out from top to bottom by a screen reader.
 - With several review links, a screen reader hears which link **Stop answers** and **End it** are for.
 - At 400% zoom, the bars at the top and bottom no longer cover what has the focus.
+- A screen reader hears "Copied." after **Copy link** and **Copy my answer** on a client's page.
 
 ## 1.10.0
 

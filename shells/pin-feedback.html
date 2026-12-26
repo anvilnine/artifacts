@@ -19,6 +19,7 @@
       <button class="main-btn" id="answerSend" type="submit">Send answer</button>
       <p class="send-state" id="answerState" role="status"></p>
       <button class="line-btn" id="answerCopy" type="button" hidden>Copy my answer</button>
+      <p class="dk-said" id="copySaid" role="status"></p>
     </div>
   </form>
   <div class="sent" id="answerSent" hidden>
@@ -225,7 +226,9 @@
       if (!done) note.select();
     }
     copy.textContent = done ? 'Copied' : 'Select your words and copy them';
-    setTimeout(() => { copy.textContent = 'Copy my answer'; }, 2000);
+    // A button that has the focus is mostly not read again when its words change.
+    $('copySaid').textContent = done ? 'Copied.' : 'Select your words and copy them.';
+    setTimeout(() => { copy.textContent = 'Copy my answer'; $('copySaid').textContent = ''; }, 2000);
   });
 
   receipt.addEventListener('click', async () => {
@@ -249,6 +252,7 @@
       }
     }
     receipt.textContent = 'Copied';
+    $('receiptState').textContent = 'Copied.';
   });
 
   form.addEventListener('submit', async e => {
