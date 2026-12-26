@@ -83,7 +83,8 @@ body.dk-drag:has(#vEmpty:not([hidden])) .dragmask div { display: none; }
 .result .fresh { margin-top: var(--s4); text-align: left; }
 .result-links { align-self: stretch; }
 .result-links .two-links { text-align: center; }
-.result-links .two-links div { justify-content: center; }
+.result-links .two-links div { flex-direction: column; align-items: center; }
+.result-links .two-links div + div { margin-top: var(--s2); }
 .result-links .link-pairs { grid-template-columns: minmax(0, 1fr); margin: var(--s4) 0 0; }
 .result .link-acts .btn { height: var(--ctl-touch); }
 .result-acts:empty { display: none; }
