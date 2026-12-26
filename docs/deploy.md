@@ -667,14 +667,22 @@ the repository or the database with their own tools.
 ### Go back to an older version
 
 Stop the server and keep a copy of the whole storage with `auth.json`. Then start the older version on it: follow the steps above
-with, for example, `git checkout v1.9.2` in place of `git pull`.
-Files, links, keys, Trash and earlier versions still work there. Use it only to read until you upgrade again:
+with, for example, `git checkout v1.10.0` in place of `git pull`.
+Files, links, keys, Trash and earlier versions still work there. Use it only to read until you upgrade again. What does not work
+there works again after you update, unless a line below says otherwise.
+
+On **1.10.0 and older**:
+
+- Pictures are not known there. A link to one opens an empty page, and so does a review link of one. `artifacts source` cannot
+  download it, and **Download everything** leaves it out. An ended review link of a picture puts `Could not clean pins` in the log.
+- Access from [sign-in for MCP clients](auth.md#sign-in-for-mcp-clients) is refused with `401`. It stays in the list of keys. On
+  1.10.0 the log calls it a connected key for another address or scope. Leave it there if you will update again.
+
+On **1.9.2 and older**, also:
 
 - A ZIP site that an older version replaces counts as a file with no known size until you replace it again.
-- A React page that you published or changed on this version stays on "Opening" there. It opens again after the update. Older pages open.
-- 1.10.0 and older do not know pictures. Their links answer 404 there, **Download everything** leaves them out, and an ended
-  review link of one puts `Could not clean pins` in the log. The files stay as they are, and all of it works again after you update.
-- Links to pinned copies answer 404 there, and you do not see the answers. Both are back after you update again.
+- A React page that you published or changed on a newer version stays on "Opening" there. Older pages open.
+- Links to pinned copies answer 404 there, and you do not see the answers.
 - An older version ignores pins and revision checks. A change that ends pins does not end them there.
   [Revoke them again](api.md#private-pins) after the upgrade.
 - 1.9.0 to 1.9.2 do not count pins and feedback toward `STORAGE_LIMIT_MB`. Versions before them ignore the limits, the
@@ -683,7 +691,8 @@ Files, links, keys, Trash and earlier versions still work there. Use it only to 
   names and build file names. Restoring such a build then uses the title of the file.
 - A logo or icon over 8,192 characters is not shown there. If you save any setting there, it is gone and you must upload it again.
 - A key from `artifacts connect` works there like any other, also after you change `BASE_URL`. Remove it on the Connect page.
-- Do not run two versions on one storage at the same time.
+
+Do not run two versions on one storage at the same time.
 
 ## Any Dockerfile PaaS
 
