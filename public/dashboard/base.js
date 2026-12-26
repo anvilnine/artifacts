@@ -388,6 +388,7 @@ function keyEndsAt(a) {
   return days ? Date.now() + Math.min(days, max) * DAY : NaN;
 }
 const endsOn = (at) => fmtDate(at, true);
+const longDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 
 // A capability link's key is a signed JSON payload; its exp is the honest "works until".
 function keyExpiry(url) {

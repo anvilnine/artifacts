@@ -28,6 +28,7 @@
 .linkchip.big { margin: 0 0 var(--s3); min-height: var(--ctl); padding-right: var(--s3); }
 .go-row { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .who-can { margin-top: var(--s3); font: var(--t-lead); }
+.answers-of { display: none; margin: calc(var(--s2) * -1) 0 var(--s3); color: var(--muted); font: var(--t-strong); overflow-wrap: anywhere; }
 .with-password { margin-top: var(--s2); }
 .local { margin-top: var(--s2); color: var(--warn); font: var(--t-small); overflow-wrap: anywhere; }
 .local + .acts-row { margin-top: var(--s2); }
@@ -161,6 +162,8 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
   .go-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); }
   .go-row :is(.btn-blue, [data-act=copy], .ask-btn, [data-act=open]:has(+ [data-act=retarget]), [data-act=retarget]) { grid-column: 1 / -1; }
   .who-can { font: var(--t-body); }
+  /* Arriving at the answers leaves the title of the file far above, so it is said again here. */
+  .answers-of { display: block; }
 }
 /* Said before a change that cannot be taken back, beside the way to keep a copy. */
 .not-kept { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin: 0 0 var(--s4); padding: var(--s3); border-radius: var(--r-ctl); background: var(--warn-bg); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent); }

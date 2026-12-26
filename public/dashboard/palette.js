@@ -719,10 +719,10 @@ function fileView(a, message) {
       const group = (title, items) => ({ title, items: matching(words, items.filter(Boolean)) });
       return [
         group('Share', [
-          !off && { key: 'copy', label: liveWords(f), sub: canAsk(f) ? LIVE_SAYS : '', wraps: true, icon: 'copy', run: () => copyLink(f) },
+          !off && { key: 'copy', label: liveWords(f), sub: canAsk(f) ? liveSays(f) : '', wraps: true, icon: 'copy', run: () => copyLink(f) },
+          !off && !!navigator.share && { key: 'share', label: shareWords(f) + '…', icon: 'share', run: () => shareFile(f) },
           !off && link('as', 'Copy as', 'code', () => copyView(f), { words: 'markdown html iframe embed qr code direct download link' }),
-          !off && !!navigator.share && { key: 'share', label: 'Share…', icon: 'share', run: () => shareFile(f) },
-          canAsk(f) && { key: 'ask', label: REVIEW_WORDS, sub: reviewLine(f), wraps: true, icon: 'note', words: 'ask for an answer pinned copy give version reviewer client review', run: () => askForAnswer(f) },
+          canAsk(f) && { key: 'ask', label: REVIEW_WORDS, sub: reviewLine(f), wraps: true, icon: 'note', words: 'ask for an answer pinned copy saved give version reviewer client review', run: () => askForAnswer(f) },
           canPin(f) && { key: 'pin-copy', label: 'Pin this version', icon: 'pin', words: 'pinned copy keep a copy for review', run: () => keepCopy(f) },
           !!f.feedbackCount && { key: 'notes', label: 'Read ' + count(f.feedbackCount, 'answer'), icon: 'note', words: 'feedback answers review notes', run: () => readNotes(f) },
         ]),
@@ -864,7 +864,7 @@ function accessView(files) {
       }),
       option('password', 'Password', 'key', 'Anyone with the address and the password', async () => {
         const { pins, missed } = await withPins(files);
-        const pinned = pinsSkipPassword(missed ? null : pins.length);
+        const pinned = pinsSkipPassword(missed ? null : pins);
         const sent = now.includes('private') ? 'Anyone with the address and this password can open ' + (one ? 'it' : 'them') + '. Until now a private link was needed.' : same('password') ? 'The old password stops working.' : pinned ? '' : 'Links you already sent ask for this password.';
         push(form({
           title: 'Password for ' + namesOf(files), ok: 'Protect', focus: 'password', intro: [sent, pinned].filter(Boolean).join(' '),
@@ -1108,7 +1108,7 @@ function trashedView(a) {
       const keep = undoMinutes(a) > 0;
       // A late restore does not bring private links back, so it does not promise the same people.
       const body = !keep && a.visibility === 'private' ? 'The file returns to its old address. Send a new private link to anyone who needs it.'
-        : 'It returns to the same address, for the same people as before.' + (keep ? ' The links you sent and its pinned copies work again.' : '');
+        : 'It returns to the same address, for the same people as before.' + (keep ? ' The links you sent, review links and saved copies work again.' : '');
       if (await askFirst({ title: 'Restore ' + nameOf(a) + '?', body, ok: keep ? 'Undo' : 'Restore' })) after(restoreFiles([a], keep));
     } },
     { key: 'download', label: 'Download', icon: 'download', stay: true, run: async () => {

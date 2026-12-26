@@ -762,11 +762,11 @@ function fileMenu(anchor, a, byKeys) {
   openMenu(anchor, [
     { head: labelOf(a) },
     // No link is offered for a file nobody can open. Download stays.
-    ...(shut(a) ? [] : [{ label: liveWords(a), sub: canAsk(a) ? LIVE_SAYS : '', icon: 'copy', act: () => copyLink(a) }]),
+    ...(shut(a) ? [] : [{ label: liveWords(a), sub: canAsk(a) ? liveSays(a) : '', icon: 'copy', act: () => copyLink(a) },
+      ...(navigator.share ? [{ label: shareWords(a), icon: 'share', act: () => shareFile(a) }] : [])]),
     ...(shut(a) || !canAsk(a) ? [] : [{ label: REVIEW_WORDS, sub: reviewLine(a), icon: 'note', act: () => { anchor.focus(); askForAnswer(a); }, later: (say) => lookReviewEnds(a, say) }]),
     { label: nextWords, icon: nextIcon, act: () => { anchor.focus(); newVersion(a); } },
-    ...(shut(a) ? [] : [...(navigator.share ? [{ label: 'Share', icon: 'share', act: () => shareFile(a) }] : []),
-      { label: 'Open in new tab', icon: 'open', act: () => openFile(a) }]),
+    ...(shut(a) ? [] : [{ label: 'Open in new tab', icon: 'open', act: () => openFile(a) }]),
     { label: 'Preview', icon: 'eye', act: () => { anchor.focus(); inspectFile(a.slug); } },
     { label: 'Details', icon: 'files', act: () => { location.hash = '#a/' + encodeURIComponent(a.slug); } },
     // With a mouse the checkbox does this. On touch and by keyboard it is out of reach.

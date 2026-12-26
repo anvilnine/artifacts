@@ -681,7 +681,7 @@ async function liveFile(a) {
   box.dataset.links = copies;
   box.innerHTML = `<div class="shot">${pagePicture(a, 'Picture of ' + titleOf(a))}</div>
     <dl><dt>Project</dt><dd>${esc(a.project ? pathLabel(a.project) : 'No project')}</dd>
-    <dt>Who has it</dt><dd>${esc(who + (copies ? ', and ' + plural(copies, 'pinned copy', 'pinned copies') : ''))}</dd>
+    <dt>Who has it</dt><dd>${esc(who + (copies ? ', and ' + plural(copies, 'review link or saved copy', 'review links and saved copies') : ''))}</dd>
     <dt>Last changed</dt><dd>${esc(fmtFull(a.updatedAt))}</dd></dl>`;
   wirePreviews(box);
   return box;
