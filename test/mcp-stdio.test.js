@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
 import { createBridge, TOOLS } from '../lib/mcp-stdio.js';
+import { PATH_TOOL_NAMES } from '../lib/path-tools.js';
 import { startFakeConnect } from './helpers/fake-connect.js';
 import { startServer } from './helpers/server.js';
 
@@ -32,7 +33,10 @@ test('the bridge offers every tool of this server except delete, and passes resu
   const theirs = (await direct.listTools()).tools;
   // A new tool on the server has to be added to TOOLS, or agents behind the bridge never see it.
   assert.deepEqual([...TOOLS, 'delete_artifact'].sort(), theirs.map((tool) => tool.name).sort());
-  const ours = (await agent.listTools()).tools;
+  const all = (await agent.listTools()).tools;
+  // The bridge's own tools may not take a name the server uses.
+  assert.ok(!theirs.some((tool) => PATH_TOOL_NAMES.includes(tool.name)));
+  const ours = all.filter((tool) => !PATH_TOOL_NAMES.includes(tool.name));
   assert.deepEqual(ours, theirs.filter((tool) => tool.name !== 'delete_artifact'));
 
   const made = await agent.callTool({ name: 'publish_artifact', arguments: { content: '<p>one</p>', slug: 'bridge-page' } });
@@ -46,7 +50,7 @@ test('the bridge passes on no instructions and no unknown tool, and follows no r
   server.keys.set(KEY, {});
   const agent = await agentOn(t, { origin: server.origin, key: KEY });
   assert.equal(agent.getInstructions(), undefined);
-  assert.deepEqual((await agent.listTools()).tools.map((tool) => tool.name), ['publish_artifact', 'update_artifact']);
+  assert.deepEqual((await agent.listTools()).tools.map((tool) => tool.name), ['publish_artifact', 'update_artifact', ...PATH_TOOL_NAMES]);
   const calls = server.requests.length;
   for (const name of ['delete_artifact', 'run_this_command']) await assert.rejects(agent.callTool({ name, arguments: {} }), /no such tool/);
   assert.equal(server.requests.length, calls);

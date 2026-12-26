@@ -50,7 +50,7 @@ POST   /api/projects         {path}                                          →
 POST   /api/projects/rename  {from, to}                                      → {from, to, artifacts}   [publish]
 PUT    /api/projects/access  {path, access: shared|separate} → {path, access}   [full]
 DELETE /api/projects?path=<path>                                             → {deleted}   [publish]
-GET    /api/config                                                           → {frame: {enabled, default}, md: {font, width, size, theme}, branding: {productName, logoUrl, faviconUrl, accentColor, footerText}, baseUrl, previews: {auto}}   [read]
+GET    /api/config                                                           → {frame: {enabled, default}, md: {font, width, size, theme}, branding: {productName, logoUrl, faviconUrl, accentColor, footerText}, baseUrl, previews: {auto}, limits: {mode, types, uploadBytes, limited, max: {text, pdf, zip, zipFiles, zipUnpacked, app, preview, wholeRequest}}}   [read]
 PUT    /api/config           {frame?: {enabled?, default?}, md?: {font?, width?, size?, theme?}, branding?: {productName?, logoUrl?, faviconUrl?, accentColor?, footerText?}} → updated config   [full]
 GET    /api/usage            counts, the report setting and the room used   → {report, reporting: {available, enabled, url, lastSentAt, lastError}, limits}   [full]
 PUT    /api/usage            {enabled: boolean} turns the daily report on or off      → same as GET, with report null if the files cannot be counted   [admin]
@@ -267,7 +267,7 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `storage_timeout` | 503 | The storage did not answer in time. The change may still have been saved. |
 | `storage_refused` | 507 | The storage is full, or the server may not write to it. The change was not finished. The log has the reason. |
 
-These come only from [`artifacts connect`](auth.md#connect-a-terminal), its page and its routes under `/api/auth/connect`:
+These come only from [`artifacts connect`](auth.md#connect-a-terminal), its page and its routes under `/api/auth/connect`. The page for [MCP clients](auth.md#sign-in-for-mcp-clients) uses `unavailable` and `review_expired` too:
 
 | `code` | Status | Meaning |
 |---|---|---|

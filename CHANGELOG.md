@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Before you upgrade
+
+- `artifacts deploy <folder>` now leaves out hidden files, env and key files, and links that lead out of the folder. It names them on stderr. A script that needs those files adds `--include-hidden`. See [What deploy leaves out](docs/cli.md#what-deploy-leaves-out).
+
+### Added
+
+- **Agents publish from disk.** An agent set up with `artifacts connect` has `publish_path` and `update_from_path`: a page or document, a folder or ZIP as a website, or an app build, without the command line. They read only the folder the agent was started in, leave secrets out and list them. A new file is private, and they add to what others can open only when the call says so. See [Publish from disk](docs/mcp.md#publish-from-disk).
+- `GET /api/config` names the largest upload of each kind in `limits.max`.
+- `artifacts publish` and `deploy` warn when a file looks like a secret.
+- The CLI and the two tools that read from disk send pictures and PDFs as bytes when supported. Older servers still get base64. Website and app passwords move out of the address when the server accepts a password header.
+- Describe a picture with `--alt` in the CLI or `alt` in the four MCP publish and update tools. The answer tells you when location data was removed or the previous description stayed.
+- **Sign-in for MCP clients, off by default.** With `MCP_OAUTH=1`, Claude Code, Codex, Hermes Agent and T3 Code can ask for access and you allow it once on your own dashboard, without a key. The client renews it by itself for up to 90 days. It can publish, works on `/mcp` only and is one row under **Connect**, where you can end it. See [Sign-in for MCP clients](docs/auth.md#sign-in-for-mcp-clients).
 - **The good news leaves room.** At 400% zoom and on a phone on its side, the card that says your client said yes is part of the page instead of lying over it. It scrolls away, and one press closes it.
 - **A page that shows nothing is named.** After publishing an HTML page with no words, script, style, picture or form, the dashboard says "This page looks empty. Open it before you share it." It is published all the same.
 - **A full storage says the numbers.** A file that does not fit says what it needs and what is free, and offers **Review storage** when something takes the room. Trash and earlier versions are named only when they hold something, also in the answer of the API.
@@ -53,10 +65,8 @@
 
 ## 1.10.0
 
-- **Older phones can open and answer.** In Safari 15.4, Chrome 100 and Firefox 100 the menu stays shut until pressed, an answer is sent, a send that fails offers **Copy my answer**, and React pages and pinned copies draw.
-- **Mermaid 11.17.2.** The diagrams in Markdown pages use the version with the published security fixes. Older phones get 10.9.8, which has them too.
-- **A newer browser, said in words.** Before Safari 16.4 the dashboard says it needs a newer browser instead of staying grey, and signing in on Firefox 97 no longer reports a lost connection.
-- **Small phone layout fixes.** A list row and the end date on a card are no longer cut, the Copy and result buttons stay on one line, lines in a text box no longer touch, a long dialog keeps its title and close button in view, the tab strip shows that it goes on, and the bpmn.io mark can be read in the dark.
+A new dashboard, answers from clients without an account, and agents that connect with one command. Read
+"Before you upgrade" first.
 
 ### Before you upgrade
 
@@ -197,6 +207,10 @@
 
 ### Fixed
 
+- **Mermaid 11.17.2.** The diagrams in Markdown pages use the version with the published security fixes. Older phones get 10.9.8, which has them too.
+- **Older phones can open and answer.** In Safari 15.4, Chrome 100 and Firefox 100 the menu stays shut until pressed, an answer is sent, a send that fails offers **Copy my answer**, and React pages and pinned copies draw.
+- **A newer browser, said in words.** Before Safari 16.4 the dashboard says it needs a newer browser instead of staying grey, and signing in on Firefox 97 no longer reports a lost connection.
+- **Small phone layout fixes.** A list row and the end date on a card are no longer cut, the Copy and result buttons stay on one line, lines in a text box no longer touch, a long dialog keeps its title and close button in view, the tab strip shows that it goes on, and the bpmn.io mark can be read in the dark.
 - **A password says what it does not cover before you set it.** With pinned links on a file, the form says they keep opening without the password, and shows them.
 - Times in the sentences about a reviewer's link are written like every other time on the page.
 - A dashboard nobody has used for five minutes stops asking your server for the list, and catches up as soon as you return.
