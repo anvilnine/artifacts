@@ -1012,6 +1012,9 @@ function buildStatusHtml(copy) {
   return fillShell(NOT_FOUND_SHELL, { ...notFoundBrandSlots(config.current.branding), ...copy });
 }
 
+// Older publish routes could store a title the viewer cannot render.
+const displayTitle = (meta) => typeof meta.title === 'string' ? meta.title : meta.slug;
+
 // Serving and editing see only live records. Name checks also see the slugs reserved by Trash.
 async function readMeta(slug) {
   const meta = zipSites.visible(slug, await readStoredMeta(slug));
@@ -1043,7 +1046,10 @@ const isRenaming = async (meta) => !!meta.renamingTo && checkSettled(meta.slug, 
 function parseRecord(buf) {
   try {
     const meta = JSON.parse(buf.toString('utf8'));
-    if (meta && typeof meta === 'object' && !Array.isArray(meta) && typeof meta.slug === 'string') return meta;
+    if (meta && typeof meta === 'object' && !Array.isArray(meta) && typeof meta.slug === 'string') {
+      if (meta.title !== undefined) meta.title = displayTitle(meta);
+      return meta;
+    }
   } catch {}
   return null;
 }
@@ -1739,9 +1745,17 @@ const loops = (target, slug) => [ARTIFACT_URL, BASE_URL].some((base) => pointsAt
 
 const JSON_MAX_BYTES = BUILT_IN.jsonBytes;
 
+function requirePublishText(value, field) {
+  if (value !== undefined && typeof value !== 'string') {
+    throw new ApiError(400, `${field} must be a string`);
+  }
+}
+
 async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false, handsOut = false, mark } = {}) {
   const ttlMs = capLifetime(input.ttl);
   const { content, title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf, alt } = input;
+  requirePublishText(title, 'title');
+  requirePublishText(input.filename, 'filename');
   const name = fileName(input.filename) || fileName(input.slug) || 'This file';
   // A Buffer is a pdf or a picture sent as its own bytes.
   if (Buffer.isBuffer(content) ? !content.length : typeof content !== 'string' || !content.trim()) {
@@ -1993,6 +2007,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
 // (stored hashed), so a password-visibility copy requires a new password in the body.
 async function duplicateArtifact(sourceSlug, body = {}, { keyId = null, handsOut = false } = {}) {
   if (!SLUG_RE.test(sourceSlug)) throw missingArtifact(sourceSlug);
+  requirePublishText(body.title, 'title');
   // Validated after the fallback, the way it always was here: an empty or absent slug on a copy
   // means "pick one", where the same value on a publish is a 400.
   const targetSlug = wantedSlug(body.slug) || nanoid();
@@ -2208,6 +2223,7 @@ const PUBLIC_META_FIELDS = [
 function publicMeta(meta, { feedback = false, owner = false } = {}) {
   const out = {};
   for (const f of PUBLIC_META_FIELDS) if (meta[f] !== undefined) out[f] = meta[f];
+  out.title = displayTitle(meta);
   if (meta.updatedAt) out.contentUpdatedAt = contentUpdatedAt(meta);
   const problem = contentProblem(meta);
   if (problem) Object.assign(out, { shows: false, problem });
@@ -4283,6 +4299,9 @@ app.put('/api/artifacts/:slug/zip', requireAuth('publish'), accepts('zip'), zipB
 async function uploadZip(req, res, next) {
   try {
     rejectUnsupportedRevision(req.query.expectedRevision);
+    requirePublishText(req.query.title, 'title');
+    requirePublishText(req.query.filename, 'filename');
+    requirePublishText(req.query.description, 'description');
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
       const name = fileName(req.query.filename) || fileName(req.params.slug) || 'This ZIP upload';
       throw new ApiError(400, `${name} is empty or unreadable. Send the ZIP file as the request body with Content-Type: application/zip.`);
@@ -4305,7 +4324,9 @@ function appQuery(query) {
   // Another server version could ignore this option and replace the build, so it is a route of its own.
   if (query.requireInstallable !== undefined) throw new ApiError(400, 'send a build that must install to the /app/installable route');
   const { slug, type, title, filename, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes, createdAt } = query;
-  const fileTitle = fileStem(query.filename);
+  requirePublishText(title, 'title');
+  requirePublishText(filename, 'filename');
+  const fileTitle = fileStem(filename);
   return { slug, type, title, filename, fileTitle, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes, createdAt };
 }
 

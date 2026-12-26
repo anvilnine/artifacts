@@ -88,6 +88,11 @@ echo "ok: a malformed body answers 400 naming the problem"
 # itself, has no trigger from outside a healthy server: every reachable throw is an ApiError.
 # It is covered in test/errors.test.js rather than faked here.
 
+# A non-text title used to publish a file whose viewer could not open.
+title_reply=$(curl -s -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
+  -d '{"slug":"ci-bad-title","type":"md","content":"# Hello","title":{"x":"1"}}')
+case "$title_reply" in *'"code":"invalid_request"'*'}400') ;; *) fail "invalid publish title: $title_reply" ;; esac
+
 # missing artifact -> branded HTML 404
 notfound_headers=$(mktemp)
 notfound_body=$(mktemp)
@@ -2967,6 +2972,7 @@ node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; p
 node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; process.stdout.write(png({ width: 3, height: 2 }))' > "$BYTES/b.png"
 curl -s -X DELETE "$BASE/api/artifacts/ci-bytes" -H "$AUTH" > /dev/null
 curl -s -D - -o /dev/null "$BASE/api/artifacts" -H "$AUTH" | grepq -i '^X-Takes-Bytes: ' || fail "the list does not say that bytes are taken"
+expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts?type=image&slug=ci-bytes&title%5Bx%5D=1" -H "$AUTH" -H 'Content-Type: image/png' --data-binary "@$BYTES/a.png")" "a picture with a non-text title"
 expect_code 201 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts?type=image&slug=ci-bytes&visibility=password" -H "$AUTH" -H 'Content-Type: image/png' -H 'X-Artifact-Password: bytes%20password' --data-binary "@$BYTES/a.png")" "a picture sent as bytes"
 curl -s "$BASE/api/artifacts/ci-bytes/source" -H "$AUTH" | cmp -s - "$BYTES/a.png" || fail "the picture sent as bytes is not the one stored"
 expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/a/ci-bytes/unlock" -H "$JSON" -d '{"password":"bytes password"}')" "the password sent in a header"
