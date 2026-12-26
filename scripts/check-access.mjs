@@ -187,6 +187,8 @@ const sections = {
       const hidden = [];
       for (let i = 0; i < 60; i++) {
         await page.keyboard.press('Tab');
+        // Safari is helped a frame after the focus.
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
         const lost = await page.evaluate(() => {
           const el = document.activeElement;
           if (!el || el === document.body || el.closest('.topbar, .bnav, .skip')) return '';

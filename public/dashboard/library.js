@@ -872,6 +872,19 @@ function syncStop(slug) {
 let tabbed = false;
 addEventListener('keydown', (e) => { if (e.key === 'Tab') tabbed = true; }, true);
 addEventListener('pointerdown', () => { tabbed = false; }, true);
+// Safari brings what takes the focus into the window, and takes no notice of the padding that keeps it
+// clear of the bars lying over the window (shell.css). So after a Tab the page is moved the rest of the way.
+document.addEventListener('focusin', ({ target }) => {
+  if (!tabbed || !$('main').contains(target)) return;
+  requestAnimationFrame(() => {
+    const bar = qs('.bnav');
+    if (!bar.getClientRects().length || document.activeElement !== target) return;
+    const at = target.getBoundingClientRect();
+    const under = at.bottom - bar.getBoundingClientRect().top, over = qs('.topbar').getBoundingClientRect().bottom - at.top;
+    if (under > 0) scrollBy(0, under + 8);
+    else if (over > 0) scrollBy(0, -over - 8);
+  });
+});
 function sayKeys(row) {
   if (!tabbed || store.get('dk-keys-said', '')) return;
   store.set('dk-keys-said', '1');
