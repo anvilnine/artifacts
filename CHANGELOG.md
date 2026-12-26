@@ -21,6 +21,7 @@
 - **Signing out leaves nothing behind.** The dashboard starts again from nothing, so the next person at the computer sees and hears no file name or client name. A session that ends by itself clears the messages and puts the focus on the way back in.
 - Opening Trash is no longer read out from top to bottom by a screen reader.
 - With several review links, a screen reader hears which link **Stop answers** and **End it** are for.
+- At 400% zoom, the bars at the top and bottom no longer cover what has the focus.
 
 ## 1.10.0
 

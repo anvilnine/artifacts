@@ -107,6 +107,35 @@ const sections = {
     assert.equal(new Set(names).size, names.length, names.join(' | '));
     await page.context().close();
   },
+
+  // At 400% zoom the bars at the top and the bottom must not lie on what has the focus.
+  async bars() {
+    const made = await publish('big-letters', 'Big letters');
+    await pin(made, { name: 'For the client' });
+    const page = await open({ viewport: { width: 320, height: 256 } });
+    await signIn(page);
+    for (const hash of ['#a/big-letters', '#settings/you']) {
+      await page.goto(`${server.base}/${hash}`);
+      await page.waitForSelector(hash === '#a/big-letters' ? '#pinsHead' : '#pwForm');
+      await page.waitForTimeout(500);
+      const hidden = [];
+      for (let i = 0; i < 60; i++) {
+        await page.keyboard.press('Tab');
+        const lost = await page.evaluate(() => {
+          const el = document.activeElement;
+          if (!el || el === document.body || el.closest('.topbar, .bnav, .skip')) return '';
+          // A radio or box that is drawn by its label is seen where the label is.
+          const r = (el.getClientRects().length && el.getBoundingClientRect().width > 1 ? el : el.closest('label') || el).getBoundingClientRect();
+          const top = document.querySelector('.topbar').getBoundingClientRect().bottom;
+          const bottom = document.querySelector('.bnav').getBoundingClientRect().top;
+          return r.bottom <= top + 1 || r.top >= bottom - 1 ? (el.getAttribute('aria-label') || el.innerText || el.id || el.tagName).trim().slice(0, 40) : '';
+        });
+        if (lost) hidden.push(lost);
+      }
+      assert.deepEqual(hidden, [], `${hash}: covered`);
+    }
+    await page.context().close();
+  },
 };
 
 const wanted = process.argv.slice(2).filter((n) => !n.startsWith('-'));

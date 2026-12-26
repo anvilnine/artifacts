@@ -158,6 +158,8 @@ main { flex: 1; min-width: 0; width: 100%; max-width: var(--main-max); margin: 0
   .rail { display: none; }
   .topbar { display: flex; align-items: center; gap: var(--s1); position: sticky; top: 0; z-index: 25; height: var(--topbar); padding: 0 var(--s2) 0 var(--s4); background: color-mix(in srgb, var(--wall) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
   .topbar .brand { flex: 1; padding: 0; }
+  /* What takes the focus stays clear of both bars, also where big letters leave little between them. */
+  html { scroll-padding: calc(var(--topbar) + var(--s2)) 0 calc(var(--bnav) + var(--s7) + env(safe-area-inset-bottom)); }
   /* What a press jumps to lands below the top bar, not under it. */
   main :is(h2[tabindex="-1"], h3[tabindex="-1"], #freshResult, .set-sec .panel) { scroll-margin-top: calc(var(--topbar) + var(--s3)); }
   main { padding: var(--s4) var(--s4) calc(var(--bnav) + var(--s8) + env(safe-area-inset-bottom)); }
