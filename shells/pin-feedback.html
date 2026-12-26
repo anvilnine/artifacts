@@ -15,6 +15,7 @@
     <p class="count" id="answerCount" hidden></p>
     <label for="answerName">Your name (optional)</label>
     <input id="answerName" type="text" maxlength="60" autocomplete="name" dir="auto">
+    <p class="hint both" id="answerBoth" hidden>Your earlier answer stays too. If this is urgent, tell the person who sent this directly.</p>
     <div class="send-row">
       <button class="main-btn" id="answerSend" type="submit">Send answer</button>
       <p class="send-state" id="answerState" role="status"></p>
@@ -31,8 +32,9 @@
     <div class="sent-acts">
       <button class="line-btn" id="receiptCopy" type="button">Copy my answer</button>
       <button class="line-btn" id="answerDone" type="button">Close</button>
-      <button class="act" id="answerAgain" type="button">Send another</button>
+      <button class="act" id="answerAgain" type="button" aria-describedby="sentBoth">Send another</button>
     </div>
+    <p class="both" id="sentBoth">If you send another, both answers stay. If it is urgent, tell the person who sent this directly.</p>
   </div>
 </aside>
 <noscript><style>#answerOpen { display: none !important; }</style></noscript>
@@ -84,6 +86,8 @@
   .field-error:empty { margin: 0; padding: 0; }
   .count { margin: var(--s1) 0 0; font-size: .8125rem; color: var(--muted); text-align: right; }
   .hint { margin: 0 0 var(--s3); font-size: .8125rem; line-height: 1.45; color: var(--muted); }
+  .hint.both { margin: var(--s3) 0 0; }
+  .sent .both { margin-top: var(--s3); font-size: .8125rem; line-height: 1.45; }
   /* Send stays at the foot of the sheet, whatever the height left by a keyboard or large text. */
   .send-row { position: sticky; bottom: 0; display: flex; flex-direction: column; margin-top: var(--s2); padding: var(--s2) 0 max(var(--s3), env(safe-area-inset-bottom)); background: var(--paper); }
   /* While a phone keyboard is up there is little room, and the sheet takes all of it. */
@@ -179,7 +183,7 @@
     copy.hidden = true;
   }
   function marked() {
-    $('answered').hidden = false;
+    $('answered').hidden = $('answerBoth').hidden = false;
     open.textContent = 'Send another';
     open.classList.replace('main-btn', 'line-btn');
   }
