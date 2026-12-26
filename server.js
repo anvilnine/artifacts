@@ -48,7 +48,7 @@ import {
   isAppType,
   parseReleaseNotes,
 } from './lib/app-build.js';
-import { appPageSlots, guessPlatform } from './lib/app-page.js';
+import { appPageSlots, formatBytes, guessPlatform } from './lib/app-page.js';
 import { DOWNLOAD_TICKET_MS, issueDownloadTicket, takeDownloadTicket } from './lib/download-ticket.js';
 import { buildUniversalApk } from './lib/universal-apk.js';
 import { forgetsUploads, UPLOAD_ID_HEADER, uploadOf, uploadState, wrote } from './lib/uploads.js';
@@ -686,6 +686,7 @@ function buildImageHtml(meta, revision, fileUrl) {
     TITLE: escapeHtml(meta.title || meta.slug),
     SOCIAL: pageSocial(meta),
     ALT: escapeHtml(meta.alt || meta.title || meta.slug),
+    SIZE: meta.image?.bytes ? `, ${formatBytes(meta.image.bytes)}` : '',
     SRC: escapeHtml(fileUrl + (revision ? `?${REVISION_PARAM}=${revision}` : '')),
   });
 }

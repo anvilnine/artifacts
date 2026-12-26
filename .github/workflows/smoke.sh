@@ -2906,6 +2906,7 @@ node -e 'const fs = require("fs"); const [file, place] = process.argv.slice(1).m
 curl -s -D "$PIC_DIR/headers" -o /dev/null "$BASE/a/ci-pic/source"
 grep -qi '^Content-Disposition: attachment; filename="ci-pic.jpg"' "$PIC_DIR/headers" || fail "the source of a picture is not a download named for its kind"
 curl -s "$BASE/a/ci-pic?raw=1" | grepq 'src="/a/ci-pic/file.jpg' || fail "the page of a picture does not show it"
+curl -s "$BASE/a/ci-pic?raw=1" | grepq 'Opening the picture, [0-9.]* [KMB]*B<' || fail "the page of a picture does not say how big it is"
 expect_code 404 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-pic/file.png")" "the file under another kind"
 expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" --data-binary "@$PIC_DIR/svg.json")" "an SVG as a picture"
 echo "ok: picture published, served as its bytes, without its place"

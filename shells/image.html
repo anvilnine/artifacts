@@ -24,15 +24,24 @@
   .full #stage { overflow: auto; -webkit-overflow-scrolling: touch; }
   .full #zoom { flex: 0 0 auto; height: auto; cursor: zoom-out; }
   .full #picture { position: static; max-width: none; max-height: none; }
+  /* A small label over the lower edge of the screen, above the picture, so that what has come down
+     stays in sight. A picture that is there at once never shows it. */
+  #loading {
+    position: fixed; z-index: 2; bottom: 8px; left: 8px; right: 8px; margin: 0 auto;
+    width: -moz-fit-content; width: fit-content; max-width: calc(100% - 16px); padding: 8px 16px;
+    background: var(--paper); color: var(--ink); border: 1.5px solid var(--edge); border-radius: 10px;
+    font-size: .875rem; line-height: 1.45; text-align: center;
+    visibility: hidden; animation: label-comes 0s .3s forwards;
+  }
+  #loading .track { display: block; height: 3px; margin-top: 4px; border-radius: 3px; overflow: hidden; background: var(--fold); }
+  #loading .track::after { content: ''; display: block; width: 40%; height: 100%; background: var(--acc-t); animation: dk-run 1.1s ease-in-out infinite alternate; }
+  @keyframes label-comes { to { visibility: visible; } }
+  @media (prefers-reduced-motion: reduce) { #loading .track::after { animation: none; width: 100%; } }
   #failed { margin: auto; max-width: 34ch; padding: 32px 20px; text-align: center; color: var(--muted); font-size: 14px; line-height: 1.5; }
 </style>
 {{DRAFT_NOTICE}}</head>
 <body>
-  <div class="dk-loading" id="loading" role="status">
-    <span class="leaf" aria-hidden="true"></span>
-    <p>Opening the picture</p>
-    <span class="track" aria-hidden="true"></span>
-  </div>
+  <div id="loading" role="status">Opening the picture{{SIZE}}<span class="track" aria-hidden="true"></span></div>
   <main id="stage">
     <div id="zoom"><img id="picture" src="{{SRC}}" alt="{{ALT}}"></div>
     <p id="failed" role="alert" hidden>This picture did not load. Reload the page to try again.</p>
