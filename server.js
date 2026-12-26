@@ -904,10 +904,11 @@ const pinAbout = (pin) => `<div class="menu-note">${INFO_ICON}<p><strong>Saved c
 // when the link ends.
 function pinRow(pin, answers) {
   const { SENDER, FOOTER } = notFoundBrandSlots(config.current.branding);
-  const day = new Date(pin.expiresAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
+  // Without the reader's zone only the hour in UTC is true; the page puts the reader's own in its place.
+  const by = `${new Date(pin.expiresAt).toLocaleString('en-US', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })} UTC`;
   return fillShell(PIN_NOTICE, {
     SAYS: answers
-      ? `<strong>What do you think?</strong> <span>You can answer until <time id="pinDay">${escapeHtml(day)}</time>.</span>`
+      ? `<strong>What do you think?</strong> <span>You can answer until <time id="pinDay">${escapeHtml(by)}</time>.</span>`
       : `<strong>Saved copy</strong> <span>The version from ${pinVersion(pin)}, kept as it was. Open until ${pinEnds(pin)}.</span>`,
     ASK_CLASS: answers ? ' ask' : '',
     ASK_BUTTON: answers ? '\n  <button class="main-btn" id="answerOpen" type="button" aria-expanded="false" aria-controls="answer">Give your answer</button>' : '',

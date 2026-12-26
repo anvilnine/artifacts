@@ -57,12 +57,18 @@
     time.textContent = saved.toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' });
     time.title = 'Saved ' + saved.toLocaleString('en-US', { month: 'long', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   }
+  // A day alone promises the whole of it, so a link that ends before 6 PM here says the hour too.
+  const answerBy = (at) => {
+    const day = at.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+    const words = at.getHours() < 18 ? [day, at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })] : [day];
+    return words.map((w) => w.replace(/\s/g, '\u00a0')).join(', ');
+  };
   const until = document.getElementById('pinEnd');
   const cutoff = new Date(until.dateTime);
   if (!Number.isNaN(cutoff.getTime())) {
     until.textContent = cutoff.toLocaleString('en-US', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' });
     const day = document.getElementById('pinDay');
-    if (day) day.textContent = cutoff.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+    if (day) day.textContent = answerBy(cutoff);
   }
 
   let checking = false, ended = false;
