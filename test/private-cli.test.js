@@ -183,3 +183,43 @@ test('source gives the files of a site as a ZIP, never the page the site has at 
   await assert.rejects(run(TEST_KEY, 'letters', '-o', join(dir, 'c.zip')), /did not come back as a ZIP/);
   await assert.rejects(readFile(join(dir, 'c.zip')), { code: 'ENOENT' });
 });
+
+test('CLI chooses the upload format before sending a password or replacing a revision', async (t) => {
+  const dir = await tmpDir();
+  const file = join(dir, 'map.png');
+  const bytes = Buffer.from([137, 80, 78, 71, 255]);
+  await writeFile(file, bytes);
+  const writes = [];
+  let lists = 0;
+  const server = createServer(async (req, res) => {
+    if (req.method === 'GET') {
+      if (++lists > 1) res.setHeader('X-Takes-Bytes', 'pdf, image');
+      res.setHeader('X-More-Matches', 'false');
+      return res.end('[]');
+    }
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    writes.push({ url: new URL(req.url, 'http://localhost'), headers: req.headers, body: Buffer.concat(chunks) });
+    res.end(JSON.stringify({ slug: 'map', url: 'https://example.test/a/map', visibility: 'password' }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const env = { HOME: dir, ARTIFACTS_URL: `http://127.0.0.1:${server.address().port}`, ARTIFACTS_API_KEY: TEST_KEY };
+  const script = fileURLToPath(new URL('../cli.js', import.meta.url));
+  const password = 'two & 三%';
+  const run = (...args) => promisify(execFile)(process.execPath, [script, ...args, '--visibility', 'password', '--password', password], { env });
+  await run('publish', file);
+  await run('update', 'map', file, '--expected-revision', 'first');
+  assert.equal(lists, 2);
+  assert.equal(writes.length, 2);
+  for (const { url, headers } of writes) {
+    assert.equal(url.searchParams.has('password'), false);
+    assert.ok(headers['x-upload-id']);
+  }
+  const old = JSON.parse(writes[0].body);
+  assert.equal(old.content, bytes.toString('base64'));
+  assert.equal(old.password, password);
+  assert.deepEqual(writes[1].body, bytes);
+  assert.equal(writes[1].url.searchParams.get('expectedRevision'), 'first');
+  assert.equal(writes[1].headers['x-artifact-password'], encodeURIComponent(password));
+});

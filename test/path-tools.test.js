@@ -310,7 +310,13 @@ test('the data volume of macOS, which holds the home folder, is no start folder'
 test('a replace drops no setting without a word, and protects PDFs and pictures', async (t) => {
   const { srv, project, agent } = await setUp(t);
   await write(project, { 'doc.pdf': PDF, 'map.png': png(), 'Kiln.ipa': makeIpa(), 'notes.md': '# n' });
-  const client = await agent();
+  const uploads = [];
+  const client = await agent({ fetchImpl(url, init) {
+    if (init.headers['content-type'] === 'application/octet-stream' && !url.includes('/app?')) {
+      uploads.push([init.method, new URL(url).searchParams.get('type'), init.body]);
+    }
+    return fetch(url, init);
+  } });
   await call(client, 'publish_path', { path: 'page.html', slug: 'set-page' });
   await call(client, 'publish_path', { path: 'doc.pdf', slug: 'set-pdf' });
   await call(client, 'publish_path', { path: 'Kiln.ipa', slug: 'set-app' });
@@ -321,6 +327,8 @@ test('a replace drops no setting without a word, and protects PDFs and pictures'
   const picture = await call(client, 'publish_path', { path: 'map.png', slug: 'set-map' });
   assert.equal(picture.structuredContent.slug, 'set-map');
   assert.equal(await code({ slug: 'set-map', path: 'doc.pdf' }), 'wrong_type');
+  await call(client, 'update_from_path', { slug: 'set-map', path: 'map.png', expectedRevision: picture.structuredContent.revision });
+  assert.deepEqual(uploads, [['POST', 'pdf', Buffer.from(PDF)], ['POST', 'image', png()], ['PUT', 'image', png()]]);
   assert.match(await source(srv, 'set-pdf'), /%PDF/);
 });
 
