@@ -133,8 +133,8 @@ test('a second publish names the first file, and a folder is sent to deploy, in 
   const { stdout } = await promisify(execFile)('/bin/sh', ['-c', `artifacts() { printf '%s\\n' "$@"; }; ${command}`]);
   assert.deepEqual(stdout.trim().split('\n'), ['update', slug, file]);
   await assert.rejects(run('publish', dir), /artifacts deploy/);
-  await writeFile(join(dir, 'a.png'), 'x');
-  await assert.rejects(run('publish', join(dir, 'a.png')), /PNG files cannot be published/);
+  await writeFile(join(dir, 'a.mp4'), 'x');
+  await assert.rejects(run('publish', join(dir, 'a.mp4')), /MP4 files cannot be published/);
 });
 
 test('source gives the files of a site as a ZIP, never the page the site has at that address', async (t) => {

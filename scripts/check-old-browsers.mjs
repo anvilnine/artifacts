@@ -82,6 +82,9 @@ try {
   await page.locator('#answerCopy').waitFor();
   assert.match(await page.textContent('#answerState'), /wasn’t sent/);
   assert.equal(await page.textContent('#answerCopy'), 'Copy my answer');
+  await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { window.copied = text; }; });
+  await page.click('#answerCopy');
+  assert.match(await page.evaluate(() => window.copied), /^.+\nVersion of .+\d{4}.*\nNeeds changes$/);
   console.log('ok: an answer that cannot go offers a copy, also a choice without words');
   await page.evaluate(() => { window.AbortController = window.Controller; });
   await page.click('#answerSend');

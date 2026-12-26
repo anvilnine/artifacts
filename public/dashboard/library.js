@@ -6,48 +6,124 @@
 // one), kept as data: URLs per slug and version (the page's CSP allows data: images, not blob:),
 // and loaded only when a card comes near the screen. A new version replaces the old entry.
 // Anything that fails shows the drawing of its type instead.
-const pvVer = (a) => (a.preview && a.preview.updatedAt) || a.updatedAt || '';
+// A picture stands for itself on a card while it is light. A heavier one gets a small copy, which the
+// browser draws the way the build draws its icons: after an upload, or on the file's own page.
+const CARD_PICTURE_MAX = 400 * 1024;
+const CARD_PIXELS_MAX = 8_000_000; // a few kilobytes can hold pixels that take hundreds of megabytes to draw
+const CHAT_PICTURE_MAX = 300 * 1024; // over this a chat preview needs the small copy, see chatPicture in lib/social.js
+const SMALL_SIDE = 960;
+const lightPicture = ({ image }) => image.bytes <= CARD_PICTURE_MAX && image.width * image.height <= CARD_PIXELS_MAX;
+const hasPicture = (a) => !!a.preview || (a.type === 'image' && !!a.image && lightPicture(a));
+const pvVer = (a) => (a.preview && a.preview.updatedAt) || (a.type === 'image' && a.contentUpdatedAt) || a.updatedAt || '';
 const PV = new Map(); // slug -> { v, url, p }
-function loadPreview(slug, v) {
+function loadPreview(slug, v, signal) {
   let e = PV.get(slug);
   if (e && e.v === v) return e.p;
   e = { v, url: '', p: null };
   PV.set(slug, e);
-  e.p = fetch('/api/artifacts/' + encodeURIComponent(slug) + '/preview?v=' + encodeURIComponent(v), { headers: csrfHeader(), credentials: 'same-origin' })
+  const a = bySlug(slug);
+  const own = !!a && a.type === 'image' && !a.preview;
+  e.p = fetch('/api/artifacts/' + encodeURIComponent(slug) + (own ? '/source' : '/preview') + '?v=' + encodeURIComponent(v), { headers: csrfHeader(), credentials: 'same-origin', signal })
     .then((r) => {
       if (!r.ok || !/^image\//.test(r.headers.get('content-type') || '')) throw new Error('preview ' + r.status);
       return r.blob();
     })
-    .then(readDataUrl)
+    .then((blob) => { if (own) keepSmall(a, blob); return readDataUrl(blob); })
     .then((url) => { if (PV.get(slug) !== e) throw new Error('stale'); e.url = url; return url; });
   e.p.catch(() => { if (PV.get(slug) === e) PV.delete(slug); });
   return e.p;
 }
+// Draws a small copy of a picture and stores it for the cards. `file` is what was just sent or read.
+// The server has refused anything a browser should not be asked to decode (over 100 megapixels), and
+// refuses the copy when the content has moved on.
+const drawing = new Set();
+async function keepSmall(a, file) {
+  const { slug, image } = a;
+  const at = a.contentUpdatedAt || a.updatedAt;
+  const key = slug + ' ' + at;
+  if (a.type !== 'image' || a.preview || !image || (lightPicture(a) && image.bytes < CHAT_PICTURE_MAX) || drawing.has(key) || (S.limits.mode && S.limits.mode !== 'active')) return;
+  drawing.add(key);
+  try {
+    const img = new Image();
+    img.src = await readDataUrl(file);
+    await img.decode();
+    const scale = Math.min(1, SMALL_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const small = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', .82));
+    if (!small) return;
+    const r = await api('PUT', '/api/artifacts/' + encodeURIComponent(slug) + '/preview?drawn=' + encodeURIComponent(at), undefined, { raw: small, type: small.type });
+    const live = bySlug(slug);
+    if (r.ok && r.data.preview && live) { live.preview = r.data.preview; renderAll(); }
+  } catch {
+    // A browser that cannot draw this one keeps the drawing of its type.
+  }
+}
+// The stored picture of a file in its box. A picture that was published lies on the box itself, whole.
+const shotWrap = (a, img) => `<div class="shotwrap${a.type === 'image' ? ' whole' : ''}">${img}</div>`;
+// A JPEG is never clear. The other kinds can be, and then white lies behind the picture and nowhere else.
+const wholeClass = (a) => (a.type !== 'image' ? '' : a.image && a.image.kind === 'jpg' ? ' whole' : ' whole clear');
 function pvImg(a, cls, alt) {
   const e = PV.get(a.slug);
   const cached = e && e.v === pvVer(a) && e.url;
-  return `<img class="${cls}" alt="${esc(alt || '')}" decoding="async" data-pv="${esc(a.slug)}" data-v="${esc(pvVer(a))}"${cached ? ` src="${cached}"` : ''}>`;
+  // A picture is shown whole. A page is cut to the card from its top.
+  return `<img class="${cls}${wholeClass(a)}" alt="${esc(alt || '')}" decoding="async" data-pv="${esc(a.slug)}" data-v="${esc(pvVer(a))}"${cached ? ` src="${cached}"` : ''}>`;
 }
-function showPreview(img) {
-  loadPreview(img.dataset.pv, img.dataset.v).then((url) => { if (img.isConnected) img.src = url; }, () => pvFail(img));
+function showPreview(img, signal) {
+  return loadPreview(img.dataset.pv, img.dataset.v, signal).then((url) => { if (img.isConnected) img.src = url; }, (err) => {
+    if (err.name === 'AbortError') pvObserver?.observe(img); else pvFail(img);
+  });
 }
 // The real page of a file without a stored picture goes in `.pv[data-live]`. Whoever can draw one
-// sets CARD_PAGE.draw = (holder, file) => {}; until then the drawing of its type stays.
+// sets CARD_PAGE.draw = (holder, file, signal) => promise; until then the drawing of its type stays.
 const CARD_PAGE = { draw: null };
 const PAGE_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'zip', 'pdf']);
+// What the cards show is read in the background, two at a time: it gives way to the file the person
+// opens, to their search and to what they publish. A card that leaves the screen leaves the line.
+// A preview shown elsewhere (the file's page, a sheet) is asked for, so it is read at once.
+const PREVIEWS = { wanted: new Set(), reading: new Map(), heldUntil: 0, timer: 0 };
+const PREVIEWS_AT_ONCE = 2;
+// Long enough for the next request of the same act, or the next letter of a search.
+const QUIET = 600;
 const pvObserver = 'IntersectionObserver' in window
   ? new IntersectionObserver((entries) => {
     for (const en of entries) {
-      if (!en.isIntersecting) continue;
-      pvObserver.unobserve(en.target);
-      comeNear(en.target);
+      if (en.isIntersecting) PREVIEWS.wanted.add(en.target);
+      else PREVIEWS.wanted.delete(en.target);
     }
+    readPreviews();
   }, { rootMargin: '400px 0px' })
   : null;
-function comeNear(el) {
-  if (el.dataset.pv) return showPreview(el);
+function readPreviews() {
+  clearTimeout(PREVIEWS.timer);
+  for (const el of PREVIEWS.wanted) {
+    const card = !!el.closest('#items');
+    if (el.isConnected && card && (PREVIEWS.reading.size >= PREVIEWS_AT_ONCE || lineBusy || Date.now() < PREVIEWS.heldUntil)) continue;
+    PREVIEWS.wanted.delete(el);
+    pvObserver.unobserve(el);
+    if (!el.isConnected) continue;
+    const stop = card ? new AbortController() : null;
+    if (stop) PREVIEWS.reading.set(stop, el.dataset.pv || el.dataset.live);
+    comeNear(el, stop?.signal).finally(() => { if (PREVIEWS.reading.delete(stop)) readPreviews(); });
+  }
+  // The line has no bell of its own: look again while anything waits.
+  if (PREVIEWS.wanted.size) PREVIEWS.timer = setTimeout(readPreviews, 200);
+}
+// Gives the line up. The reads under way stop and are asked for again later, except the one of
+// `keep`, the file being opened, whose page takes it over. A preview that is there stays.
+function holdPreviews(keep) {
+  PREVIEWS.heldUntil = Date.now() + QUIET;
+  for (const [stop, slug] of PREVIEWS.reading) if (slug !== keep) stop.abort();
+}
+function comeNear(el, signal) {
+  if (el.dataset.pv) return showPreview(el, signal);
   const a = bySlug(el.dataset.live);
-  if (a && CARD_PAGE.draw) CARD_PAGE.draw(el, a);
+  return Promise.resolve(a && CARD_PAGE.draw?.(el, a, signal));
 }
 function wirePreviews(root) {
   for (const el of qsa(CARD_PAGE.draw ? 'img[data-pv]:not([src]), [data-live]' : 'img[data-pv]:not([src])', root)) pvObserver ? pvObserver.observe(el) : comeNear(el);
@@ -58,7 +134,7 @@ function wirePreviews(root) {
 // ---------------------------------------------------------------------------------------------
 const DRAWINGS = {
   html: ['code', 'Web page'], md: ['markdown', 'Document'], jsx: ['code', 'React page'], tsx: ['code', 'React page'],
-  pdf: ['page', 'PDF'], bpmn: ['flow', 'Process map'], zip: ['zip', 'Zipped site'], redirect: ['link', 'Short link'],
+  pdf: ['page', 'PDF'], image: ['image', 'Picture'], bpmn: ['flow', 'Process map'], zip: ['zip', 'Zipped site'], redirect: ['link', 'Short link'],
   apk: ['phone', 'Android app'], aab: ['phone', 'Android bundle'], ipa: ['phone', 'iPhone app'],
   dmg: ['monitor', 'Mac app'], pkg: ['monitor', 'Mac installer'], msix: ['monitor', 'Windows app'], deb: ['monitor', 'Linux app'],
 };
@@ -72,7 +148,7 @@ function miniature(a) {
 }
 // The stored picture when there is one. A failed load falls back to the drawing (see pvFail).
 function pvInner(a) {
-  if (a.preview) return `<div class="shotwrap">${pvImg(a, 'shot')}</div>`;
+  if (hasPicture(a)) return shotWrap(a, pvImg(a, 'shot'));
   return miniature(a);
 }
 // The file page's header.
@@ -258,6 +334,13 @@ function keepPlace(slugs) {
       (next ? qs('.ttl, .t a', next) : $('vLibrary').hidden ? $('main') : $('search')).focus();
     });
   };
+}
+// A file that came back takes the focus, unless the person is writing or answering something by now.
+function focusCameBack(list) {
+  requestAnimationFrame(() => {
+    if (!isDesk(S.route) || qs('dialog[open]') || document.activeElement?.matches('input:not([type=checkbox]), textarea, select')) return;
+    titleLink(fileElements.get(list[0]?.slug))?.focus();
+  });
 }
 function loadErrorHtml() {
   return `<div class="empty-desk"><h2>Could not load your files</h2><p>${esc(S.loadError)}</p><button class="btn" type="button" data-reload>Try again</button></div>`;
@@ -762,10 +845,11 @@ function fileMenu(anchor, a, byKeys) {
   openMenu(anchor, [
     { head: labelOf(a) },
     // No link is offered for a file nobody can open. Download stays.
-    ...(shut(a) ? [] : [{ label: copyWords(canonicalLink(a)), icon: 'copy', act: () => copyLink(a) }]),
+    ...(shut(a) ? [] : [{ label: liveWords(a), sub: canAsk(a) ? liveSays(a) : '', icon: 'copy', act: () => copyLink(a) },
+      ...(navigator.share ? [{ label: shareWords(a), icon: 'share', act: () => shareFile(a) }] : [])]),
+    ...(shut(a) || !canAsk(a) ? [] : [{ label: REVIEW_WORDS, sub: reviewLine(a), icon: 'note', act: () => { anchor.focus(); askForAnswer(a); }, later: (say) => lookReviewEnds(a, say) }]),
     { label: nextWords, icon: nextIcon, act: () => { anchor.focus(); newVersion(a); } },
-    ...(shut(a) ? [] : [...(navigator.share ? [{ label: 'Share', icon: 'share', act: () => shareFile(a) }] : []),
-      { label: 'Open in new tab', icon: 'open', act: () => openFile(a) }]),
+    ...(shut(a) ? [] : [{ label: 'Open in new tab', icon: 'open', act: () => openFile(a) }]),
     { label: 'Preview', icon: 'eye', act: () => { anchor.focus(); inspectFile(a.slug); } },
     { label: 'Details', icon: 'files', act: () => { location.hash = '#a/' + encodeURIComponent(a.slug); } },
     // With a mouse the checkbox does this. On touch and by keyboard it is out of reach.
@@ -807,9 +891,38 @@ const titleLink = (el) => el && qs('[data-stop]', el);
 function syncStop(slug) {
   if (slug) stopSlug = slug;
   if (!(S.shown || []).includes(stopSlug)) stopSlug = S.shown?.[0] || '';
-  const now = titleLink(fileElements.get(stopSlug));
-  for (const link of qsa('#items [data-stop][tabindex="0"]')) if (link !== now) link.tabIndex = -1;
-  if (now) now.tabIndex = 0;
+  const row = fileElements.get(stopSlug);
+  // The chosen file's title, then its menu button: Tab goes from one to the other and on past the list.
+  const now = [titleLink(row), row && qs('[data-file-menu]', row)];
+  for (const el of qsa('#items :is([data-stop], [data-file-menu])[tabindex="0"]')) if (!now.includes(el)) el.tabIndex = -1;
+  for (const el of now) if (el) el.tabIndex = 0;
+}
+// A list that is one stop for Tab looks like one file, so whoever arrives by keyboard is told once how
+// to go on. The list is described by the same words.
+let tabbed = false;
+addEventListener('keydown', (e) => { if (e.key === 'Tab') tabbed = true; }, true);
+addEventListener('pointerdown', () => { tabbed = false; }, true);
+// Safari brings what takes the focus into the window, and takes no notice of the padding that keeps it
+// clear of the bars lying over the window (shell.css). So after a Tab the page is moved the rest of the way.
+document.addEventListener('focusin', ({ target }) => {
+  if (!tabbed || !$('main').contains(target)) return;
+  requestAnimationFrame(() => {
+    const bar = qs('.bnav');
+    if (!bar.getClientRects().length || document.activeElement !== target) return;
+    const at = target.getBoundingClientRect();
+    const under = at.bottom - bar.getBoundingClientRect().top, over = qs('.topbar').getBoundingClientRect().bottom - at.top;
+    if (under > 0) scrollBy(0, under + 8);
+    else if (over > 0) scrollBy(0, -over - 8);
+  });
+});
+function sayKeys(row) {
+  if (!tabbed || store.get('dk-keys-said', '')) return;
+  store.set('dk-keys-said', '1');
+  const line = document.createElement('p');
+  line.className = 'keys-say';
+  line.setAttribute('aria-hidden', 'true');
+  line.textContent = $('filesKeys').textContent;
+  (qs('.sheet', row) || qs('td.t', row))?.append(line);
 }
 let here = null;
 const markHere = (row) => {
@@ -822,8 +935,12 @@ $('items').addEventListener('focusin', (e) => {
   const row = e.target.closest('[data-s]');
   markHere(row);
   if (row && row.dataset.s !== stopSlug) syncStop(row.dataset.s);
+  if (row && e.target.matches('[data-stop]')) sayKeys(row);
 });
-$('items').addEventListener('focusout', (e) => { if (!here?.contains(e.relatedTarget)) markHere(null); });
+$('items').addEventListener('focusout', (e) => {
+  if (!here?.contains(e.relatedTarget)) markHere(null);
+  if (!$('items').contains(e.relatedTarget)) qs('#items .keys-say')?.remove();
+});
 // The file one row up or down: the nearest across, in the next line of cards.
 function rowAway(shown, at, step) {
   const here = fileElements.get(shown[at]);
@@ -864,7 +981,7 @@ function fileMenuButton(a) {
 }
 const pickHtml = (a) => `<label class="pick" title="Select"><input type="checkbox" tabindex="-1" data-pick="${esc(a.slug)}"${S.sel.has(a.slug) ? ' checked' : ''} aria-label="Select ${esc(labelOf(a))}"></label>`;
 function actionsHtml(a, cls) {
-  return `<button class="${cls}" type="button" tabindex="-1" data-copy="${esc(a.slug)}" aria-label="${copyWords(canonicalLink(a))} to ${esc(labelOf(a))}" title="${copyWords(canonicalLink(a))}"${shut(a) ? ' disabled' : ''}>${ic('copy')}</button><button class="${cls}" type="button" tabindex="-1" data-open="${esc(a.slug)}" aria-label="Open ${esc(labelOf(a))} in a new tab" title="Open in new tab"${shut(a) ? ' disabled' : ''}>${ic('open')}</button>`;
+  return `<button class="${cls}" type="button" tabindex="-1" data-copy="${esc(a.slug)}" aria-label="${liveWords(a)} to ${esc(labelOf(a))}" title="${liveWords(a)}"${shut(a) ? ' disabled' : ''}>${ic('copy')}</button><button class="${cls}" type="button" tabindex="-1" data-open="${esc(a.slug)}" aria-label="Open ${esc(labelOf(a))} in a new tab" title="Open in new tab"${shut(a) ? ' disabled' : ''}>${ic('open')}</button>`;
 }
 // The project's own name, on any list that mixes projects: eight clients can each have a "Monthly report".
 const projectOf = (a) => (a.project && !(S.route.name === 'project' && a.project === S.route.path) ? leafOf(a.project) : '');
@@ -992,7 +1109,7 @@ const VIEW_EMPTY = {
   recent: ['Nothing opened here yet', 'Files you open in this browser show up here.'],
   starred: ['No starred files', 'Choose Star in a file’s menu to keep it here.'],
   unfiled: ['Every file is in a project', 'A file with no project shows here.'],
-  answers: ['No answers yet', 'Ask for an answer on a file and send the link. What your client says shows here.'],
+  answers: ['No answers yet', 'Copy a review link on a file and send it. What your client says shows here.'],
   expiring: ['Nothing ends soon', 'Files that end within 30 days, and sent links that end this week, show here.'],
   disabled: ['Nothing is turned off', 'A file you turn off shows here, so you can turn it on again.'],
   room: ['No files here', 'Trash keeps a file for 30 days, and it takes no place under the file limit.'],
@@ -1082,9 +1199,9 @@ function renderLibrary() {
       const add = depthOf(r.path) < 4 ? `<button class="btn btn-ghost sm" type="button" data-newproj="${esc(r.path)}">${ic('folder-plus')}New sub-project</button>` : '';
       if (folders.length) html += `<div data-sec="folders"><div class="sec-label"><h2>Projects inside</h2>${add}</div><ul class="desk folders" aria-label="Projects inside">${folders.map(folderCardHtml).join('')}</ul></div><div class="sec-label" data-sec="fileslabel"><h2>Files</h2></div>`;
     }
-    html += `<ul class="desk files" aria-label="Files" data-sec="files"></ul>`;
+    html += `<ul class="desk files" aria-label="Files" aria-describedby="filesKeys" data-sec="files"></ul>`;
   } else {
-    html = `<div class="tbl-wrap" data-sec="files"><table class="tbl${r.name === 'room' ? ' tbl-room' : ''}"><caption class="sr">Files</caption><thead><tr><th class="c-pick"><label class="pick" title="Select all"><input type="checkbox" data-pickall aria-label="Select all files shown"></label></th><th>Name</th><th class="c-who">Who can open it</th><th class="c-proj">Project</th><th class="c-upd">Changed</th><th class="act"><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}</tbody></table></div>`;
+    html = `<div class="tbl-wrap" data-sec="files"><table class="tbl${r.name === 'room' ? ' tbl-room' : ''}" aria-describedby="filesKeys"><caption class="sr">Files</caption><thead><tr><th class="c-pick"><label class="pick" title="Select all"><input type="checkbox" data-pickall aria-label="Select all files shown"></label></th><th>Name</th><th class="c-who">Who can open it</th><th class="c-proj">Project</th><th class="c-upd">Changed</th><th class="act"><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}</tbody></table></div>`;
   }
   html += `<div data-sec="empty" hidden></div>`;
   box.innerHTML = html;
@@ -1170,6 +1287,7 @@ function refilter() {
 }
 let searchTimer = null;
 $('search').addEventListener('input', () => {
+  holdPreviews();
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => { S.q = $('search').value; refilter(); }, 100);
 });

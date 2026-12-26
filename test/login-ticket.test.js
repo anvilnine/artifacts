@@ -61,8 +61,8 @@ test('only an Ed25519 public key is accepted as the setting', () => {
   for (const bad of ['nonsense', pem(rsa), privateKey.export({ type: 'pkcs8', format: 'pem' })]) assert.throws(() => readTicketKey(bad), /LOGIN_TICKET_PUBLIC_KEY/);
 });
 
-const post = (server, text, headers = {}) => fetch(`${server.base}/api/auth/ticket`, {
-  method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...headers }, body: new URLSearchParams({ ticket: text }),
+const post = (server, text, headers = {}, fields = {}) => fetch(`${server.base}/api/auth/ticket`, {
+  method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...headers }, body: new URLSearchParams({ ticket: text, ...fields }),
 });
 // A server refuses tickets dated in the second it started, so ask until it is past that.
 async function firstGood(server, privateKey, headers) {
@@ -92,6 +92,12 @@ test('with the key set, a ticket signs in and a password does not', async (t) =>
   const cookie = cookieOf(res);
   assert.equal((await session(server, cookie)).authenticated, true);
   assert.equal((await post(server, mine)).status, 401);
+  // Beside the ticket only a look comes through, as one of three words.
+  for (const [theme, kept] of [['dark', 'dark'], ['dark; Path=/a', 'device']]) {
+    const look = await post(server, ticket(privateKey, { aud: server.base }), {}, { theme });
+    assert.match(look.headers.get('set-cookie'), new RegExp(`artifacts_door_theme=${kept};`), theme);
+  }
+  assert.equal((await post(server, mine, {}, { theme: 'dark' })).headers.get('set-cookie'), null, 'a refused ticket sets nothing');
   assert.equal((await post(server, ticket(privateKey, { aud: server.base }), { Origin: 'https://evil.example' })).status, 403, 'a form on another site');
 
   assert.equal((await server.api('POST', '/api/auth/login', { username: 'operator', password: 'correct-horse' })).status, 403);

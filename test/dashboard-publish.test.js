@@ -30,3 +30,16 @@ test('the noter of server errors hands an upload every argument', async () => {
   await noted(1, 2, 3, 4, 5, 6);
   assert.deepEqual(got, [1, 2, 3, 4, 5, 6]);
 });
+
+// Every server error counts as "not confirmed", which hid why a full storage refused, and what to do.
+test('a storage that refused says so, in words for whoever can act on it', async () => {
+  const base = await readFile(new URL('../public/dashboard/base.js', import.meta.url), 'utf8');
+  const start = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
+  const words = /const errText = [^]*?\nconst storageText = [^]*?;\n/.exec(base)[0];
+  const problem = /function problemOf\([^]*?\n\}\n/.exec(start)[0];
+  const said = (hosted) => new Function('hosted', 'S', 'UNCONFIRMED', `${words}${problem}; return problemOf;`)(() => hosted, { cfg: {} }, 'not confirmed')(
+    { ok: false, status: 507, unsure: true, data: { code: 'storage_refused', error: 'The storage of this server refused the change.' } }, { name: 'plan.html' });
+  assert.equal(said(false).text, 'The storage of this server refused the change.');
+  assert.match(said(true).text, /^Too much was saved in one day/);
+  for (const hosted of [true, false]) assert.equal(said(hosted).actions[0].label, 'Check the library');
+});

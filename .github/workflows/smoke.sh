@@ -88,6 +88,11 @@ echo "ok: a malformed body answers 400 naming the problem"
 # itself, has no trigger from outside a healthy server: every reachable throw is an ApiError.
 # It is covered in test/errors.test.js rather than faked here.
 
+# A non-text title used to publish a file whose viewer could not open.
+title_reply=$(curl -s -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
+  -d '{"slug":"ci-bad-title","type":"md","content":"# Hello","title":{"x":"1"}}')
+case "$title_reply" in *'"code":"invalid_request"'*'}400') ;; *) fail "invalid publish title: $title_reply" ;; esac
+
 # missing artifact -> branded HTML 404
 notfound_headers=$(mktemp)
 notfound_body=$(mktemp)
@@ -1095,6 +1100,20 @@ echo 'h1{color:green}' > "$ZIPDIR/site/css/s.css"
 node -e 'console.log("/* range test */\n".repeat(90))' >> "$ZIPDIR/site/css/s.css"
 cp "$(dirname "$0")/../../examples/flutter-demo/web/icons/Icon-192.png" "$ZIPDIR/site/icon.png"
 (cd "$ZIPDIR/site" && zip -qr ../site.zip .)
+curl -sD - -o /dev/null "$BASE/api/artifacts" -H "$AUTH" | grepq -i '^X-Password-Header: X-Artifact-Password' \
+  || fail "the list does not advertise the password header"
+zip_upload="$BASE/api/artifacts/zip?slug=ci-zip-password&visibility=password"
+zip_replace="$BASE/api/artifacts/ci-zip-password/zip"
+expect_code 201 "$(curl -s -o /dev/null -w '%{http_code}' "$zip_upload" -H "$AUTH" -H 'Content-Type: application/zip' \
+  -H 'X-Artifact-Password: first%20zip' --data-binary "@$ZIPDIR/site.zip")" "publish a ZIP with a password header"
+expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' "${zip_upload/ci-zip-password/ci-zip-two}&password=old" -H "$AUTH" -H 'Content-Type: application/zip' \
+  -H 'X-Artifact-Password: new' --data-binary "@$ZIPDIR/site.zip")" "refuse a ZIP with two passwords"
+expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$zip_replace" -H "$AUTH" -H 'Content-Type: application/zip' \
+  -H 'X-Artifact-Password: next%20zip' --data-binary "@$ZIPDIR/site.zip")" "refuse a new password with new files of a site"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/a/ci-zip-password/unlock" -H "$JSON" \
+  -d '{"password":"first zip"}')" "unlock a ZIP with the password from the header"
+curl -sf -X DELETE "$BASE/api/artifacts/ci-zip-password" -H "$AUTH" > /dev/null
+
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts/zip?slug=ci-zip&tags=zipped,site&visibility=public" -H "$AUTH" -H "Content-Type: application/zip" --data-binary @"$ZIPDIR/site.zip")
 expect_code 201 "$code" "zip deploy"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-zip/css/s.css")
@@ -2510,9 +2529,10 @@ curl -sf -X DELETE "$BASE/api/artifacts/ci-qr" -H "$AUTH" > /dev/null
 echo "ok: qr for a disabled artifact"
 
 # --- preview images: upload, fetch, refuse, and follow the artifact through rename and copy ---
-# Only the bytes' magic numbers decide what an upload is, so a 64-byte PNG header is enough.
+# A preview goes through the same walk as a picture, so it is a real, small one.
 PV_DIR=$(mktemp -d)
-node -e 'process.stdout.write(Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452","hex"), Buffer.alloc(48, 7)]))' > "$PV_DIR/p.png"
+node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; process.stdout.write(png())' > "$PV_DIR/p.png"
+node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; process.stdout.write(png({ width: 20000, height: 5001 }))' > "$PV_DIR/huge.png"
 printf '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>' > "$PV_DIR/p.svg"
 head -c $((2 * 1024 * 1024 + 1)) /dev/zero > "$PV_DIR/big.png"
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
@@ -2520,7 +2540,10 @@ curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
 code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH" \
   -H "Content-Type: image/png" --data-binary @"$PV_DIR/p.png")
 expect_code 200 "$code" "preview upload"
-curl -s "$BASE/api/artifacts" -H "$AUTH" | grepq -F '"preview":{"type":"image/png","size":64,' \
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH" \
+  -H "Content-Type: image/png" --data-binary @"$PV_DIR/huge.png")
+expect_code 400 "$code" "a preview of over 100 megapixels"
+curl -s "$BASE/api/artifacts" -H "$AUTH" | grepq -F "\"preview\":{\"type\":\"image/png\",\"size\":$(wc -c < "$PV_DIR/p.png" | tr -d ' ')," \
   || fail "the list row's preview does not describe the upload"
 pv_headers=$(mktemp)
 curl -s -D "$pv_headers" -o "$PV_DIR/got.png" "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH"
@@ -2870,6 +2893,109 @@ echo "ok: duplicate a pdf"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-pdf" -H "$AUTH" > /dev/null
 rm -r "$PDF_DIR"
 
+# --- pictures: the bytes decide the kind, the place is taken out, and nothing in them runs ---
+PIC_DIR=$(mktemp -d)
+node --input-type=module - "$PIC_DIR" <<'JS'
+import { writeFileSync } from 'node:fs';
+import { exif, exifSegment, jpeg, jpegSegment, PLACE_BYTES, png } from './test/helpers/pictures.js';
+
+const dir = process.argv[2];
+const body = (name, bytes, more) => writeFileSync(`${dir}/${name}`, JSON.stringify({ type: 'image', content: bytes.toString('base64'), ...more }));
+body('photo.json', jpeg({ extra: [exifSegment(exif())], tail: Buffer.from('<script>alert(1)</script>') }), { slug: 'ci-pic', title: 'Smoke photo', visibility: 'public' });
+// The same place, and a town written into the caption as IPTC writes it.
+const caption = Buffer.from('Photoshop 3.0\x008BIM\x04\x04\0\0\0\0\0\x0d\x1c\x02\x5a\0\x08Atlantis\0', 'latin1');
+body('town.json', jpeg({ extra: [exifSegment(exif()), jpegSegment(0xed, caption)] }), { slug: 'ci-pic-town' });
+body('next.json', png(), {});
+body('svg.json', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'), { slug: 'ci-pic-svg' });
+writeFileSync(`${dir}/place`, PLACE_BYTES);
+JS
+curl -s -X DELETE "$BASE/api/artifacts/ci-pic" -H "$AUTH" > /dev/null
+made=$(curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" --data-binary "@$PIC_DIR/photo.json")
+printf '%s' "$made" | grepq 'We removed where this photo was taken.' || fail "publish photo: $made"
+curl -s -X DELETE "$BASE/api/artifacts/ci-pic-town" -H "$AUTH" > /dev/null
+made=$(curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" --data-binary "@$PIC_DIR/town.json")
+printf '%s' "$made" | grepq 'We removed the exact place from this photo. Its caption still names a town or country.' || fail "publish photo with a town in its caption: $made"
+curl -s -X DELETE "$BASE/api/artifacts/ci-pic-town" -H "$AUTH" > /dev/null
+curl -s -D "$PIC_DIR/headers" -o "$PIC_DIR/served" "$BASE/a/ci-pic/file.jpg"
+grep -qi '^Content-Type: image/jpeg.$' "$PIC_DIR/headers" || fail "a JPEG is not served as image/jpeg"
+grep -qi '^X-Content-Type-Options: nosniff' "$PIC_DIR/headers" || fail "a picture is served without nosniff"
+grep -qi '^Content-Security-Policy: .*sandbox' "$PIC_DIR/headers" || fail "a picture is served without a sandbox"
+node -e 'const fs = require("fs"); const [file, place] = process.argv.slice(1).map((f) => fs.readFileSync(f)); process.exit(file.includes(place) || file.includes("<script") ? 1 : 0)' \
+  "$PIC_DIR/served" "$PIC_DIR/place" || fail "the served picture still says where it was taken, or carries what followed it"
+curl -s -D "$PIC_DIR/headers" -o /dev/null "$BASE/a/ci-pic/source"
+grep -qi '^Content-Disposition: attachment; filename="ci-pic.jpg"' "$PIC_DIR/headers" || fail "the source of a picture is not a download named for its kind"
+curl -s "$BASE/a/ci-pic?raw=1" | grepq 'src="/a/ci-pic/file.jpg' || fail "the page of a picture does not show it"
+curl -s "$BASE/a/ci-pic?raw=1" | grepq 'Opening the picture, [0-9.]* [KMB]*B<' || fail "the page of a picture does not say how big it is"
+expect_code 404 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-pic/file.png")" "the file under another kind"
+expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" --data-binary "@$PIC_DIR/svg.json")" "an SVG as a picture"
+# A client hears that nobody described it. Words sent with a new picture are kept, as PATCH keeps them.
+curl -s "$BASE/a/ci-pic?raw=1" | grepq -F 'alt="Picture without a description: Smoke photo"' || fail "an undescribed picture does not say so"
+node -e 'const fs = require("fs"); const [from, to] = process.argv.slice(1); fs.writeFileSync(to, JSON.stringify({ ...JSON.parse(fs.readFileSync(from)), slug: "ci-pic-alt", visibility: "public", alt: "A blue boat" }))' "$PIC_DIR/next.json" "$PIC_DIR/alt.json"
+curl -s -X DELETE "$BASE/api/artifacts/ci-pic-alt" -H "$AUTH" > /dev/null
+curl -s -o /dev/null -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" --data-binary "@$PIC_DIR/alt.json"
+curl -s "$BASE/a/ci-pic-alt?raw=1" | grepq -F 'alt="A blue boat"' || fail "the words sent with a picture were dropped"
+curl -s -X DELETE "$BASE/api/artifacts/ci-pic-alt" -H "$AUTH" > /dev/null
+expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d '{"content":"<p>x</p>","alt":"A boat"}')" "a description on a page that is no picture"
+echo "ok: picture published, served as its bytes, without its place"
+
+# A review link keeps its copy, also after another kind of picture took its place.
+revision=$(curl -s "$BASE/api/artifacts/ci-pic/versions" -H "$AUTH" | node -pe 'JSON.parse(require("fs").readFileSync(0)).revision')
+link=$(curl -s -X POST "$BASE/api/artifacts/ci-pic/pins" -H "$AUTH" -H "$JSON" -d "{\"expectedRevision\":\"$revision\",\"feedback\":true}" | node -pe 'JSON.parse(require("fs").readFileSync(0)).url')
+curl -s -o /dev/null -X PATCH "$BASE/api/artifacts/ci-pic" -H "$AUTH" -H "$JSON" -d '{"alt":"A red boat"}'
+replaced=$(curl -s -X PUT "$BASE/api/artifacts/ci-pic" -H "$AUTH" -H "$JSON" --data-binary "@$PIC_DIR/next.json")
+printf '%s' "$replaced" | grepq 'The description of the picture stayed: “A red boat”.' || fail "replace a JPEG with a PNG, the description unsaid: $replaced"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-pic/file.png")" "the new picture"
+expect_code 404 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-pic/file.jpg")" "the old kind"
+pin_path="${link#*://*/}"; pin_path="/${pin_path%%\?*}"
+curl -s -L -c "$PIC_DIR/jar" -b "$PIC_DIR/jar" -o /dev/null "$BASE/$(printf '%s' "${link#*://*/}")"
+curl -s -b "$PIC_DIR/jar" -D "$PIC_DIR/headers" -o "$PIC_DIR/pinned" "$BASE$pin_path/file.jpg"
+grep -qi '^Content-Type: image/jpeg.$' "$PIC_DIR/headers" || fail "the review link lost its picture: $(cat "$PIC_DIR/headers")"
+curl -s -b "$PIC_DIR/jar" "$BASE$pin_path/view" | grepq "src=\"$pin_path/file.jpg" || fail "the page of the review link does not show its picture"
+curl -s -X DELETE "$BASE/api/artifacts/ci-pic" -H "$AUTH" > /dev/null
+rm -rf "$PIC_DIR"
+echo "ok: a review link keeps its picture"
+
+# A public picture is its own preview in a chat. The moment it is not public, nothing about it is said.
+CHAT=$(node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; process.stdout.write(png().toString("base64"))')
+curl -s -X DELETE "$BASE/api/artifacts/ci-chat" -H "$AUTH" > /dev/null
+curl -s -o /dev/null -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "{\"type\":\"image\",\"slug\":\"ci-chat\",\"visibility\":\"public\",\"content\":\"$CHAT\"}"
+page=$(curl -s "$BASE/a/ci-chat")
+printf '%s' "$page" | grepq "og:image\" content=\"$BASE/a/ci-chat/file.png\"" || fail "a public picture is not its own preview"
+printf '%s' "$page" | grepq 'og:image:width" content="4"' || fail "the preview of a picture has no size"
+since=$(curl -s "$BASE/api/artifacts" -H "$AUTH" | node -pe 'JSON.parse(require("fs").readFileSync(0)).find((a) => a.slug === "ci-chat").contentUpdatedAt')
+node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; process.stdout.write(png({ width: 3, height: 2 }))' |
+  curl -s -o /dev/null -X PUT "$BASE/api/artifacts/ci-chat/preview?drawn=$since" -H "$AUTH" -H "Content-Type: image/png" --data-binary @-
+curl -s "$BASE/a/ci-chat" | grepq "og:image\" content=\"$BASE/a/ci-chat/card.png?at=" || fail "the small copy of a public picture is not its preview"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-chat/card.png")" "the small copy of a public picture"
+curl -s -o /dev/null -X PATCH "$BASE/api/artifacts/ci-chat" -H "$AUTH" -H "$JSON" -d '{"visibility":"password","password":"chat-password"}'
+expect_code 404 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-chat/card.png")" "the small copy of a picture with a password"
+curl -s "$BASE/a/ci-chat" | grepq 'og:image' && fail "a password page shows the picture to a chat"
+link=$(curl -s -X PATCH "$BASE/api/artifacts/ci-chat" -H "$AUTH" -H "$JSON" -d '{"visibility":"private"}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).url')
+CHAT_JAR=$(mktemp)
+private=$(curl -s -L -c "$CHAT_JAR" -b "$CHAT_JAR" "$link")
+printf '%s' "$private" | grepq 'og:title' || fail "the private page did not open with its link"
+printf '%s' "$private" | grepq 'og:image' && fail "a private page shows the picture to a chat"
+rm "$CHAT_JAR"
+expect_code 404 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-chat/card.png")" "the small copy of a private picture"
+curl -s -X DELETE "$BASE/api/artifacts/ci-chat" -H "$AUTH" > /dev/null
+echo "ok: only a public picture shows itself in a chat"
+
+# A picture may go up as its own bytes, and its password in a header. What is stored is what was sent.
+BYTES=$(mktemp -d)
+node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; process.stdout.write(png())' > "$BYTES/a.png"
+node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; process.stdout.write(png({ width: 3, height: 2 }))' > "$BYTES/b.png"
+curl -s -X DELETE "$BASE/api/artifacts/ci-bytes" -H "$AUTH" > /dev/null
+curl -s -D - -o /dev/null "$BASE/api/artifacts" -H "$AUTH" | grepq -i '^X-Takes-Bytes: ' || fail "the list does not say that bytes are taken"
+expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts?type=image&slug=ci-bytes&title%5Bx%5D=1" -H "$AUTH" -H 'Content-Type: image/png' --data-binary "@$BYTES/a.png")" "a picture with a non-text title"
+expect_code 201 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts?type=image&slug=ci-bytes&visibility=password" -H "$AUTH" -H 'Content-Type: image/png' -H 'X-Artifact-Password: bytes%20password' --data-binary "@$BYTES/a.png")" "a picture sent as bytes"
+curl -s "$BASE/api/artifacts/ci-bytes/source" -H "$AUTH" | cmp -s - "$BYTES/a.png" || fail "the picture sent as bytes is not the one stored"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/a/ci-bytes/unlock" -H "$JSON" -d '{"password":"bytes password"}')" "the password sent in a header"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-bytes?type=image" -H "$AUTH" -H 'Content-Type: application/octet-stream' --data-binary "@$BYTES/b.png")" "a new version sent as bytes"
+curl -s "$BASE/api/artifacts/ci-bytes/source" -H "$AUTH" | cmp -s - "$BYTES/b.png" || fail "the new version sent as bytes is not the one stored"
+curl -s -X DELETE "$BASE/api/artifacts/ci-bytes" -H "$AUTH" > /dev/null
+rm -rf "$BYTES"
+echo "ok: a picture goes up as its own bytes"
+
 # --- app builds: an apk uploads raw, gets an install page, and downloads byte for byte ---
 # The fixture is a real aapt2 build (test/fixtures/app/build.sh). The private install-token
 # flow needs an https BASE_URL for the Install button, so it is covered by
@@ -2890,6 +3016,10 @@ out=$(curl -s -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-apk/app/installab
 case "$out" in *'"code":"build_not_installable"'*'}422') ;; *) fail "the install check took an aab: $out" ;; esac
 curl -sf -o "$APP_DL" "$BASE/a/ci-apk/app.apk" || fail "a refused build took the last one down"
 cmp -s "$APP_DL" "$APP_FIXTURE" || fail "a refused build changed the last one"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-apk/app/installable?visibility=password" \
+  -H "$AUTH" -H 'X-Artifact-Password: app%20password' --data-binary "@$APP_FIXTURE")" "replace an installable build with a password header"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/a/ci-apk/unlock" -H "$JSON" \
+  -d '{"password":"app password"}')" "unlock a build with its replacement password"
 rm "$APP_DL"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-apk" -H "$AUTH" > /dev/null
 echo "ok: app build upload, install page, download and install check"

@@ -74,6 +74,8 @@ body.dk-drag:has(#vEmpty:not([hidden])) .dragmask div { display: none; }
 .stage .page iframe.in { opacity: 1; }
 .stage .page .shotwrap { position: absolute; z-index: 2; inset: 0; }
 .stage .page img.shot { width: 100%; height: 100%; object-fit: cover; object-position: top center; }
+.stage .page.whole { clip-path: none; box-shadow: none; }
+.stage .page.whole::after { content: none; }
 .result-name { margin-top: var(--s4); align-self: stretch; }
 .result-title { font: var(--t-section); overflow-wrap: anywhere; }
 .result-file { margin-top: var(--s1); font: var(--t-code); color: var(--muted); overflow-wrap: anywhere; }
@@ -81,7 +83,13 @@ body.dk-drag:has(#vEmpty:not([hidden])) .dragmask div { display: none; }
 .result-acts .btn { height: var(--ctl-touch); }
 .result-acts .btn { flex: 1 1 auto; }
 .result .fresh { margin-top: var(--s4); text-align: left; }
-.result-ask { margin-top: var(--s2); font: var(--t-small); color: var(--muted); }
+.result-links { align-self: stretch; }
+/* Under several files: what is true of all of them, once. */
+.result-shared { color: var(--muted); font: var(--t-small); text-align: center; text-wrap: balance; }
+.result-shared p + p { margin-top: var(--s2); }
+.result-links .link-pairs { grid-template-columns: minmax(0, 1fr); margin: var(--s4) 0 0; }
+.result .link-acts .btn { height: var(--ctl-touch); }
+.result-acts:empty { display: none; }
 .result-who { margin-top: var(--s3); max-width: 44ch; font: var(--t-small); color: var(--muted); text-wrap: balance; }
 /* One row, so the dot stays between the two: a long link wraps inside itself. */
 .result-change { display: flex; justify-content: center; align-items: center; margin-top: var(--s2); font: var(--t-label); }
@@ -104,7 +112,7 @@ body.dk-drag:has(#vEmpty:not([hidden])) .dragmask div { display: none; }
 @keyframes gone { to { opacity: 0; visibility: hidden; } }
 .result.moment-first .page { z-index: 1; transform-origin: 50% 80%; animation: emerge var(--moment-page) var(--moment-page) var(--ease) both; }
 @keyframes emerge { from { transform: scale(.12) translateY(30%); opacity: 0; } 30% { opacity: 1; } }
-.result.moment-first :is(.result-name, .result-acts, .result-ask, .result-who, .result-change, .local) { animation: fade-in var(--move) calc(var(--moment-page) + var(--move)) var(--ease) both; }
+.result.moment-first :is(.result-name, .result-acts, .result-links, .result-who, .result-change, .local) { animation: fade-in var(--move) calc(var(--moment-page) + var(--move)) var(--ease) both; }
 dialog.flare { animation: round-flare var(--moment-first) var(--ease); }
 @keyframes round-flare { 35% { filter: var(--glow-far); } }
 
@@ -118,6 +126,13 @@ dialog.flare { animation: round-flare var(--moment-first) var(--ease); }
 .welcome { display: flex; max-width: 720px; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); margin-bottom: var(--s4); }
 .welcome h2 { font: var(--t-section); }
 .welcome p { flex: 1; min-width: 0; font: var(--t-body); color: var(--muted); }
+.first-month { display: flex; align-items: center; gap: var(--s2); }
+.first-month .flame { flex: none; width: 16px; height: 16px; }
+/* On a phone the line needs the whole width, under the heading. */
+@media (max-width: 760px) {
+  .welcome:has(.first-month) h2 { flex: 1; }
+  .welcome p:has(.first-month) { order: 1; flex-basis: 100%; }
+}
 .next-strip { max-width: 720px; margin-bottom: var(--s4); padding: var(--s4) var(--s5); border-radius: var(--r-panel); background: var(--paper); box-shadow: inset 0 0 0 1px var(--hair); }
 .next-head { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s2); }
 .next-head h2 { flex: 1; font: var(--t-section); }
@@ -190,4 +205,9 @@ dialog.flare { animation: round-flare var(--moment-first) var(--ease); }
 }
 /* Published, but it cannot be shown yet: the error in the page's own words, and no celebration. */
 .result-problem { margin: var(--s3) 0; padding: var(--s3); border-radius: var(--r-ctl); background: var(--danger-bg); color: var(--ink); font: var(--t-code); line-height: 20px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.result-words { align-self: stretch; margin-top: var(--s4); text-align: center; }
+.result-words label { display: block; font: var(--t-label); }
+.result-words .with-btn { margin-top: var(--s2); }
+.result-words input { flex: 1; min-width: 0; }
+.result-words .hint { margin: var(--s1) 0 0; }
 .result-loads { margin: var(--s2) 0 0; color: var(--muted); font: var(--t-small); text-align: center; overflow-wrap: anywhere; }

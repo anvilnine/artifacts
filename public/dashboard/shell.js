@@ -5,6 +5,12 @@
 // Theme
 // ---------------------------------------------------------------------------------------------
 const isDark = () => document.documentElement.dataset.theme === 'dark';
+// The look chosen here, else the one that came with the sign-in ticket, else '' for the device's.
+// "Match device" is stored as a choice of its own, so no ticket overrules it.
+function chosenTheme() {
+  const t = store.get('dk-theme', null) ?? store.get('dk-door-theme', null);
+  return t === 'light' || t === 'dark' ? t : '';
+}
 function syncTheme() {
   qsa('[data-theme-toggle]').forEach((b) => {
     b.setAttribute('aria-label', isDark() ? 'Switch to light theme' : 'Switch to dark theme');
@@ -20,7 +26,7 @@ function setTheme(t) {
 const toggleTheme = () => setTheme(isDark() ? 'light' : 'dark');
 qsa('[data-theme-toggle]').forEach((b) => b.addEventListener('click', toggleTheme));
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-  if (store.get('dk-theme', null)) return;
+  if (chosenTheme()) return;
   document.documentElement.dataset.theme = e.matches ? 'dark' : 'light';
   syncTheme();
 });
@@ -131,6 +137,7 @@ const locKey = (r) => r.name === 'project' ? projHash(r.path) : '#' + r.name;
 const projectHistory = new Map();
 history.scrollRestoration = 'manual';
 
+let routed = false;
 function route(initial) {
   if ($('inspect').open) $('inspect').close();
   const prev = S.route;
@@ -169,7 +176,8 @@ function route(initial) {
       S.lastDesk = key;
       if (!S.tabs.has(key)) openTab(key, r.path);
       const tab = S.tabs.get(key);
-      $('search').value = S.q = tab.q || '';
+      // Letters typed before the scripts were here stay.
+      $('search').value = S.q = (!routed && $('search').value) || tab.q || '';
       S.chips = tab.chips || [];
     }
   }
@@ -180,6 +188,9 @@ function route(initial) {
   if (r.name === 'file') endCheer();
   S.route = r;
   S.hash = location.hash;
+  routed = true;
+  // An opened file goes before the card previews, and takes over the one already on its way.
+  if (r.name === 'file') holdPreviews(r.slug);
   if (r.name === 'trash' && document.body.dataset.state === 'app') loadTrash();
   if (r.name === 'file' && bySlug(r.slug)) remember(r.slug);
   closeMenu(true);
@@ -203,6 +214,14 @@ function route(initial) {
       requestAnimationFrame(() => requestAnimationFrame(() => { $('items').style.overflowAnchor = ''; }));
     }
     window.scrollTo(0, y);
+    // Back from a file: the focus returns to its card, in the place the person left.
+    const held = document.activeElement;
+    if (prev.name === 'file' && (!held || held === document.body || !held.getClientRects().length)) {
+      const card = titleLink(fileElements.get(prev.slug)) || $('main');
+      card.focus({ preventScroll: true });
+      const at = card.getBoundingClientRect();
+      if (at.bottom < 0 || at.top > innerHeight) card.scrollIntoView({ block: 'center' });
+    }
     announce(r.name === 'project' ? 'Project ' + pathLabel(r.path) : views.get(r.name)?.label || 'Library');
   }
 }
@@ -372,29 +391,79 @@ $('tree').addEventListener('contextmenu', (e) => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// The command palette. Its code and styles (palette.js, palette.css) are fetched the first time it
-// is asked for. The search field is in the page already, so it takes what is typed meanwhile.
+// Connect and the command palette are fetched when somebody first goes there. Each names its script
+// and stylesheet on the element it fills. The palette's search field is in the page already, so it
+// takes what is typed meanwhile.
 // ---------------------------------------------------------------------------------------------
-const PALETTE = { open: null, loading: null, keys: [] };
-function loadPalette() {
-  if (PALETTE.loading) return PALETTE.loading;
-  const file = $('dCommands').dataset;
-  const add = (tag, props) => new Promise((resolve, reject) => {
-    const el = Object.assign(document.createElement(tag), props);
+// They stand on every script of the page, so neither is asked for before all of those have run.
+const parsed = new Promise((done) => addEventListener('DOMContentLoaded', done, { once: true }));
+// One stylesheet or script, once. A load that failed is tried again at the next call.
+function part(tag, holder, before) {
+  let loading = null;
+  return () => (loading ||= parsed.then(() => new Promise((resolve, reject) => {
+    const file = $(holder).dataset;
+    // Not async: scripts run in the order they are added.
+    const el = Object.assign(document.createElement(tag), tag === 'link' ? { rel: 'stylesheet', href: file.style } : { src: file.script, async: false });
     el.dataset.lazy = ''; // its failure is said here, not by the page's "did not arrive"
     el.onload = resolve;
-    el.onerror = () => { el.remove(); reject(new Error('not loaded')); };
-    document.head.append(el);
+    el.onerror = () => { el.remove(); loading = null; reject(new Error('not loaded')); };
+    document.head.insertBefore(el, (before && qs(before)) || null);
+  })));
+}
+// Connect's stylesheet keeps its place among the others, before Settings'.
+const connectStyle = part('link', 'vConnect', 'link[href^="/dashboard/settings."]');
+const connectScript = part('script', 'vConnect');
+const loadConnect = () => Promise.all([connectStyle(), connectScript()]).then(() => {
+  $('vConnect').dataset.ready = '';
+  $('conLoad')?.remove();
+});
+// connect.js takes this name over when it arrives. Until then the screen says that it is coming.
+function renderConnect() {
+  if (!renderConnect.waiting) awaitConnect();
+}
+function awaitConnect() {
+  renderConnect.waiting = true;
+  const note = $('conLoad');
+  if (!note) return;
+  note.replaceChildren();
+  const slow = setTimeout(() => { note.textContent = 'Loading…'; }, 150);
+  loadConnect().then(() => {
+    clearTimeout(slow);
+    if (S.route.name === 'connect') renderAll();
+  }, () => {
+    clearTimeout(slow);
+    note.replaceChildren(failPanel('Connect did not load. Check your connection.', awaitConnect));
   });
-  // The script draws rows the stylesheet shapes, so it runs only when both are here.
-  PALETTE.loading = add('link', { rel: 'stylesheet', href: file.style })
-    .then(() => add('script', { src: file.script }))
-    .catch((err) => { PALETTE.loading = null; throw err; });
-  return PALETTE.loading;
+}
+// A pointer or focus on the way there is reason enough to fetch it.
+for (const link of qsa('a[href="#connect"]')) {
+  for (const ev of ['pointerenter', 'focus']) link.addEventListener(ev, () => loadConnect().catch(() => {}), { once: true });
+}
+// Opened at Connect: fetched beside the scripts, not after them.
+if (location.hash === '#connect') {
+  const { script, style } = $('vConnect').dataset;
+  for (const [href, as] of [[script, 'script'], [style, 'style']]) document.head.append(Object.assign(document.createElement('link'), { rel: 'preload', as, href }));
+}
+
+const PALETTE = { open: null, loading: null, keys: [] };
+const paletteStyle = part('link', 'dCommands');
+const paletteScript = part('script', 'dCommands');
+// The palette runs Connect's steps too. Its script draws rows its stylesheet shapes, so it runs
+// only when both are here.
+function loadPalette() {
+  return (PALETTE.loading ||= Promise.all([loadConnect(), paletteStyle()]).then(paletteScript)
+    .catch((err) => { PALETTE.loading = null; throw err; }));
+}
+function backToCommands() {
+  $('commandKey').hidden = true;
+  $('commandSearch').hidden = false;
+  $('dCommands').setAttribute('aria-label', 'Search or run');
+  $('commandQuery').focus();
 }
 async function commands() {
   if (PALETTE.open) return PALETTE.open();
   const dialog = $('dCommands'), wait = qs('.pal-wait', dialog), input = $('commandQuery');
+  globalThis.holdPreviews?.(); // library.js may still be on its way
   backToCommands();
   openDlg(dialog);
   input.focus();
@@ -463,28 +532,34 @@ async function stillConnected() {
   const said = names.length > 3 ? names.length + ' computers' : names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
   return ' ' + said.replace(/^./, (c) => c.toUpperCase()) + (names.length === 1 ? ' stays' : ' stay') + ' connected. Remove a computer on Connect.';
 }
+// Signing out starts the page again from nothing, at the bare address: the lists, the file that was
+// open and whatever was typed go with it.
+function leave(note) {
+  if (note) { try { sessionStorage.setItem('dk-lock-note', note); } catch {} }
+  SETUP = false;
+  CSRF = '';
+  forgetUploads();
+  showLock(note);
+  location.replace(location.pathname);
+}
 async function signOut() {
   const ok = await confirmDlg('Sign out everywhere?', 'This signs out every browser you are signed in on, this one too. Your links keep working.' + await stillConnected(), 'Sign out');
   if (!ok) return;
+  // A delete still waiting on its Undo goes now: afterwards there is nobody to send it.
+  await flushDeletes(() => true);
   // No answer means nothing was revoked; a failed answer still cleared this browser's cookie.
   const r = await api('POST', '/api/auth/logout');
   if (r.status === 0) return toast(NO_CONNECTION, { error: true });
-  forgetUploads();
-  SETUP = false;
-  showLock(r.ok ? '' : 'Signed out here, but the other devices could not be signed out. Sign in and try again.');
+  leave(r.ok ? '' : 'Signed out here, but the other devices could not be signed out. Sign in and try again.');
 }
 $('logout').addEventListener('click', signOut);
 async function signOutHere(button) {
   const done = busy(button, 'Signing out…');
+  await flushDeletes(() => true);
   const r = await api('POST', '/api/auth/logout', { here: true });
   done();
   if (!r.ok) return toast(r.status === 0 ? NO_CONNECTION : 'Sign out failed. Try again.', { error: true });
-  forgetUploads();
-  SETUP = false;
-  CSRF = '';
-  $('pwForm').reset();
-  $('pwFoot').hidden = true;
-  showLock('');
+  leave('');
 }
 function accountMenu(anchor) {
   const cfg = S.cfg || {};

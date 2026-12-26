@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased
+
+- Publish and copy requests with a non-text title return `400 invalid_request`. Older files with such a title show their slug on the page and in the library.
+- ZIP and app uploads accept passwords in `X-Artifact-Password`. The artifact list advertises support, and older clients can still send a password in the query string.
+- **Download everything** works on Node 22.0 and 22.1 too.
+- **The library opens sooner.** The page asks for your files from its first lines, sends a third less before the first cards, and fetches Connect when you go there. At 400 kbit/s, 300 files show in 6 seconds instead of 9.5.
+- **Search from the first moment.** A press on "Search or run", or Cmd or Ctrl+K, opens the box before the page has finished loading, and keeps what you type. The library's search field keeps it too.
+- **Your file goes first.** Card previews are read two at a time and only for cards on the screen. Opening a file, searching or publishing goes before them, and they carry on when the line is quiet.
+- **A lighter headline font.** The font of the headings is half the size, 42 KB, so pages arrive sooner on a slow line. The letters look the same.
+- **Copy answers at once.** While a private link is being made, the button says "Copying…" and a second press does nothing. A link that does not come says "Not copied" there, and you can press again.
+- **A large picture on a slow line.** The page of a picture says "Opening the picture, 4.8 MB" over its lower edge while it comes down, and what has arrived stays in sight.
+- **Pictures and PDFs upload faster.** The dashboard sends the file as it is, not as text a third larger. The API takes it so too, on `POST /api/artifacts` and `PUT /api/artifacts/:slug`, and JSON works as before.
+- **An iPhone photo goes up from Safari.** A HEIC photo that you give the dashboard in Safari is saved as a JPEG, without its location. Other browsers say what to do, as before.
+- **Your first month.** On the first visit a month after the first file, the dashboard says once how many files and answers there were. A server that is already older than 60 days says nothing.
+- **A public picture shows itself in a chat.** A link to a public picture shows the picture in Slack, WhatsApp or iMessage, unless you set a preview address of your own. A large one needs the small copy the dashboard draws, when you publish it there or open its page. A private, password, turned off or ended file shows what it did before.
+- **A full or read-only storage says so.** When the storage refuses a change, the API, MCP and CLI answer `507` with the code `storage_refused` instead of "internal server error", and the log has the reason. An S3 store that answers `507` is not asked again for half a minute. [All codes](docs/api.md#errors).
+- **Publish a picture.** PNG, JPEG, WebP and GIF are a format of their own, `image`, up to 7 MB: drop, choose or paste one, or send it through the API, CLI and MCP. A visitor sees the whole picture, and one tap shows it at full size. It has review links with answers, versions, and a field for what it shows. SVG is not taken. A server with `ALLOWED_TYPES` set takes pictures only once `image` is in the list. [Pictures](docs/formats.md#pictures).
+- **A photo published on its own does not tell where it was taken.** The location in a JPEG, PNG or WebP is removed at upload, with the camera maker's notes, without encoding the picture again, and the answer says so.
+- **Hear about an answer.** Set `EVENTS_URL` and the server sends a `POST` there when a client answers, with no title, link, name or words in it. Off when unset. [How to set it up](docs/configuration.md#events). Opening `#answers` while one new answer waits now opens that file.
+- **Two links, said clearly.** A file has **Copy live link** (was Copy link) and **Copy review link** (was Ask for an answer), also in the result of a publish, in a card's menu and in the command palette. The lines under the two buttons say what each gives: the latest version with no answers, or this version with answers until a date. A password file asks first, because a review link opens without the password.
+- **A client keeps their answer.** After sending, **Copy my answer** copies the title, the date of the version, the decision and the note, with no address in it. The client is told who can read the answer and that it does not replace a signature, and the owner is told beside a yes to get one if they need it.
+- **The first link comes with its message.** After the first link a library copies, **Copy with a message** puts the title, the link and "no account needed" on the clipboard, once.
+- What a client or a tester reads shows dates as March 17, 2027.
+- In a hosted copy, the words about keys no longer mention a password, and the link to help is called **Common questions**.
+- A hosted copy opens light or dark as the service it came from did, until the owner chooses in the dashboard. See [sign-in from another service](docs/auth.md#sign-in-from-another-service).
+- **Each link says its own end.** **Share** is now **Share live link** and stands with the live link. Under each button: what the link gives and until when. A date less than 300 days away has no year. Several files published at once say what they share once, and each row only what differs.
+- **One name for the review link.** The section on a file's page is **Review links and saved copies**, and no screen says "pinned link". The API and the docs still say pin.
+- **The client is asked what they think.** Beside the answer button: "What do you think?" and until which day, with the hour when the link ends before 6 PM where the client is. The version and the hour are behind the three dots. A link that takes no answers is called **Saved copy**.
+- The answer sheet asks "Add a note (optional)" after **Looks good** and "What should change?" after **Needs changes**. The sheet that drops into the fire after a yes has a tick on it.
+- On a phone the title of the file stands below **Answers**, and the hint about a signature is said once.
+- On a server that does not take pictures, a picture that is refused says what to do: save it as a PDF.
+- **Signing out leaves nothing behind.** The dashboard starts again from nothing, so the next person at the computer sees and hears no file name or client name. A session that ends by itself clears the messages and puts the focus on the way back in.
+- Opening Trash is no longer read out from top to bottom by a screen reader.
+- With several review links, a screen reader hears which link **Stop answers** and **End it** are for.
+- At 400% zoom, the bars at the top and bottom no longer cover what has the focus.
+- A screen reader hears "Copied." after **Copy link** and **Copy my answer** on a client's page.
+- The words on the password page grow with the letter size a reader has set in their browser.
+- A page opened from **Search or run** takes the focus to its title.
+- After **Undo** the focus is on the file that came back, and after **Back** it is on the file that was open, at the same place in the list.
+- Tab goes from the chosen file in the library to its menu button, and the first time somebody arrives by keyboard a line says that arrows move between files.
+- At 300% and 400% zoom, and on a phone on its side, the answer sheet opens with the first choice in sight.
+- In the forced colours of Windows, every button and field of the dashboard and of a visitor's pages has an edge, and what is chosen is filled with the system's highlight.
+- After publishing a picture, one field asks **What does the picture show?**, for a client who cannot see it. It is offered once and goes away when you go on. Until it is filled in, the client hears "Picture without a description" and the title, not the title alone. `alt` sent with a new picture through the API is kept, not dropped.
+
 ## 1.10.0
 
 A new dashboard, answers from clients without an account, and agents that connect with one command. Read

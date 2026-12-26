@@ -29,6 +29,9 @@ async function reader(srv, slug, revision) {
   const exchange = await fetch(`${srv.base}${link.pathname}${link.search}`, { redirect: 'manual' });
   const cookie = exchange.headers.get('set-cookie').split(';')[0];
   const page = await (await fetch(`${srv.base}${link.pathname}`, { headers: { Cookie: cookie } })).text();
+  // The receipt reads the version by this id, which moved into the menu: once, and behind the three dots.
+  assert.deepEqual(page.match(/id="pin(Date|End|Day)"/g).sort(), ['id="pinDate"', 'id="pinDay"', 'id="pinEnd"']);
+  assert.ok(page.indexOf('id="menu"') < page.indexOf('id="pinDate"') && page.indexOf('id="pinDate"') < page.indexOf('</header>'));
   const token = /data-token="([^"]+)"/.exec(page)[1];
   return (body) => fetch(`${srv.base}${link.pathname}/feedback`, {
     method: 'POST', headers: { Cookie: cookie, 'X-Answer-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
