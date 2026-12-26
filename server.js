@@ -48,7 +48,7 @@ import {
   isAppType,
   parseReleaseNotes,
 } from './lib/app-build.js';
-import { appPageSlots, guessPlatform } from './lib/app-page.js';
+import { appPageSlots, formatBytes, guessPlatform } from './lib/app-page.js';
 import { DOWNLOAD_TICKET_MS, issueDownloadTicket, takeDownloadTicket } from './lib/download-ticket.js';
 import { buildUniversalApk } from './lib/universal-apk.js';
 import { forgetsUploads, UPLOAD_ID_HEADER, uploadOf, uploadState, wrote } from './lib/uploads.js';
@@ -687,6 +687,7 @@ function buildImageHtml(meta, revision, fileUrl) {
     TITLE: escapeHtml(meta.title || meta.slug),
     SOCIAL: pageSocial(meta),
     ALT: escapeHtml(meta.alt || `Picture without a description: ${meta.title || meta.slug}`),
+    SIZE: meta.image?.bytes ? `, ${formatBytes(meta.image.bytes)}` : '',
     SRC: escapeHtml(fileUrl + (revision ? `?${REVISION_PARAM}=${revision}` : '')),
   });
 }
@@ -6432,7 +6433,8 @@ app.get('/', (req, res, next) => {
   }
   // Nothing from the request is written into this page, so compressing it beside the token is safe.
   const meta = `<meta name="artifacts-csrf" content="${csrf}">`;
-  const html = page.html.replace('</head>', `${meta}\n</head>`);
+  // Near the top, so the page can ask for the library from its first lines.
+  const html = page.html.replace('<!--session-->', meta);
   res.set('ETag', `W/"${crypto.createHash('sha1').update(html).digest('base64url')}"`);
   sendPacked(req, res, { body: Buffer.from(html) }).catch(next);
 });

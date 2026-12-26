@@ -1,0 +1,31 @@
+// Card previews on a slow line: they must not stand in front of what the person asked for.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const source = await readFile(new URL('../public/dashboard/library.js', import.meta.url), 'utf8');
+const code = /const PREVIEWS = [^]*?(?=function wirePreviews)/.exec(source)[0];
+
+test('two card previews at a time, what left the screen is not read, and an opened file takes over', async () => {
+  const read = [], stopped = [];
+  let seen;
+  class Observer {
+    constructor(callback) { seen = callback; }
+    unobserve() {}
+  }
+  const fetchPreview = (img, signal) => new Promise((resolve) => {
+    read.push(img.dataset.pv);
+    signal?.addEventListener('abort', () => { stopped.push(img.dataset.pv); resolve(); });
+  });
+  const { holdPreviews } = new Function('window', 'IntersectionObserver', 'showPreview', 'bySlug', 'CARD_PAGE', 'lineBusy', 'setTimeout', `${code}; return { holdPreviews };`)(
+    { IntersectionObserver: Observer }, Observer, fetchPreview, () => null, {}, 0, () => 0);
+  const card = (slug) => ({ dataset: { pv: slug }, isConnected: true, closest: () => true });
+  const cards = ['a', 'b', 'c', 'd'].map(card);
+  seen(cards.map((target) => ({ target, isIntersecting: true })));
+  assert.deepEqual(read, ['a', 'b']);
+  seen([{ target: cards[2], isIntersecting: false }]);
+  holdPreviews('b');
+  assert.deepEqual(stopped, ['a']);
+  seen([{ target: { dataset: { pv: 'page' }, isConnected: true, closest: () => null }, isIntersecting: true }]);
+  assert.deepEqual(read, ['a', 'b', 'page'], 'the file page is read at once, and no card while the line is held');
+});

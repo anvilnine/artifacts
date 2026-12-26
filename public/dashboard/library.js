@@ -16,14 +16,14 @@ const lightPicture = ({ image }) => image.bytes <= CARD_PICTURE_MAX && image.wid
 const hasPicture = (a) => !!a.preview || (a.type === 'image' && !!a.image && lightPicture(a));
 const pvVer = (a) => (a.preview && a.preview.updatedAt) || (a.type === 'image' && a.contentUpdatedAt) || a.updatedAt || '';
 const PV = new Map(); // slug -> { v, url, p }
-function loadPreview(slug, v) {
+function loadPreview(slug, v, signal) {
   let e = PV.get(slug);
   if (e && e.v === v) return e.p;
   e = { v, url: '', p: null };
   PV.set(slug, e);
   const a = bySlug(slug);
   const own = !!a && a.type === 'image' && !a.preview;
-  e.p = fetch('/api/artifacts/' + encodeURIComponent(slug) + (own ? '/source' : '/preview') + '?v=' + encodeURIComponent(v), { headers: csrfHeader(), credentials: 'same-origin' })
+  e.p = fetch('/api/artifacts/' + encodeURIComponent(slug) + (own ? '/source' : '/preview') + '?v=' + encodeURIComponent(v), { headers: csrfHeader(), credentials: 'same-origin', signal })
     .then((r) => {
       if (!r.ok || !/^image\//.test(r.headers.get('content-type') || '')) throw new Error('preview ' + r.status);
       return r.blob();
@@ -74,26 +74,56 @@ function pvImg(a, cls, alt) {
   // A picture is shown whole. A page is cut to the card from its top.
   return `<img class="${cls}${wholeClass(a)}" alt="${esc(alt || '')}" decoding="async" data-pv="${esc(a.slug)}" data-v="${esc(pvVer(a))}"${cached ? ` src="${cached}"` : ''}>`;
 }
-function showPreview(img) {
-  loadPreview(img.dataset.pv, img.dataset.v).then((url) => { if (img.isConnected) img.src = url; }, () => pvFail(img));
+function showPreview(img, signal) {
+  return loadPreview(img.dataset.pv, img.dataset.v, signal).then((url) => { if (img.isConnected) img.src = url; }, (err) => {
+    if (err.name === 'AbortError') pvObserver?.observe(img); else pvFail(img);
+  });
 }
 // The real page of a file without a stored picture goes in `.pv[data-live]`. Whoever can draw one
-// sets CARD_PAGE.draw = (holder, file) => {}; until then the drawing of its type stays.
+// sets CARD_PAGE.draw = (holder, file, signal) => promise; until then the drawing of its type stays.
 const CARD_PAGE = { draw: null };
 const PAGE_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'zip', 'pdf']);
+// What the cards show is read in the background, two at a time: it gives way to the file the person
+// opens, to their search and to what they publish. A card that leaves the screen leaves the line.
+// A preview shown elsewhere (the file's page, a sheet) is asked for, so it is read at once.
+const PREVIEWS = { wanted: new Set(), reading: new Map(), heldUntil: 0, timer: 0 };
+const PREVIEWS_AT_ONCE = 2;
+// Long enough for the next request of the same act, or the next letter of a search.
+const QUIET = 600;
 const pvObserver = 'IntersectionObserver' in window
   ? new IntersectionObserver((entries) => {
     for (const en of entries) {
-      if (!en.isIntersecting) continue;
-      pvObserver.unobserve(en.target);
-      comeNear(en.target);
+      if (en.isIntersecting) PREVIEWS.wanted.add(en.target);
+      else PREVIEWS.wanted.delete(en.target);
     }
+    readPreviews();
   }, { rootMargin: '400px 0px' })
   : null;
-function comeNear(el) {
-  if (el.dataset.pv) return showPreview(el);
+function readPreviews() {
+  clearTimeout(PREVIEWS.timer);
+  for (const el of PREVIEWS.wanted) {
+    const card = !!el.closest('#items');
+    if (el.isConnected && card && (PREVIEWS.reading.size >= PREVIEWS_AT_ONCE || lineBusy || Date.now() < PREVIEWS.heldUntil)) continue;
+    PREVIEWS.wanted.delete(el);
+    pvObserver.unobserve(el);
+    if (!el.isConnected) continue;
+    const stop = card ? new AbortController() : null;
+    if (stop) PREVIEWS.reading.set(stop, el.dataset.pv || el.dataset.live);
+    comeNear(el, stop?.signal).finally(() => { if (PREVIEWS.reading.delete(stop)) readPreviews(); });
+  }
+  // The line has no bell of its own: look again while anything waits.
+  if (PREVIEWS.wanted.size) PREVIEWS.timer = setTimeout(readPreviews, 200);
+}
+// Gives the line up. The reads under way stop and are asked for again later, except the one of
+// `keep`, the file being opened, whose page takes it over. A preview that is there stays.
+function holdPreviews(keep) {
+  PREVIEWS.heldUntil = Date.now() + QUIET;
+  for (const [stop, slug] of PREVIEWS.reading) if (slug !== keep) stop.abort();
+}
+function comeNear(el, signal) {
+  if (el.dataset.pv) return showPreview(el, signal);
   const a = bySlug(el.dataset.live);
-  if (a && CARD_PAGE.draw) CARD_PAGE.draw(el, a);
+  return Promise.resolve(a && CARD_PAGE.draw?.(el, a, signal));
 }
 function wirePreviews(root) {
   for (const el of qsa(CARD_PAGE.draw ? 'img[data-pv]:not([src]), [data-live]' : 'img[data-pv]:not([src])', root)) pvObserver ? pvObserver.observe(el) : comeNear(el);
@@ -1257,6 +1287,7 @@ function refilter() {
 }
 let searchTimer = null;
 $('search').addEventListener('input', () => {
+  holdPreviews();
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => { S.q = $('search').value; refilter(); }, 100);
 });

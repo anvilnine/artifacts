@@ -871,6 +871,7 @@ function watchLeaving() {
   onConnect = here;
 }
 new MutationObserver(watchLeaving).observe($('vConnect'), { attributes: true, attributeFilter: ['hidden'] });
+watchLeaving(); // this file can arrive with Connect already on screen
 new MutationObserver(() => {
   if (document.body.dataset.state === 'app') return watchLeaving();
   // Signed out: a key made from search on any other screen goes too.
@@ -924,12 +925,6 @@ function openCommandKey() {
   resetQuickKey();
   qs('.kend', quickKeyForm).open = true;
   qs('[data-name]', quickKeyForm).select();
-}
-function backToCommands() {
-  $('commandKey').hidden = true;
-  $('commandSearch').hidden = false;
-  $('dCommands').setAttribute('aria-label', 'Search or run');
-  $('commandQuery').focus();
 }
 $('commandBack').onclick = backToCommands;
 $('dCommands').addEventListener('cancel', (e) => {

@@ -26,6 +26,14 @@ const csrfHeader = () => ({ 'X-Artifacts-Csrf': CSRF });
 AbortSignal.timeout ||= (ms) => { const stop = new AbortController(); setTimeout(() => stop.abort(), ms); return stop.signal; };
 
 const READ_WAIT = 45000;
+// Requests of the person's that are out. The card previews wait for none (library.js).
+let lineBusy = 0;
+// The first lines of the page asked for what it needs first (index.html). Each answer is taken
+// once; one that was lost on the way is asked for again.
+function answerOf(url, ask) {
+  const early = globalThis.EARLY?.take(url);
+  return early ? early.catch(ask) : ask();
+}
 // The one sentence for a request that got no answer. An upload has its own: it may have arrived.
 const NO_CONNECTION = 'No connection. Nothing was changed. Try again.';
 const UNCONFIRMED = 'We could not confirm the upload.';
@@ -46,8 +54,9 @@ async function api(method, url, body, opts) {
   // A read that never answers says so in the end. A change is left alone: giving up on it would
   // not stop it.
   if (method === 'GET') init.signal = AbortSignal.timeout(READ_WAIT);
+  lineBusy++;
   try {
-    const res = await fetch(url, init);
+    const res = await (method === 'GET' ? answerOf(url, () => fetch(url, init)) : fetch(url, init));
     let data = {};
     // A good answer cut off halfway is no answer. Taken as one, it reads as "there is nothing".
     try { data = await res.json(); } catch { if (res.ok) throw new Error('cut'); }
@@ -58,6 +67,8 @@ async function api(method, url, body, opts) {
     return { ok: res.ok, status: res.status, data };
   } catch {
     return { ok: false, status: 0, data: { error: NO_CONNECTION } };
+  } finally {
+    lineBusy--;
   }
 }
 // A server fault has no words for a person ("internal error"), so ours are said: that it failed,
@@ -72,6 +83,8 @@ const storageText = (r) => (r.data?.code !== 'storage_refused' ? ''
 // fetch() reports no upload progress, and a build can run to hundreds of megabytes, so builds go
 // through XHR and their ticket shows a percentage while they upload.
 function upload(method, url, file, type, onProgress, headers) {
+  holdPreviews(); // what is being published goes first
+  lineBusy++;
   return new Promise((resolve) => {
     // No answer, or one that was cut off: not a refusal, and it may well be done.
     const lost = () => resolve({ ok: false, status: 0, data: { code: 'answer_lost', error: UNCONFIRMED } });
@@ -94,6 +107,7 @@ function upload(method, url, file, type, onProgress, headers) {
       resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data });
     };
     xhr.onerror = lost;
+    xhr.onloadend = () => { lineBusy--; };
     xhr.send(file);
   });
 }
@@ -157,17 +171,36 @@ function busy(btn, words) {
 
 // The button pressed last, for "Copied" and for keeping a toast off it.
 let pressed = null;
-addEventListener('click', (e) => { pressed = e.target.closest?.('button, a.btn') || null; }, true);
+addEventListener('click', (e) => {
+  const b = e.target.closest?.('button, a.btn') || null;
+  // A copy that is under way takes no second press.
+  if (b?.hasAttribute('data-copying')) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+  pressed = b;
+}, true);
 addEventListener('keydown', (e) => { if (e.key !== 'Enter' && e.key !== ' ') pressed = null; }, true);
-function markCopied(btn) {
+function markCopied(btn, words = 'Copied') {
   if (!btn || !btn.isConnected || !btn.classList.contains('btn') || btn.classList.contains('busy')) return;
   clearTimeout(btn._copied?.timer);
   btn._copied?.back();
   const iconOnly = !btn.textContent.trim();
-  const back = swapContent(btn, fromHtml(ic('check') + (iconOnly ? '' : '<span>Copied</span>')), 'copied');
-  if (iconOnly) btn.classList.add('copied-tip');
+  const failed = words !== 'Copied';
+  const back = swapContent(btn, fromHtml(ic(failed ? 'x' : 'check') + (iconOnly ? '' : `<span>${esc(words)}</span>`)), failed ? 'not-copied' : 'copied');
+  if (iconOnly) { btn.classList.add('copied-tip'); btn.dataset.said = words; }
   btn._copied = { back: () => { btn.classList.remove('copied-tip'); back(); btn._copied = null; } };
-  btn._copied.timer = setTimeout(() => btn._copied?.back(), 1600);
+  btn._copied.timer = setTimeout(() => btn._copied?.back(), failed ? 4000 : 1600);
+}
+// "Copying…" in the button that was pressed. Where there is none to say it in (a menu, a key), the
+// message line says it. Returns what takes it away again.
+function copying(btn) {
+  if (btn?.classList.contains('busy')) return () => {}; // it already says what it is doing
+  if (btn?.classList.contains('btn') && btn.getClientRects().length) {
+    btn._copied?.back();
+    const done = busy(btn, 'Copying…');
+    btn.dataset.copying = '';
+    return () => { delete btn.dataset.copying; done(); };
+  }
+  toast('Copying…');
+  return () => { if ($('toastMsg').textContent === 'Copying…') hideToast(); };
 }
 
 // Tooltips: a title drawn in our own type, on hover and on keyboard focus. Touch has none. The
@@ -607,10 +640,22 @@ function fallbackCopy(text) {
 // Called synchronously from the click. A string is written at once. A promise (a private link
 // still being minted) goes into a ClipboardItem, so the write starts inside the gesture and
 // Safari keeps the permission; browsers without one get the await-then-write path.
-// Success is marked on the button that was pressed.
-function copyText(textOrPromise) {
+// Success is marked on the button that was pressed, and so are the wait and a link that did not
+// come. `quiet` is for a caller whose wait is not the link's (publishing says its own).
+function copyText(textOrPromise, quiet) {
   const from = pressed;
-  return writeClipboard(textOrPromise).then((ok) => { if (ok) markCopied(from); return ok; });
+  let ready = typeof textOrPromise === 'string', failed = false, over = false, stop = null;
+  if (!ready) textOrPromise.then(() => { ready = true; }, () => { ready = failed = true; });
+  const wrote = writeClipboard(textOrPromise);
+  // In a task of its own: a link that is already there never shows a wait.
+  if (!ready && !quiet) setTimeout(() => { if (!ready && !over) stop = copying(from); });
+  return wrote.then((ok) => {
+    over = true;
+    stop?.();
+    if (ok) markCopied(from);
+    else if (failed) markCopied(from, 'Not copied');
+    return ok;
+  });
 }
 async function writeClipboard(textOrPromise) {
   if (typeof textOrPromise === 'string') {
@@ -675,6 +720,7 @@ const closedWhat = () => (S.cfg && S.cfg.hosted ? 'your account' : 'this server'
 // straight past the password. Private files need a minted key link.
 // A closed server answers every link as if it were not there, so none is handed out, from anywhere.
 const closedWords = () => 'Links do not open while ' + closedWhat() + ' is closed. You can still download your files.';
+const mintingFor = new Set(); // slugs whose link to copy is on its way
 function copyLink(a) {
   if (S.limits.mode === 'closed') return toast(closedWords(), { error: true });
   if (a.disabled) return toast(nameOf(a) + ' is turned off. Turn it on before sharing it.', { error: true });
@@ -684,8 +730,11 @@ function copyLink(a) {
     copyText(url).then((ok) => { if (!ok) return copyByHand(url); toast(copyMessage(a, url)); offerFirst(a, url); });
     return;
   }
+  if (mintingFor.has(a.slug)) return;
+  mintingFor.add(a.slug);
   let minted = null;
   const p = mintLink(a).then((u) => (minted = u));
+  p.catch(() => {}).then(() => mintingFor.delete(a.slug));
   copyText(p).then((ok) => {
     if (ok && minted) { toast(copyMessage(a, minted)); return offerFirst(a, minted); }
     if (minted) return copyByHand(minted, 'Private link');

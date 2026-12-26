@@ -125,21 +125,24 @@ async function readSome(res) {
   return new Blob(parts).text();
 }
 // An HTML file is its own page. A Markdown file's page is made by the server.
-const pageDocument = (slug, type) => fetch('/api/artifacts/' + encodeURIComponent(slug) + (type === 'md' ? '/page' : '/source'), { headers: csrfHeader(), credentials: 'same-origin' })
+const pageDocument = (slug, type, signal) => fetch('/api/artifacts/' + encodeURIComponent(slug) + (type === 'md' ? '/page' : '/source'), { headers: csrfHeader(), credentials: 'same-origin', signal })
   .then(readSome).then((html) => (html === null ? null : quietPage(html)));
 const liveDocs = new Map(); // slug + version -> promise of the document, or null
 function fitFrame(box) { if (box.clientWidth) box.style.setProperty('--fit', box.clientWidth / 1000); }
 const liveSizer = 'ResizeObserver' in window ? new ResizeObserver((entries) => { for (const e of entries) fitFrame(e.target); }) : null;
-function showLive(box) {
+// Resolves once the page is in the box or will not be. `stopped` gets the box of a read that gave
+// way, so it can be asked for again.
+function showLive(box, signal, stopped) {
   const { live: slug, type, v } = box.dataset;
   const key = slug + ' ' + v;
   let doc = liveDocs.get(key);
   if (!doc) {
-    doc = pageDocument(slug, type).catch(() => null);
+    doc = pageDocument(slug, type, signal).catch((err) => (err.name === 'AbortError' ? undefined : null));
     liveDocs.set(key, doc);
     if (liveDocs.size > 60) liveDocs.delete(liveDocs.keys().next().value);
   }
-  doc.then((html) => {
+  return doc.then((html) => {
+    if (html === undefined) { liveDocs.delete(key); return stopped?.(); }
     // A failed load keeps the drawing and is asked again the next time the file is drawn.
     if (html === null) { liveDocs.delete(key); return; }
     if (!box.isConnected || qs('iframe', box)) return;
@@ -152,11 +155,12 @@ function showLive(box) {
 }
 // wirePreviews() (library.js) calls this when a `[data-live]` box, ours or a card's, comes near
 // the screen. A card keeps its drawing underneath until the page is there.
-CARD_PAGE.draw = (holder, a) => {
-  if (holder.classList.contains('live')) return showLive(holder);
+CARD_PAGE.draw = (holder, a, signal) => {
+  if (holder.classList.contains('live')) return showLive(holder, signal, () => pvObserver?.observe(holder));
   if (!LIVE_TYPES.has(a.type) || qs('.live', holder)) return;
   holder.insertAdjacentHTML('beforeend', liveBox(a, ''));
-  showLive(qs(':scope > .live', holder));
+  const box = qs(':scope > .live', holder);
+  return showLive(box, signal, () => { box.remove(); pvObserver?.observe(holder); });
 };
 
 // ---------------------------------------------------------------------------------------------

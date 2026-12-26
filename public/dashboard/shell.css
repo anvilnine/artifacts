@@ -22,6 +22,8 @@ body[data-state=boot][data-boot=connect] #vConnect, body[data-state=boot][data-b
 body[data-state=boot] :is(#vConnect, #vSettings, #vTrash) > :not(.page-head) { display: none; }
 body[data-boot=connect] .arriving, body[data-boot=settings] .arriving, body[data-boot=trash] .arriving { display: none !important; }
 body[data-state=boot][data-frame=lock] #lock { display: grid; }
+/* Connect's own code and styles come when somebody goes there. */
+#vConnect:not([data-ready]) > .con { display: none; }
 body[data-state=boot] :is(#lockTitle, #lockSub, #lockForm, #lockFoot) { visibility: hidden; }
 #lockCard > .lift-in { position: relative; }
 .lock-wait { display: none; position: absolute; left: var(--s6); right: var(--s6); top: calc(var(--s8) * 2); }

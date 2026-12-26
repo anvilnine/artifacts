@@ -20,10 +20,12 @@ function forgetSaid() {
   S.pendingDeletes.clear();
   hideToast();
   $('toastMsg').textContent = '';
-  forgetShownKeys();
+  globalThis.forgetShownKeys?.(); // no key was shown before connect.js came
   hideTip();
 }
 function showLock(msg) {
+  globalThis.EARLY?.drop(); // read for a session that is over
+  document.documentElement.classList.remove('fonts-later');
   qsa('dialog[open]').forEach((d) => d.close());
   closeMenu(true);
   document.body.dataset.state = 'lock';
@@ -107,12 +109,20 @@ async function showApp() {
   renderConnect.loaded = false;
   $('keyReveal').innerHTML = '';
   route(true);
+  // "Search or run" was pressed before the scripts were here: the box is open, with its letters.
+  if (globalThis.EARLY?.handOver()) { holdBack(); commands(); }
   await Promise.all([loadConfig(), loadData(), loadStart()]);
   if (S.route.name === 'file' && bySlug(S.route.slug)) remember(S.route.slug);
   renderAll();
+  laterFonts();
   arrive();
   openOnlyAnswer();
   resumeRun();
+}
+// The cards are drawn: the fonts that waited for them may come (index.html, base.css).
+function laterFonts() {
+  if (!document.documentElement.classList.contains('fonts-later')) return;
+  requestAnimationFrame(() => setTimeout(() => { document.documentElement.classList.remove('fonts-later'); store.set('dk-fonts', '2'); }));
 }
 // Only an answer from the server says whether someone is signed in. Without one the person is told
 // that, never shown the sign-in form.
@@ -145,7 +155,9 @@ async function checkSession() {
   checking = true;
   let res = null, s = null;
   try {
-    res = await fetch('/api/auth/session', { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+    const ask = () => fetch('/api/auth/session', { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+    const early = globalThis.EARLY?.take('/api/auth/session'); // asked by the first lines of the page
+    res = await (early ? early.catch(ask) : ask());
     if (res.ok) s = await res.json();
   } catch {}
   checking = false;
