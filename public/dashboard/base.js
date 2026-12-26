@@ -690,7 +690,7 @@ function copyByHand(url, what) {
 function copyMessage(a, url) {
   const here = onlyHere(url);
   if (here) return 'Copied for testing. ' + reachText(here);
-  // A closed account answers every link as if it were not there, so nothing is promised.
+  // A closed copy answers every link as if it were not there, so nothing is promised.
   if (S.limits.mode === 'closed') return 'Link copied, but it does not open while ' + closedWhat() + ' is closed.';
   if (a.visibility === 'private') {
     // Two ends that are easy to mix up: the file's own, and this copy of its link.
@@ -715,7 +715,7 @@ async function mintLink(a, open) {
 }
 // What the link out to HELP_URL leads to. A hosted copy is given the service's questions.
 const helpPageWords = () => (S.cfg && S.cfg.hosted ? 'Common questions' : 'Help page');
-const closedWhat = () => (S.cfg && S.cfg.hosted ? 'your account' : 'this server');
+const closedWhat = () => (S.cfg && S.cfg.hosted ? 'your Dropkiln' : 'this server');
 // The share link for a card. Password files share the bare address: a ?k= link would walk
 // straight past the password. Private files need a minted key link.
 // A closed server answers every link as if it were not there, so none is handed out, from anywhere.

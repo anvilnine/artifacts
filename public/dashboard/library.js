@@ -180,13 +180,15 @@ document.addEventListener('error', (e) => {
 // ---------------------------------------------------------------------------------------------
 const closedNow = () => S.limits.mode === 'closed';
 const shut = (a) => a.disabled || expired(a) || closedNow();
+// While the copy is closed the banner says that nothing opens, and each card says how its own
+// file is set.
 function whoText(a) {
   if (a.disabled || expired(a)) return 'No one can open it';
-  if (closedNow()) return 'No one while closed';
-  return a.visibility === 'private' ? 'Private' : a.visibility === 'password' ? 'With password' : 'Public';
+  const set = a.visibility === 'private' ? 'Private' : a.visibility === 'password' ? 'With password' : 'Public';
+  return closedNow() ? set + ', closed' : set;
 }
-// On a narrow card "No one" says it.
-const whoShort = (a) => esc(whoText(a)).replace(/^No one( .*)$/, 'No one<span class="rest">$1</span>');
+// On a narrow card "No one" says it, and so does the closed lock's icon beside "Private".
+const whoShort = (a) => esc(whoText(a)).replace(/^(No one|Private|With password|Public)((?: |,).*)$/, '$1<span class="rest">$2</span>');
 const whoIcon = (a) => (shut(a) ? 'off' : a.visibility === 'private' ? 'lock' : a.visibility === 'password' ? 'key' : 'globe');
 function markOf(a) {
   if (expired(a)) return { tone: 'bad', icon: 'hourglass', text: 'Ended', title: 'Ended ' + fmtDate(a.expiresAt) };

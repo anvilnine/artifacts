@@ -328,7 +328,7 @@ function linkEnd(a) {
 }
 // The other of the two ends: not the file's, but that of a link copied today.
 function linksEndWords(a) {
-  if (a.visibility !== 'private' || a.disabled || expired(a)) return '';
+  if (a.visibility !== 'private' || linkShut(a)) return '';
   const end = linkEnd(a);
   const links = canAsk(a) ? 'Live links' : 'Links';
   return end ? links + ' you copy today end on ' + endsOn(end) + '.' : links + ' you copy today have no end.';

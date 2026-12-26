@@ -382,7 +382,7 @@ $('roomBody').addEventListener('click', (e) => {
 function publishBlock() {
   const { mode } = S.limits;
   const hosted = S.cfg && S.cfg.hosted;
-  if (mode === 'closed') return (hosted ? 'Your account is closed' : 'This server is closed') + ', so nothing new can be published.';
+  if (mode === 'closed') return (hosted ? 'Your Dropkiln is closed' : 'This server is closed') + ', so nothing new can be published.';
   if (mode === 'no_uploads') return 'Uploads are paused, so nothing new can be published.';
   const room = usageData && usageData.limits;
   const state = roomState(room);
@@ -398,11 +398,11 @@ function notice() {
   if (S.limits.mode === 'closed') {
     return {
       kind: 'bad',
-      title: hosted ? 'Your account is closed. Links you shared do not open.' : 'This server is closed. Shared links do not open.',
+      title: hosted ? 'Your Dropkiln is closed. Links you shared do not open.' : 'This server is closed. Shared links do not open.',
       body: hosted
         ? 'You can still sign in and download your files. Nothing new can be published.'
         : 'You can still sign in and download your files. To open it again, set SERVICE_MODE=active and restart the server.',
-      acts: [{ href: '#settings/files', label: 'Download your files' }, ...account],
+      acts: [{ href: '#settings/files', label: 'Download my files' }, ...account],
     };
   }
   if (S.limits.mode === 'no_uploads') {
