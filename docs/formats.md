@@ -369,7 +369,9 @@ curl -X POST https://artifacts.example.com/api/artifacts \
 - The answer has `"note": "We removed where this photo was taken."` when a place was removed, or may have been in something that
   was removed without being read. When a caption field still names a town or a country, the note is
   `"We removed the exact place from this photo. Its caption still names a town or country."` instead, and the caption stays.
-- A file of more than 50,000 blocks is refused.
+- What a person wrote into a caption, a comment or a text field is theirs. Coordinates in the common spellings are removed. When
+  what stays holds digits that may be coordinates, the note says `"... Its caption may still name the place."`
+- A file of more than 50,000 blocks, or more than 8 EXIF blocks, is refused.
 
 This holds for a picture published on its own: a photo inside a ZIP site or an HTML page keeps its location.
 

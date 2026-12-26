@@ -90,6 +90,12 @@ const thumbnail = () => {
   return Buffer.concat([make(make(0).length), photo]);
 };
 
+const damaged = (() => {
+  const inner = Buffer.from(plain);
+  inner.writeUInt16LE(99, inner.indexOf(Buffer.from([1, 0, 2, 0, 2, 0, 0, 0])) + 2); // a type that does not exist
+  return jpeg({ extra: [exifSegment(inner)] });
+})();
+
 // Still there, also packed or as hex digits?
 function left(picture) {
   const looks = [picture, TEXT(picture.toString('latin1').replace(/\0/g, ''))];
@@ -170,6 +176,16 @@ const rows = {
   'GIF comment with a word cut at 255 bytes': [gif({ extra: [comment(`${'.'.repeat(250)}GPSLatitude="${NUM}"`)] }), TOLD],
   // Nothing was taken out, and the colors of a picture are not to be changed.
   'colour profile with GPS words': [J(jpegSegment(0xe2, TEXT(`ICC_PROFILE\0\x01\x01GPSLatitude ${NUM}`))), KEPT],
+  // Ways of writing a place that apps and people use.
+  'JPEG comment, GPS: and numbers': [J(jpegSegment(0xfe, TEXT(`GPS: ${NUM}, 11.223344`))), TOLD],
+  'JPEG comment, Lat: N': [J(jpegSegment(0xfe, TEXT(`Lat: N ${NUM}`))), TOLD],
+  'XMP georss:point': [J(app1(xmp(`<georss:point>${NUM} 11.223344</georss:point>`))), TOLD],
+  'IPTC caption with a latitude': [J(app13(irb(0x0404, iptc(120, `Latitude: ${NUM}`)))), TOLD],
+  'Photoshop EXIF after 256 other blocks': [J(app13(...Array(256).fill(irb(0x0bb7, Buffer.alloc(0))), irb(0x0422, plain))), TOLD],
+  'a photo with GPS, as base64 in XMP': [J(app1(xmp(`<a GImage:Data="${photo.toString('base64')}"/>`))), TOLD],
+  // A picture inside an EXIF field whose own EXIF is damaged before its latitude.
+  'a damaged EXIF block inside another': [J(exifSegment(inExif([[0xc6d2, 7, damaged.length, damaged]]))), TOLD],
+  'the same behind four empty Exif heads': [J(exifSegment(inExif([[0xc6d2, 7, damaged.length + 24, Buffer.concat([TEXT('Exif\0\0'.repeat(4)), damaged])]]))), TOLD],
   // The town in the caption stays, and the owner hears that too: see below.
   'GPS taken out, a town left in a caption': [J(exifSegment(plain), app13(irb(0x0404, iptc(90, 'Atlantis')))), ['kept', 'told']],
 };
@@ -197,4 +213,26 @@ test('a town that stays in a caption is said with the place that went, and alone
   assert.deepEqual(stays(app1(town)), [false, false]);
   // A field with nothing in it names no town.
   assert.deepEqual(stays(exifSegment(plain), app1(xmp('<photoshop:City></photoshop:City><photoshop:Country/>'))), [true, false]);
+});
+
+test('what a person wrote stays theirs, and the note does not claim more than was done', () => {
+  const said = (...parts) => {
+    const made = prepareImage(J(...parts));
+    return [made.removedLocation, Boolean(made.placeMayStay)];
+  };
+  const comment = (words) => jpegSegment(0xfe, TEXT(words));
+  assert.deepEqual(said(exifSegment(plain), comment(`${NUM}, 11.223344`)), [true, true]);
+  assert.deepEqual(said(exifSegment(plain), app1(xmp(`<dc:description><rdf:Alt><rdf:li>${NUM} 11.223344</rdf:li></rdf:Alt></dc:description>`))), [true, true]);
+  assert.deepEqual(said(exifSegment(plain), app1(xmp('<exif:FNumber>1.6959938131</exif:FNumber>'))), [true, false]);
+  assert.deepEqual(said(comment(`${NUM}, 11.223344`)), [false, false]);
+});
+
+test('nothing is said about a place that never was', () => {
+  const told = (part) => prepareImage(J(part)).removedLocation;
+  assert.equal(told(jpegSegment(0xfe, TEXT('platitude 3'))), false);
+  assert.equal(told(jpegSegment(0xfe, TEXT('Exposure latitude: 3 stops'))), false);
+  // A depth map in XMP: letters enough to spell a GPS field by chance.
+  assert.equal(told(app1(xmp(`<a GDepth:Data="${'qX4gpsBzAlt+'.repeat(400)}"/>`))), false);
+  // A maker note that holds something like the start of a block of its own.
+  assert.equal(told(exifSegment(inExif([[0x927c, 7, 60, Buffer.concat([TEXT('Nikon\0\x02\x10\0\0MM\0*\0\0\0\x08'), Buffer.alloc(42, 0xee)])]]))), false);
 });
