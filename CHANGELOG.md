@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Sign-in for MCP clients, off by default.** With `MCP_OAUTH=1`, Claude Code, Codex, Hermes Agent and T3 Code can ask for access and you allow it once on your own dashboard, without a key. The client renews it by itself for up to 90 days. It can publish, works on `/mcp` only and is one row under **Connect**, where you can end it. See [Sign-in for MCP clients](docs/auth.md#sign-in-for-mcp-clients).
 - Publish and copy requests with a non-text title return `400 invalid_request`. Older files with such a title show their slug on the page and in the library.
 - ZIP and app uploads accept passwords in `X-Artifact-Password`. The artifact list advertises support, and older clients can still send a password in the query string.
 - **Download everything** works on Node 22.0 and 22.1 too.

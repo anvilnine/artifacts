@@ -255,6 +255,7 @@ What to know before turning it on:
 | `PORT` | no | `3000` | Listen port |
 | `STORAGE_LIMIT_MB`, `MAX_LIVE_FILES`, `UPLOAD_MAX_MB`, `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB`, `ALLOWED_TYPES`, `SERVICE_MODE` | no | unset | Limits for a server with a fixed amount of room. See [Limits](#limits) |
 | `TRUST_PROXY` | no | `none` | Client-IP source for rate limiting: `none` (socket address), `cloudflare` (`CF-Connecting-IP`), or `xff` (last hop of `X-Forwarded-For`). See the security note below. |
+| `MCP_OAUTH` | no | unset | Set to `1` to let Claude Code, Codex, Hermes Agent and T3 Code sign in on your dashboard in place of a key. `0` or unset is off. See [Sign-in for MCP clients](auth.md#sign-in-for-mcp-clients). |
 | `DEFAULT_VISIBILITY` | no | `private` | Visibility for a new artifact when the caller gives none: `private` or `public`. Ships `private` (opt in to public). |
 | `PRIVATE_NO_STORE` | no | unset | Set to `1` to keep browsers from storing private and password-protected artifacts. By default a browser can keep a copy and must check access with the server before using it again. |
 | `APP_MAX_MB` | no | `200` | Largest app build (`.apk`, `.aab`, `.ipa`) the upload routes accept, in MB. The file is held in memory while it is checked. A value that is not a number from 1 to 4096 uses 200. See [app builds](formats.md#app-builds-apk-aab-ipa). |

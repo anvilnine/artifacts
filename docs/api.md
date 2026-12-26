@@ -267,7 +267,7 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `storage_timeout` | 503 | The storage did not answer in time. The change may still have been saved. |
 | `storage_refused` | 507 | The storage is full, or the server may not write to it. The change was not finished. The log has the reason. |
 
-These come only from [`artifacts connect`](auth.md#connect-a-terminal), its page and its routes under `/api/auth/connect`:
+These come only from [`artifacts connect`](auth.md#connect-a-terminal), its page and its routes under `/api/auth/connect`. The page for [MCP clients](auth.md#sign-in-for-mcp-clients) uses `unavailable` and `review_expired` too:
 
 | `code` | Status | Meaning |
 |---|---|---|
