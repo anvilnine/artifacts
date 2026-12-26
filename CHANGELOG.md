@@ -7,6 +7,7 @@
 - The list of next steps names a file by its title, not also by its file name.
 - **Every copy button says what it copies.** In the list of links on a file's page: **Copy Round 1 link**, **Copy Round 2 link**, or **Copy this link** under a name of your own. **Copy review link** stays the button for the version there now.
 - **One sheet at a time.** The sheet with your review link replaces the one that says your file is live, and **Copy with a message** stands with the link, above **Done**.
+- **Signing in from another service says where.** The card shows the kiln, names the place your account is, and its one button goes there.
 - **The library opens sooner.** The page asks for your files from its first lines, sends a third less before the first cards, and fetches Connect when you go there. At 400 kbit/s, 300 files show in 6 seconds instead of 9.5.
 - **Search from the first moment.** A press on "Search or run", or Cmd or Ctrl+K, opens the box before the page has finished loading, and keeps what you type. The library's search field keeps it too.
 - **Your file goes first.** Card previews are read two at a time and only for cards on the screen. Opening a file, searching or publishing goes before them, and they carry on when the line is quiet.

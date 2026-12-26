@@ -52,11 +52,18 @@ function showLock(msg) {
   $('lockPass').value = '';
   $('lockError').textContent = msg || '';
   // Another service signs people in here, so there is no password to ask for.
+  $('lockArt').hidden = !ELSEWHERE;
   if (ELSEWHERE) {
+    // The kiln is cold until somebody is in. The one button says where it goes.
+    if (!$('lockArt').firstChild) $('lockArt').innerHTML = kilnSvg('cold');
+    const host = ELSEWHERE.url ? new URL(ELSEWHERE.url, location.href).host : '';
     $('lockForm').hidden = $('lockFoot').hidden = true;
-    $('lockLink').hidden = !ELSEWHERE.url;
-    if (ELSEWHERE.url) $('lockLink').href = ELSEWHERE.url;
-    $('lockSub').textContent = (msg ? 'Your session ended. ' : '') + 'Open this dashboard from your account page.';
+    $('lockLink').hidden = !host;
+    if (host) {
+      $('lockLink').href = ELSEWHERE.url;
+      $('lockLink').textContent = 'Go to ' + host;
+    }
+    $('lockSub').textContent = (msg ? 'Your sign-in ended. ' : '') + (host ? 'Your account at ' + host + ' opens this dashboard' : 'Your account opens this dashboard') + (msg ? ' again.' : '.');
     setTimeout(() => (ELSEWHERE.url ? $('lockLink') : $('lockTitle')).focus(), 30);
     return;
   }
@@ -131,7 +138,7 @@ function showUnreachable(answered) {
   document.title = PRODUCT;
   $('lockTitle').textContent = 'Could not reach your dashboard';
   $('lockSub').textContent = answered ? 'The server answered with an error. Nothing was changed.' : NO_CONNECTION;
-  $('lockOwn').hidden = $('lockForm').hidden = $('lockLink').hidden = $('lockFoot').hidden = true;
+  $('lockArt').hidden = $('lockOwn').hidden = $('lockForm').hidden = $('lockLink').hidden = $('lockFoot').hidden = true;
   $('lockRetry').hidden = false;
   tryByItself();
 }
