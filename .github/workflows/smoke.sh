@@ -2868,6 +2868,51 @@ echo "ok: duplicate a pdf"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-pdf" -H "$AUTH" > /dev/null
 rm -r "$PDF_DIR"
 
+# --- pictures: the bytes decide the kind, the place is taken out, and nothing in them runs ---
+PIC_DIR=$(mktemp -d)
+node --input-type=module - "$PIC_DIR" <<'JS'
+import { writeFileSync } from 'node:fs';
+import { exif, exifSegment, jpeg, PLACE_BYTES, png } from './test/helpers/pictures.js';
+
+const dir = process.argv[2];
+const body = (name, bytes, more) => writeFileSync(`${dir}/${name}`, JSON.stringify({ type: 'image', content: bytes.toString('base64'), ...more }));
+body('photo.json', jpeg({ extra: [exifSegment(exif())], tail: Buffer.from('<script>alert(1)</script>') }), { slug: 'ci-pic', title: 'Smoke photo', visibility: 'public' });
+body('next.json', png(), {});
+body('svg.json', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'), { slug: 'ci-pic-svg' });
+writeFileSync(`${dir}/place`, PLACE_BYTES);
+JS
+curl -s -X DELETE "$BASE/api/artifacts/ci-pic" -H "$AUTH" > /dev/null
+made=$(curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" --data-binary "@$PIC_DIR/photo.json")
+printf '%s' "$made" | grepq 'We removed where this photo was taken.' || fail "publish photo: $made"
+curl -s -D "$PIC_DIR/headers" -o "$PIC_DIR/served" "$BASE/a/ci-pic/file.jpg"
+grep -qi '^Content-Type: image/jpeg.$' "$PIC_DIR/headers" || fail "a JPEG is not served as image/jpeg"
+grep -qi '^X-Content-Type-Options: nosniff' "$PIC_DIR/headers" || fail "a picture is served without nosniff"
+grep -qi '^Content-Security-Policy: .*sandbox' "$PIC_DIR/headers" || fail "a picture is served without a sandbox"
+node -e 'const fs = require("fs"); const [file, place] = process.argv.slice(1).map((f) => fs.readFileSync(f)); process.exit(file.includes(place) || file.includes("<script") ? 1 : 0)' \
+  "$PIC_DIR/served" "$PIC_DIR/place" || fail "the served picture still says where it was taken, or carries what followed it"
+curl -s -D "$PIC_DIR/headers" -o /dev/null "$BASE/a/ci-pic/source"
+grep -qi '^Content-Disposition: attachment; filename="ci-pic.jpg"' "$PIC_DIR/headers" || fail "the source of a picture is not a download named for its kind"
+curl -s "$BASE/a/ci-pic?raw=1" | grepq 'src="/a/ci-pic/file.jpg' || fail "the page of a picture does not show it"
+expect_code 404 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-pic/file.png")" "the file under another kind"
+expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" --data-binary "@$PIC_DIR/svg.json")" "an SVG as a picture"
+echo "ok: picture published, served as its bytes, without its place"
+
+# A review link keeps its copy, also after another kind of picture took its place.
+revision=$(curl -s "$BASE/api/artifacts/ci-pic/versions" -H "$AUTH" | node -pe 'JSON.parse(require("fs").readFileSync(0)).revision')
+link=$(curl -s -X POST "$BASE/api/artifacts/ci-pic/pins" -H "$AUTH" -H "$JSON" -d "{\"expectedRevision\":\"$revision\",\"feedback\":true}" | node -pe 'JSON.parse(require("fs").readFileSync(0)).url')
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pic" -H "$AUTH" -H "$JSON" --data-binary "@$PIC_DIR/next.json")
+expect_code 200 "$code" "replace a JPEG with a PNG"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-pic/file.png")" "the new picture"
+expect_code 404 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-pic/file.jpg")" "the old kind"
+pin_path="${link#*://*/}"; pin_path="/${pin_path%%\?*}"
+curl -s -L -c "$PIC_DIR/jar" -b "$PIC_DIR/jar" -o /dev/null "$BASE/$(printf '%s' "${link#*://*/}")"
+curl -s -b "$PIC_DIR/jar" -D "$PIC_DIR/headers" -o "$PIC_DIR/pinned" "$BASE$pin_path/file.jpg"
+grep -qi '^Content-Type: image/jpeg.$' "$PIC_DIR/headers" || fail "the review link lost its picture: $(cat "$PIC_DIR/headers")"
+curl -s -b "$PIC_DIR/jar" "$BASE$pin_path/view" | grepq "src=\"$pin_path/file.jpg" || fail "the page of the review link does not show its picture"
+curl -s -X DELETE "$BASE/api/artifacts/ci-pic" -H "$AUTH" > /dev/null
+rm -rf "$PIC_DIR"
+echo "ok: a review link keeps its picture"
+
 # --- app builds: an apk uploads raw, gets an install page, and downloads byte for byte ---
 # The fixture is a real aapt2 build (test/fixtures/app/build.sh). The private install-token
 # flow needs an https BASE_URL for the Install button, so it is covered by
