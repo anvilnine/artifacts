@@ -61,11 +61,15 @@ async function keepSmall(a, file) {
     // A browser that cannot draw this one keeps the drawing of its type.
   }
 }
+// The stored picture of a file in its box. A picture that was published lies on the box itself, whole.
+const shotWrap = (a, img) => `<div class="shotwrap${a.type === 'image' ? ' whole' : ''}">${img}</div>`;
+// A JPEG is never clear. The other kinds can be, and then white lies behind the picture and nowhere else.
+const wholeClass = (a) => (a.type !== 'image' ? '' : a.image && a.image.kind === 'jpg' ? ' whole' : ' whole clear');
 function pvImg(a, cls, alt) {
   const e = PV.get(a.slug);
   const cached = e && e.v === pvVer(a) && e.url;
   // A picture is shown whole. A page is cut to the card from its top.
-  return `<img class="${cls}${a.type === 'image' ? ' whole' : ''}" alt="${esc(alt || '')}" decoding="async" data-pv="${esc(a.slug)}" data-v="${esc(pvVer(a))}"${cached ? ` src="${cached}"` : ''}>`;
+  return `<img class="${cls}${wholeClass(a)}" alt="${esc(alt || '')}" decoding="async" data-pv="${esc(a.slug)}" data-v="${esc(pvVer(a))}"${cached ? ` src="${cached}"` : ''}>`;
 }
 function showPreview(img) {
   loadPreview(img.dataset.pv, img.dataset.v).then((url) => { if (img.isConnected) img.src = url; }, () => pvFail(img));
@@ -111,7 +115,7 @@ function miniature(a) {
 }
 // The stored picture when there is one. A failed load falls back to the drawing (see pvFail).
 function pvInner(a) {
-  if (hasPicture(a)) return `<div class="shotwrap">${pvImg(a, 'shot')}</div>`;
+  if (hasPicture(a)) return shotWrap(a, pvImg(a, 'shot'));
   return miniature(a);
 }
 // The file page's header.

@@ -80,7 +80,7 @@ function liveBox(a, inside) {
 // What stands for a file wherever it is shown large: the stored picture, the page itself, or the
 // drawing of its type (miniature() in library.js).
 function pagePicture(a, alt) {
-  return a.preview || a.type === 'image' ? `<div class="shotwrap">${pvImg(a, 'shot', alt)}</div>` : liveBox(a, miniature(a));
+  return a.preview || a.type === 'image' ? shotWrap(a, pvImg(a, 'shot', alt)) : liveBox(a, miniature(a));
 }
 // What the frame would refuse anyway is taken out first, so a refusal does not fill the console.
 // This is for quiet only: the sandbox and the policy are what protect the dashboard.

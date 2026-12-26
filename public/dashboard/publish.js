@@ -125,7 +125,11 @@ function offerTypes() {
   for (const o of qsa('#type option')) if (!offers(o.value)) o.remove();
   if (!offers('redirect')) qs('input[name=src][value=link]').closest('label').remove();
   const mb = (uploadBytes || 0) / 1048576;
-  $('typeHint').textContent = [...new Set(types.map((t) => (t === 'tsx' ? TYPES.jsx : TYPES[t] || t)))].join(', ') + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (mb <= 7 ? '.' : offers('image') ? ', 7 MB for a PDF or a picture.' : offers('pdf') ? ', 7 MB for a PDF.' : '.') : '');
+  // A picture is what most people try first, so it is said near the front.
+  const names = [...new Set(types.filter((t) => t !== 'image').map((t) => (t === 'tsx' ? TYPES.jsx : TYPES[t] || t)))];
+  if (offers('image')) names.splice(1, 0, 'a picture (PNG, JPG, WebP, GIF)');
+  const said = names.join(', ');
+  $('typeHint').textContent = said.charAt(0).toUpperCase() + said.slice(1) + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (mb <= 7 ? '.' : offers('image') ? ', 7 MB for a PDF or a picture.' : offers('pdf') ? ', 7 MB for a PDF.' : '.') : '');
 }
 // What a picture is told where it cannot go up, and what an SVG is told, or ''.
 function pictureRefusal(file) {

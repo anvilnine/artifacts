@@ -724,13 +724,15 @@ function offerFirst(a, url) {
 // The page itself, small, drawn the way the file page draws it (file.js). `source` is what was just
 // published, when it is still at hand.
 function paintPage(box, a, source) {
+  // The folded corner would cut into a picture, so a picture has the plain box.
+  box.classList.toggle('whole', a.type === 'image');
   // A picture just sent is at hand, so it is not fetched again.
   if (a.type === 'image' && !a.preview && typeof source === 'string' && source.startsWith('data:')) {
-    box.innerHTML = `<div class="shotwrap"><img class="shot whole" alt="" src="${esc(source)}"></div>`;
+    box.innerHTML = shotWrap(a, `<img class="shot${wholeClass(a)}" alt="" src="${esc(source)}">`);
     return;
   }
   if (a.preview || a.type === 'image') {
-    box.innerHTML = `<div class="shotwrap">${pvImg(a, 'shot')}</div>`;
+    box.innerHTML = shotWrap(a, pvImg(a, 'shot'));
     return wirePreviews(box);
   }
   if (!LIVE_TYPES.has(a.type)) return;

@@ -74,7 +74,8 @@ body.dk-drag:has(#vEmpty:not([hidden])) .dragmask div { display: none; }
 .stage .page iframe.in { opacity: 1; }
 .stage .page .shotwrap { position: absolute; z-index: 2; inset: 0; }
 .stage .page img.shot { width: 100%; height: 100%; object-fit: cover; object-position: top center; }
-.stage .page img.shot.whole { position: absolute; inset: 0; width: auto; height: auto; max-width: 100%; max-height: 100%; margin: auto; object-fit: contain; object-position: center; background: #fff; }
+.stage .page.whole { clip-path: none; box-shadow: none; }
+.stage .page.whole::after { content: none; }
 .result-name { margin-top: var(--s4); align-self: stretch; }
 .result-title { font: var(--t-section); overflow-wrap: anywhere; }
 .result-file { margin-top: var(--s1); font: var(--t-code); color: var(--muted); overflow-wrap: anywhere; }

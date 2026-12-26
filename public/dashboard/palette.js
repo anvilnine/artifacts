@@ -258,6 +258,8 @@ picks.onclick = (e) => {
 function preview(a, into, signal) {
   // A heavy picture with no small copy yet is not fetched for a search result.
   into.innerHTML = a.type === 'image' && !hasPicture(a) ? liveBox(a, miniature(a)) : pagePicture(a);
+  // A picture lies on the panel itself, with no sheet around it.
+  into.parentElement.classList.toggle('whole', a.type === 'image' && hasPicture(a));
   wirePreviews(into);
   // A thumbnail is too small for words.
   if (a.preview || LIVE_TYPES.has(a.type) || !TEXT_TYPES.has(a.type) || a.disabled || expired(a) || into.clientHeight < 100) return;
