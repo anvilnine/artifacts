@@ -385,6 +385,25 @@ const sections = {
     await page.context().close();
   },
 
+  // With little height, the good news must leave the page usable and close with one press.
+  async cheer() {
+    const made = await publish('said-yes', 'Said yes', { visibility: 'private' });
+    await answer((await pin(made)).url, { decision: 'looks-good', name: 'Robin Client' });
+    const page = await open({ viewport: { width: 320, height: 256 } });
+    await signIn(page);
+    await page.waitForSelector('.cheer');
+    const covered = await page.evaluate(() => {
+      const card = document.querySelector('#items [data-s]');
+      card.scrollIntoView({ block: 'center' });
+      const r = card.getBoundingClientRect();
+      return !!document.elementFromPoint(r.left + r.width / 2, innerHeight / 2)?.closest('.cheer');
+    });
+    assert.ok(!covered, 'the news lies over the file');
+    await page.click('.cheer [aria-label=Dismiss]');
+    assert.equal(await page.locator('.cheer').count(), 0);
+    await page.context().close();
+  },
+
   // At 400% zoom the bars at the top and the bottom must not lie on what has the focus.
   async bars() {
     const made = await publish('big-letters', 'Big letters');

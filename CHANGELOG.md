@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The good news leaves room.** At 400% zoom and on a phone on its side, the card that says your client said yes is part of the page instead of lying over it. It scrolls away, and one press closes it.
 - **A page that shows nothing is named.** After publishing an HTML page with no words, script, style, picture or form, the dashboard says "This page looks empty. Open it before you share it." It is published all the same.
 - **A full storage says the numbers.** A file that does not fit says what it needs and what is free, and offers **Review storage** when something takes the room. Trash and earlier versions are named only when they hold something, also in the answer of the API.
 - **A second answer does not replace the first.** A client who has sent an answer reads beside **Send another** that both stay, and that something urgent is best told to the sender directly.
