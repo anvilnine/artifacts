@@ -351,6 +351,10 @@ curl -X POST https://artifacts.example.com/api/artifacts \
 | `/a/{slug}` | the picture on its own page, whole at first. A tap or a press shows it at full size, and again shows it whole. On a phone two fingers zoom |
 | `/a/{slug}/file.png` | the picture itself, with the ending of its kind: `png`, `jpg`, `webp` or `gif`. `?download=1` sends it as an attachment |
 
+HEIC, the format of iPhone photos, is not a type here. When the browser of the dashboard can draw it, as Safari can, a HEIC photo
+that you drop, choose or paste is made a JPEG before it is sent, turned right and within the size limit, and the result says
+`Saved as a JPEG.` The JPEG carries no location. In other browsers, and in the API, CLI and MCP, save it as a JPEG yourself.
+
 ### What is checked and changed
 
 - The first bytes decide the kind. The file name and the `Content-Type` of a request count for nothing. What does not start as one
@@ -760,6 +764,12 @@ string, from the row menu in the dashboard ("Descriptionâ€¦" and "Preview imageâ
 
 With a product name set, the preview names it as the sender, and it is the description when the
 file has none. A password page's preview names the sender and never the file.
+
+A **public picture** is its own preview when you set no `ogImage`: the small copy the dashboard drew of it
+(at `/a/{slug}/card.jpg`), or else the file itself while it is under 300 KB and at most 8 megapixels. With
+neither, the preview has no picture of it, as before. The tags give its width, height, type and what it shows.
+A private, password, turned off or ended picture is never named, and `card` answers `404` for it. A picture
+that stops being public stops at once on this server. A chat app can keep the copy it already fetched.
 
 The tags land in the pages the server builds per request:
 

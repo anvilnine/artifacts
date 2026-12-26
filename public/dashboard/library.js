@@ -10,6 +10,7 @@
 // browser draws the way the build draws its icons: after an upload, or on the file's own page.
 const CARD_PICTURE_MAX = 400 * 1024;
 const CARD_PIXELS_MAX = 8_000_000; // a few kilobytes can hold pixels that take hundreds of megabytes to draw
+const CHAT_PICTURE_MAX = 300 * 1024; // over this a chat preview needs the small copy, see chatPicture in lib/social.js
 const SMALL_SIDE = 960;
 const lightPicture = ({ image }) => image.bytes <= CARD_PICTURE_MAX && image.width * image.height <= CARD_PIXELS_MAX;
 const hasPicture = (a) => !!a.preview || (a.type === 'image' && !!a.image && lightPicture(a));
@@ -40,7 +41,7 @@ async function keepSmall(a, file) {
   const { slug, image } = a;
   const at = a.contentUpdatedAt || a.updatedAt;
   const key = slug + ' ' + at;
-  if (a.type !== 'image' || a.preview || !image || lightPicture(a) || drawing.has(key) || (S.limits.mode && S.limits.mode !== 'active')) return;
+  if (a.type !== 'image' || a.preview || !image || (lightPicture(a) && image.bytes < CHAT_PICTURE_MAX) || drawing.has(key) || (S.limits.mode && S.limits.mode !== 'active')) return;
   drawing.add(key);
   try {
     const img = new Image();

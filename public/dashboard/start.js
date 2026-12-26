@@ -179,6 +179,7 @@ function refuse(text) {
 // One way in for drop, paste and the picker.
 function publishFiles(files, at) {
   if (!files.length) return;
+  if (files.some(needsJpeg)) return void readyPictures(files).then((ready) => publishFiles(ready, at));
   $('firstErr').textContent = '';
   $('firstSheet').classList.remove('refused');
   const blocked = publishBlock();
@@ -363,7 +364,7 @@ async function drainRun(fromForm) {
 }
 function arrived(job, r) {
   PUBLISHED_NOW.add(r.data.slug);
-  Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, note: r.data.note, problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
+  Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, note: [job.spec.said, r.data.note].filter(Boolean).join(' '), problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
 }
 
 // The compiler's two refusals, and too many at once, in the owner's words.
@@ -889,8 +890,16 @@ undoToast = function undoWithOutline(msg, action, opts) {
 // ---------------------------------------------------------------------------------------------
 // Above the first files: welcome back, and the next three things.
 // ---------------------------------------------------------------------------------------------
+// What the server counted of the first month, only what is more than zero.
+function monthSays({ files, pages, answers, yes }) {
+  const parts = [plural(files, pages ? 'page' : 'file')];
+  if (answers) parts.push(plural(answers, 'answer'));
+  if (yes) parts.push(answers === 1 ? 'a yes' : yes + ' of them yes');
+  return 'Your first month: ' + parts.join(', ') + '.';
+}
 // Answers first, then what ends, then what arrived. Answers and endings are said on any visit; put
-// away, the strip comes back when another answer arrives.
+// away, the strip comes back when another answer arrives. The line about the first month is said on
+// one visit, under them.
 function welcomeBack() {
   const since = ts(START.info && START.info.previousVisitAt);
   const returned = !!since && new Date(since).toDateString() !== new Date().toDateString();
@@ -901,7 +910,8 @@ function welcomeBack() {
   const fresh = returned ? S.items.filter((a) => ts(a.createdAt) > since && ts(a.createdAt) <= arrived).length : 0;
   const links = S.limits.mode === 'closed' ? [] : S.items.filter(linkEnding).sort((a, b) => ts(a.linkEndsAt) - ts(b.linkEndsAt));
   const files = S.items.filter((a) => fileEndsThisWeek(a) && !linkEnding(a)).length;
-  if (!answers && !links.length && !files && !fresh) return '';
+  const month = START.info && START.info.month;
+  if (!answers && !links.length && !files && !fresh && !month) return '';
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(since).setHours(0, 0, 0, 0)) / DAY);
   const when = days <= 1 ? 'yesterday' : days < 7 ? new Intl.DateTimeFormat('en', { weekday: 'long' }).format(since) : longDate.format(since);
   const soon = (words) => `<a href="#expiring" data-soon>${words}</a>`;
@@ -914,7 +924,9 @@ function welcomeBack() {
     files ? soon(plural(files, 'file') + (files === 1 ? ' ends' : ' end') + ' this week') : '',
     fresh ? `<span>${fresh} new since ${esc(when)}</span>` : '',
   ].filter(Boolean);
-  return `<div class="welcome"><h2${returned ? '' : ' class="sr"'}>${returned ? 'Welcome back' : 'For you'}</h2><p>${parts.join(' <span aria-hidden="true">·</span> ')}</p><button class="btn btn-ghost sm ib" type="button" data-welcome-x aria-label="Dismiss">${ic('x')}</button></div>`;
+  const back = returned || month;
+  const first = month ? `<span class="first-month">${flameSvg}<span>${monthSays(month)}</span></span>` : '';
+  return `<div class="welcome"><h2${back ? '' : ' class="sr"'}>${back ? 'Welcome back' : 'For you'}</h2><p>${parts.join(' <span aria-hidden="true">·</span> ')}${first}</p><button class="btn btn-ghost sm ib" type="button" data-welcome-x aria-label="Dismiss">${ic('x')}</button></div>`;
 }
 // The newest file that opens. The first two steps are about it, and name it.
 const stepFile = () => S.items.filter((a) => !a.disabled && !expired(a) && a.shows !== false && a.type !== 'redirect').sort((x, y) => ts(y.createdAt) - ts(x.createdAt))[0] || S.items[0];
@@ -983,6 +995,8 @@ function renderStart() {
 $('startTop').addEventListener('click', async (e) => {
   if (e.target.closest('[data-welcome-x]')) {
     START.welcomeGone = unreadTotal();
+    // Put away once, the first month is gone on every device.
+    if (START.info && START.info.month) { markSeen('month'); delete START.info.month; }
     renderStart();
     $('main').focus({ preventScroll: true });
     return;
