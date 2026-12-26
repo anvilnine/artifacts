@@ -128,6 +128,11 @@ dialog.flare { animation: round-flare var(--moment-first) var(--ease); }
 .welcome p { flex: 1; min-width: 0; font: var(--t-body); color: var(--muted); }
 .first-month { display: flex; align-items: center; gap: var(--s2); }
 .first-month .flame { flex: none; width: 16px; height: 16px; }
+/* On a phone the line needs the whole width, under the heading. */
+@media (max-width: 760px) {
+  .welcome:has(.first-month) h2 { flex: 1; }
+  .welcome p:has(.first-month) { order: 1; flex-basis: 100%; }
+}
 .next-strip { max-width: 720px; margin-bottom: var(--s4); padding: var(--s4) var(--s5); border-radius: var(--r-panel); background: var(--paper); box-shadow: inset 0 0 0 1px var(--hair); }
 .next-head { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s2); }
 .next-head h2 { flex: 1; font: var(--t-section); }
