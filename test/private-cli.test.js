@@ -194,6 +194,7 @@ test('CLI chooses the upload format before sending a password or replacing a rev
   const server = createServer(async (req, res) => {
     if (req.method === 'GET') {
       if (++lists > 1) res.setHeader('X-Takes-Bytes', 'pdf, image');
+      if (lists > 3) res.setHeader('X-Password-Header', 'X-Artifact-Password');
       res.setHeader('X-More-Matches', 'false');
       return res.end('[]');
     }
@@ -222,4 +223,15 @@ test('CLI chooses the upload format before sending a password or replacing a rev
   assert.deepEqual(writes[1].body, bytes);
   assert.equal(writes[1].url.searchParams.get('expectedRevision'), 'first');
   assert.equal(writes[1].headers['x-artifact-password'], encodeURIComponent(password));
+
+  await run('deploy', file);
+  assert.equal(writes[2].url.searchParams.get('password'), password);
+  await run('deploy', file);
+  await run('publish', file, '--type', 'ipa');
+  await run('update', 'map', file, '--type', 'ipa');
+  assert.equal(writes.length, 6);
+  for (const { url, headers } of writes.slice(3)) {
+    assert.equal(url.searchParams.has('password'), false);
+    assert.equal(headers['x-artifact-password'], encodeURIComponent(password));
+  }
 });

@@ -101,15 +101,25 @@ Connection (flags override env):
 The key can be a managed key (scoped) or the bootstrap ARTIFACTS_API_KEY.
 Minting keys (keys create/list/revoke) requires the bootstrap admin key.`;
 
-// App builds go to their own endpoint as the raw file, with the other settings in the query
-// string, the way a zip deploy does.
+// Only old ZIP and app routes need the password in the address.
+async function uploadPassword(params, password) {
+  if (!password) return;
+  const { headers } = await uploadList();
+  if (headers.get('X-Password-Header')?.toLowerCase() === 'x-artifact-password') {
+    return { 'X-Artifact-Password': encodeURIComponent(password) };
+  }
+  params.set('password', password);
+}
+
 async function sendAppBuild(method, apiPath, file, bytes, type, settings) {
   // Checked before the upload, because the notes go up after it.
   let releaseNotes;
   try { releaseNotes = parseReleaseNotes(opts.notes ?? ''); } catch (err) { fail(err.message.replace('releaseNotes', '--notes')); }
-  const params = uploadParams({ type, filename: path.basename(file), ...settings });
+  const { password, ...fields } = settings;
+  const params = uploadParams({ type, filename: path.basename(file), ...fields });
+  const extraHeaders = await uploadPassword(params, password);
   const out = confirmUpload(parse(await api(method, `${apiPath}${opts['require-installable'] ? '/installable' : ''}?${params}`, {
-    body: bytes,
+    body: bytes, extraHeaders,
     contentType: 'application/octet-stream',
   })), method === 'PUT' ? args[0] : settings.slug || undefined);
   const app = out.app || {};
@@ -615,7 +625,6 @@ switch (command) {
     if (opts['og-image']) params.set('ogImage', opts['og-image']);
     if (opts.expires) params.set('expiresAt', opts.expires);
     if (opts.visibility) params.set('visibility', opts.visibility);
-    if (opts.password) params.set('password', opts.password);
     const upload = { body: zipBuffer, contentType: 'application/zip' };
     let response = null;
     if (opts.replace || opts.upsert) {
@@ -625,7 +634,8 @@ switch (command) {
       });
     }
     if (response === null) {
-      response = await api('POST', `/api/artifacts/zip?${params}`, upload);
+      const extraHeaders = await uploadPassword(params, opts.password);
+      response = await api('POST', `/api/artifacts/zip?${params}`, { ...upload, extraHeaders });
     }
     const out = confirmUpload(parse(response), opts.slug || undefined);
     if (!out.visibility && !opts.json) console.log(out.url);
