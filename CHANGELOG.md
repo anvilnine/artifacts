@@ -19,6 +19,7 @@
 - On a phone the title of the file stands below **Answers**, and the hint about a signature is said once.
 - On a server that does not take pictures, a picture that is refused says what to do: save it as a PDF.
 - **Signing out leaves nothing behind.** The dashboard starts again from nothing, so the next person at the computer sees and hears no file name or client name. A session that ends by itself clears the messages and puts the focus on the way back in.
+- Opening Trash is no longer read out from top to bottom by a screen reader.
 
 ## 1.10.0
 

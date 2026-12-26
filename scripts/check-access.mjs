@@ -83,6 +83,16 @@ const sections = {
       await page.context().close();
     }
   },
+
+  // Opening Trash, and every restore, once read the whole list out.
+  async trash() {
+    for (const slug of ['old-menu', 'old-flyer']) { await publish(slug, slug); await api('POST', `/api/artifacts/${slug}/trash`, {}); }
+    const page = await open();
+    await signIn(page, '#trash');
+    await page.waitForSelector('#trashList .trash-row');
+    assert.equal(await page.evaluate(() => document.getElementById('trashList').closest('[aria-live], [role=status], [role=log], [role=alert]')), null);
+    await page.context().close();
+  },
 };
 
 const wanted = process.argv.slice(2).filter((n) => !n.startsWith('-'));
