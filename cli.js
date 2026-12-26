@@ -15,9 +15,10 @@ import { brandingPatchFromFlags } from './lib/branding.js';
 import { previewReach } from './lib/social.js';
 import { PREVIEW_MAX_BYTES, PREVIEW_TYPES, sniffImageType } from './lib/preview.js';
 import { artifactExpired } from './lib/expiry.js';
+import { parseAlt } from './lib/image.js';
 import { deployFiles } from './lib/local-files.js';
 import { KEY_IS_DEAD, profilesDir, savedConnection } from './lib/profiles.js';
-import { EXT_TYPES, fileUpload, isUpload, REVISION_CHECK_HEADER, uploadParams } from './lib/publish-files.js';
+import { EXT_TYPES, fileUpload, isUpload, REVISION_CHECK_HEADER, takesBytes, uploadParams } from './lib/publish-files.js';
 import { safeLine, safeText } from './lib/safe-text.js';
 import { leftOutReason, secretInside } from './lib/secret-files.js';
 import { createStorage } from './storage/index.js';
@@ -40,11 +41,11 @@ Usage:
   artifacts connect <address> [--only agent] [--expires 30d] [--no-browser] [--dry-run]
   artifacts disconnect <address> [--local-only] [--dry-run]
   artifacts doctor [address] [--json]
-  artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|image|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable] [--include-hidden]
+  artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--alt words] [--type html|jsx|tsx|md|bpmn|pdf|image|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable] [--include-hidden]
   artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw] [--include-hidden]
   artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
   artifacts deploy <dir|zip> --slug s --upsert [create options]
-  artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|image|redirect|${APP_TYPES.join('|')}] [--notes text] [--require-installable]
+  artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--alt words] [--type html|jsx|tsx|md|bpmn|pdf|image|redirect|${APP_TYPES.join('|')}] [--notes text] [--require-installable]
   artifacts list [--tag t] [--project p [--descendants]] [--query text] [--limit n]
   artifacts rename <slug> <new-slug>
   artifacts disable <slug>
@@ -181,6 +182,7 @@ const parser = {
     margin: { type: 'string' },
     preview: { type: 'string' },
     notes: { type: 'string' },
+    alt: { type: 'string' },
     'require-installable': { type: 'boolean' },
     'include-hidden': { type: 'boolean' },
     'without-password': { type: 'boolean' },
@@ -206,6 +208,7 @@ try {
 const [command, ...args] = positionals;
 // The commands that tell a missing file apart, with exit code 3.
 const JSON_COMMANDS = ['publish', 'deploy', 'update', 'delete'];
+if (opts.alt !== undefined && !['publish', 'update'].includes(command)) fail('--alt requires publish or update of a picture');
 if (opts.json && !JSON_COMMANDS.includes(command) && command !== 'doctor') {
   fail('--json requires publish, deploy, update, delete or doctor');
 }
@@ -410,6 +413,12 @@ function readInput(file) {
   return fs.readFile(file).catch((err) => readInputError(err, file));
 }
 
+function checkAlt(type) {
+  if (opts.alt === undefined) return;
+  if (type !== 'image') fail('--alt only applies to a picture');
+  try { opts.alt = parseAlt(opts.alt); } catch (err) { fail(err.message); }
+}
+
 function inferType(file) {
   if (opts.type) return opts.type;
   if (path.extname(file).toLowerCase() === '.svg') fail(`An SVG can carry scripts, so it is not taken as a picture. Put it in a page: ${file}`);
@@ -455,7 +464,8 @@ async function uploadList(full = false) {
 }
 
 async function sendFile(method, route, file, bytes, fields, headers) {
-  const { params, ...upload } = fileUpload(path.basename(file), bytes, fields, headers);
+  if (opts.alt !== undefined && !takesBytes(headers, 'image')) fail('This server cannot confirm support for --alt. Nothing was uploaded.');
+  const { params, ...upload } = fileUpload(path.basename(file), bytes, { ...fields, alt: opts.alt }, headers);
   return parse(await api(method, `${route}?${params}`, upload));
 }
 
@@ -545,6 +555,7 @@ switch (command) {
     }
     const bytes = await readInput(args[0]);
     const publishType = inferType(args[0]);
+    checkAlt(publishType);
     warnSecretFile(args[0], bytes, publishType);
     if (isAppType(publishType)) {
       result = await sendAppBuild('POST', '/api/artifacts/app', args[0], bytes, publishType, {
@@ -654,6 +665,7 @@ switch (command) {
     need(2, '<slug> <file> [--title t] [--type t]');
     const bytes = await readInput(args[1]);
     const updateType = inferType(args[1]);
+    checkAlt(updateType);
     warnSecretFile(args[1], bytes, updateType);
     if (isAppType(updateType)) {
       if (expectedRevision !== undefined) fail('App builds do not support --expected-revision');

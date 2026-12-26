@@ -324,10 +324,12 @@ test('a replace drops no setting without a word, and protects PDFs and pictures'
   assert.equal(await code({ slug: 'set-page', path: 'page.html', password: 'two' }), 'invalid_request');
   assert.equal(await code({ slug: 'set-app', path: 'Kiln.ipa', expiresAt: '' }), 'invalid_request');
   assert.equal(await code({ slug: 'set-pdf', path: 'notes.md' }), 'wrong_type');
-  const picture = await call(client, 'publish_path', { path: 'map.png', slug: 'set-map' });
+  const picture = await call(client, 'publish_path', { path: 'map.png', slug: 'set-map', alt: 'A river' });
   assert.equal(picture.structuredContent.slug, 'set-map');
   assert.equal(await code({ slug: 'set-map', path: 'doc.pdf' }), 'wrong_type');
-  await call(client, 'update_from_path', { slug: 'set-map', path: 'map.png', expectedRevision: picture.structuredContent.revision });
+  const updated = await call(client, 'update_from_path', { slug: 'set-map', path: 'map.png', expectedRevision: picture.structuredContent.revision });
+  assert.match(updated.structuredContent.note, /A river/);
+  assert.equal(await code({ slug: 'set-map', path: 'map.png', alt: '🌳'.repeat(301) }), 'invalid_request');
   assert.deepEqual(uploads, [['POST', 'pdf', Buffer.from(PDF)], ['POST', 'image', png()], ['PUT', 'image', png()]]);
   assert.match(await source(srv, 'set-pdf'), /%PDF/);
 });

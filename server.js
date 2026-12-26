@@ -5852,6 +5852,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
           .optional()
           .describe('Custom URL slug: 3-64 chars of [a-z0-9-], starting with a letter or digit'),
         title: z.string().optional(),
+        alt: z.string().optional().describe('Pictures only. Describe the picture in up to 300 characters. An empty string clears the description.'),
         filename: z.string().optional().describe('Original file name, used to name the artifact if it has no title or heading'),
         description: z
           .string()
@@ -5912,6 +5913,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
           .optional()
           .describe('Omit to keep the current type. Another type converts the artifact and deletes the files the old type owned. A pdf or a picture needs it on every update'),
         title: z.string().optional(),
+        alt: z.string().optional().describe('Pictures only. Describe the picture in up to 300 characters. An empty string clears the description.'),
         description: z
           .string()
           .optional()

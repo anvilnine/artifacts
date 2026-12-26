@@ -193,8 +193,8 @@ test('CLI chooses the upload format before sending a password or replacing a rev
   let lists = 0;
   const server = createServer(async (req, res) => {
     if (req.method === 'GET') {
-      if (++lists > 1) res.setHeader('X-Takes-Bytes', 'pdf, image');
-      if (lists > 3) res.setHeader('X-Password-Header', 'X-Artifact-Password');
+      if (++lists > 2) res.setHeader('X-Takes-Bytes', 'pdf, image');
+      if (lists > 4) res.setHeader('X-Password-Header', 'X-Artifact-Password');
       res.setHeader('X-More-Matches', 'false');
       return res.end('[]');
     }
@@ -209,9 +209,11 @@ test('CLI chooses the upload format before sending a password or replacing a rev
   const script = fileURLToPath(new URL('../cli.js', import.meta.url));
   const password = 'two & 三%';
   const run = (...args) => promisify(execFile)(process.execPath, [script, ...args, '--visibility', 'password', '--password', password], { env });
+  await assert.rejects(run('publish', file, '--alt', 'A river'));
   await run('publish', file);
-  await run('update', 'map', file, '--expected-revision', 'first');
-  assert.equal(lists, 2);
+  await run('update', 'map', file, '--expected-revision', 'first', '--alt', '');
+  assert.equal(lists, 3);
+  assert.equal(writes[1].url.searchParams.get('alt'), '');
   assert.equal(writes.length, 2);
   for (const { url, headers } of writes) {
     assert.equal(url.searchParams.has('password'), false);
