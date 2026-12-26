@@ -109,7 +109,7 @@ function syncNewFields() {
   $('slug').disabled = multi;
   $('title').disabled = multi;
   $('slugHint').hidden = !multi;
-  $('slugHint').textContent = multi ? 'Each file gets its own address and title from its name.' : '';
+  $('slugHint').textContent = multi ? 'Each file gets its own link and title from its name.' : '';
 }
 qsa('input[name=src]').forEach((r) => r.addEventListener('change', () => setSrc(r.value)));
 qsa('input[name=vis]').forEach((r) => r.addEventListener('change', () => { NEW.touched.add('vis'); syncVis(); }));
@@ -253,9 +253,9 @@ const CHECKS = {
   target: () => ($('target').value.trim() ? badTarget($('target').value.trim()) : ''),
   slug: () => {
     const v = $('slug').value.trim();
-    if (v && !$('slug').disabled && bySlug(v)) return 'Another file has that address.';
+    if (v && !$('slug').disabled && bySlug(v)) return 'Another file’s link already ends like that.';
     if (!v || $('slug').disabled || SLUG_RE.test(v)) return '';
-    return 'Use 3 to 64 lowercase letters, digits and dashes, for example “' + slugify(v) + '”.';
+    return 'Use 3 to 64 lowercase letters, numbers and dashes, for example “' + slugify(v) + '”.';
   },
   projectNew: () => ($('project').value === '__new__' && $('projectNew').value.trim() ? pathError(normPath($('projectNew').value)) || '' : ''),
   expires: () => ($('expires').value && Date.parse(endOfDay($('expires').value, $('expiresTime').value)) <= Date.now() ? 'That has already passed. Pick a later day or time.'
@@ -493,7 +493,7 @@ $('newForm').addEventListener('submit', async (e) => {
   if (!$('dDone').open || document.body.dataset.state !== 'app') return;
   $('dDone').close();
   const code = failure.data.code;
-  const taken = { name_taken: 'Another file has that address. Choose another.', artifact_in_trash: 'A file in Trash holds that address. Choose another, or restore it.', rename_unfinished: 'A change of this address has not finished. Try again in a minute.', record_damaged: 'The record at this address is damaged and has to be repaired in storage.' }[code];
+  const taken = { name_taken: 'Another file’s link already ends like that. Choose another.', artifact_in_trash: 'A file in Trash holds that address. Choose another, or restore it.', rename_unfinished: 'A change of this address has not finished. Try again in a minute.', record_damaged: 'The record at this address is damaged and has to be repaired in storage.' }[code];
   // A refusal of the file itself is said under the file, not at the foot of the form.
   const aboutFile = !taken && src === 'file' && specs.length === 1 && [400, 413, 415, 422].includes(failure.status);
   if (taken && !$('slug').disabled) { fieldError('slugErr', taken); offerVersion(); }

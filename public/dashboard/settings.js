@@ -309,8 +309,8 @@ function partAction(key, room) {
 
 function planHtml(cfg, low) {
   if (!cfg.hosted || !cfg.accountUrl) return '';
-  return `<div class="panel"><div class="set-row"><div><h3 class="set-h">Your plan</h3><p class="hint">${low ? 'More room comes with another plan.' : 'Plan and billing are on your account page.'}</p></div>
-    <a class="btn${low ? ' btn-blue' : ''}" href="${esc(cfg.accountUrl)}" target="_blank" rel="noopener">${low ? 'See plans' : 'Plan and billing'}${ic('open')}</a></div></div>`;
+  return `<div class="panel"><div class="set-row"><div><h3 class="set-h">Your plan</h3><p class="hint">${low ? 'More room comes with another plan.' : 'Billing is in your account.'}</p></div>
+    <a class="btn${low ? ' btn-blue' : ''}" href="${esc(cfg.accountUrl)}" target="_blank" rel="noopener">${low ? 'See plans' : 'Your account'}${ic('open')}</a></div></div>`;
 }
 
 function renderRoom() {

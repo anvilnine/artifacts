@@ -552,14 +552,14 @@ function commands() {
     { key: 'cmd:project', label: 'New project', icon: 'folder-plus', run: () => newProject(currentProject()), words: 'create folder' },
     offers('redirect') && adds(link('cmd:short', 'New short link', 'link', () => shortLinkView(''), { words: 'redirect address url create' })),
     link('cmd:setup', 'Connect a tool', 'plug', setupView, { words: 'agent mcp codex cursor claude code opencode t3 terminal cli ci set up config snippet' }),
-    { key: 'cmd:code', label: 'Enter a code from your terminal', icon: 'code', run: () => window.open('/connect', '_blank', 'noopener'), words: 'approve allow connect device' },
+    { key: 'cmd:code', label: 'Connect your terminal', icon: 'code', run: () => window.open('/connect', '_blank', 'noopener'), words: 'approve allow connect device' },
     { key: 'cmd:new-key', label: 'New key', icon: 'key', stay: true, deeper: true, run: openCommandKey, words: 'create token api key' },
     link('cmd:keys', 'Manage keys', 'key', keysView, { words: 'api tokens turn off remove' }),
     link('cmd:trash', 'Find in Trash', 'trash', trashView, { words: 'deleted restore recover undelete' }),
     { key: 'cmd:signout', label: 'Sign out', icon: 'logout', run: () => signOutHere(), words: 'log out leave' },
     { key: 'cmd:help', label: 'Help and feedback', icon: 'help', run: () => openHelp(), words: 'support bug idea question guides shortcuts getting started' },
     { key: 'cmd:theme', label: isDark() ? 'Switch to light theme' : 'Switch to dark theme', icon: isDark() ? 'sun' : 'moon', run: toggleTheme, words: 'appearance colours dark light' },
-    cfg.hosted && cfg.accountUrl && { key: 'cmd:plan', label: 'Plan and billing', icon: 'open', run: () => window.open(cfg.accountUrl, '_blank', 'noopener'), words: 'account upgrade subscription invoice' },
+    cfg.hosted && cfg.accountUrl && { key: 'cmd:plan', label: 'Your account', icon: 'open', run: () => window.open(cfg.accountUrl, '_blank', 'noopener'), words: 'billing plan upgrade subscription invoice' },
     isDesk(S.route) && S.route.name !== 'library' && S.tabs.get(locKey(S.route)) && { key: 'cmd:tab', label: 'Tab menu', icon: 'pin', run: () => tabActions($('tabMenu'), locKey(S.route)) },
   ];
   return list.filter(Boolean).map((c) => ({ counts: true, ...c }));
@@ -739,7 +739,7 @@ function fileView(a, message) {
           !off && !!navigator.share && { key: 'share', label: shareWords(f) + '…', icon: 'share', run: () => shareFile(f) },
           !off && link('as', 'Copy as', 'code', () => copyView(f), { words: 'markdown html iframe embed qr code direct download link' }),
           canAsk(f) && { key: 'ask', label: REVIEW_WORDS, sub: reviewLine(f), wraps: true, icon: 'note', words: 'ask for an answer pinned copy saved give version reviewer client review', run: () => askForAnswer(f) },
-          canPin(f) && { key: 'pin-copy', label: 'Pin this version', icon: 'pin', words: 'pinned copy keep a copy for review', run: () => keepCopy(f) },
+          canPin(f) && { key: 'pin-copy', label: 'Save a copy of this version', icon: 'pin', words: 'pinned copy keep a copy for review', run: () => keepCopy(f) },
           !!f.feedbackCount && { key: 'notes', label: 'Read ' + count(f.feedbackCount, 'answer'), icon: 'note', words: 'feedback answers review notes', run: () => readNotes(f) },
         ]),
         group('Open', [
@@ -854,7 +854,7 @@ function moveView(files) {
 }
 const tagView = (files) => form({
   title: 'Tag ' + namesOf(files), ok: 'Add tag', about: files.length === 1 ? files[0].slug : null, focus: 'tag',
-  fields: [{ name: 'tag', label: 'Tag', mono: true, list: [...new Set(S.items.flatMap((a) => a.tags || []))].sort(), hint: 'Lowercase letters, digits and dashes. Other tags stay.' }],
+  fields: [{ name: 'tag', label: 'Tag', mono: true, list: [...new Set(S.items.flatMap((a) => a.tags || []))].sort(), hint: 'Lowercase letters, numbers and dashes. Other tags stay.' }],
   async submit({ tag }) {
     const t = cleanTag(tag);
     if (!t) return 'Type a tag first.';
@@ -1334,7 +1334,7 @@ function shortLinkView(url) {
     async submit(v) {
       const target = v.target.trim(), slug = v.address.trim(), bad = badTarget(target);
       if (bad) return bad;
-      if (slug && !SLUG_RE.test(slug)) return 'Use 3 to 64 lowercase letters, digits and dashes.';
+      if (slug && !SLUG_RE.test(slug)) return 'Use 3 to 64 lowercase letters, numbers and dashes.';
       if (slug && bySlug(slug)) return 'Another file has that address.';
       return send([{ name: slug || 'short link', kind: 'inline', type: 'redirect', content: target, fields: { project: currentProject(), visibility: v.visibility }, slug: slug || undefined, autoSlug: false, explicit: {} }]);
     },

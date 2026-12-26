@@ -693,12 +693,13 @@ function copyMessage(a, url) {
   // A closed copy answers every link as if it were not there, so nothing is promised.
   if (S.limits.mode === 'closed') return 'Link copied, but it does not open while ' + closedWhat() + ' is closed.';
   if (a.visibility === 'private') {
+    const copied = (canAsk(a) ? 'Live' : 'Private') + ' link copied.';
     // Two ends that are easy to mix up: the file's own, and this copy of its link.
     const exp = keyExpiry(url);
     const fileEnd = typeof a.expiresAt === 'string' ? Date.parse(a.expiresAt) : NaN;
-    if (fileEnd && (!exp || fileEnd <= exp)) return 'Private link copied. It ends with the file, on ' + endsOn(fileEnd) + '.';
-    if (fileEnd) return 'Private link copied. This link ends on ' + endsOn(exp) + '. The file ends later, on ' + endsOn(fileEnd) + '.';
-    return 'Private link copied.' + (exp ? ' This link ends on ' + endsOn(exp) + '. The file has no end date.' : '');
+    if (fileEnd && (!exp || fileEnd <= exp)) return copied + ' It ends with the file, on ' + endsOn(fileEnd) + '.';
+    if (fileEnd) return copied + ' This link ends on ' + endsOn(exp) + '. The file ends later, on ' + endsOn(fileEnd) + '.';
+    return copied + (exp ? ' This link ends on ' + endsOn(exp) + '. The file has no end date.' : '');
   }
   if (a.visibility === 'password') return 'Link copied. It asks for the password, so send that separately.';
   return 'Public link copied.';
@@ -737,7 +738,7 @@ function copyLink(a) {
   p.catch(() => {}).then(() => mintingFor.delete(a.slug));
   copyText(p).then((ok) => {
     if (ok && minted) { toast(copyMessage(a, minted)); return offerFirst(a, minted); }
-    if (minted) return copyByHand(minted, 'Private link');
+    if (minted) return copyByHand(minted, canAsk(a) ? 'Live link' : 'Private link');
     p.catch((err) => {
       const why = err.message.replace(/\.?$/, '.');
       toast(/try again\.$/i.test(why) ? why : why + ' Try again.', { error: true });

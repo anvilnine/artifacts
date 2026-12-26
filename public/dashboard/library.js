@@ -219,7 +219,7 @@ function pathError(p) {
   if (segs.length > 4) return 'Projects nest four deep at most.';
   if (p.length > 200) return 'That path is over 200 characters.';
   for (const s of segs) {
-    if (!SEGMENT_RE.test(s)) return '“' + s + '” needs to start with a letter or digit and use only letters, digits, spaces and - _ . , & + ( ) \' (64 at most).';
+    if (!SEGMENT_RE.test(s)) return '“' + s + '” needs to start with a letter or number and use only letters, numbers, spaces and - _ . , & + ( ) \' (64 at most).';
   }
   return '';
 }
@@ -1642,7 +1642,7 @@ async function bulkTag() {
   const list = selected();
   const box = document.createElement('div');
   const tags = [...new Set(S.items.flatMap((a) => a.tags || []))].sort();
-  box.innerHTML = `<label class="field"><span>Tag</span><input type="text" list="bulkTags" autocapitalize="none" spellcheck="false" placeholder="e.g. launch"><span class="hint">Lowercase letters, digits and dashes. Added to every selected file; their other tags stay.</span></label><datalist id="bulkTags">${tags.map((t) => `<option value="${esc(t)}">`).join('')}</datalist>`;
+  box.innerHTML = `<label class="field"><span>Tag</span><input type="text" list="bulkTags" autocapitalize="none" spellcheck="false" placeholder="e.g. launch"><span class="hint">Lowercase letters, numbers and dashes. Added to every selected file; their other tags stay.</span></label><datalist id="bulkTags">${tags.map((t) => `<option value="${esc(t)}">`).join('')}</datalist>`;
   const input = qs('input', box);
   const tag = await ask({ title: 'Tag ' + fileNames(list), node: box, read: () => cleanTag(input.value), okText: 'Add tag', focus: input, validate: (v) => v ? '' : 'Type a tag first.' });
   if (tag) tagFiles(list, tag);
@@ -1746,7 +1746,7 @@ async function newProject(parent, opts) {
   opts = opts || {};
   const box = document.createElement('div');
   box.innerHTML = `<label class="field"><span>Inside</span><select>${['', ...allPaths().filter((p) => depthOf(p) < 4)].map((p) => `<option value="${esc(p)}"${p === parent ? ' selected' : ''}>${p ? esc(pathLabel(p)) : 'Top level'}</option>`).join('')}</select></label>
-      <label class="field"><span>Name</span><input type="text" autocomplete="off" maxlength="64" placeholder="e.g. Website"><span class="hint">Letters, digits, spaces and - _ . , &amp; + ( ) ’</span></label>`;
+      <label class="field"><span>Name</span><input type="text" autocomplete="off" maxlength="64" placeholder="e.g. Website"><span class="hint">Letters, numbers, spaces and - _ . , &amp; + ( ) ’</span></label>`;
   const sel = qs('select', box), input = qs('input', box);
   const read = () => normPath((sel.value ? sel.value + '/' : '') + input.value.replace(/\//g, ' ').trim());
   let made = '';

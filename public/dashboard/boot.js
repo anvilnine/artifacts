@@ -81,7 +81,7 @@ guardSubmit($('lockForm'), async () => {
   const username = $('lockUser').value.trim(), password = $('lockPass').value;
   $('lockError').textContent = '';
   if (!username || !password) { $('lockError').textContent = 'Enter your username and password.'; shakeLock(); return (username ? $('lockPass') : $('lockUser')).focus(); }
-  if (SETUP && !/^[a-zA-Z0-9._-]{3,32}$/.test(username)) { $('lockError').textContent = 'Usernames are 3 to 32 letters, digits, dots, dashes or underscores.'; return $('lockUser').focus(); }
+  if (SETUP && !/^[a-zA-Z0-9._-]{3,32}$/.test(username)) { $('lockError').textContent = 'Usernames are 3 to 32 letters, numbers, dots, dashes or underscores.'; return $('lockUser').focus(); }
   if (SETUP && password.length < 8) { $('lockError').textContent = 'The password needs at least 8 characters.'; return $('lockPass').focus(); }
   let res = null, d = {};
   try {
