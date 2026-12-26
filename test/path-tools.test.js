@@ -14,6 +14,7 @@ import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { allowedFolders } from '../lib/local-files.js';
 import { createBridge } from '../lib/mcp-stdio.js';
 import { makeIpa } from './helpers/app-builds.js';
+import { png } from './helpers/pictures.js';
 import { startServer } from './helpers/server.js';
 import { tmpDir } from './helpers/tmp.js';
 
@@ -306,9 +307,9 @@ test('the data volume of macOS, which holds the home folder, is no start folder'
   await assert.rejects(allowedFolders({ cwd: '/System/Volumes/Data', homes: [os.homedir()] }), { code: 'no_folder' });
 });
 
-test('a replace drops no setting without a word, and keeps a PDF a PDF', async (t) => {
+test('a replace drops no setting without a word, and protects PDFs and pictures', async (t) => {
   const { srv, project, agent } = await setUp(t);
-  await write(project, { 'doc.pdf': PDF, 'Kiln.ipa': makeIpa(), 'notes.md': '# n' });
+  await write(project, { 'doc.pdf': PDF, 'map.png': png(), 'Kiln.ipa': makeIpa(), 'notes.md': '# n' });
   const client = await agent();
   await call(client, 'publish_path', { path: 'page.html', slug: 'set-page' });
   await call(client, 'publish_path', { path: 'doc.pdf', slug: 'set-pdf' });
@@ -317,6 +318,9 @@ test('a replace drops no setting without a word, and keeps a PDF a PDF', async (
   assert.equal(await code({ slug: 'set-page', path: 'page.html', password: 'two' }), 'invalid_request');
   assert.equal(await code({ slug: 'set-app', path: 'Kiln.ipa', expiresAt: '' }), 'invalid_request');
   assert.equal(await code({ slug: 'set-pdf', path: 'notes.md' }), 'wrong_type');
+  const picture = await call(client, 'publish_path', { path: 'map.png', slug: 'set-map' });
+  assert.equal(picture.structuredContent.slug, 'set-map');
+  assert.equal(await code({ slug: 'set-map', path: 'doc.pdf' }), 'wrong_type');
   assert.match(await source(srv, 'set-pdf'), /%PDF/);
 });
 
