@@ -174,6 +174,27 @@ const sections = {
     assert.deepEqual(await sizes(), usual.map((n) => n * 2));
     await page.context().close();
   },
+
+  // A page opened from Search or run is announced by its title taking the focus.
+  async 'palette-focus'() {
+    await publish('survey-results', 'Survey results');
+    const page = await open();
+    await signIn(page);
+    const openFrom = async (words, row = words) => {
+      await page.focus('.rail [data-commands]');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('#dCommands[open] [role=option]');
+      await page.keyboard.type(words);
+      await page.waitForFunction((w) => document.querySelector('#dCommands [role=option][aria-selected=true]')?.textContent.includes(w), row);
+      await page.keyboard.press('Enter');
+    };
+    const onTitle = (words) => page.waitForFunction((w) => document.activeElement.tagName === 'H1' && document.activeElement.textContent.includes(w), words);
+    await openFrom('Survey results');
+    await onTitle('Survey results');
+    await openFrom('Library', 'All files');
+    await onTitle('Library');
+    await page.context().close();
+  },
 };
 
 const wanted = process.argv.slice(2).filter((n) => !n.startsWith('-'));

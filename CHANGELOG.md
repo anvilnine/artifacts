@@ -24,6 +24,7 @@
 - At 400% zoom, the bars at the top and bottom no longer cover what has the focus.
 - A screen reader hears "Copied." after **Copy link** and **Copy my answer** on a client's page.
 - The words on the password page grow with the letter size a reader has set in their browser.
+- A page opened from **Search or run** takes the focus to its title.
 
 ## 1.10.0
 

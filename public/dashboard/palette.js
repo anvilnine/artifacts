@@ -226,7 +226,20 @@ function run(r) {
   if (r.counts) used(r.key);
   if (r.stay) return r.run();
   dialog.close();
+  const from = location.hash;
   r.run();
+  if (location.hash !== from) landOnTitle();
+}
+// Another page is coming: the focus goes to its title, not back to the button that opened this.
+function landOnTitle() {
+  opener.delete(dialog);
+  // After the page is drawn. A file's page takes the focus itself, a list does not.
+  addEventListener('hashchange', () => {
+    const title = qs('#main .view:not([hidden]) h1');
+    if (!title || qs('dialog[open]') || $('main').contains(document.activeElement)) return;
+    title.tabIndex = -1;
+    title.focus({ preventScroll: true });
+  }, { once: true });
 }
 
 // ---- picking several files ----
