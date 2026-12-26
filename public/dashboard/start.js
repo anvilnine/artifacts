@@ -179,6 +179,7 @@ function refuse(text) {
 // One way in for drop, paste and the picker.
 function publishFiles(files, at) {
   if (!files.length) return;
+  if (files.some(needsJpeg)) return void readyPictures(files).then((ready) => publishFiles(ready, at));
   $('firstErr').textContent = '';
   $('firstSheet').classList.remove('refused');
   const blocked = publishBlock();
@@ -363,7 +364,7 @@ async function drainRun(fromForm) {
 }
 function arrived(job, r) {
   PUBLISHED_NOW.add(r.data.slug);
-  Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, note: r.data.note, problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
+  Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, note: [job.spec.said, r.data.note].filter(Boolean).join(' '), problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
 }
 
 // The compiler's two refusals, and too many at once, in the owner's words.

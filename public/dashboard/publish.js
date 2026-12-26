@@ -131,6 +131,66 @@ function offerTypes() {
   const said = names.join(', ');
   $('typeHint').textContent = said.charAt(0).toUpperCase() + said.slice(1) + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (mb <= 7 ? '.' : offers('image') ? ', 7 MB for a PDF or a picture.' : offers('pdf') ? ', 7 MB for a PDF.' : '.') : '');
 }
+// ---- HEIC ----
+// A HEIC photo goes up as a JPEG where the browser can draw it, as Safari can. Elsewhere it stays as it
+// is, and is told what to do.
+const isHeic = (file) => /\.hei[cf]$/i.test(file.name) || /^image\/hei[cf]$/.test(file.type);
+const needsJpeg = (file) => isHeic(file) && !file.tried && offers('image');
+const CANVAS_PIXELS_MAX = 16_000_000; // a phone cannot draw on a larger one
+
+// Whether a HEIC says where it was taken. Its EXIF is a TIFF block after "Exif", which points to a
+// GPS directory with a latitude. The conversion leaves all of it behind, so the owner hears of it.
+function heicHasPlace(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let at = 0, tries = 0; at + 16 < bytes.length && tries < 8; at++) {
+    if (bytes[at] !== 0x45 || bytes[at + 1] !== 0x78 || bytes[at + 2] !== 0x69 || bytes[at + 3] !== 0x66 || bytes[at + 4] || bytes[at + 5]) continue;
+    tries++;
+    try {
+      const tiff = at + 6, little = bytes[tiff] === 0x49;
+      const u16 = (p) => view.getUint16(tiff + p, little), u32 = (p) => view.getUint32(tiff + p, little);
+      // The entry of a directory with this tag, or -1.
+      const entry = (ifd, tag) => { for (let i = 0, n = Math.min(u16(ifd), 200); i < n; i++) if (u16(ifd + 2 + i * 12) === tag) return ifd + 2 + i * 12; return -1; };
+      const pointer = entry(u32(4), 0x8825);
+      if (pointer >= 0 && entry(u32(pointer + 8), 2) >= 0) return true;
+    } catch {} // a block that ends early
+  }
+  return false;
+}
+
+// The photo as a JPEG, turned right and no larger than the server takes, or null.
+async function asJpeg(file) {
+  const picture = new Image();
+  picture.src = await readDataUrl(new Blob([file], { type: 'image/heic' }));
+  await picture.decode();
+  const max = Math.min(IMAGE_MAX_BYTES, S.limits.uploadBytes || Infinity);
+  let scale = Math.min(1, Math.sqrt(CANVAS_PIXELS_MAX / (picture.naturalWidth * picture.naturalHeight)));
+  for (let tries = 0; tries < 6; tries++, scale *= 0.8) {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.floor(picture.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.floor(picture.naturalHeight * scale));
+    canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.9));
+    if (blob && blob.type === 'image/jpeg' && blob.size <= max) return new File([blob], file.name.replace(/\.hei[cf]$/i, '') + '.jpg', { type: 'image/jpeg' });
+  }
+  return null;
+}
+
+// Files on their way in, each HEIC made a JPEG where that works. `said` is what the result says of it.
+async function readyPictures(files) {
+  const ready = [];
+  for (const file of files) {
+    if (!needsJpeg(file)) { ready.push(file); continue; }
+    let made = null;
+    try {
+      made = await asJpeg(file);
+      if (made) made.said = heicHasPlace(new Uint8Array(await file.arrayBuffer())) ? 'Saved as a JPEG. We removed where this photo was taken.' : 'Saved as a JPEG.';
+    } catch {} // this browser cannot draw it
+    if (!made) file.tried = true;
+    ready.push(made || file);
+  }
+  return ready;
+}
+
 // What a picture that cannot go up as it is gets told, or ''. A server without pictures says so for
 // every kind of them, and one with pictures says what to do with the two kinds it does not take.
 function pictureRefusal(file) {
@@ -153,6 +213,14 @@ function whyLeftOut(file) {
 const goodFiles = () => NEW.files.filter((f) => !whyLeftOut(f));
 // One line for each file: what goes up, and what stays behind and why.
 function setPicked(files) {
+  const pick = NEW.pick = (NEW.pick || 0) + 1; // a later choice wins over a photo still being read
+  if ([...files].some(needsJpeg)) {
+    // Nothing is chosen until the photo is read, so a press now publishes nothing half done.
+    NEW.files = [];
+    $('picked').hidden = true;
+    $('pickHint').textContent = 'Reading the photo…';
+    return void readyPictures([...files]).then((ready) => { if (pick === NEW.pick) setPicked(ready); });
+  }
   NEW.files = [...files];
   fieldError('fileErr', '');
   const p = $('picked');
@@ -449,6 +517,7 @@ function fileSpec(file, fields) {
   if (!type) return { error: '“' + file.name + '” cannot be published. Choose one of the formats above.' };
   if (file.size > typeMax(type)) return { error: '“' + file.name + '” is ' + (file.size / 1048576).toFixed(1) + ' MB, over the 7 MB ' + (type === 'pdf' ? 'PDF' : 'picture') + ' limit.' };
   const f = { ...fields };
+  const said = file.said;
   if (type === 'zip' || APP_TYPES.has(type)) delete f.frame;
   // nameTitle: the title is only the file name, so a heading inside the file may replace it.
   const nameTitle = !f.title;
@@ -456,7 +525,7 @@ function fileSpec(file, fields) {
   // page, the same way for every client.
   if (Object.hasOwn(DESKTOP_TYPES, type) || (!f.title && (type === 'jsx' || type === 'tsx'))) f.filename = file.name;
   else if (!f.title) f.title = prettyName(file.name);
-  return { name: file.name, kind: type === 'zip' ? 'zip' : APP_TYPES.has(type) ? 'app' : 'inline', type, file, fields: f, slug: slugify(file.name), autoSlug: true, nameTitle };
+  return { name: file.name, kind: type === 'zip' ? 'zip' : APP_TYPES.has(type) ? 'app' : 'inline', type, file, fields: f, slug: slugify(file.name), autoSlug: true, nameTitle, ...(said && { said }) };
 }
 function queryOf(slug, fields, type) {
   const q = new URLSearchParams();
