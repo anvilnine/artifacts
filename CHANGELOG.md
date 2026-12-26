@@ -9,6 +9,9 @@
 - **Closing a link promises less.** Changing, turning off, ending or deleting a link says that it stops opening, and that someone who already opened the file may still see it or have a copy. It no longer says that open browsers lose it at once.
 - **A lost reply is not called "not sent".** When a client's answer went out and no reply came back, the browser remembers that until it is confirmed. If the link ends in between, the page says that the answer may have arrived and offers to copy it. Sending it again still stores it once.
 - **What you typed survives a session that ends.** Text in New file, in the paste box of Search or run, and in a new version is kept in that browser tab. After you sign in, the dashboard offers it again. It goes when it is published, when you discard it and when you sign out, and another account never sees it. A chosen file cannot be kept, so its name is. A text too large to keep says so and can be copied.
+- Publish and copy requests with a non-text title return `400 invalid_request`. Older files with such a title show their slug on the page and in the library.
+- ZIP and app uploads accept passwords in `X-Artifact-Password`. The artifact list advertises support, and older clients can still send a password in the query string.
+- **Download everything** works on Node 22.0 and 22.1 too.
 - **The library opens sooner.** The page asks for your files from its first lines, sends a third less before the first cards, and fetches Connect when you go there. At 400 kbit/s, 300 files show in 6 seconds instead of 9.5.
 - **Search from the first moment.** A press on "Search or run", or Cmd or Ctrl+K, opens the box before the page has finished loading, and keeps what you type. The library's search field keeps it too.
 - **Your file goes first.** Card previews are read two at a time and only for cards on the screen. Opening a file, searching or publishing goes before them, and they carry on when the line is quiet.

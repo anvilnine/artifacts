@@ -336,15 +336,17 @@ artifact at all.
 
 ## Pictures
 
-PNG, JPEG, WebP and GIF are one type, `image`. The bytes go up base64-encoded in `content`:
+PNG, JPEG, WebP and GIF use `type=image`. Send the picture as the request body.
 
 ```bash
-curl -X POST https://artifacts.example.com/api/artifacts \
-  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d "{\"type\":\"image\",\"slug\":\"poster\",\"content\":\"$(base64 < poster.png | tr -d '\n')\"}"
+curl "https://artifacts.example.com/api/artifacts?type=image&slug=poster" \
+  -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/octet-stream" \
+  --data-binary @poster.png
 ```
 
-`artifacts publish poster.png` does the same, and the dashboard takes a picture that you drop, choose or paste.
+The API still accepts [base64 in JSON](api.md#uploading-a-picture-or-pdf-as-bytes).
+Use `artifacts publish poster.png` from a terminal, or drop, choose or paste the picture in the dashboard.
 
 | URL | What it serves |
 | --- | --- |
