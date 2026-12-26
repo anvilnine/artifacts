@@ -42,6 +42,17 @@
   })();
 </script>
 <script>
+  // Before Safari 16.4 the scripts below cannot be read at all, and the grey boxes would stay. That
+  // release also brought lookbehind to regular expressions, so this asks for it.
+  try { new RegExp('(?<=a)'); } catch (e) {
+    addEventListener('DOMContentLoaded', function () {
+      var box = document.getElementById('broken');
+      box.innerHTML = '<p>Open your dashboard in Safari 16.4 or newer, or in an up to date Chrome or Firefox.</p>';
+      box.hidden = false;
+    });
+  }
+</script>
+<script>
   // A script or stylesheet that never arrived would leave grey boxes for ever.
   addEventListener('error', function (event) {
     var el = event.target;
