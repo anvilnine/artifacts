@@ -1479,6 +1479,8 @@ try {
   }
   assert.match(await pinPage(pin.url, cookie), /<iframe [^>]*sandbox="(?![^"]*same-origin)/, 'the copy must not reach the answer form');
   const inside = await fetch(pin.url.split('?')[0] + '/view', { headers: { cookie } });
+  // Older Safari reads 'self' as nothing inside a sandbox, so the copy also needs the address by name.
+  assert.ok(inside.headers.get('content-security-policy').includes("'self' " + new URL(pin.url).origin));
   assert.match(inside.headers.get('content-security-policy'), /; sandbox (?!.*same-origin)/);
   assert.equal((await send(pin.url, cookie, { note }, { 'Content-Type': 'text/plain' })).status, 400);
   assert.equal((await send(pin.url, cookie, { note: ' ' })).status, 400);

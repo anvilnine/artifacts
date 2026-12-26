@@ -95,8 +95,28 @@
   // with no network, or a diagram mermaid cannot parse, the reader still sees the source. The
   // library is only fetched when the page has a diagram on it.
   const blocks = [...document.querySelectorAll('pre > code.language-mermaid')];
+  // Mermaid cleans the styles of a diagram in a sheet made by script. Safari before 16.4 and Firefox before
+  // 101 cannot make one, so there it is the sheet of a page nobody sees.
+  if (blocks.length) try { new CSSStyleSheet(); } catch {
+    const apart = document.implementation.createHTMLDocument('').head;
+    const make = (text = '') => {
+      const style = apart.appendChild(document.createElement('style'));
+      style.textContent = text;
+      return style.sheet;
+    };
+    window.CSSStyleSheet = function () {
+      const sheet = make();
+      sheet.replaceSync = (text) => {
+        while (sheet.cssRules.length) sheet.deleteRule(0);
+        for (const rule of make(text).cssRules) sheet.insertRule(rule.cssText, sheet.cssRules.length);
+      };
+      return sheet;
+    };
+  }
+  // Safari before 16.4 cannot read mermaid 11, so it gets the last mermaid 10.
+  const library = (version) => import(`https://cdn.jsdelivr.net/npm/mermaid@${version}/dist/mermaid.esm.min.mjs`);
   const mermaid = blocks.length
-    ? (await import('https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs').catch(() => null))?.default
+    ? (await library('11.17.2').catch(() => library('10.9.8')).catch(() => null))?.default
     : null;
   if (mermaid) {
     const root = document.documentElement;
