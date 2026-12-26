@@ -2952,6 +2952,21 @@ expect_code 404 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-chat/card.
 curl -s -X DELETE "$BASE/api/artifacts/ci-chat" -H "$AUTH" > /dev/null
 echo "ok: only a public picture shows itself in a chat"
 
+# A picture may go up as its own bytes, and its password in a header. What is stored is what was sent.
+BYTES=$(mktemp -d)
+node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; process.stdout.write(png())' > "$BYTES/a.png"
+node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; process.stdout.write(png({ width: 3, height: 2 }))' > "$BYTES/b.png"
+curl -s -X DELETE "$BASE/api/artifacts/ci-bytes" -H "$AUTH" > /dev/null
+curl -s -D - -o /dev/null "$BASE/api/artifacts" -H "$AUTH" | grepq -i '^X-Takes-Bytes: ' || fail "the list does not say that bytes are taken"
+expect_code 201 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts?type=image&slug=ci-bytes&visibility=password" -H "$AUTH" -H 'Content-Type: image/png' -H 'X-Artifact-Password: bytes%20password' --data-binary "@$BYTES/a.png")" "a picture sent as bytes"
+curl -s "$BASE/api/artifacts/ci-bytes/source" -H "$AUTH" | cmp -s - "$BYTES/a.png" || fail "the picture sent as bytes is not the one stored"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/a/ci-bytes/unlock" -H "$JSON" -d '{"password":"bytes password"}')" "the password sent in a header"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-bytes?type=image" -H "$AUTH" -H 'Content-Type: application/octet-stream' --data-binary "@$BYTES/b.png")" "a new version sent as bytes"
+curl -s "$BASE/api/artifacts/ci-bytes/source" -H "$AUTH" | cmp -s - "$BYTES/b.png" || fail "the new version sent as bytes is not the one stored"
+curl -s -X DELETE "$BASE/api/artifacts/ci-bytes" -H "$AUTH" > /dev/null
+rm -rf "$BYTES"
+echo "ok: a picture goes up as its own bytes"
+
 # --- app builds: an apk uploads raw, gets an install page, and downloads byte for byte ---
 # The fixture is a real aapt2 build (test/fixtures/app/build.sh). The private install-token
 # flow needs an https BASE_URL for the Install button, so it is covered by
