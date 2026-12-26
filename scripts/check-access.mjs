@@ -287,6 +287,37 @@ const sections = {
     }
   },
 
+  // A reply that was lost must not turn a saved answer into "not sent" when the link ends.
+  async 'lost-reply'() {
+    for (const [slug, lost] of [['unheard', true], ['never-left', false]]) {
+      const made = await publish(slug, slug, { visibility: 'private' });
+      const link = await pin(made);
+      const page = await open({ viewport: PHONE });
+      await page.goto(link.url);
+      await page.click('#answerOpen');
+      await page.click('.choice[data-decision="needs-changes"]');
+      await page.fill('#answerNote', 'The second price is wrong');
+      if (lost) {
+        // The server stores it, and the reply never arrives.
+        await page.route('**/feedback', async (route) => { await route.fetch(); await route.abort(); });
+        await page.click('#answerSend');
+        await page.waitForSelector('#answerCopy:not([hidden])');
+      }
+      await api('DELETE', `/api/artifacts/${slug}/pins/${link.id}`);
+      await page.evaluate(() => dispatchEvent(new Event('focus')));
+      await page.waitForSelector('body.ended');
+      const says = await page.innerText('#kept');
+      assert.match(says, lost ? /may have arrived/ : /was not sent/);
+      if (lost) assert.doesNotMatch(says, /was not sent/);
+      // And after a reload, on the card the server sends.
+      await page.reload();
+      await page.waitForSelector('main[data-state=missing]');
+      assert.equal(await page.locator('#maybe').isVisible(), lost);
+      if (lost) assert.match(await page.inputValue('#maybeText'), /The second price is wrong/);
+      await page.context().close();
+    }
+  },
+
   // Opening Trash, and every restore, once read the whole list out.
   async trash() {
     for (const slug of ['old-menu', 'old-flyer']) { await publish(slug, slug); await api('POST', `/api/artifacts/${slug}/trash`, {}); }
