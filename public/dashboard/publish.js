@@ -341,7 +341,7 @@ $('type').addEventListener('change', () => {
     setSrc('link');
     $('target').focus();
   }
-  else if (sentAsBase64(t) || APP_TYPES.has(t)) { setSrc('file'); $('fileIn').accept = t === 'image' ? PICTURE_ACCEPT.join(',') : '.' + t; $('pickHint').textContent = 'Choose the ' + (t === 'image' ? 'picture' : '.' + t + ' file') + (TOUCH ? '.' : ', or drag it here.'); }
+  else if (isBinary(t) || APP_TYPES.has(t)) { setSrc('file'); $('fileIn').accept = t === 'image' ? PICTURE_ACCEPT.join(',') : '.' + t; $('pickHint').textContent = 'Choose the ' + (t === 'image' ? 'picture' : '.' + t + ' file') + (TOUCH ? '.' : ', or drag it here.'); }
 });
 qsa('[data-preset-for]').forEach((box) => box.addEventListener('click', (e) => {
   const b = e.target.closest('[data-d]');
@@ -450,7 +450,7 @@ $('newForm').addEventListener('submit', async (e) => {
   else if (src === 'paste') {
     const type = $('type').value;
     mark($('content'), 'contentErr', !$('content').value.trim() ? 'Paste some HTML, Markdown or a component first.'
-      : sentAsBase64(type) || APP_TYPES.has(type) || type === 'redirect' ? 'That type is not pasted. Switch to ' + (type === 'redirect' ? 'Short link' : 'Upload') + '.' : '');
+      : isBinary(type) || APP_TYPES.has(type) || type === 'redirect' ? 'That type is not pasted. Switch to ' + (type === 'redirect' ? 'Short link' : 'Upload') + '.' : '');
   } else mark($('target'), 'targetErr', badTarget($('target').value.trim()));
   if (fields.visibility === 'password') mark($('password'), 'passwordErr', fields.password ? '' : 'Set a password, or pick Private.');
   for (const id of ['slug', 'projectNew', 'expires', 'ogImage']) if (CHECKS[id]()) { checkField(id); wrong.push($(id)); }
@@ -534,25 +534,30 @@ function queryOf(slug, fields, type) {
   // Never the password: a URL lands in proxy and tunnel logs. See sendSpec.
   for (const k of ['title', 'project', 'visibility', 'expiresAt', 'description', 'ogImage', 'filename']) if (fields[k]) q.set(k, fields[k]);
   if (fields.tags && fields.tags.length) q.set('tags', fields.tags.join(','));
+  if (typeof fields.frame === 'boolean') q.set('frame', fields.frame);
   return q;
 }
-// The zip and app endpoints read their options from the query string, so a password file goes
-// up private and gets its password in a PATCH body straight after.
+// A zip, an app build, a pdf and a picture go up as they are, with their fields in the address.
+const goesRaw = (spec) => spec.kind !== 'inline' || isBinary(spec.type);
+// A pdf and a picture carry their password in a header. The zip and app endpoints read only the address,
+// where it must not stand, so those go up private and get their password in a PATCH body straight after.
+const passwordHeader = (password) => ({ 'X-Artifact-Password': encodeURIComponent(password) });
 async function sendRaw(spec, slug, onProgress) {
   const pw = spec.fields.visibility === 'password' ? spec.fields.password : '';
-  const fields = pw ? { ...spec.fields, visibility: 'private' } : spec.fields;
+  const later = pw && !isBinary(spec.type);
+  const fields = later ? { ...spec.fields, visibility: 'private' } : spec.fields;
   // What follows the file itself. A try that got no answer does it once the file is found.
   const after = async (r) => {
-    if (pw && r.data.slug) {
+    if (later && r.data.slug) {
       const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(r.data.slug), { visibility: 'password', password: pw });
       if (!p.ok) r.warn = 'Published as Private: the password could not be set (' + errText(p) + '). Set it on the file’s page.';
     }
     await sendNotes(r, r.data.slug, spec.fields.releaseNotes);
   };
-  const headers = sending(spec, slug, { after });
+  const headers = { ...sending(spec, slug, { after }), ...(pw && !later && passwordHeader(pw)) };
   const r = spec.kind === 'zip'
     ? await upload('POST', '/api/artifacts/zip?' + queryOf(slug, fields), spec.file, 'application/zip', onProgress, headers)
-    : await upload('POST', '/api/artifacts/app?' + queryOf(slug, fields, spec.type), spec.file, 'application/octet-stream', onProgress, headers);
+    : await upload('POST', (spec.kind === 'app' ? '/api/artifacts/app?' : '/api/artifacts?') + queryOf(slug, fields, spec.type), spec.file, 'application/octet-stream', onProgress, headers);
   const said = heard(r);
   if (said.ok) await after(said);
   return said;
@@ -611,15 +616,15 @@ async function lookForUpload(spec) {
   return found;
 }
 async function sendSpec(spec, slug, onProgress) {
-  if (spec.kind === 'zip' || spec.kind === 'app') return sendRaw(spec, slug, onProgress);
+  if (goesRaw(spec)) return sendRaw(spec, slug, onProgress);
   const content = await contentOf(spec);
   const body = { content, type: spec.type, ...spec.fields };
   if (slug) body.slug = slug;
   return heard(await sendJson('POST', '/api/artifacts', body, onProgress, sending(spec, slug)));
 }
-// The text of a spec, read from its file once. A PDF and a picture travel as a data URL.
+// The text of a spec, read from its file once.
 async function contentOf(spec) {
-  if (spec.content === undefined) spec.content = sentAsBase64(spec.type) ? await readDataUrl(spec.file) : await spec.file.text();
+  if (spec.content === undefined) spec.content = await spec.file.text();
   return spec.content;
 }
 
@@ -659,7 +664,7 @@ async function sameContent(spec, a) {
     const res = await fetch('/api/artifacts/' + encodeURIComponent(a.slug) + '/source', { headers: csrfHeader(), credentials: 'same-origin' });
     if (!res.ok) return false;
     if (a.type === 'zip') { const list = zipList(await spec.file.arrayBuffer()); return !!list && zipList(await res.arrayBuffer()) === list; }
-    if (sentAsBase64(a.type) || APP_TYPES.has(a.type)) return sameBytes(await res.arrayBuffer(), await spec.file.arrayBuffer());
+    if (isBinary(a.type) || APP_TYPES.has(a.type)) return sameBytes(await res.arrayBuffer(), await spec.file.arrayBuffer());
     return (await res.text()) === (await contentOf(spec));
   } catch {
     return false;
@@ -738,13 +743,18 @@ async function replaceInstead(spec, slug, onProgress) {
   spec.tried = true;
   const headers = sending(spec, slug, { replacing: { was: asked.was, createdAt: asked.createdAt }, after });
   let r;
-  if (spec.kind !== 'inline') {
-    const q = queryOf(null, { ...meta, visibility: vis === 'password' ? 'private' : vis, ...(f.filename && { filename: f.filename }) }, spec.kind === 'app' ? spec.type : '');
+  if (goesRaw(spec)) {
+    const binary = isBinary(spec.type);
+    const q = queryOf(null, { ...meta, visibility: vis === 'password' && !binary ? 'private' : vis, ...(f.filename && { filename: f.filename }) }, spec.kind === 'zip' ? '' : spec.type);
     if (meta.project === '') q.set('project', '');
-    if (asked.createdAt) q.set('createdAt', asked.createdAt);
-    const route = spec.kind === 'zip' ? '/zip' : '/app' + (asked.installable ? '/installable' : '');
-    r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + route + '?' + q, spec.file, spec.kind === 'zip' ? 'application/zip' : 'application/octet-stream', onProgress, headers);
+    // A pdf and a picture name the version they go on top of; a zip and a build name the file.
+    if (binary && asked.revision !== undefined) q.set('expectedRevision', asked.revision);
+    else if (asked.createdAt) q.set('createdAt', asked.createdAt);
+    const route = spec.kind === 'zip' ? '/zip' : spec.kind === 'app' ? '/app' + (asked.installable ? '/installable' : '') : '';
+    r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + route + '?' + q, spec.file, spec.kind === 'zip' ? 'application/zip' : 'application/octet-stream', onProgress,
+      { ...headers, ...(vis === 'password' && binary && passwordHeader(f.password)) });
     if (!r.ok && asked.installable && guardProblem(r)) r.data = { ...r.data, error: guardProblem(r) };
+    if (r.data.code === 'content_changed') return liveChanged(slug, !again);
   } else {
     const body = { content: await contentOf(spec), type: spec.type, ...meta };
     if (asked.revision !== undefined) body.expectedRevision = asked.revision;
