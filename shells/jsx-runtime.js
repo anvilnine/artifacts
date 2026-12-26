@@ -33,7 +33,7 @@ export function writtenOut(page, importMap, base) {
     : mapped(target).replace(/\bexternal=[\w,-]+/, 'deps=react@18.3.1,react-dom@18.3.1');
   // Only the name in an import or export statement, or in import(), is written out.
   const code = page.code?.replace(
-    /((?:^|[;}\n])\s*(?:import|export)\b[^'";]*?|\bimport\s*\(\s*)(["'])([^'"\n]+)\2/g,
+    /((?:^|[;}\n])\s*(?:(?:import|export)\b[^'";]*?\bfrom\s*|import\s*)|\bimport\s*\(\s*)(["'])([^'"\n]+)\2/g,
     (all, before, quote, name) => names.has(name) ? before + JSON.stringify(address(name)) : all,
   );
   return { code, address };
