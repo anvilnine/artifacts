@@ -15,6 +15,8 @@
 - The answer sheet asks "Add a note (optional)" after **Looks good** and "What should change?" after **Needs changes**. The sheet that drops into the fire after a yes has a tick on it.
 - On a phone the title of the file stands below **Answers**, and the hint about a signature is said once.
 - A picture that is refused says what to do: save it as a PDF.
+- **Older phones can open and answer.** In Safari 15.4, Chrome 100 and Firefox 100 the menu stays shut until pressed, an answer is sent, a send that fails offers **Copy my answer**, and React pages and pinned copies draw.
+- **A newer browser, said in words.** Before Safari 16.4 the dashboard says it needs a newer browser instead of staying grey, and signing in on Firefox 97 no longer reports a lost connection.
 
 ## 1.10.0
 

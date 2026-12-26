@@ -15,6 +15,30 @@ export function importMessage(name) {
 
 const moduleLoadFailed = (message) => /failed to fetch|error loading|importing a module script failed|load failed|networkerror/i.test(message);
 
+// Safari before 16.4 and Firefox before 108 have no import maps. There the names a page imports are
+// written out as addresses. A package from the CDN asks the map for React; without a map it has to
+// bring its own, so then the page takes that same React for everything.
+const CDN = 'https://esm.sh/';
+const cdnReact = {
+  react: 'react@18.3.1', 'react/jsx-runtime': 'react@18.3.1/jsx-runtime',
+  'react-dom': 'react-dom@18.3.1?deps=react@18.3.1', 'react-dom/client': 'react-dom@18.3.1/client?deps=react@18.3.1',
+};
+
+export function writtenOut(page, importMap, base) {
+  const mapped = (target) => new URL(Object.hasOwn(importMap, target) ? importMap[target] : target, base).href;
+  const names = new Set((page.imports ?? []).map(({ target }) => target));
+  const shared = [...names].some((target) => mapped(target).includes('external=react'));
+  const address = (target) => shared && Object.hasOwn(cdnReact, target)
+    ? CDN + cdnReact[target]
+    : mapped(target).replace(/\bexternal=[\w,-]+/, 'deps=react@18.3.1,react-dom@18.3.1');
+  // Only the name in an import or export statement, or in import(), is written out.
+  const code = page.code?.replace(
+    /((?:^|[;}\n])\s*(?:import|export)\b[^'";]*?|\bimport\s*\(\s*)(["'])([^'"\n]+)\2/g,
+    (all, before, quote, name) => names.has(name) ? before + JSON.stringify(address(name)) : all,
+  );
+  return { code, address };
+}
+
 export async function openReactPage({ page, errorLabel }) {
   const root = document.getElementById('root');
   const html = document.documentElement;
@@ -62,7 +86,13 @@ export async function openReactPage({ page, errorLabel }) {
     errorPanel.hidden = false;
   }
   const showLibraryError = () => showError('A library this page needs could not load.', undefined, true);
-  const resolve = (target) => new URL(Object.hasOwn(importMap, target) ? importMap[target] : target, document.baseURI);
+  const maps = HTMLScriptElement.supports?.('importmap');
+  const { code, address } = maps ? { code: page.code, address: (target) => target } : writtenOut(page, importMap, document.baseURI);
+  const resolve = (target) => {
+    const at = address(target);
+    return new URL(Object.hasOwn(importMap, at) ? importMap[at] : at, document.baseURI);
+  };
+  const load = (target) => import(address(target));
   // A library that has to arrive over the network: one from elsewhere, or one Dropkiln serves. When
   // it does not, the page is not at fault and another try can work.
   const fetched = (target) => {
@@ -102,9 +132,9 @@ export async function openReactPage({ page, errorLabel }) {
     return;
   }
   try {
-    moduleUrl = URL.createObjectURL(new Blob([page.code], { type: 'text/javascript' }));
+    moduleUrl = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
     const [components, { default: React }, { createRoot }] = await Promise.all([
-      import(moduleUrl), import('react'), import('react-dom/client'),
+      import(moduleUrl), load('react'), load('react-dom/client'),
     ]);
     if (page.mountsItself) return;
 
@@ -138,7 +168,7 @@ export async function openReactPage({ page, errorLabel }) {
       }
       // Browsers sometimes give a failed module load without naming its URL.
       if (missingModule) {
-        const results = await Promise.allSettled(imports.map(({ target }) => import(target)));
+        const results = await Promise.allSettled(imports.map(({ target }) => load(target)));
         const failed = imports[results.findIndex((item) => item.status === 'rejected')];
         if (failed) {
           if (fetched(failed.target)) showLibraryError();

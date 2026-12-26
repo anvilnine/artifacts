@@ -3,6 +3,7 @@ import test from 'node:test';
 import { parse } from '@babel/parser';
 import { compileReactPage as compile } from '../lib/compile-react-page.js';
 import { reactPageImports, scriptJson } from '../lib/react-page.js';
+import { writtenOut } from '../shells/jsx-runtime.js';
 
 const base = 'https://artifacts.example.com/a/test';
 const load = (code) => import(`data:text/javascript,${encodeURIComponent(code)}`);
@@ -87,4 +88,19 @@ test('imports resolve from the document and warnings describe the required outsi
     'This React page loads https://esm.sh/recharts@2.15.0?external=react,react-dom.',
     'This React page loads https://cdn.jsdelivr.net/npm/lit@3/index.js.',
   ]);
+});
+
+// Safari 15.4 has no import maps: a name left bare there means a React page that draws nothing.
+test('without import maps every import is an address, with one React for the page and its packages', () => {
+  const page = compile("import { useState } from 'react';\nimport { Bar } from 'recharts';\nconst note = 'from recharts';\nexport default () => <Bar x={note} />");
+  const runtimes = { react: '/viewer-assets/react.js', 'react-dom/client': '/viewer-assets/client.js', 'react/jsx-runtime': '/viewer-assets/jsx.js' };
+  const names = ({ code }) => parse(code, { sourceType: 'module' }).program.body.flatMap((node) => node.source?.value ?? []);
+  const withPackage = writtenOut(page, reactPageImports(page, runtimes, base).map.imports, base);
+  for (const name of names(withPackage)) assert.match(name, /^https:\/\/esm\.sh\/(react@18\.3\.1|recharts@.*deps=react@18\.3\.1)/);
+  assert.equal(withPackage.address('react'), 'https://esm.sh/react@18.3.1');
+  assert.match(withPackage.code, /'from recharts'/);
+  // Alone, it keeps the React this server serves.
+  const plain = compile("export default () => <p/>");
+  const alone = writtenOut(plain, reactPageImports(plain, runtimes, base).map.imports, base);
+  assert.deepEqual(names(alone), ['https://artifacts.example.com/viewer-assets/react.js']);
 });
