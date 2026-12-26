@@ -62,13 +62,18 @@
   }
 
   /* The rest drops from the bar as a small sheet. */
-  #menu:popover-open {
-    display: flex; flex-direction: column; align-items: stretch; gap: 2px;
+  #menu {
+    flex-direction: column; align-items: stretch; gap: 2px;
     position: fixed; inset: 56px var(--s2) auto auto; margin: 0;
-    width: min(20rem, calc(100vw - 16px)); max-height: calc(100dvh - 72px); overflow: auto;
+    width: min(20rem, calc(100vw - 16px)); height: fit-content; max-height: calc(100vh - 72px); max-height: calc(100dvh - 72px); overflow: auto;
     padding: var(--s2); border: 1.5px solid var(--hair); border-radius: 16px;
     background: var(--paper); color: var(--ink); box-shadow: 0 16px 40px rgb(10 6 50 / .28);
   }
+  /* Two rules: a browser without popovers drops a whole list of selectors that names one. */
+  #menu:popover-open { display: flex; }
+  #menu.open { display: flex; }
+  /* Such a browser would draw the menu open in the bar. The script below opens it there. */
+  @supports not selector(:popover-open) { #menu:not(.open) { display: none; } }
   /* The same padding as the note under them, so every icon stands in one column. */
   #menu .act { justify-content: flex-start; width: 100%; min-height: 48px; padding: 0 var(--s3); text-align: left; }
   .menu-head { margin: 0 0 var(--s1); padding: var(--s2) var(--s3) var(--s3); border-bottom: 1px solid var(--hair); font-weight: 600; overflow-wrap: anywhere; }
@@ -120,12 +125,12 @@
   body.frame-hidden #bar { display: none; }
   body.frame-hidden #reveal { display: grid; }
   /* A pinned copy keeps a row of its own: the file never reaches where the real toolbar was. */
-  body.frame-hidden:has(#pinrow) #reveal { display: flex; justify-content: center; position: static; flex: 0 0 auto; width: 100%; height: auto; min-height: 28px; padding: env(safe-area-inset-top) 0 0; border-width: 0 0 1px; border-radius: 0; box-shadow: none; }
-  body.frame-hidden:has(#pinrow) #reveal::after { content: none; }
+  body.frame-hidden.pinned #reveal { display: flex; justify-content: center; position: static; flex: 0 0 auto; width: 100%; height: auto; min-height: 28px; padding: env(safe-area-inset-top) 0 0; border-width: 0 0 1px; border-radius: 0; box-shadow: none; }
+  body.frame-hidden.pinned #reveal::after { content: none; }
   @media (prefers-reduced-motion: reduce) { #loading { transition: none; } }
 </style>
 <!-- Without JavaScript only what works stays: Download, and the menu, which the browser opens itself. -->
-<noscript><style>#loading, #hide, #theme, #copy { display: none !important; }</style></noscript>
+<noscript><style>#loading, #hide, #theme, #copy { display: none !important; } @supports not selector(:popover-open) { #more { display: none; } }</style></noscript>
 {{DRAFT_NOTICE}}</head>
 <body>
   <script>
@@ -171,15 +176,46 @@
     var reveal = document.getElementById('reveal');
     var hide = document.getElementById('hide');
 
+    var more = document.getElementById('more');
+    var popovers = typeof menu.showPopover === 'function';
+
     if (!document.getElementById('sender')) bar.classList.add('solo');
+    if (document.getElementById('pinrow')) document.body.classList.add('pinned');
 
     function closeMenu() {
-      try { menu.hidePopover(); } catch (e) {}
+      if (popovers) {
+        try { menu.hidePopover(); } catch (e) {}
+      } else {
+        menu.classList.remove('open');
+        more.setAttribute('aria-expanded', 'false');
+      }
     }
     // The bar grows with the reader's text size, so the menu is placed under wherever it ends.
+    function place() {
+      menu.style.top = Math.round(bar.getBoundingClientRect().bottom + 4) + 'px';
+    }
     menu.addEventListener('beforetoggle', function (e) {
-      if (e.newState === 'open') menu.style.top = Math.round(bar.getBoundingClientRect().bottom + 4) + 'px';
+      if (e.newState === 'open') place();
     });
+    // Without popovers the same button, a press outside and Escape open and close it.
+    if (!popovers) {
+      more.setAttribute('aria-expanded', 'false');
+      more.setAttribute('aria-controls', 'menu');
+      more.addEventListener('click', function () {
+        if (menu.classList.contains('open')) return closeMenu();
+        place();
+        menu.classList.add('open');
+        more.setAttribute('aria-expanded', 'true');
+      });
+      document.addEventListener('pointerdown', function (e) {
+        if (!menu.contains(e.target) && !more.contains(e.target)) closeMenu();
+      });
+      document.addEventListener('keydown', function (e) {
+        if (e.key !== 'Escape' || !menu.classList.contains('open')) return;
+        closeMenu();
+        more.focus();
+      });
+    }
     // A tap inside the file never reaches this document; the focus moving into the frame does.
     window.addEventListener('blur', function () {
       setTimeout(function () { if (document.activeElement === frame) closeMenu(); });
