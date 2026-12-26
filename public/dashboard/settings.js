@@ -277,7 +277,7 @@ function roomState(room) {
   return { files, storage };
 }
 const roomLine = (room) => [
-  room.limitFiles ? room.files + ' of ' + room.limitFiles + ' files' : plural(room.files, 'file'),
+  room.limitFiles ? room.files.toLocaleString() + ' of ' + room.limitFiles.toLocaleString() + ' files' : plural(room.files, 'file'),
   room.limitBytes ? roomSize(room.bytes) + ' of ' + roomSize(room.limitBytes) : '',
 ].filter(Boolean).join(', ');
 
@@ -357,7 +357,7 @@ function renderRoom() {
   const env = !cfg.hosted && low
     ? '<p class="hint">These limits are yours to raise: set STORAGE_LIMIT_MB or MAX_LIVE_FILES on the server and restart it.</p>' : '';
   body.innerHTML = `<div class="panel">${bars}${damaged}
-      <p class="hint">${room.limitBytes ? esc(roomSize(free)) + ' of storage is free.' : ''}${esc(upload)}</p>${env}${state.files ? '<div class="set-foot"><a class="btn" href="#room">Choose files to move to Trash</a></div>' : ''}</div>
+      <p class="hint">${room.limitBytes ? esc(roomSize(free)) + ' of storage left.' : ''}${esc(upload)}</p>${env}${state.files ? '<div class="set-foot"><a class="btn" href="#room">Choose files to move to Trash</a></div>' : ''}</div>
     ${planHtml(cfg, low)}
     <div class="panel"><h3 class="set-h">What uses the storage</h3>
       <div class="stack" aria-hidden="true">${stack}</div>
@@ -551,7 +551,9 @@ function renderAbout() {
     !cfg.hosted && typeof openHelp !== 'function' ? out(PROJECT_URL + '/issues/new/choose', 'Report a problem') : '',
   ].join('');
   $('helpActs').innerHTML = acts;
-  $('versionLine').textContent = cfg.version ? PRODUCT + ', version ' + cfg.version + '.' : PRODUCT + '.';
+  // The software has its own name here, also where the owner's name stands elsewhere.
+  if (!$('aboutArt').firstChild) $('aboutArt').innerHTML = kilnSvg();
+  $('versionLine').textContent = cfg.version ? 'Dropkiln, version ' + cfg.version : 'Dropkiln';
   renderReport();
 }
 $('helpActs').addEventListener('click', (e) => { if (e.target.closest('[data-help]')) openHelp(); });
