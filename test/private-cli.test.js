@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -137,6 +137,32 @@ test('a second publish names the first file, and a folder is sent to deploy, in 
   await assert.rejects(run('publish', join(dir, 'a.mp4')), /MP4 files cannot be published/);
 });
 
+// People and CI jobs deploy whole build folders. A site that loses a file with exit code 0 is broken in silence.
+test('deploy keeps every ordinary file, warns about what looks secret, and leaves hidden and key files here', async (t) => {
+  const srv = await startServer();
+  t.after(() => srv.stop());
+  const dir = await realpath(await tmpDir());
+  const outside = await realpath(await tmpDir());
+  await writeFile(join(outside, 'other.html'), 'other');
+  const sent = { 'index.html': 'home', 'env.json': '{}', 'locales/en/passwords.json': '{}', 'docs/secrets/index.html': 'x', 'docs/secrets/a.txt': 'x',
+    'node_modules/lib/a.js': 'x', '.well-known/security.txt': 'x', 'v2/a.html': 'x', 'guide.html': 'AKIAIOSFODNN7EXAMPLE', 'app.js': `sk_live_${'x1Y2z3W4'.repeat(3)}` };
+  for (const [name, text] of Object.entries({ ...sent, '.env': 'A=1', 'server.pem': 'x', '.claude/settings.json': '{}' })) {
+    await mkdir(join(dir, dirname(name)), { recursive: true });
+    await writeFile(join(dir, name), text);
+  }
+  await symlink('v2', join(dir, 'latest'));
+  await symlink('.', join(dir, 'loop'));
+  await symlink(join(outside, 'other.html'), join(dir, 'other.html'));
+  const script = fileURLToPath(new URL('../cli.js', import.meta.url));
+  const run = (...args) => promisify(execFile)(process.execPath, [script, ...args], { env: { PATH: process.env.PATH, ARTIFACTS_URL: srv.base, ARTIFACTS_API_KEY: TEST_KEY } });
+  const { stdout, stderr } = await run('deploy', dir, '--slug', 'whole-site', '--json');
+  assert.deepEqual(JSON.parse(stdout).leftOut.map(({ path }) => path).sort(), ['.claude/', '.env', 'loop/', 'other.html', 'server.pem']);
+  assert.match(stderr, /app\.js \(a Stripe key\)/);
+  assert.doesNotMatch(stderr, /guide\.html|passwords\.json/);
+  const got = new AdmZip(Buffer.from(await (await srv.api('GET', '/api/artifacts/whole-site/source')).arrayBuffer())).getEntries().map((e) => e.entryName).sort();
+  assert.deepEqual(got, [...Object.keys(sent), 'latest/a.html'].sort());
+});
+
 test('source gives the files of a site as a ZIP, never the page the site has at that address', async (t) => {
   const srv = await startServer({ DEFAULT_VISIBILITY: 'public' });
   t.after(() => srv.stop());
@@ -156,4 +182,55 @@ test('source gives the files of a site as a ZIP, never the page the site has at 
   await srv.api('POST', '/api/artifacts', { slug: 'letters', type: 'html', content: 'PK example <h1>Title</h1>' });
   await assert.rejects(run(TEST_KEY, 'letters', '-o', join(dir, 'c.zip')), /did not come back as a ZIP/);
   await assert.rejects(readFile(join(dir, 'c.zip')), { code: 'ENOENT' });
+});
+
+test('CLI chooses the upload format before sending a password or replacing a revision', async (t) => {
+  const dir = await tmpDir();
+  const file = join(dir, 'map.png');
+  const bytes = Buffer.from([137, 80, 78, 71, 255]);
+  await writeFile(file, bytes);
+  const writes = [];
+  let lists = 0;
+  const server = createServer(async (req, res) => {
+    if (req.method === 'GET') {
+      if (++lists > 2) res.setHeader('X-Takes-Bytes', 'pdf, image');
+      if (lists > 4) res.setHeader('X-Password-Header', 'X-Artifact-Password');
+      res.setHeader('X-More-Matches', 'false');
+      return res.end('[]');
+    }
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    writes.push({ url: new URL(req.url, 'http://localhost'), headers: req.headers, body: Buffer.concat(chunks) });
+    res.end(JSON.stringify({ slug: 'map', url: 'https://example.test/a/map', visibility: 'password' }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const env = { HOME: dir, ARTIFACTS_URL: `http://127.0.0.1:${server.address().port}`, ARTIFACTS_API_KEY: TEST_KEY };
+  const script = fileURLToPath(new URL('../cli.js', import.meta.url));
+  const password = 'two & 三%';
+  const run = (...args) => promisify(execFile)(process.execPath, [script, ...args, '--visibility', 'password', '--password', password], { env });
+  await assert.rejects(run('publish', file, '--alt', 'A river'));
+  await run('publish', file);
+  await run('update', 'map', file, '--expected-revision', 'first', '--alt', '', '--description', 'A map');
+  assert.equal(lists, 3);
+  assert.equal(writes[1].url.searchParams.get('alt'), '');
+  assert.equal(writes.length, 2);
+  for (const { url } of writes) assert.equal(url.searchParams.has('password'), false);
+  const old = JSON.parse(writes[0].body);
+  assert.equal(old.content, bytes.toString('base64'));
+  assert.equal(old.password, password);
+  assert.deepEqual(writes[1].body, bytes);
+  assert.equal(writes[1].url.searchParams.get('expectedRevision'), 'first');
+  assert.equal(writes[1].headers['x-artifact-password'], encodeURIComponent(password));
+
+  await run('deploy', file);
+  assert.equal(writes[2].url.searchParams.get('password'), password);
+  await run('deploy', file);
+  await run('publish', file, '--type', 'ipa');
+  await run('update', 'map', file, '--type', 'ipa');
+  assert.equal(writes.length, 6);
+  for (const { url, headers } of writes.slice(3)) {
+    assert.equal(url.searchParams.has('password'), false);
+    assert.equal(headers['x-artifact-password'], encodeURIComponent(password));
+  }
 });

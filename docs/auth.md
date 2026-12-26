@@ -172,7 +172,7 @@ Off by default. Set `MCP_OAUTH=1` and restart, and an MCP client that supports O
 | Hermes Agent | `hermes mcp add dropkiln --url https://artifacts.example.com/mcp --auth oauth` |
 | T3 Code | Add the server in **Settings**, **Tools**, with `t3-code` as the ID of the **OAuth client** and no secret |
 
-Claude Code 2.1.358 and Codex CLI 0.180.0 were tested up to the connection and through renewals. Hermes Agent and T3 Code were not tested, their steps come from their own guides. Any other client uses a key.
+Claude Code 2.1.358 and Codex CLI 0.180.0 were tested: sign-in, renewals and publishing. Hermes Agent and T3 Code were not tested, their steps come from their own guides. Any other client uses a key.
 
 The page names the client and the address on your computer that gets the answer. The name is not proof: any program on that computer can use it. **Only allow what you started yourself just now.** If a page or a person asks you to copy an address out of your browser, and it is not the app you started, stop. The page says when a web page or a link opened it, and not an app on your computer.
 

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Before you upgrade
+
+- `artifacts deploy <folder>` now leaves out hidden files, env and key files, and links that lead out of the folder. It names them on stderr. A script that needs those files adds `--include-hidden`. See [What deploy leaves out](docs/cli.md#what-deploy-leaves-out).
+
+### Added
+
+- **Agents publish from disk.** An agent set up with `artifacts connect` has `publish_path` and `update_from_path`: a page or document, a folder or ZIP as a website, or an app build, without the command line. They read only the folder the agent was started in, leave secrets out and list them. A new file is private, and they add to what others can open only when the call says so. See [Publish from disk](docs/mcp.md#publish-from-disk).
+- `GET /api/config` names the largest upload of each kind in `limits.max`.
+- `artifacts publish` and `deploy` warn when a file looks like a secret.
+- The CLI and the two tools that read from disk send pictures and PDFs as bytes when supported. Older servers still get base64. Website and app passwords move out of the address when the server accepts a password header.
+- Describe a picture with `--alt` in the CLI or `alt` in the four MCP publish and update tools. The answer tells you when location data was removed or the previous description stayed.
 - **Sign-in for MCP clients, off by default.** With `MCP_OAUTH=1`, Claude Code, Codex, Hermes Agent and T3 Code can ask for access and you allow it once on your own dashboard, without a key. The client renews it by itself for up to 90 days. It can publish, works on `/mcp` only and is one row under **Connect**, where you can end it. See [Sign-in for MCP clients](docs/auth.md#sign-in-for-mcp-clients).
 - Publish and copy requests with a non-text title return `400 invalid_request`. Older files with such a title show their slug on the page and in the library.
 - ZIP and app uploads accept passwords in `X-Artifact-Password`. The artifact list advertises support, and older clients can still send a password in the query string.

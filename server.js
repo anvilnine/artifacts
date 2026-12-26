@@ -73,6 +73,7 @@ import { ApiError, clientFacingError } from './lib/errors.js';
 import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
 import { createLeftBehind, deadline, LEFT_BEHIND_MS } from './lib/left-behind.js';
 import { searchArtifacts } from './lib/search.js';
+import { isSiteFile } from './lib/site-files.js';
 import { artifactExpired } from './lib/expiry.js';
 import { contentRevision, readSource, readStored, rejectUnsupportedRevision } from './lib/revision.js';
 import { compareVersion, readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
@@ -1132,19 +1133,6 @@ function expiredFor(req, res) {
 // Zip sites
 // ---------------------------------------------------------------------------
 
-const ZIP_ALLOWED_EXT = new Set([
-  'html', 'htm', 'css', 'js', 'mjs', 'json', 'txt', 'md', 'xml', 'csv',
-  'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'avif',
-  'woff', 'woff2', 'ttf', 'otf', 'eot',
-  'mp3', 'wav', 'ogg', 'mp4', 'webm', 'pdf', 'wasm', 'map', 'webmanifest',
-  // Flutter web build outputs: binary asset manifest, compiled shaders,
-  // CanvasKit symbol maps.
-  'bin', 'frag', 'symbols',
-]);
-
-// Files permitted by exact basename — covers extensionless/dotfile build
-// artifacts (Flutter's `NOTICES` license bundle and `.last_build_id` marker).
-const ZIP_ALLOWED_NAMES = new Set(['NOTICES', '.last_build_id']);
 const { files: ZIP_MAX_FILES, bytes: ZIP_MAX_UNCOMPRESSED } = limits.zipMax(BUILT_IN.zipFiles, BUILT_IN.zipUnpackedBytes);
 
 // Validates the archive is a hostable static site and returns {relPath, entry}
@@ -1193,12 +1181,7 @@ function extractSiteFiles(zip) {
     : '';
   const files = entries.map((e) => ({ relPath: e.entryName.slice(strip.length), entry: e }));
 
-  const unsupported = files
-    .map((f) => f.relPath)
-    .filter((p) => {
-      const ext = path.posix.extname(p).slice(1).toLowerCase();
-      return !ZIP_ALLOWED_EXT.has(ext) && !ZIP_ALLOWED_NAMES.has(path.posix.basename(p));
-    });
+  const unsupported = files.map((f) => f.relPath).filter((p) => !isSiteFile(p));
   if (unsupported.length) {
     throw new ApiError(
       400,
@@ -3343,7 +3326,7 @@ const APP_HEADERS = {
 };
 
 // Strict extension -> MIME map covering every extension the zip validator allows
-// (ZIP_ALLOWED_EXT) plus inline outputs. The app owns Content-Type — it is never sniffed
+// (lib/site-files.js) plus inline outputs. The app owns Content-Type. It is never sniffed
 // nor taken from a backend's stored metadata. An unknown extension serves as
 // application/octet-stream, never text/html, so an unexpected file can't be made to execute.
 const EXT_MIME = {
@@ -5352,7 +5335,8 @@ app.get('/api/config', requireAuth('read'), (req, res) => {
   res.set('Cache-Control', 'no-store').json({
     ...config.current, baseUrl: BASE_URL, artifactUrl: ARTIFACT_URL,
     previews: { auto: Boolean(PREVIEW_CHROMIUM) && limits.mode !== 'closed' },
-    limits: limits.settings, ...owner,
+    // `max` is what an upload may be, in bytes (and files for a ZIP).
+    limits: { ...limits.settings, max: describedServer({ env: process.env, limits, baseUrl: BASE_URL }).limits }, ...owner,
   });
 });
 
@@ -5803,7 +5787,7 @@ const MCP_INSTRUCTIONS = `Dropkiln turns HTML, React, Markdown, BPMN diagrams, p
 - A password file has a plain link that asks for the password. Give the person that link and tell them to send the password separately. Ask for url_without_password only when the person wants a link that skips the password.
 - On a conflict, somebody else saved first. Read the source again, keep their changes, add yours and send the new revision.
 - A refused call says what to do in next_step. If it is about the key, stop and tell the person.
-- Send PDFs, ZIP sites and app builds with the artifacts CLI.`;
+- Send PDFs, ZIP sites and app builds with publish_path if you have it, or with the artifacts CLI.`;
 
 // The labels a client reads before it lets a tool run. All four are always sent, because the
 // defaults say "destructive" and "open world" for a tool that leaves them out.
@@ -5920,7 +5904,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
       _meta: CARD_META,
       title: 'Publish artifact',
       description:
-        'Publish HTML, JSX/TSX (a single React file that exports or mounts a component), Markdown or BPMN 2.0. Returns the share link (bare for public and password, with ?k= for private) and any JSX/TSX source warnings. A password link asks for the password: give the person the link and send the password separately. Omit slug for a random one. "redirect" makes a short link that answers 301. "pdf" and "image" (a PNG, JPEG, WebP or GIF, no SVG) take base64, which fills your context, so prefer the artifacts CLI. Where a photo was taken is removed, and the result says so. For "bpmn", leave out the BPMNDiagram section and the server draws the layout.',
+        'Publish HTML, JSX/TSX (a single React file that exports or mounts a component), Markdown or BPMN 2.0. Returns the share link (bare for public and password, with ?k= for private) and any JSX/TSX source warnings. A password link asks for the password: give the person the link and send the password separately. Omit slug for a random one. "redirect" makes a short link that answers 301. "pdf" and "image" (a PNG, JPEG, WebP or GIF, no SVG) take base64, which fills your context, so prefer publish_path or the artifacts CLI. Where a photo was taken is removed, and the result says so. For "bpmn", leave out the BPMNDiagram section and the server draws the layout.',
       annotations: writes({ destructive: false, idempotent: false, openWorld: true }),
       inputSchema: {
         content: z.string().describe('Full source, the target URL for "redirect", or base64 bytes for "pdf" and "image"'),
@@ -5930,6 +5914,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
           .optional()
           .describe('Custom URL slug: 3-64 chars of [a-z0-9-], starting with a letter or digit'),
         title: z.string().optional(),
+        alt: z.string().optional().describe('Pictures only. Describe the picture in up to 300 characters. An empty string clears the description.'),
         filename: z.string().optional().describe('Original file name, used to name the artifact if it has no title or heading'),
         description: z
           .string()
@@ -5990,6 +5975,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
           .optional()
           .describe('Omit to keep the current type. Another type converts the artifact and deletes the files the old type owned. A pdf or a picture needs it on every update'),
         title: z.string().optional(),
+        alt: z.string().optional().describe('Pictures only. Describe the picture in up to 300 characters. An empty string clears the description.'),
         description: z
           .string()
           .optional()

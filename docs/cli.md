@@ -16,6 +16,7 @@ npm i -g github:anvilnine/artifacts && artifacts connect https://artifacts.examp
 
 The command shows a code and opens your server's `/connect` page. Sign in, type the code and allow it. Your agents on this computer can then publish, and you never see or copy a key.
 
+- Your agents can also publish a file, a folder or an app build from your project without the command line. See [Publish from disk](mcp.md#publish-from-disk).
 - **Claude Code**, **Codex** and **OpenCode** are set up for you. **T3 Code** and **Cursor** get the lines to add by hand. Start a new session afterwards.
 - It works on macOS and Linux. On Windows, make a key on the **Connect** page.
 - Over SSH it prints the address and the code. Open the address on any device.
@@ -108,11 +109,11 @@ on a second line that starts with `next:`.
 ```
 artifacts connect <address> [--only agent] [--expires 30d] [--no-browser] [--dry-run]
 artifacts disconnect <address> [--local-only] [--dry-run]
-artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|image|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable]
-artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
+artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--alt words] [--type html|jsx|tsx|md|bpmn|pdf|image|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable] [--include-hidden]
+artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw] [--include-hidden]
 artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
 artifacts deploy <dir|zip> --slug s --upsert [create options]
-artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|image|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--notes text] [--require-installable]
+artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--alt words] [--type html|jsx|tsx|md|bpmn|pdf|image|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--notes text] [--require-installable]
 artifacts list [--tag t] [--project p [--descendants]] [--query text] [--limit n]
 artifacts rename <slug> <new-slug>
 artifacts disable <slug> | enable <slug>
@@ -138,7 +139,43 @@ artifacts keys revoke <id>
 artifacts sweep [--apply]        # host-side cleanup, see Sweep below
 ```
 
-Type is inferred from the file extension (`.html`, `.jsx`, `.tsx`, `.md`, `.bpmn`, `.pdf`, and `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` for a [picture](formats.md#pictures)); pass `--type` to override. `update` always sends a type, so the file you hand it decides what the artifact becomes: pointing it at a `.html` file rewrites an md artifact as an html page and deletes the markdown source. The type on the way in has to match the type you want on the way out, and `--type` says it when the extension does not. An extension the CLI cannot place is an error before anything is sent, so a `.txt` never converts an artifact by accident. A `.pdf` is read as bytes and sent base64-encoded, and `source` writes bytes too, so `artifacts source q3-report -o copy.pdf` gives back the file that went up. A redirect has no extension to infer from, so it needs `--type redirect` and a file holding the target URL: `artifacts publish target.txt --type redirect --slug pricing`. Repoint one the same way with `update`: `artifacts update pricing new-target.txt --type redirect`, which keeps the title and everything else. The target cannot carry a username or password, and cannot point back at the slug it is published under. `keys list` prints how many redirects each key has minted, on keys that have minted any. `deploy` zips a directory for you and posts it to the zip endpoint. `tag` replaces an artifact's tags (`none` clears them); `list --tag` shows only artifacts carrying that tag.
+Type is inferred from the file extension (`.html`, `.jsx`, `.tsx`, `.md`, `.bpmn`, `.pdf`, and `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` for a [picture](formats.md#pictures)); pass `--type` to override. `update` always sends a type, so the file you hand it decides what the artifact becomes: pointing it at a `.html` file rewrites an md artifact as an html page and deletes the markdown source. The type on the way in has to match the type you want on the way out, and `--type` says it when the extension does not. An extension the CLI cannot place is an error before anything is sent, so a `.txt` never converts an artifact by accident. The `source` command writes bytes for pictures and PDFs, so `artifacts source q3-report -o copy.pdf` gives back the file that went up. A redirect has no extension to infer from, so it needs `--type redirect` and a file holding the target URL: `artifacts publish target.txt --type redirect --slug pricing`. Repoint one the same way with `update`: `artifacts update pricing new-target.txt --type redirect`, which keeps the title and everything else. The target cannot carry a username or password, and cannot point back at the slug it is published under. `keys list` prints how many redirects each key has minted, on keys that have minted any. `deploy` zips a directory for you and posts it to the zip endpoint, [without hidden and secret files](#what-deploy-leaves-out). `tag` replaces an artifact's tags (`none` clears them); `list --tag` shows only artifacts carrying that tag.
+
+### Pictures and PDFs
+
+```bash
+artifacts publish map.png --slug trail --alt "The trail crosses the river north of town"
+artifacts update trail map.jpg --alt "The bridge is closed. Follow the east bank."
+```
+
+Use `--alt` only for a [picture](formats.md#pictures). It takes up to 300 characters. Leave it out on
+update to keep the words, or pass `--alt ""` to clear them. The CLI prints a note on stderr when the
+server removes location data or keeps the old words. With `--json`, look for `note`.
+
+The CLI sends pictures and PDFs as bytes when the server lists that type in `X-Takes-Bytes`.
+Otherwise it sends base64 in JSON. If you give `--alt` and the server does not announce picture
+uploads as bytes, the CLI stops before uploading because it cannot tell whether the words will be saved.
+
+Picture and PDF passwords travel in a header or in the JSON body. For websites and app builds,
+the CLI uses a header when the server advertises `X-Password-Header`. Older servers require the
+password in the address, where a proxy may log it.
+
+### What deploy leaves out
+
+From a folder, `deploy` leaves out:
+
+- hidden files and folders, except `.well-known`
+- env and key files, such as `.env`, `server.pem` or `id_ed25519`
+- links that lead out of the folder
+
+It names each on stderr, and `--json` lists them in `leftOut`. Everything else goes as it is. When another file looks
+like a secret, by its name or by a key or token inside, `deploy` sends it and prints a warning.
+
+`--include-hidden` sends every file of the folder and follows every link, as versions before 1.11.0 did. A ZIP you made
+yourself goes as it is.
+
+`publish` and `update` send the file you name. They print a warning on stderr when it looks like a secret, and
+`publish --include-hidden` leaves the warning out.
 
 Mobile builds (`.apk`, `.aab`, `.ipa`) and [desktop packages](formats.md#desktop-packages) publish an install or download page. The file goes up raw to `POST /api/artifacts/app`, and the CLI prints the link on stdout and the name or slug, type and any available version on stderr, so `url=$(artifacts publish Kiln.ipa)` captures only the link. `update` with a build swaps it under the same slug and keeps the link, which is what a CI step that ships every build to one tester link wants:
 

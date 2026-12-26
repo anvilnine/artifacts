@@ -44,8 +44,8 @@ password.
 
 | Tool | Args | Returns |
 |---|---|---|
-| `publish_artifact` | `content`, `type?`, `slug?`, `title?`, `description?`, `ogImage?`, `expiresAt?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private) and `structuredContent.revision` |
-| `update_artifact` | `slug`, `content`, `type?`, `expectedRevision?`, `title?`, `description?`, `ogImage?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private) and `structuredContent.revision` |
+| `publish_artifact` | `content`, `type?`, `alt?`, `slug?`, `title?`, `description?`, `ogImage?`, `expiresAt?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private) and `structuredContent.revision` |
+| `update_artifact` | `slug`, `content`, `type?`, `alt?`, `expectedRevision?`, `title?`, `description?`, `ogImage?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private) and `structuredContent.revision` |
 | `rename_artifact` | `slug`, `newSlug` | new share link |
 | `set_artifact_expiry` | `slug`, `expiresAt` (ISO 8601, or `null` to clear) | share link and confirmation |
 | `set_artifact_tags` | `slug`, `tags` (full list; empty array clears) | confirmation |
@@ -62,7 +62,14 @@ password.
 | `get_artifact_source` | `slug` | JSON `{slug, type, title, revision}`, then the source |
 | `delete_artifact` | `slug` | confirmation |
 
-`type` is `html` (the default), `jsx`, `tsx`, `md`, `bpmn`, `pdf`, `image`, or `redirect`. **image** takes a PNG, JPEG, WebP or GIF in base64, which fills an agent's context, so the [CLI](cli.md) is the better way for one. See [Pictures](formats.md#pictures). **pdf** is accepted but is a poor fit here, for the reason zip sites have no tool at all: the payload is binary, and base64 for a multi-megabyte file fills a client's context with nothing an agent can read. Use the [CLI](cli.md) (`artifacts publish q3.pdf`) or the [REST endpoint](api.md) to put the bytes up. The enum carries `pdf` so that a deliberate change of type is expressible in both directions, not as an invitation to paste megabytes. A pdf published elsewhere lists, renames, expires and deletes through these tools like any other artifact.
+`type` is `html` (the default), `jsx`, `tsx`, `md`, `bpmn`, `pdf`, `image`, or `redirect`. For a PDF or
+[picture](formats.md#pictures), `content` takes base64. Use [`publish_path`](#publish-from-disk)
+or the [CLI](cli.md) to keep large files out of the agent's context.
+
+For pictures only, `publish_artifact`, `update_artifact`, `publish_path` and `update_from_path` take
+`alt`, up to 300 characters describing what the picture shows. Omit it on update to keep the words
+or send `""` to clear them. The answer includes a note when the server removes location data or keeps
+the previous words.
 
 **bpmn** is the one to reach for when an agent is mapping a process. Write the process (pools,
 lanes, tasks, gateways, flows) and leave out the `<bpmndi:BPMNDiagram>` section: the server lays it
@@ -89,8 +96,8 @@ returns the [refusal](#refusals) `content_changed` with `currentRevision`. Call
 Omitting `expectedRevision` allows an unconditional write. Only the type and content
 affect the [revision](api.md#editing-a-single-file). The check covers one server process.
 
-App builds (`apk`, `aab`, `ipa`) have no publish tool: a build is tens of megabytes of binary.
-Publish one with the [CLI](cli.md) (`artifacts publish Kiln.ipa`) or `POST /api/artifacts/app`.
+The server has no publish tool for app builds (`apk`, `aab`, `ipa`): a build is tens of megabytes of binary.
+Publish one with [`publish_path`](#publish-from-disk), the [CLI](cli.md) (`artifacts publish Kiln.ipa`) or `POST /api/artifacts/app`.
 Once it exists, it lists, renames, expires, tags and deletes through these tools like any other
 artifact, and `list_artifacts` without a query carries what was read from it under `app`.
 
@@ -120,14 +127,100 @@ author's own HTML. Details in [Link previews](formats.md#link-previews).
 frame should check the server config before the artifact.
 
 `update_artifact` replaces the content and keeps everything you leave out, `type` included. Pass
-another type only to convert the artifact, which deletes the files the old type owned. A **pdf**
-needs `type` on every update, because its bytes cannot be rebuilt from a client's context.
+another type only to convert the artifact, which deletes the files the old type owned. Send `type` on
+every update of a picture or PDF.
 
-No MCP tool for zip sites, because the payload is a binary archive. Use the [CLI](cli.md) or the [zip endpoint](api.md#zip-sites-multi-file-static-projects). PDFs are better sent the same way, through the [CLI](cli.md) or the [PDF publish call](formats.md#pdf), even though the type is in the enum.
+The server has no MCP tool for zip sites, because the payload is a binary archive. Use [`publish_path`](#publish-from-disk), the [CLI](cli.md) or the [zip endpoint](api.md#zip-sites-multi-file-static-projects). PDFs are better sent the same way, or through the [PDF publish call](formats.md#pdf), even though the type is in the enum.
 
 **New artifacts default to `private`** (set `DEFAULT_VISIBILITY=public` on the server to change this). For a `private` artifact the returned URL is a capability link (`?k=<token>`) that is immediately viewable, so hand that whole URL out. Pass `visibility: "public"` to publish a bare link instead. See [visibility](api.md#visibility).
 
 For a `password` artifact the returned URL is plain and asks for the password. An agent should give the person the link and tell them to send the password separately. When the person asks for a link that skips the password, call `get_artifact_card` with `withoutPassword: true` and use `url_without_password`. A [private pin](api.md#private-pins) link also opens without the password, because it is a key of its own.
+
+## Publish from disk
+
+An agent set up with [`artifacts connect`](cli.md#connect-your-agents) has two more tools. They run on your
+computer, in the program the agent starts, and upload to your server with the saved key. An agent that reaches
+`/mcp` over HTTP does not have them, because the server cannot read your disk.
+
+| Tool | Args | Does |
+|---|---|---|
+| `publish_path` | `path`, `slug?`, `alt?`, `title?`, `description?`, `project?`, `tags?`, `expiresAt?`, `ogImage?`, `frame?`, `releaseNotes?`, `others_can_open?` | publishes the path as a new artifact and returns its link |
+| `update_from_path` | `slug`, `path`, `expectedRevision?`, the same settings | replaces the content of an artifact and keeps its link |
+
+| What the path is | What it becomes |
+|---|---|
+| `.html`, `.jsx`, `.tsx`, `.md`, `.bpmn` or `.pdf` file | a page or document |
+| `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` file | a picture (no SVG) |
+| a folder with `index.html`, or a `.zip` | a website |
+| `.apk`, `.aab`, `.ipa`, `.dmg`, `.pkg`, `.msix` or `.deb` file | an app build |
+
+The bridge sends pictures and PDFs as bytes when the server supports that type in `X-Takes-Bytes`.
+Otherwise it sends base64 in JSON. If you give `alt` and the server does not advertise picture uploads
+as bytes, the bridge stops before uploading to avoid losing the description.
+
+Both tools are labelled `openWorldHint`, and `update_from_path` also `destructiveHint`.
+
+### Who can open the file
+
+These two tools never decide who can open a file.
+
+- `publish_path` makes a private file, also when the server has `DEFAULT_VISIBILITY=public`. `update_from_path`
+  keeps the access a file has. Both refuse `visibility` and `password`. To let others open it, the agent calls
+  `set_artifact_visibility`, which your client can ask you about by itself.
+- When others can already open it, the call must say `others_can_open: true`, so that your approval prompt shows
+  it. That is so for a public artifact, one with a password, and a [shared project](api.md#visibility).
+- The answer says who can open the file now. A replaced private file is also seen by whoever has its link.
+
+The other tools are not limited in this way. `publish_artifact` and `set_artifact_visibility` can make a file
+public when the agent asks.
+
+A replace keeps every setting you leave out. A website keeps all its settings, so change them with their own tools.
+`expectedRevision` works for single files only. Replace an app build with an app build, a PDF with a PDF and a picture with a picture.
+
+### What these tools refuse
+
+Text in a page or a repository can talk an agent into publishing a private file. So the tools decide what may be
+read, whatever the agent was told.
+
+- **Only your project.** The path must be in the folder the agent was started in, or in a root the client names.
+  Links are followed first, and one that leads out is refused. Your home folder, a folder above it, `~/Library`
+  and a settings folder such as `~/.claude` are never a start folder.
+- **A single secret file is refused**: hidden files, env files, keys, certificates and credential files.
+- **In a folder or ZIP they are left out** and listed in the answer: hidden files and folders except
+  `.well-known`, `node_modules` except below `assets`, folders called `secrets` without an `index.html`, links,
+  the same secret files, and file types a website cannot hold.
+- **Secret names** are env and key files, and data files (`.json`, `.txt`, `.csv`, `.yaml` and so on) with a word
+  such as `credentials`, `secret`, `password`, `apikey`, `cookies`, `wallet` or `vault` in the name, or called
+  `token`, `auth`, `key`, `env` or `mcp`. `tokens.json` and `secretary.json` pass. So does every name in a folder of
+  translations or below `_next/data`, and a `.txt` beside the page of the same name.
+- **A secret inside a text file** stops the whole publish: a private key in its usual form (PEM, also quoted,
+  joined from strings or in HTML, PGP, PuTTY, `age`, or PEM in base64), a Dropkiln key, and tokens that start with
+  `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`, `AKIA`, `xoxb-`, `xoxp-`, `sk_live_` or `rk_live_`. The usual examples, such
+  as `AKIAIOSFODNN7EXAMPLE` or a row of `x`, pass. A ZIP under another name stops it too.
+- Nothing is read from `.git`, `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.azure` or `node_modules`, or from
+  the folder with your saved connection. Inside your project, tool settings folders such as `.config`, `.claude`,
+  `.codex`, `.vercel` or `.netlify` are refused too. Their build folders are allowed: `.claude/worktrees`,
+  `.vercel/output` and `dist`, `static`, `publish` or `build` in `.netlify`.
+- The size limits of your server are checked before a file is read. One call runs at a time and stops after 3 minutes.
+
+A refusal is a tool result with `isError`, an `error` and a `code` such as `outside_folder`, `secret_file`,
+`others_can_open`, `no_folder`, `file_not_found`, `unreadable`, `folder_changed`, `unsupported_file` or `too_large`.
+
+### What they cannot check
+
+- **An app build is sent as it is.** The answer names env and key files inside an APK, AAB, IPA or MSIX, and
+  still publishes it. Nothing inside a DMG, PKG or DEB is checked, so **such a file can hold anything**, a private
+  backup too. Publish one only when you named it.
+- Between the look at who can open an artifact and the upload, somebody else can change that. The answer then says so.
+- A password or another kind of token in an ordinary file such as `config.js` is not noticed. Neither is a key
+  in another form (JWK, DER), or text inside a compressed PDF.
+- A picture can show or hold anything. Only plain text in it is searched for keys and tokens.
+- These rules limit what the tools read. They are not a sandbox. An agent that can run commands can copy a file
+  into your project, and `publish_artifact` takes any text the agent sends.
+
+Read the list of what was left out, and publish only folders you would share.
+
+Claude Code 2.1.358, Codex CLI 0.180.0 and OpenCode 1.18.23 start the tools in your project folder.
 
 ## Refusals
 
