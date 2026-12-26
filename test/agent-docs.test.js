@@ -36,7 +36,7 @@ test('the OpenAPI document names every API route in server.js, with its scope', 
     // No key gets past requireSession.
     if (route.startsWith('/api/') && gate !== 'requireSession') routes[`${method} ${route}`] = ['requireAuth', 'downloadAuth'].includes(gate) ? scope : gate ?? 'open';
   }
-  assert.deepEqual(used(server, /app\.use\((\w+)\.router\)/g), ['connect'], 'a new router: its routes are not checked here');
+  assert.deepEqual(used(server, /app\.use\((\w+)\.router\)/g), ['connect', 'oauth'], 'a new router: its routes are not checked here');
   assert.deepEqual(Object.keys(LEFT_OUT).filter((key) => !routes[key]), [], 'left out, but not a route any more');
   const documented = Object.fromEntries(Object.entries(doc.paths).flatMap(([path, methods]) =>
     Object.entries(methods).map(([method, { security }]) => [`${method} ${path}`, security[0].apiKey[0]])));

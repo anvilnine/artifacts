@@ -538,6 +538,8 @@ function leave(note) {
   if (note) { try { sessionStorage.setItem('dk-lock-note', note); } catch {} }
   SETUP = false;
   CSRF = '';
+  // First, so that nothing is written while the page comes down.
+  signedOutHere();
   forgetUploads();
   showLock(note);
   location.replace(location.pathname);

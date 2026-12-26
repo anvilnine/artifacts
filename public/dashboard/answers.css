@@ -14,6 +14,8 @@
 /* A yes to the version that is there now is the best news a card has. */
 .notes.yes:not(.older) { padding: 0 var(--s2); border-radius: var(--r-pill); background: var(--ok-bg); }
 .notes.yes .word { display: inline; }
+.card .notes.older { flex: 0 1 auto; min-width: 0; }
+.card .notes.older .word { overflow: hidden; text-overflow: ellipsis; }
 .notes.yes::before { display: none; }
 .notes.unread:not(.yes) svg.i { display: none; }
 /* The answer is the news: on a narrow card it takes the room of the date. */
@@ -38,6 +40,9 @@
 @media (max-width: 760px) {
   .cheer { left: var(--s3); right: var(--s3); width: auto; max-width: none; bottom: calc(var(--bnav) + var(--s5) + env(safe-area-inset-bottom)); }
 }
+@media (max-height: 500px) {
+  .cheer { position: static; width: auto; max-width: none; margin: 0 0 var(--s4); padding: var(--s3); box-shadow: inset 0 0 0 2px var(--flame); animation: none; }
+}
 
 @media (max-width: 760px) {
   /* One thing to a line: a sentence with a button in the middle of it wraps badly. */
@@ -49,6 +54,8 @@
   .flag.warn svg.i { display: none; }
   /* The lock still says who can open it. */
   .card .can:has(.notes:is(.unread, .yes)) .w { display: none; }
+  /* Two cards beside each other leave no room for the last word. */
+  .card .notes.older .of { display: none; }
 }
 
 .nv-words { display: grid; align-content: start; gap: var(--s2); min-width: 0; max-height: 40vh; overflow: auto; padding: var(--s3); border-radius: var(--r-panel); background: var(--warn-bg); }

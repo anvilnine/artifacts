@@ -25,6 +25,7 @@ import {
   verifySession,
   readCookies,
   hasScope,
+  keyExpired,
   publicKey,
   validatePassword,
   validateCredentials,
@@ -72,6 +73,7 @@ import { ApiError, clientFacingError } from './lib/errors.js';
 import { createWriteQueue, WRITE_CEILING_MS } from './lib/write-queue.js';
 import { createLeftBehind, deadline, LEFT_BEHIND_MS } from './lib/left-behind.js';
 import { searchArtifacts } from './lib/search.js';
+import { isSiteFile } from './lib/site-files.js';
 import { artifactExpired } from './lib/expiry.js';
 import { contentRevision, readSource, readStored, rejectUnsupportedRevision } from './lib/revision.js';
 import { compareVersion, readVersion, setVersionLimit, versionList, writeContent } from './lib/versions.js';
@@ -244,6 +246,7 @@ const [config, {
   ensureSessionSecret,
   issueSession,
   sessionPrincipal,
+  sessionAccount,
   sessionCsrf,
   liveSession,
   identify,
@@ -1131,19 +1134,6 @@ function expiredFor(req, res) {
 // Zip sites
 // ---------------------------------------------------------------------------
 
-const ZIP_ALLOWED_EXT = new Set([
-  'html', 'htm', 'css', 'js', 'mjs', 'json', 'txt', 'md', 'xml', 'csv',
-  'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'avif',
-  'woff', 'woff2', 'ttf', 'otf', 'eot',
-  'mp3', 'wav', 'ogg', 'mp4', 'webm', 'pdf', 'wasm', 'map', 'webmanifest',
-  // Flutter web build outputs: binary asset manifest, compiled shaders,
-  // CanvasKit symbol maps.
-  'bin', 'frag', 'symbols',
-]);
-
-// Files permitted by exact basename — covers extensionless/dotfile build
-// artifacts (Flutter's `NOTICES` license bundle and `.last_build_id` marker).
-const ZIP_ALLOWED_NAMES = new Set(['NOTICES', '.last_build_id']);
 const { files: ZIP_MAX_FILES, bytes: ZIP_MAX_UNCOMPRESSED } = limits.zipMax(BUILT_IN.zipFiles, BUILT_IN.zipUnpackedBytes);
 
 // Validates the archive is a hostable static site and returns {relPath, entry}
@@ -1192,12 +1182,7 @@ function extractSiteFiles(zip) {
     : '';
   const files = entries.map((e) => ({ relPath: e.entryName.slice(strip.length), entry: e }));
 
-  const unsupported = files
-    .map((f) => f.relPath)
-    .filter((p) => {
-      const ext = path.posix.extname(p).slice(1).toLowerCase();
-      return !ZIP_ALLOWED_EXT.has(ext) && !ZIP_ALLOWED_NAMES.has(path.posix.basename(p));
-    });
+  const unsupported = files.map((f) => f.relPath).filter((p) => !isSiteFile(p));
   if (unsupported.length) {
     throw new ApiError(
       400,
@@ -3241,7 +3226,7 @@ app.use((req, res, next) => {
   // route a read key may reach with a body, POST /mcp, re-checks scope per tool below.
   //
   // Stashed for the parser pick below, which asks the same question one middleware later.
-  const who = identify(req);
+  const who = identify(req, { also: /^\/mcp\/?$/.test(req.path) ? oauth?.resolve : undefined });
   req.smallBody = !who || !hasScope(who.scopes, 'publish');
   if (!req.smallBody) return next();
   if (declaredBodySize(req) < BIG_BODY_BYTES) return next();
@@ -3342,7 +3327,7 @@ const APP_HEADERS = {
 };
 
 // Strict extension -> MIME map covering every extension the zip validator allows
-// (ZIP_ALLOWED_EXT) plus inline outputs. The app owns Content-Type — it is never sniffed
+// (lib/site-files.js) plus inline outputs. The app owns Content-Type. It is never sniffed
 // nor taken from a backend's stored metadata. An unknown extension serves as
 // application/octet-stream, never text/html, so an unexpected file can't be made to execute.
 const EXT_MIME = {
@@ -5336,6 +5321,7 @@ app.delete('/api/projects', requireAuth('publish'), async (req, res, next) => {
 // capability token just to print a URL. It is not config: PUT ignores it.
 app.get('/api/config', requireAuth('read'), (req, res) => {
   const owner = req.principal.session ? {
+    account: sessionAccount(req),
     hosted: HOSTED,
     accountUrl: ACCOUNT_URL,
     helpUrl: HELP_URL,
@@ -5351,7 +5337,8 @@ app.get('/api/config', requireAuth('read'), (req, res) => {
   res.set('Cache-Control', 'no-store').json({
     ...config.current, baseUrl: BASE_URL, artifactUrl: ARTIFACT_URL,
     previews: { auto: Boolean(PREVIEW_CHROMIUM) && limits.mode !== 'closed' },
-    limits: limits.settings, ...owner,
+    // `max` is what an upload may be, in bytes (and files for a ZIP).
+    limits: { ...limits.settings, max: describedServer({ env: process.env, limits, baseUrl: BASE_URL }).limits }, ...owner,
   });
 });
 
@@ -5592,6 +5579,7 @@ app.post('/api/auth/logout', async (req, res, next) => {
     res.clearCookie(SESSION_COOKIE, { path: '/' });
     res.set('Clear-Site-Data', '"cache"');
     connect.forgetSession(liveSession(req));
+    oauth?.forgetSession(liveSession(req));
     // "Sign out here" ends this browser's sign-in only. Other devices stay signed in.
     if (req.body?.here === true) return res.json({ ok: true });
 
@@ -5668,6 +5656,28 @@ const connect = createConnectRoutes({
 });
 app.use(connect.router);
 
+// Sign-in for MCP clients. See lib/oauth-routes.js. Off, not one line of it is loaded.
+let oauth = null;
+if (/^(1|true)$/i.test(process.env.MCP_OAUTH || '')) {
+  const { createOAuthRoutes } = await import('./lib/oauth-routes.js');
+  try {
+    oauth = createOAuthRoutes({
+      store: { auth, update, createKey, liveSession, sessionPrincipal, sessionCsrf },
+      baseUrl: BASE_URL,
+      mode: () => limits.mode,
+      elsewhere: ticketKey ? { url: LOGIN_TICKET_URL } : null,
+      branding: () => config.current.branding,
+      clientIp,
+      log: logAuth,
+      headers: APP_HEADERS,
+    });
+  } catch (err) {
+    console.error(err.message);
+    process.exit(1);
+  }
+  app.use(oauth.router);
+}
+
 // Managed API keys — admin session or bootstrap admin bearer only.
 app.get('/api/keys', requireAdmin, async (req, res, next) => {
   try {
@@ -5675,7 +5685,8 @@ app.get('/api/keys', requireAdmin, async (req, res, next) => {
     // PATCH or DELETE, so listing it would draw a row whose buttons do nothing. Those are named
     // by position in the boot warning instead. Everything else lists, broken records included,
     // because this is the screen the operator revokes them from.
-    const rows = auth.keys.filter((k) => k && typeof k === 'object' && typeof k.id === 'string');
+    // The ended access of an MCP client goes with the next sign-in or renewal, and is no use to look at.
+    const rows = auth.keys.filter((k) => k && typeof k === 'object' && typeof k.id === 'string' && !(k.grant?.kind === 'oauth' && keyExpired(k)));
     // How many redirects each key has published. A leaked publish-scoped key that has started
     // minting phishing hops shows as a count that does not match what the key is for, which is
     // the knob a self-hoster asked for. Counted on read rather than kept as a running total on
@@ -5778,7 +5789,7 @@ const MCP_INSTRUCTIONS = `Dropkiln turns HTML, React, Markdown, BPMN diagrams, p
 - A password file has a plain link that asks for the password. Give the person that link and tell them to send the password separately. Ask for url_without_password only when the person wants a link that skips the password.
 - On a conflict, somebody else saved first. Read the source again, keep their changes, add yours and send the new revision.
 - A refused call says what to do in next_step. If it is about the key, stop and tell the person.
-- Send PDFs, ZIP sites and app builds with the artifacts CLI.`;
+- Send PDFs, ZIP sites and app builds with publish_path if you have it, or with the artifacts CLI.`;
 
 // The labels a client reads before it lets a tool run. All four are always sent, because the
 // defaults say "destructive" and "open world" for a tool that leaves them out.
@@ -5895,7 +5906,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
       _meta: CARD_META,
       title: 'Publish artifact',
       description:
-        'Publish HTML, JSX/TSX (a single React file that exports or mounts a component), Markdown or BPMN 2.0. Returns the share link (bare for public and password, with ?k= for private) and any JSX/TSX source warnings. A password link asks for the password: give the person the link and send the password separately. Omit slug for a random one. "redirect" makes a short link that answers 301. "pdf" and "image" (a PNG, JPEG, WebP or GIF, no SVG) take base64, which fills your context, so prefer the artifacts CLI. Where a photo was taken is removed, and the result says so. For "bpmn", leave out the BPMNDiagram section and the server draws the layout.',
+        'Publish HTML, JSX/TSX (a single React file that exports or mounts a component), Markdown or BPMN 2.0. Returns the share link (bare for public and password, with ?k= for private) and any JSX/TSX source warnings. A password link asks for the password: give the person the link and send the password separately. Omit slug for a random one. "redirect" makes a short link that answers 301. "pdf" and "image" (a PNG, JPEG, WebP or GIF, no SVG) take base64, which fills your context, so prefer publish_path or the artifacts CLI. Where a photo was taken is removed, and the result says so. For "bpmn", leave out the BPMNDiagram section and the server draws the layout.',
       annotations: writes({ destructive: false, idempotent: false, openWorld: true }),
       inputSchema: {
         content: z.string().describe('Full source, the target URL for "redirect", or base64 bytes for "pdf" and "image"'),
@@ -5905,6 +5916,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
           .optional()
           .describe('Custom URL slug: 3-64 chars of [a-z0-9-], starting with a letter or digit'),
         title: z.string().optional(),
+        alt: z.string().optional().describe('Pictures only. Describe the picture in up to 300 characters. An empty string clears the description.'),
         filename: z.string().optional().describe('Original file name, used to name the artifact if it has no title or heading'),
         description: z
           .string()
@@ -5965,6 +5977,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
           .optional()
           .describe('Omit to keep the current type. Another type converts the artifact and deletes the files the old type owned. A pdf or a picture needs it on every update'),
         title: z.string().optional(),
+        alt: z.string().optional().describe('Pictures only. Describe the picture in up to 300 characters. An empty string clears the description.'),
         description: z
           .string()
           .optional()
@@ -6292,7 +6305,7 @@ function createMcpServer({ McpServer, z }, scopes = SCOPES, keyId = null) {
   return server;
 }
 
-app.post('/mcp', requireApiKey('read'), async (req, res) => {
+app.post('/mcp', requireApiKey('read', { also: oauth?.resolve, challenge: oauth?.challenge }), async (req, res) => {
   try {
     const [{ McpServer }, { StreamableHTTPServerTransport }, { z }] = await Promise.all([
       import('@modelcontextprotocol/sdk/server/mcp.js'),

@@ -3,7 +3,10 @@
 //   node scripts/check-access.mjs sign-out     # the sections named
 //   BROWSER=webkit node scripts/check-access.mjs
 import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import http from 'node:http';
+import AdmZip from 'adm-zip';
 import * as playwright from 'playwright-core';
 import { startServer } from '../test/helpers/server.js';
 
@@ -124,10 +127,44 @@ function unmarked() {
   return found;
 }
 
+// A dashboard that another service signs people in to, and that service: one button that posts a
+// one-time ticket for whoever `person` names.
+async function hostedDesk() {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const desk = { person: 'owner-1' };
+  let tickets = 0;
+  const account = http.createServer((req, res) => {
+    const iat = Math.floor(Date.now() / 1000);
+    const payload = Buffer.from(JSON.stringify({ aud: desk.app.base, sub: desk.person, iat, exp: iat + 60, jti: 'ticket-number-' + ++tickets })).toString('base64url');
+    const ticket = `${payload}.${sign(null, Buffer.from(payload), privateKey).toString('base64url')}`;
+    res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<form method="post" action="${desk.app.base}/api/auth/ticket"><input type="hidden" name="ticket" value="${ticket}"><button>Open</button></form>`);
+  });
+  await new Promise((done) => account.listen(0, '127.0.0.1', done));
+  desk.url = `http://127.0.0.1:${account.address().port}/`;
+  desk.app = await startServer({ HOSTED: '1', LOGIN_TICKET_PUBLIC_KEY: publicKey.export({ type: 'spki', format: 'pem' }), LOGIN_TICKET_URL: desk.url });
+  // A ticket dated in the second the server started is refused.
+  await new Promise((done) => setTimeout(done, 2100));
+  desk.stop = async () => { account.close(); await desk.app.stop(); };
+  return desk;
+}
+// From wherever the page is, to the account page and back with a ticket.
+async function throughAccount(page) {
+  await page.click('#lockLink');
+  await page.click('button');
+  await page.waitForSelector('body[data-state=app]');
+  await page.waitForFunction(() => typeof S !== 'undefined' && S.loaded && DRAFTS.known);
+}
+const endSession = async (page) => {
+  await page.context().clearCookies();
+  await page.evaluate(() => loadData());
+  await page.waitForSelector('body[data-state=lock]');
+};
+const keptHere = (page) => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('dk-draft:')).map((k) => sessionStorage.getItem(k)).join('\n'));
+
 const sections = {
   // From the email: the only answer's file opens, and the good news is still there to see.
   async yes() {
-    const made = await publish('said-yes', 'Said yes', { visibility: 'private' });
+    const made = await publish('first-yes', 'First yes', { visibility: 'private' });
     await answer((await pin(made)).url, { decision: 'looks-good', name: 'Robin Client' });
     const page = await open();
     await signIn(page, '#answers');
@@ -142,9 +179,160 @@ const sections = {
     assert.deepEqual([news.seen, news.focused], [true, 'yesHead']);
     // The card says a yes, not a count.
     await page.click('#vFile [data-part=crumbs] a');
-    assert.equal(await page.locator('.card[data-s=said-yes] .notes.yes').count(), 1);
+    assert.equal(await page.locator('.card[data-s=first-yes] .notes.yes').count(), 1);
     await page.context().close();
     await api('POST', `/api/artifacts/${made.slug}/trash`, {});
+  },
+  // A website from the New file dialog: its password never stands in an address, and what is chosen
+  // for a newer one of the same name is really set.
+  async website() {
+    const site = (words) => {
+      const zip = new AdmZip();
+      zip.addFile('index.html', Buffer.from(`<!doctype html><title>Paper boats</title><p>${words}`));
+      return { name: 'paper-boats.zip', mimeType: 'application/zip', buffer: zip.toBuffer() };
+    };
+    const page = await open();
+    await signIn(page);
+    const seen = [];
+    page.on('request', (r) => { if (/^(POST|PUT|PATCH)$/.test(r.method()) && r.url().includes('/api/artifacts')) seen.push([r.method(), r.url(), r.headers()['x-artifact-password']]); });
+    const send = async (words, vis) => {
+      await page.evaluate(() => openNew({}));
+      await page.setInputFiles('#fileIn', site(words));
+      // Only a choice that was made counts, so from the other one to this.
+      for (const v of ['public', vis]) await page.check(`#newForm input[name=vis][value=${v}]`, { force: true });
+    };
+    const done = async () => {
+      await page.waitForSelector('#dDone [data-tcopy]');
+      await page.evaluate(() => document.getElementById('dDone').close());
+      await page.waitForFunction(() => !document.querySelector('dialog[open]') && !history.state?.dkOver && !backLeaving);
+    };
+    await send('First', 'password');
+    await page.fill('#password', 'boat & päper');
+    await page.click('#publish');
+    await done();
+    assert.deepEqual(seen.map(([method, , password]) => [method, password]), [['POST', encodeURIComponent('boat & päper')]]);
+    assert.ok(!seen[0][1].includes('boat%20') && !seen[0][1].includes('boat+'), 'the password stands in the address');
+    const { slug } = (await api('GET', '/api/artifacts')).find((a) => a.type === 'zip');
+    const opens = async () => (await fetch(`${server.base}/a/${slug}/`, { redirect: 'manual' })).status;
+    assert.equal((await api('GET', '/api/artifacts')).find((a) => a.slug === slug).visibility, 'password');
+
+    // Public first, then a newer one that is to be private: at no moment do the new files stand open.
+    await api('PATCH', `/api/artifacts/${slug}`, { visibility: 'public' });
+    assert.equal(await opens(), 200);
+    await page.evaluate(() => loadData(true));
+    seen.length = 0;
+    await send('Second', 'private');
+    await page.fill('#title', 'Paper boats, May');
+    await page.click('#publish');
+    await page.click('#dAsk [data-way=first]');
+    await done();
+    assert.deepEqual(seen.map(([method]) => method), ['PATCH', 'PUT', 'PATCH']);
+    const now = (await api('GET', '/api/artifacts')).find((a) => a.slug === slug);
+    assert.deepEqual([now.visibility, now.title], ['private', 'Paper boats, May']);
+    assert.notEqual(await opens(), 200);
+    await page.context().close();
+    await api('POST', `/api/artifacts/${slug}/trash`, {});
+  },
+
+  // What somebody typed survives a session that ended by itself, for that person only.
+  async drafts() {
+    // On a password server the page stays, so what was published or discarded must not come back.
+    const here = await open();
+    await signIn(here);
+    const again = async () => {
+      await endSession(here);
+      await here.fill('#lockUser', ADMIN.username);
+      await here.fill('#lockPass', ADMIN.password);
+      await here.click('#lockSubmit');
+      await here.waitForFunction(() => document.body.dataset.state === 'app' && S.loaded && DRAFTS.known);
+    };
+    await here.evaluate(() => openNew({ text: '# Published once' }));
+    await here.click('#publish');
+    await here.waitForSelector('#dDone [data-tcopy]');
+    await here.evaluate(() => document.getElementById('dDone').close());
+    await again();
+    assert.equal(await keptHere(here), '', 'a published draft came back');
+    await here.evaluate(() => openNew({ text: '# Let go' }));
+    await here.evaluate(() => document.getElementById('dNew').close());
+    await again();
+    await here.click('#draftBar [data-draft-discard]');
+    await here.click('#dAskOk');
+    await again();
+    assert.equal(await keptHere(here), '', 'a discarded draft came back');
+    await here.context().close();
+
+    const desk = await hostedDesk();
+    try {
+      const page = await open();
+      await page.goto(desk.app.base);
+      await throughAccount(page);
+      const secret = 'Draft words that must not be lost';
+      const paste = async (words) => {
+        await page.evaluate(() => openNew({}));
+        await page.click('#newForm input[name=src][value=paste]');
+        await page.fill('#content', words);
+      };
+      await paste('# ' + secret);
+      await page.context().clearCookies();
+      await page.click('#publish');
+      await page.waitForSelector('body[data-state=lock] #lockDraft:visible');
+      assert.ok(!(await page.locator('#lock').innerText()).includes(secret), 'the locked page shows the draft');
+      await throughAccount(page);
+      // Offered, and never put back by itself.
+      await page.waitForSelector('#draftBar [data-draft-resume]');
+      assert.equal(await page.inputValue('#content'), '');
+      await page.click('#draftBar [data-draft-resume]');
+      assert.equal(await page.inputValue('#content'), '# ' + secret);
+      await page.click('#publish');
+      await page.waitForSelector('#dDone [data-tcopy]');
+      assert.equal(await keptHere(page), '', 'the draft outlived its publishing');
+      assert.equal(await page.locator('#draftBar [data-draft]').count(), 0);
+      await page.evaluate(() => document.getElementById('dDone').close());
+
+      // The same for a new version.
+      const slug = await page.evaluate(() => S.items[0].slug);
+      await page.evaluate((s) => { newVersion(bySlug(s)); }, slug);
+      await page.click('#dAsk .paste summary');
+      await page.fill('#dAsk .paste textarea', '# A second version');
+      await endSession(page);
+      await throughAccount(page);
+      await page.click('#draftBar [data-draft-resume]');
+      await page.waitForFunction(() => document.querySelector('#dAsk[open] .paste textarea')?.value === '# A second version');
+      await page.click('#dAskOk');
+      await page.waitForFunction(() => !document.getElementById('dAsk').open);
+      assert.equal(await keptHere(page), '');
+
+      // Too large to keep: said at once, with a way to copy it.
+      await page.evaluate(() => openNew({}));
+      await page.click('#newForm input[name=src][value=paste]');
+      await page.evaluate(() => { const box = document.getElementById('content'); box.value = 'x'.repeat(12e6); box.dispatchEvent(new Event('input', { bubbles: true })); });
+      assert.ok(await page.isVisible('#contentCopy'), 'a text that was not kept is not said');
+      assert.equal(await keptHere(page), '');
+      await page.evaluate(() => { document.getElementById('content').value = ''; keepNew(); document.getElementById('dNew').close(); });
+
+      // Another account in this tab is shown nothing, and it goes.
+      await paste('# ' + secret);
+      await endSession(page);
+      desk.person = 'owner-2';
+      await throughAccount(page);
+      assert.equal(await keptHere(page), '');
+      assert.equal(await page.locator('#draftBar [data-draft]').count(), 0);
+      await page.evaluate(() => openNew({}));
+      assert.equal(await page.inputValue('#content'), '');
+
+      // Signing out leaves nothing.
+      await page.click('#newForm input[name=src][value=paste]');
+      await page.fill('#content', secret);
+      assert.ok((await keptHere(page)).includes(secret));
+      await page.evaluate(() => { document.getElementById('dNew').close(); signOutHere(); });
+      await page.waitForSelector('body[data-state=lock]');
+      await page.waitForLoadState();
+      assert.equal(await keptHere(page), '');
+      assert.ok(await page.locator('#lockDraft').isHidden());
+      await page.context().close();
+    } finally {
+      await desk.stop();
+    }
   },
 
   // A shared computer: the next person learns nothing from a session that ended.
@@ -179,6 +367,80 @@ const sections = {
     }
   },
 
+  // A reply that was lost must not turn a saved answer into "not sent" when the link ends.
+  async 'lost-reply'() {
+    for (const [slug, lost] of [['unheard', true], ['never-left', false]]) {
+      const made = await publish(slug, slug, { visibility: 'private' });
+      const link = await pin(made);
+      const page = await open({ viewport: PHONE });
+      await page.goto(link.url);
+      await page.click('#answerOpen');
+      await page.click('.choice[data-decision="needs-changes"]');
+      await page.fill('#answerNote', 'The second price is wrong');
+      if (lost) {
+        // The server stores it, and the reply never arrives.
+        await page.route('**/feedback', async (route) => { await route.fetch(); await route.abort(); });
+        await page.click('#answerSend');
+        await page.waitForSelector('#answerCopy:not([hidden])');
+      }
+      await api('DELETE', `/api/artifacts/${slug}/pins/${link.id}`);
+      await page.evaluate(() => dispatchEvent(new Event('focus')));
+      await page.waitForSelector('body.ended');
+      const says = await page.innerText('#kept');
+      assert.match(says, lost ? /may have arrived/ : /was not sent/);
+      if (lost) assert.doesNotMatch(says, /was not sent/);
+      // And after a reload, on the card the server sends.
+      await page.reload();
+      await page.waitForSelector('main[data-state=missing]');
+      assert.equal(await page.locator('#maybe').isVisible(), lost);
+      if (lost) assert.match(await page.inputValue('#maybeText'), /The second price is wrong/);
+      await page.context().close();
+    }
+  },
+
+  // The New file form says what a file needs, and offers only a place that holds something.
+  async 'no-room'() {
+    const small = await startServer({ ARTIFACTS_ADMIN_USERNAME: ADMIN.username, ARTIFACTS_ADMIN_PASSWORD: ADMIN.password, STORAGE_LIMIT_MB: '1' });
+    try {
+      const page = await open({ viewport: PHONE });
+      await page.goto(small.base);
+      await page.fill('#lockUser', ADMIN.username);
+      await page.fill('#lockPass', ADMIN.password);
+      await page.click('#lockSubmit');
+      await page.waitForFunction(() => document.body.dataset.state === 'app' && S.loaded);
+      const send = async (name, bytes) => {
+        await page.evaluate(() => openNew({}));
+        await page.setInputFiles('#fileIn', { name, mimeType: 'text/html', buffer: Buffer.from('<p>' + 'a'.repeat(bytes) + '</p>') });
+        await page.click('#publish');
+      };
+      await send('first.html', 300_000);
+      await page.waitForSelector('#dDone [data-tcopy]');
+      await page.evaluate(() => document.getElementById('dDone').close());
+      await send('second.html', 400_000);
+      await page.waitForSelector('#dNew[open] #roomWay:visible');
+      const says = await page.innerText('#fileErr');
+      assert.match(says, /needs .+ You have .+ free/);
+      assert.doesNotMatch(says, /Trash|versions/);
+      await page.context().close();
+    } finally {
+      await small.stop();
+    }
+  },
+
+  // A page that shows nothing is named once it is published; a page that might show something is not.
+  async 'blank-page'() {
+    const page = await open();
+    await signIn(page);
+    await page.evaluate(() => openNew({ text: '<!doctype html><title>White page</title><div id="root"></div>' }));
+    await page.click('#publish');
+    await page.waitForSelector('#dDone [data-tcopy]');
+    assert.match(await page.innerText('#tickets'), /looks empty/);
+    const doubts = ['<div id="root"></div><script src="app.js"></script>', '<img src="a.png">', '<body bgcolor="red"></body>', '<div style="height:9px;background:red"></div>',
+      '<style>body{background:url(a.png)}</style>', '<hr>', '<ul><li></li></ul>', '<form></form>', '<meta http-equiv="refresh" content="0;url=/">', '<p>Hi</p>'];
+    assert.deepEqual(await page.evaluate((all) => all.filter(looksBlank), doubts), []);
+    await page.context().close();
+  },
+
   // Opening Trash, and every restore, once read the whole list out.
   async trash() {
     for (const slug of ['old-menu', 'old-flyer']) { await publish(slug, slug); await api('POST', `/api/artifacts/${slug}/trash`, {}); }
@@ -200,6 +462,25 @@ const sections = {
     const names = await page.evaluate(() => [...document.querySelectorAll('#pinsHead ~ ul button')].map((b) => b.getAttribute('aria-label') || b.innerText.trim()));
     assert.equal(names.length, 8);
     assert.equal(new Set(names).size, names.length, names.join(' | '));
+    await page.context().close();
+  },
+
+  // With little height, the good news must leave the page usable and close with one press.
+  async cheer() {
+    const made = await publish('said-yes', 'Said yes', { visibility: 'private' });
+    await answer((await pin(made)).url, { decision: 'looks-good', name: 'Robin Client' });
+    const page = await open({ viewport: { width: 320, height: 256 } });
+    await signIn(page);
+    await page.waitForSelector('.cheer');
+    const covered = await page.evaluate(() => {
+      const card = document.querySelector('#items [data-s]');
+      card.scrollIntoView({ block: 'center' });
+      const r = card.getBoundingClientRect();
+      return !!document.elementFromPoint(r.left + r.width / 2, innerHeight / 2)?.closest('.cheer');
+    });
+    assert.ok(!covered, 'the news lies over the file');
+    await page.click('.cheer [aria-label=Dismiss]');
+    assert.equal(await page.locator('.cheer').count(), 0);
     await page.context().close();
   },
 

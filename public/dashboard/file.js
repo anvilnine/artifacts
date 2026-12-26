@@ -382,7 +382,7 @@ function statusHtml(a) {
   if (S.limits.mode === 'closed') return box('bad', 'You can still download this file.', download);
   // Just turned off here: this box is the message, so its button is the Undo and no toast repeats it.
   const just = FILE.justOff?.slug === a.slug && FILE.justOff;
-  if (a.disabled) return box('warn', 'Turned off. Its link shows nothing until you turn it on. You can still download the file.' + (just && just.pins ? ' ' + just.pins : ''), `<button class="btn sm" type="button" data-act="toggle">${just ? 'Undo' : 'Turn on'}</button>` + download, !just);
+  if (a.disabled) return box('warn', 'Turned off. Its link does not open until you turn it on. You can still download the file.' + (just && just.pins ? ' ' + just.pins : ''), `<button class="btn sm" type="button" data-act="toggle">${just ? 'Undo' : 'Turn on'}</button>` + download, !just);
   if (expired(a)) return box('warn', 'Remove the end date, or set a later one, to open the link again. You can still download the file.', `<button class="btn sm" type="button" data-act="end" data-ed="0">Remove the end date</button>` + download);
   const unsure = UNSURE_VERSIONS.get(versionKeyOf(a));
   if (unsure && !unsure.absent) return box('warn', 'We could not confirm your last version.', '<button class="btn sm" type="button" data-act="check-version">Check this version</button>');
@@ -683,8 +683,8 @@ function rareHtml(a) {
   const btn = (act, label, cls) => `<button class="btn sm${cls || ''}" type="button" data-act="${act}">${label}</button>`;
   return `<details class="panel rare"><summary>${ic('chev')}Turn off, rename or delete</summary>
     <ul class="rows">
-      ${row('Rename link', 'The address changes. The old one stops working.', btn('rename', 'Rename link'))}
-      ${row(a.disabled ? 'Turn on' : 'Turn off', a.disabled ? 'The link works again.' : 'Its link shows nothing until you turn it on.', btn('toggle', a.disabled ? 'Turn on' : 'Turn off'))}
+      ${row('Rename link', 'The address changes. The old one stops opening.', btn('rename', 'Rename link'))}
+      ${row(a.disabled ? 'Turn on' : 'Turn off', a.disabled ? 'The link works again.' : 'Its link will not open until you turn it on. ' + MAY_STILL(), btn('toggle', a.disabled ? 'Turn on' : 'Turn off'))}
       ${row('Duplicate', 'A second file with its own link.', btn('dup', 'Duplicate'))}
       ${row('Move to Trash', 'You can bring it back for 30 days.', btn('trash', 'Move to Trash'))}
       ${row('Delete for good', 'No way back after a few seconds.', btn('delete', 'Delete for good', ' btn-danger'))}
@@ -1006,7 +1006,7 @@ async function setAccess(a, vis) {
   // A choice that was not taken goes back, and the focus with it, also after the dialog's own return.
   const no = () => { repaintPart('access'); repaint(); setTimeout(() => qs('#vFile input[name=dVis]:checked')?.focus(), 30); };
   if (vis === 'public' && !(await confirmDlg('Make ' + nameOf(a) + ' public?', 'Anyone with the address can open it.' + (was === 'private' ? publicAgain([a]) : ''), 'Make public'))) return no();
-  if (vis === 'private' && was === 'password' && !(await confirmDlg('Stop using the password?', 'The address and password you sent stop working. Send those people a private link instead.', 'Make private'))) return no();
+  if (vis === 'private' && was === 'password' && !(await confirmDlg('Stop using the password?', 'The address and password you sent will stop opening the file. ' + MAY_STILL() + ' Send those people a private link instead.', 'Make private'))) return no();
   const toasted = (was === 'public' && vis === 'private') || (was === 'private' && vis === 'public');
   const r = await change(a, 'access', { visibility: vis }, false, toasted);
   if (r.ok) accessUndo?._done('dismiss');
@@ -1103,7 +1103,7 @@ function pinsEndText() {
   return pins.length ? ' This also ends ' + pinsCalled(pins) + ' for good.' : '';
 }
 async function changeLink(a) {
-  const body = 'These stop working now: every link you have sent, and every browser that already opened one.' + pinsEndText()
+  const body = 'Old links will stop opening. ' + MAY_STILL() + pinsEndText()
     + (a.visibility === 'password' ? ' The address and the password stay.' : ' The file stays, and you get a new link to send.');
   if (!(await confirmDlg('Change the link of ' + nameOf(a) + '?', body, 'Change link', true))) return;
   const r = await change(current() || a, 'access', { rotateToken: true });
@@ -1111,11 +1111,11 @@ async function changeLink(a) {
   // A file with an end date gets a link that lasts until then, which the change's own answer does not.
   // For a password file the answer is the plain address, which still asks for the password.
   const url = linkDaysFor(a) ? await mintLink(current() || a).catch(() => r.data.url) : r.data.url;
-  ask({ title: 'The link is new', body: a.visibility === 'password' ? 'Old links and browsers need the password again. The address still asks for it.' : 'The old links are dead. Send this one. It is not copied yet.', node: linkBox(a, url, copyMessage(a, url)), noOk: true, cancelText: 'Done' });
+  ask({ title: 'The link is new', body: a.visibility === 'password' ? 'Old links and browsers need the password again. The address still asks for it.' : 'The old links no longer open. Send this one. It is not copied yet.', node: linkBox(a, url, copyMessage(a, url)), noOk: true, cancelText: 'Done' });
 }
 async function renameSlug(a) {
   if (S.detailDirty) return toast('Save or clear what you typed first.', { error: true });
-  const v = await ask({ title: 'Rename the link of ' + nameOf(a) + '?', body: 'Every link already sent, printed or made into a QR code to ' + hostOf() + '/a/' + a.slug + ' stops working.' + pinsEndText(),
+  const v = await ask({ title: 'Rename the link of ' + nameOf(a) + '?', body: 'Every link already sent, printed or made into a QR code to ' + hostOf() + '/a/' + a.slug + ' will stop opening. ' + MAY_STILL() + pinsEndText(),
     input: { label: 'New end of the link', value: a.slug, mono: true, address: true, hint: hostOf() + '/a/…' }, okText: 'Rename link', danger: true,
     validate: async (x) => {
       const s = x.trim();
@@ -1125,7 +1125,7 @@ async function renameSlug(a) {
       await sendChanges([item], { patch: () => ({ slug: s }) });
       const r = item.result;
       if (r.ok) return '';
-      if (r.data.code === 'name_taken') return 'Another file has that address.';
+      if (r.data.code === 'name_taken') return 'Another file’s link already ends like that.';
       if (r.data.code === 'changed_elsewhere') { await loadData(); return 'This file was changed somewhere else. Close this and look, then try again.'; }
       return errText(r, 'Could not rename the link');
     } });
@@ -1140,7 +1140,7 @@ async function renameSlug(a) {
   toast('The address is now /a/' + s + '.');
 }
 async function deleteFile(a) {
-  if (!(await confirmDlg('Delete ' + nameOf(a) + ' for good?', 'The link stops working for everyone and the file is removed' + (Array.isArray(FILE.pins) && FILE.pins.length ? ', with ' + pinsCalled(FILE.pins) : '') + '. You can undo for a few seconds.', 'Delete for good', true))) return;
+  if (!(await confirmDlg('Delete ' + nameOf(a) + ' for good?', 'The link stops opening for everyone and the file is removed' + (Array.isArray(FILE.pins) && FILE.pins.length ? ', with ' + pinsCalled(FILE.pins) : '') + '. ' + MAY_STILL() + ' You can undo for a few seconds.', 'Delete for good', true))) return;
   S.detailDirty = false;
   const back = a.project ? projHash(a.project) : '#library';
   const row = deleteLater([a]);
@@ -1223,24 +1223,6 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     box.className = 'nv-split';
   }
   const paste = qs('.paste textarea', box);
-  // What was typed is kept in this tab until it is published, also through a reload or a new sign-in.
-  const draftKey = 'dk-newtext:' + a.slug + ':' + (a.createdAt || '');
-  const draft = (value) => {
-    try {
-      if (value === undefined) return sessionStorage.getItem(draftKey) || '';
-      value.trim() ? sessionStorage.setItem(draftKey, value) : sessionStorage.removeItem(draftKey);
-    } catch {}
-    return '';
-  };
-  const kept = paste ? draft() : '';
-  if (kept) {
-    const line = document.createElement('p');
-    line.className = 'resume';
-    line.innerHTML = '<span>Text you typed last time is still here.</span><button class="btn sm" type="button">Resume</button>';
-    qs('.paste', box).before(line);
-    qs('button', line).addEventListener('click', () => { line.remove(); paste.value = kept; paste.closest('details').open = true; paste.focus(); });
-  }
-  paste?.addEventListener('input', () => { qs('.resume', box)?.remove(); draft(paste.value); });
   const input = qs('input[type=file]', box), picked = qs('.picked', box), drop = qs('.drop', box);
   const notes = app ? qs('textarea', box) : null;
   const conflict = qs('.changed', box), unconfirmed = qs('.unconfirmed', box), progress = qs('.progress', box);
@@ -1248,6 +1230,45 @@ async function newVersion(a, dropped, to, asked, compare, check) {
   if (guard) qs('.kept', box).before(guard.el);
   if (zip) qs('.kept', box).before(notKeptBox(a));
   let file = null, pick = 0;
+  // What was typed is kept in this tab until it is published, also through a reload or a new sign-in
+  // (drafts.js). `held` is what was kept last time and has not been put back.
+  const draftId = versionDraftId(a);
+  let held = readDraft(draftId), line = null;
+  const unkeptLine = document.createElement('p');
+  unkeptLine.className = 'unkept';
+  unkeptLine.setAttribute('role', 'status');
+  unkeptLine.hidden = true;
+  unkeptLine.innerHTML = '<span></span><button class="btn sm" type="button">Copy text</button>';
+  qs('.kept', box).before(unkeptLine);
+  qs('button', unkeptLine).addEventListener('click', (e) => copyInto(e.currentTarget, UNKEPT.get(draftId), 'Copy text'));
+  const keep = () => {
+    const text = paste?.value.trim() ? paste.value : held?.text || '';
+    const said = notes?.value.trim() ? notes.value : held?.notes || '';
+    const fileName = file?.name || held?.fileName || '';
+    if (text || said || fileName) keepDraft(draftId, { kind: 'version', slug: a.slug, createdAt: a.createdAt, name: titleOf(a), text, notes: said, fileName });
+    else dropDraft(draftId);
+    unkeptLine.hidden = !UNKEPT.has(draftId);
+    if (!unkeptLine.hidden) qs('span', unkeptLine).textContent = unkeptSays(UNKEPT.get(draftId));
+  };
+  const letGo = () => { held = null; line?.remove(); line = null; };
+  let resume = null;
+  if (held && (held.text || held.notes || held.fileName)) {
+    const words = [held.text ? 'Text you typed last time is still here.' : held.notes ? 'Release notes you typed last time are still here.' : '', held.fileName ? 'Choose ' + held.fileName + ' again.' : ''].filter(Boolean).join(' ');
+    line = document.createElement('p');
+    line.className = 'resume';
+    line.innerHTML = `<span>${esc(words)}</span><span class="resume-acts">${held.text || held.notes ? '<button class="btn sm" type="button" data-resume>Resume</button>' : ''}<button class="btn sm btn-ghost" type="button" data-discard>Discard</button></span>`;
+    (qs('.paste', box) || qs('.kept', box)).before(line);
+    resume = qs('[data-resume]', line) && (() => {
+      const d = held;
+      letGo();
+      if (paste && d.text) { paste.value = d.text; paste.closest('details').open = true; paste.focus(); }
+      if (notes && d.notes) { notes.value = d.notes; notes.focus(); }
+      keep();
+    });
+    qs('[data-resume]', line)?.addEventListener('click', resume);
+    qs('[data-discard]', line).addEventListener('click', () => { letGo(); keep(); (qs('input[type=file]', box) || paste).focus(); });
+  }
+  for (const field of [paste, notes]) field?.addEventListener('input', () => { letGo(); keep(); });
   const take = (next) => {
     const mine = ++pick; // a later choice wins over a photo still being read
     if (next && needsJpeg(next)) {
@@ -1261,6 +1282,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     picked.textContent = file ? file.name + ' ·\u00a0' + bytesText(file.size) : '';
     if (guard) guard.set(file ? extOf(file.name) : '');
     $('dAskErr').textContent = file ? wrongFile(a, file) : '';
+    if (file && !wrongFile(a, file)) keep();
   };
   input.addEventListener('change', () => take(input.files[0]));
   for (const ev of ['dragenter', 'dragover']) drop.addEventListener(ev, (e) => { if (!hasFiles(e)) return; e.preventDefault(); drop.classList.add('over'); });
@@ -1317,10 +1339,10 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     $('dAskOk').textContent = 'Replace it with mine';
     $('dAskErr').textContent = '';
   });
-  let result = null;
+  let result = null, blank = false;
   // Why nothing more can be said or sent now, or '' with `result` when the version is live.
   const confirmed = (found) => {
-    if (found.ok) { hold(null); draft(''); result = found; return ''; }
+    if (found.ok) { hold(null); dropDraft(draftId); result = found; return ''; }
     if (found.changed) return changed();
     if (found.data.code === 'upload_running') return 'It is still uploading. Check again in a moment.';
     if (found.unreachable) return UNCONFIRMED + ' There is still no connection.';
@@ -1360,6 +1382,8 @@ async function newVersion(a, dropped, to, asked, compare, check) {
       if (await loadData(true)) was = bySlug(a.slug)?.contentUpdatedAt ?? was;
     }
     const press = sent || { id: newUploadId(), key, slug: a.slug, revision, replacing: { was, createdAt } };
+    keep();
+    changeDraft(draftId, { sent: true });
     press.after = app ? (r) => sendNotes(r, r.data.slug, releaseNotes) : undefined;
     const headers = { 'X-Upload-Id': press.id };
     // What the page said about the version before would read as said about this one.
@@ -1379,13 +1403,16 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     } else {
       const content = !file ? typed : await file.text();
       const body = { content, type: file ? TYPE_BY_EXT[extOf(file.name)] : a.type };
+      blank = body.type === 'html' && looksBlank(content);
       // `null` says the stored file is missing and this repairs it.
       if (press.revision !== undefined) body.expectedRevision = press.revision;
       r = await sendJson('PUT', fileApi(a), body, onProgress, headers);
     }
     progress.textContent = '';
+    // Only an upload that got no answer may have arrived.
+    if (!heard(r).unsure && r.data.code !== 'upload_running') changeDraft(draftId, { sent: false });
     if (r.ok && r.data.newer) return changed();
-    if (r.ok) { hold(null); draft(''); result = r; if (app) await sendNotes(r, a.slug, releaseNotes); return ''; }
+    if (r.ok) { hold(null); dropDraft(draftId); result = r; if (app) await sendNotes(r, a.slug, releaseNotes); return ''; }
     if (heard(r).unsure || r.data.code === 'upload_running') {
       hold(press);
       setTimeout(() => { $('dAskErr').textContent = ''; qs('button', unconfirmed).focus(); });
@@ -1404,18 +1431,26 @@ async function newVersion(a, dropped, to, asked, compare, check) {
   // Once the dialog is up, so its opening does not clear what this says about the file.
   if (dropped) take(dropped);
   if (check && sent) qs('button', unconfirmed).click();
+  // Asked for from the line under the library: put back, once the dialog has placed its focus.
+  if (S.resumeDraft === draftId && resume) setTimeout(resume, 60);
+  S.resumeDraft = '';
   if (compare) {
     block('<b>The live file changed.</b> We couldn’t confirm your version.');
     qs('button', conflict).click();
   }
   const ok = await answer;
   $('dAskOk').disabled = false;
+  // A file chosen and then cancelled, with nothing typed, leaves no draft.
+  if (ok === null && file && !sent && document.body.dataset.state === 'app') {
+    const d = rawDraft(draftId);
+    if (d && !d.text && !d.notes) dropDraft(draftId);
+  }
   if (ok === null || !result) { if ((waiting || sent) && document.body.dataset.state === 'app') await reloadFile(); return; }
   // The closing dialog would give focus back to the answer, far down the page, and it can do so
   // after the result has taken it.
   if (asked) opener.delete($('dAsk'));
   const said = result.found ? 'Your version is live.' : app ? 'New build' + (result.data.app && result.data.app.version ? ' ' + result.data.app.version : '') + ' is live at the same link.' : 'New version is live at the same link.';
-  const note = [file?.said, result.data.note].filter(Boolean).join(' ');
+  const note = [file?.said, result.data.note, blank && BLANK_SAYS].filter(Boolean).join(' ');
   await published(result.data.slug || a.slug, said, result.warn, { ...result.data, note }, asked, result.found);
   return true;
 }
@@ -1834,7 +1869,7 @@ async function pinChange(a, id, what) {
     return r.ok ? after(pin.feedback ? 'Answers stopped for ' + called + '.' : Called + ' takes answers again.') : toast('Could not change that. The link is as it was. Press again.', { error: true });
   }
   const shows = pin.name ? 'It shows the version of ' + pinTimeFmt.format(new Date(pin.savedAt)) + ' and was made ' + pinTimeFmt.format(new Date(pin.createdAt)) + '. ' : pinLabel(pin, FILE.pins) + '. ';
-  if (!(await confirmDlg(pin.name ? 'End ' + called + '?' : pin.feedback ? 'End this review link?' : 'End this saved copy?', shows + 'Its link stops working, also in tabs that have it open. This cannot be undone.', 'End it', true))) return;
+  if (!(await confirmDlg(pin.name ? 'End ' + called + '?' : pin.feedback ? 'End this review link?' : 'End this saved copy?', shows + 'Its link will stop opening. ' + MAY_STILL('it') + ' This cannot be undone.', 'End it', true))) return;
   const r = await api('DELETE', url);
   return r.ok ? after(Called + ' has ended.') : toast('Could not end it. The link still works. Press again.', { error: true });
 }
@@ -2162,7 +2197,7 @@ async function openDuplicate(a) {
       if (s) { if (!SLUG_RE.test(s)) return 'End the link with 3 to 64 lowercase letters, numbers and dashes.'; body.slug = s; }
       if (vis === 'password') { const pw = qs('[data-k=password]', box).value; if (!pw) return 'Set a password for the copy.'; body.password = pw; }
       const r = await api('POST', '/api/artifacts/' + encodeURIComponent(a.slug) + '/duplicate', body);
-      if (!r.ok) return r.data.code === 'name_taken' ? 'Another file has that address.' : errText(r, 'Could not copy');
+      if (!r.ok) return r.data.code === 'name_taken' ? 'Another file’s link already ends like that.' : errText(r, 'Could not copy');
       result = r.data;
       return '';
     } });

@@ -8,6 +8,9 @@
 <title>{{DOC_TITLE}}</title>{{FAVICON}}
 <style>
 {{PAGE_CSS}}
+#maybe { margin: 20px 0; }
+#maybe p { margin: 8px 0; }
+#maybe textarea { display: block; width: 100%; box-sizing: border-box; margin-bottom: 12px; padding: 12px; border: 1.5px solid var(--edge); border-radius: 10px; background: var(--raised); color: var(--ink); font: 400 1rem/1.45 var(--sans); resize: vertical; }
 </style>
 </head>
 <body>
@@ -16,6 +19,12 @@
     {{SENDER}}
     <h1>{{HEADING}}</h1>
     <p class="lead">{{MESSAGE}}</p>
+    <div id="maybe" hidden>
+      <p><strong id="maybeSays"></strong></p>
+      <textarea id="maybeText" rows="5" readonly dir="auto" aria-labelledby="maybeSays" hidden></textarea>
+      <button class="act quiet" id="maybeCopy" type="button" hidden>Copy it</button>
+      <p role="status" id="maybeStatus"></p>
+    </div>
     <button class="act quiet" id="back" type="button" hidden>Go back</button>{{FOOTER}}
   </main>
   </div>
@@ -24,6 +33,31 @@
       var theme = localStorage.getItem('artifactTheme');
       if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
     } catch (e) {}
+    // An answer sent from a review link and never confirmed may be there (pin-feedback.html). The words
+    // are still in the tab that sent them.
+    (function () {
+      var waits, draft;
+      try {
+        waits = localStorage.getItem('dk-unconfirmed:' + location.pathname);
+        draft = JSON.parse(sessionStorage.getItem('dk-answer:' + location.pathname));
+      } catch (e) {}
+      if (!waits) return;
+      var choice = draft && { 'looks-good': 'Looks good', 'needs-changes': 'Needs changes' }[draft.decision];
+      var text = [choice, draft && draft.note && draft.note.trim()].filter(Boolean).join('\n\n');
+      var field = document.getElementById('maybeText'), copy = document.getElementById('maybeCopy'), status = document.getElementById('maybeStatus');
+      document.getElementById('maybeSays').textContent = 'Your answer may have arrived. ' + (text ? 'Copy it and check with the sender.' : 'Check with the sender.');
+      document.getElementById('maybe').hidden = false;
+      if (!text) return;
+      field.value = text;
+      field.hidden = copy.hidden = false;
+      copy.addEventListener('click', function () {
+        field.focus();
+        field.select();
+        var done = document.execCommand('copy');
+        copy.focus();
+        status.textContent = done ? 'Copied.' : 'This browser blocked the copy. Select the text and copy it yourself.';
+      });
+    })();
     // Only when there is somewhere to go back to: a link opened from a chat usually has nowhere.
     if (history.length > 1) {
       var back = document.getElementById('back');

@@ -192,7 +192,7 @@ const whoShort = (a) => esc(whoText(a)).replace(/^(No one|Private|With password|
 const whoIcon = (a) => (shut(a) ? 'off' : a.visibility === 'private' ? 'lock' : a.visibility === 'password' ? 'key' : 'globe');
 function markOf(a) {
   if (expired(a)) return { tone: 'bad', icon: 'hourglass', text: 'Ended', title: 'Ended ' + fmtDate(a.expiresAt) };
-  if (a.disabled) return { tone: 'bad', icon: 'off', text: 'Turned off', title: 'Turned off. Its link shows nothing.' };
+  if (a.disabled) return { tone: 'bad', icon: 'off', text: 'Turned off', title: 'Turned off. Its link does not open.' };
   if (a.shows === false) return { tone: 'bad', icon: 'off', text: 'Cannot be shown', title: a.problem };
   if (linkEnding(a)) return { tone: 'warn', icon: 'hourglass', text: 'Link ends ' + shortDay(ts(a.linkEndsAt)), title: 'A link you sent ends ' + fmtDate(a.linkEndsAt) };
   if (expiring(a)) return { tone: 'warn', icon: 'hourglass', text: 'File ends in ' + timeLeft(a.expiresAt), title: 'File ends ' + fmtDate(a.expiresAt) };
@@ -770,11 +770,11 @@ function notesLink(a) {
 function yesLink(a) {
   const older = ts(a.yes.savedAt) < ts(a.contentUpdatedAt || a.updatedAt);
   const at = new Date(a.yes.savedAt);
-  const words = !older ? 'Said yes' : 'Yes to ' + (dayOf(at) === dayOf(new Date()) ? clockFmt.format(at) : fmtDate(a.yes.savedAt)) + ' version';
+  const words = !older ? 'Said yes' : 'Yes to ' + (dayOf(at) === dayOf(new Date()) ? clockFmt.format(at) : fmtDate(a.yes.savedAt));
   const by = a.yes.by ? '\u2068' + a.yes.by + '\u2069' : '';
   const who = by && S.route.name === 'answers' ? `<span class="by">${esc(by)}:</span>` : '';
   const says = (by || 'Your client') + ' said yes to ' + (older ? versionFrom(a.yes.savedAt) + ' of ' : '') + nameOf(a);
-  return `<a tabindex="-1" class="notes yes${older ? ' older' : ''}${unreadOf(a) ? ' unread' : ''}" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${esc(says)}">${ic('check')}${who}<span class="word">${esc(words)}</span></a>`;
+  return `<a tabindex="-1" class="notes yes${older ? ' older' : ''}${unreadOf(a) ? ' unread' : ''}" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${esc(says)}">${ic('check')}${who}<span class="word">${esc(words)}${older ? '<span class="of"> version</span>' : ''}</span></a>`;
 }
 // The file page moves focus to its list of answers.
 addEventListener('click', (e) => { const link = e.target.closest?.('[data-notes]'); if (link) S.showFeedback = link.dataset.notes; });
@@ -1650,7 +1650,7 @@ async function bulkTag() {
 const bulkToggle = () => { const list = selected(); return list.every((a) => a.disabled) ? turnOn(list) : turnOff(list); };
 async function bulkDelete() {
   const list = selected();
-  if (!(await confirmDlg('Delete ' + fileNames(list) + ' for good?', 'Their links stop working for everyone. They do not go to Trash. You have a few seconds to undo.', 'Delete for good', true))) return;
+  if (!(await confirmDlg('Delete ' + fileNames(list) + ' for good?', 'Their links stop opening for everyone. ' + MAY_STILL('one') + ' They do not go to Trash. You have a few seconds to undo.', 'Delete for good', true))) return;
   clearSelection();
   // The bar goes away under the keyboard: focus moves to Undo, which holds the timer while it
   // has focus, so a keyboard user can take it back.

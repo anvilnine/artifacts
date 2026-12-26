@@ -15,6 +15,7 @@
     <p class="count" id="answerCount" hidden></p>
     <label for="answerName">Your name (optional)</label>
     <input id="answerName" type="text" maxlength="60" autocomplete="name" dir="auto">
+    <p class="hint both" id="answerBoth" hidden>Your earlier answer stays too. If this is urgent, tell the person who sent this directly.</p>
     <div class="send-row">
       <button class="main-btn" id="answerSend" type="submit">Send answer</button>
       <p class="send-state" id="answerState" role="status"></p>
@@ -31,8 +32,9 @@
     <div class="sent-acts">
       <button class="line-btn" id="receiptCopy" type="button">Copy my answer</button>
       <button class="line-btn" id="answerDone" type="button">Close</button>
-      <button class="act" id="answerAgain" type="button">Send another</button>
+      <button class="act" id="answerAgain" type="button" aria-describedby="sentBoth">Send another</button>
     </div>
+    <p class="both" id="sentBoth">If you send another, both answers stay. If it is urgent, tell the person who sent this directly.</p>
   </div>
 </aside>
 <noscript><style>#answerOpen { display: none !important; }</style></noscript>
@@ -84,6 +86,8 @@
   .field-error:empty { margin: 0; padding: 0; }
   .count { margin: var(--s1) 0 0; font-size: .8125rem; color: var(--muted); text-align: right; }
   .hint { margin: 0 0 var(--s3); font-size: .8125rem; line-height: 1.45; color: var(--muted); }
+  .hint.both { margin: var(--s3) 0 0; }
+  .sent .both { margin-top: var(--s3); font-size: .8125rem; line-height: 1.45; }
   /* Send stays at the foot of the sheet, whatever the height left by a keyboard or large text. */
   .send-row { position: sticky; bottom: 0; display: flex; flex-direction: column; margin-top: var(--s2); padding: var(--s2) 0 max(var(--s3), env(safe-area-inset-bottom)); background: var(--paper); }
   /* While a phone keyboard is up there is little room, and the sheet takes all of it. */
@@ -135,6 +139,24 @@
     choices.forEach(c => c.setAttribute('aria-pressed', String(c.dataset.decision === value)));
     noteLabel.textContent = ASKS[value] || 'In your words';
   };
+  // Sent and not yet confirmed: this browser remembers it until it is, so that a link that ends does not
+  // say "not sent" of an answer that may be there. None of the words are in it, only a mark for each.
+  const waitingKey = 'dk-unconfirmed:' + location.pathname;
+  const markOf = answer => {
+    let h = 2166136261;
+    for (const c of JSON.stringify([answer.decision, answer.note.trim(), answer.name.trim()])) h = Math.imul(h ^ c.codePointAt(0), 16777619);
+    return (h >>> 0).toString(36);
+  };
+  const waiting = () => { try { return JSON.parse(stored('localStorage', waitingKey)) || []; } catch { return []; } };
+  const wait = marks => store('localStorage', waitingKey, marks.length ? JSON.stringify(marks) : null);
+  const current = () => ({ note: note.value, decision: decision(), name: name.value.trim() });
+  // Asked by the page that says the link ended: 'same' when what is here may have arrived, 'other'
+  // when something else was sent, '' when nothing waits.
+  form.maybe = () => {
+    const marks = waiting(), here = current();
+    return !marks.length ? '' : marks.includes(markOf(here)) || !(here.note.trim() || here.decision) ? 'same' : 'other';
+  };
+  const UNHEARD = 'We could not confirm that it arrived.';
   let sending = false;
   // What the reader can keep: the work, which version of it, and what they said. No address.
   const receipt = $('receiptCopy');
@@ -161,7 +183,7 @@
     copy.hidden = true;
   }
   function marked() {
-    $('answered').hidden = false;
+    $('answered').hidden = $('answerBoth').hidden = false;
     open.textContent = 'Send another';
     open.classList.replace('main-btn', 'line-btn');
   }
@@ -206,6 +228,7 @@
     if (draft) { note.value = draft.note || ''; name.value = draft.name || ''; choose(draft.decision); measure(); }
   } catch {}
   if (stored('localStorage', sentKey)) marked();
+  if (waiting().includes(markOf(current()))) state.textContent = UNHEARD + ' Send it again: it will not be stored twice.';
 
   open.addEventListener('click', () => {
     if (!panel.hidden) return show(false);
@@ -281,7 +304,7 @@
     e.preventDefault();
     if (sending) return;
     calm();
-    const mine = { note: note.value, decision: decision(), name: name.value.trim() };
+    const mine = current();
     const length = mine.note.trim().length;
     if (!length && !mine.decision) return fail('Write something, or choose Looks good or Needs changes.');
     if (length > LIMIT) return fail('Your answer is ' + (length - LIMIT) + ' characters too long.');
@@ -293,6 +316,9 @@
       state.textContent = message;
       copy.hidden = !offerCopy || !said();
     };
+    // `before`: an earlier try of these words got no answer, so no refusal may call them unsent.
+    const mark = markOf(mine), before = waiting().includes(mark), offline = navigator.onLine === false;
+    const refused = () => { if (!before) wait(waiting().filter(m => m !== mark)); };
     let asked = false, timer;
     try {
       // A timer, not AbortSignal.timeout, which older phones do not have.
@@ -303,8 +329,11 @@
         body: JSON.stringify(mine), signal: stop.signal,
       });
       asked = true;
+      // Written before the reply, so a page that is closed now still remembers.
+      if (!offline && !before) wait([...waiting(), mark]);
       const r = await reply;
       if (r.ok) {
+        wait([]);
         store('localStorage', sentKey, '1');
         marked();
         // Something typed while it was on its way stays in the form.
@@ -326,21 +355,32 @@
         return;
       }
       const body = await r.json().catch(() => ({}));
-      if (r.status === 400 && body.error) fail(body.error);
+      const SHARED = ' Copy your answer and send it to the person who shared this link.';
+      const CHECK = ' Copy it and check with the person who shared this link.';
+      if (r.status === 400 && body.error) { refused(); fail(body.error); }
       else if (r.status === 404) {
-        refuse('Not sent. This link has ended.', true);
+        refused();
+        refuse(before ? 'This link has ended. Your answer may have arrived. Copy it and check with the sender.' : 'Not sent. This link has ended.', true);
         dispatchEvent(new Event('focus')); // The access check closes the copy and hands the note back.
-      } else if (body.code === 'reload_needed') refuse('Not sent. Reload this page, then send again. Your answer is kept.', true);
-      else if (r.status === 429) refuse('Not sent. Too many answers at once. Wait a minute, then send again.');
-      else if (r.status === 409) refuse('Not sent. There is no room for more answers here. Copy your answer and send it to the person who shared this link.', true);
-      else if (r.status === 403) refuse('Not sent. This link is not taking answers now. Copy your answer and send it to the person who shared this link.', true);
-      else throw new Error('unknown result');
+      } else if (body.code === 'reload_needed') {
+        refused();
+        refuse(before ? UNHEARD + ' Reload this page, then send again: it will not be stored twice.' : 'Not sent. Reload this page, then send again. Your answer is kept.', true);
+      } else if (r.status === 429) {
+        refused();
+        refuse(before ? UNHEARD + ' Wait a minute, then send again: it will not be stored twice.' : 'Not sent. Too many answers at once. Wait a minute, then send again.');
+      } else if (r.status === 409) {
+        refused();
+        refuse(before ? 'Your answer may have arrived. There is no room for more answers here.' + CHECK : 'Not sent. There is no room for more answers here.' + SHARED, true);
+      } else if (r.status === 403) {
+        refused();
+        refuse(before ? 'Your answer may have arrived. This link is not taking answers now.' + CHECK : 'Not sent. This link is not taking answers now.' + SHARED, true);
+      } else throw new Error('unknown result');
     } catch {
       refuse(!asked
         ? 'Your answer wasn’t sent. Copy it and send it to the person who shared this page.'
-        : navigator.onLine === false
+        : offline && !before
           ? 'Not sent. You are offline. Your answer is kept here. Send it when you are back.'
-          : 'We could not confirm that it arrived. Your answer is still here. Send it again: it will not be stored twice.', true);
+          : UNHEARD + ' Your answer is still here. Send it again: it will not be stored twice.', true);
     } finally {
       clearTimeout(timer);
       sending = false;

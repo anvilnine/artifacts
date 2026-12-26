@@ -30,6 +30,7 @@ function showLock(msg) {
   closeMenu(true);
   document.body.dataset.state = 'lock';
   forgetSaid();
+  hideDrafts();
   $('lockRetry').hidden = true;
   $('lockForm').hidden = $('lockFoot').hidden = false;
   document.title = (SETUP ? 'Set up' : 'Sign in') + ' · ' + PRODUCT;
@@ -96,6 +97,8 @@ guardSubmit($('lockForm'), async () => {
     return $('lockPass').focus();
   }
   CSRF = d.csrf || '';
+  // Someone else than before: what was waiting in this page is not theirs.
+  if (S.user !== (d.username || username)) forgetUploads();
   S.user = d.username || username;
   store.set('dk-user', S.user);
   SETUP = false;
@@ -125,6 +128,7 @@ async function showApp() {
   arrive();
   openOnlyAnswer();
   resumeRun();
+  offerDrafts();
 }
 // The cards are drawn: the fonts that waited for them may come (index.html, base.css).
 function laterFonts() {

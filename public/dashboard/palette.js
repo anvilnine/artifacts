@@ -874,8 +874,9 @@ function accessView(files) {
     rows: (text, words) => [{ title: '', items: matching(words, [
       option('private', 'Private', 'lock', 'Only people you send a private link to', async () => {
         if (same('private')) return pop();
-        const body = now.includes('password') ? 'The address and password you sent stop working. Send those people a private link instead.'
-          : 'The plain address stops opening. Send a private link to the people who need ' + (one ? 'it' : 'them') + '.';
+        const still = ' ' + MAY_STILL(one ? 'the file' : 'one');
+        const body = now.includes('password') ? 'The address and password you sent will stop opening ' + (one ? 'the file' : 'the files') + '.' + still + ' Send those people a private link instead.'
+          : 'The plain address will stop opening.' + still + ' Send a private link to the people who need ' + (one ? 'it' : 'them') + '.';
         if (await askFirst({ title: 'Make ' + namesOf(files) + ' private?', body, ok: 'Make private', files })) set('private');
       }),
       option('password', 'Password', 'key', 'Anyone with the address and the password', async () => {
@@ -942,7 +943,7 @@ async function askUnlessPinned(files, question) {
 }
 async function turnFilesOff(files) {
   const on = files.filter((a) => !a.disabled), one = on.length === 1;
-  if (await askUnlessPinned(on, { title: 'Turn off ' + namesOf(on) + '?', body: (one ? 'Its link shows' : 'Their links show') + ' nothing until you turn ' + (one ? 'it' : 'them') + ' on. Nothing is deleted.', ok: 'Turn off', files: on })) await finish(turnOff(fresh(on)));
+  if (await askUnlessPinned(on, { title: 'Turn off ' + namesOf(on) + '?', body: (one ? 'Its link will' : 'Their links will') + ' not open until you turn ' + (one ? 'it' : 'them') + ' on. ' + MAY_STILL(one ? 'the file' : 'one') + ' Nothing is deleted.', ok: 'Turn off', files: on })) await finish(turnOff(fresh(on)));
 }
 async function turnFilesOn(files) {
   const off = files.filter((a) => a.disabled), a = off[0];
@@ -955,7 +956,7 @@ async function newLink(a) {
   const still = guard();
   const { pins } = await withPins([a]);
   if (!still()) return;
-  const body = 'These stop working now: every link you have sent, and every browser that already opened one.'
+  const body = 'Old links will stop opening. ' + MAY_STILL()
     + (pins.length ? ' This also ends ' + pinsCalled(pins) + ' for good.' : '')
     + (a.visibility === 'password' ? ' The address and the password stay.' : ' The file stays, and you get a new link to send.');
   if (!await askFirst({ title: 'Change the link of ' + nameOf(a) + '?', body, ok: 'Change link' })) return;
@@ -969,13 +970,13 @@ async function newLink(a) {
   renderAll();
   const now = bySlug(a.slug) || a;
   delete now.rotateToken;
-  const said = 'The link is new and the old ones are dead. ' + liveWords(now) + ' gives you the new one.';
+  const said = 'The link is new and the old ones no longer open. ' + liveWords(now) + ' gives you the new one.';
   if (after()) replace(fileView(now, said));
   else toast(said);
 }
 async function trashThem(files) {
   const one = files.length === 1;
-  const body = (one ? 'Its link stops' : 'Their links stop') + ' working now. Trash keeps ' + (one ? 'it' : 'them') + ' for 30 days.'
+  const body = (one ? 'Its link stops' : 'Their links stop') + ' opening. ' + MAY_STILL(one ? 'the file' : 'one') + ' Trash keeps ' + (one ? 'it' : 'them') + ' for 30 days.'
     + (files.some((a) => a.visibility === 'private') ? ' Undo within 10 minutes keeps the private links you sent. After that they stay dead.' : '')
     + (files.some((a) => S.detailDirty && S.route.slug === a.slug) ? ' Your unsaved changes on its page are lost.' : '');
   if (!await askUnlessPinned(files, { title: 'Move ' + namesOf(files) + ' to Trash?', body, ok: 'Move to Trash', files })) return;
@@ -1243,7 +1244,7 @@ async function send(specs) {
   if (failure) {
     if ($('dDone').open) $('dDone').close();
     if (failure.cancelled) return 'Not published.';
-    return failure.data.code === 'name_taken' ? 'Another file has that address.' : 'Not published. ' + errText(failure, 'The server did not answer');
+    return failure.data.code === 'name_taken' ? 'Another file’s link already ends like that.' : 'Not published. ' + errText(failure, 'The server did not answer');
   }
   // The result stays; this closes under it, and focus later goes where it came from.
   const stayed = still();
@@ -1281,18 +1282,28 @@ function publish({ files, text }) {
   picker.onchange = async () => { if (picker.files.length) { chosen = await readyPictures([...picker.files]); drawFiles(); picker.form?.dispatchEvent(new Event('input')); } };
   drawFiles();
   const byText = () => !chosen;
-  push(form({
+  // Text typed here is kept as it is in the New file form (drafts.js), and goes when this is closed.
+  const draft = newDraftId();
+  const keep = (v) => {
+    if (document.body.dataset.state !== 'app') return;
+    if (!chosen && v.text.trim()) keepDraft(draft, { kind: 'new', src: 'paste', type: detectType(v.text) || 'md', content: v.text, title: v.title.trim(), project: v.project, vis: v.visibility });
+    else dropDraft(draft);
+  };
+  const view = form({
     name: 'publish', title: files ? 'Publish ' + (files.length === 1 ? files[0].name : count(files.length, 'file')) : 'New file', ok: 'Publish and copy link', focus: files || text ? 'submit' : 'text',
     fields: [
       { node: wrap },
-      { name: 'text', label: 'Or paste text', type: 'textarea', value: text || '', placeholder: 'Markdown, HTML or a React component', when: byText, live: (v) => v.text.trim() ? 'Looks like ' + (TYPES[detectType(v.text) || 'md']) + '.' : '' },
+      { name: 'text', label: 'Or paste text', type: 'textarea', value: text || '', placeholder: 'Markdown, HTML or a React component', when: byText, live: (v) => {
+        keep(v);
+        return UNKEPT.has(draft) ? unkeptSays(v.text) : v.text.trim() ? 'Looks like ' + (TYPES[detectType(v.text) || 'md']) + '.' : '';
+      } },
       { name: 'title', label: 'Title (optional)', max: 200, placeholder: (text && guessTitle(kind(), text)) || 'Taken from the file', when: () => byText() || chosen.length === 1 },
       { name: 'project', label: 'Project', type: 'select', value: currentProject(), options: [['', 'No project'], ...allPaths().map((p) => [p, projectName(p)])], live: (v) => widens([v], v.project) },
       { name: 'visibility', label: 'Who can open it', type: 'seg', value: 'private', options: [['private', 'Private', 'lock'], ['password', 'Password', 'key'], ['public', 'Public', 'globe']] },
       { name: 'password', label: 'Password', type: 'password', when: (v) => v.visibility === 'password' },
     ],
     // Tags, an end date, an address of its own: the New file dialog, with what is here already.
-    extra: { label: 'More options', run: (v) => { dialog.close(); openNew({ files: chosen, text: chosen ? undefined : v.text || undefined, project: v.project }); } },
+    extra: { label: 'More options', run: (v) => { dropDraft(draft); dialog.close(); openNew({ files: chosen, text: chosen ? undefined : v.text || undefined, project: v.project }); } },
     async submit(v, touched) {
       if (!chosen && !v.text.trim()) return 'Paste something or choose a file first.';
       if (v.visibility === 'password' && !v.password) return 'Set a password first.';
@@ -1315,11 +1326,14 @@ function publish({ files, text }) {
           if (why) return why;
         }
         const name = title || (type === 'redirect' ? '' : guessTitle(type, content));
-        specs.push({ name: name || 'pasted ' + (TYPES[type] || type), kind: 'inline', type, content: type === 'redirect' ? content.trim() : content, fields: { ...fields, ...(name ? { title: name } : {}) }, slug: name ? slugify(name) : undefined, autoSlug: !!name, explicit });
+        specs.push({ draft, name: name || 'pasted ' + (TYPES[type] || type), kind: 'inline', type, content: type === 'redirect' ? content.trim() : content, fields: { ...fields, ...(name ? { title: name } : {}) }, slug: name ? slugify(name) : undefined, autoSlug: !!name, explicit });
       }
       return send(specs);
     },
-  }));
+  });
+  // Closed by the person. A session that ended closes it too, and keeps the text.
+  view.onleave = () => { if (document.body.dataset.state === 'app' && !inRun(draft)) dropDraft(draft); };
+  push(view);
 }
 function shortLinkView(url) {
   let suggested = '';
@@ -1335,7 +1349,7 @@ function shortLinkView(url) {
       const target = v.target.trim(), slug = v.address.trim(), bad = badTarget(target);
       if (bad) return bad;
       if (slug && !SLUG_RE.test(slug)) return 'Use 3 to 64 lowercase letters, numbers and dashes.';
-      if (slug && bySlug(slug)) return 'Another file has that address.';
+      if (slug && bySlug(slug)) return 'Another file’s link already ends like that.';
       return send([{ name: slug || 'short link', kind: 'inline', type: 'redirect', content: target, fields: { project: currentProject(), visibility: v.visibility }, slug: slug || undefined, autoSlug: false, explicit: {} }]);
     },
   });
