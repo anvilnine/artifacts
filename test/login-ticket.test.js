@@ -1,6 +1,7 @@
 // One-time sign-in: the only door to a dashboard whose owner is known to another service.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { generateKeyPairSync, sign } from 'node:crypto';
 
 import { readTicketKey, verifyLoginTicket } from '../lib/login-ticket.js';
@@ -98,6 +99,25 @@ test('with the key set, a ticket signs in and a password does not', async (t) =>
   assert.equal((await session(plain, cookie)).authenticated, false, 'a ticket session needs the key to stay set');
 });
 
+test('a ticket session may do what only the admin may, and a full key may not', async (t) => {
+  const { privateKey, publicKey } = pair();
+  const server = await startServer({ LOGIN_TICKET_PUBLIC_KEY: pem(publicKey) });
+  t.after(() => server.stop());
+  const cookie = cookieOf((await firstGood(server, privateKey)).res);
+  // fetch() names itself in Sec-Fetch-Mode, and only a page a browser opens carries the token.
+  const page = await new Promise((resolve) => http.get(server.base, { headers: { cookie } }, async (res) => resolve(Buffer.concat(await res.toArray()).toString())));
+  const csrf = page.match(/<meta name="artifacts-csrf" content="([^"]+)"/)[1];
+  const owner = { Authorization: '', cookie, 'X-Artifacts-CSRF': csrf };
+  const made = await server.api('POST', '/api/keys', { name: 'robot', scopes: ['full'] }, owner);
+  assert.equal(made.status, 201);
+  assert.equal((await server.api('PUT', '/api/usage', { enabled: false }, owner)).status, 200);
+  const robot = { Authorization: `Bearer ${(await made.json()).key}` };
+  assert.equal((await server.api('GET', '/api/usage', undefined, robot)).status, 200);
+  for (const [method, route, body] of [['PUT', '/api/usage', { enabled: false }], ['POST', '/api/keys', { name: 'x' }], ['GET', '/api/keys']]) {
+    assert.equal((await server.api(method, route, body, robot)).status, 401, `${method} ${route}`);
+  }
+});
+
 test('a form on another site cannot sign the owner out', async (t) => {
   const server = await startServer();
   t.after(() => server.stop());
@@ -113,4 +133,16 @@ test('a new server with the key set cannot be claimed by whoever arrives first',
   t.after(() => server.stop());
   assert.equal((await session(server, '')).needsSetup, false);
   assert.equal((await server.api('POST', '/api/auth/setup', { username: 'operator', password: 'correct-horse' })).status, 403);
+});
+
+// Two services with one key, or one service with many owners: a good signature is not enough.
+test('a server with a named owner takes a ticket for nobody else', async (t) => {
+  const { privateKey, publicKey } = pair();
+  const server = await startServer({ LOGIN_TICKET_PUBLIC_KEY: pem(publicKey), LOGIN_TICKET_SUBJECT: 'owner-1' });
+  t.after(() => server.stop());
+  await new Promise((resolve) => setTimeout(resolve, 2100)); // tickets from before the start are refused
+  const enter = async (sub) => (await fetch(`${server.base}/api/auth/ticket`, {
+    method: 'POST', redirect: 'manual', body: new URLSearchParams({ ticket: ticket(privateKey, { aud: server.base, sub }) }),
+  })).status;
+  assert.deepEqual([await enter('owner-2'), await enter('owner-1')], [401, 303]);
 });

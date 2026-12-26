@@ -37,7 +37,7 @@ test('only a live dashboard session can open private views without an unlock', a
     }
     const open = await view(path, { cookie });
     assert.equal(open.status, 200, path);
-    assert.equal(open.headers.get('cache-control'), 'private, no-store', path);
+    assert.equal(open.headers.get('cache-control'), 'private, no-cache', path);
     if (path === '/a/page') assert.match(await open.text(), /<iframe/);
     if (path === '/a/page?raw=1') assert.equal(await open.text(), 'private page');
     if (path === '/a/site/assets/data.txt') assert.equal(await open.text(), 'private data');
@@ -110,4 +110,35 @@ test('changing visibility revokes the previous link and unlock, even after switc
   await check(401);
   assert.equal((await s.api('PUT', route, { visibility: 'private', content: 'changed' })).status, 200);
   await check(404);
+});
+
+test('only an Undo of going public brings sent private links back, and none that were closed on purpose', async (t) => {
+  const s = await startServer();
+  t.after(() => s.stop());
+  const route = '/api/artifacts/notes';
+  const { url } = await (await s.api('POST', '/api/artifacts', { slug: 'notes', content: 'private' })).json();
+  const set = async (body) => (await s.api('PATCH', route, body)).json();
+  const status = async (link) => (await fetch(link, { redirect: 'manual' })).status;
+
+  await set({ visibility: 'public' });
+  assert.equal((await set({ visibility: 'private', undo: true })).linksRestored, true);
+  assert.equal(await status(url), 302);
+
+  await set({ visibility: 'public' });
+  await set({ visibility: 'private' });
+  assert.equal(await status(url), 404, 'private again by choice keeps the links ended');
+
+  // Ended by the line above, so a later Undo must not reach back to them.
+  const second = (await (await s.api('GET', route + '/link')).json()).url;
+  await set({ visibility: 'public' });
+  await set({ visibility: 'password', password: 'new-password' });
+  await set({ visibility: 'public' });
+  assert.equal((await set({ visibility: 'private', undo: true })).linksRestored, undefined);
+  assert.equal(await status(second), 404, 'a password in between ends the hold');
+
+  const third = (await (await s.api('GET', route + '/link')).json()).url;
+  await set({ rotateToken: true });
+  await set({ visibility: 'public' });
+  await set({ visibility: 'private', undo: true });
+  assert.equal(await status(third), 404, 'a changed link stays ended');
 });

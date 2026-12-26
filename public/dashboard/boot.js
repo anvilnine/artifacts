@@ -1,0 +1,157 @@
+// Sign in, first run and startup. Loads last.
+'use strict';
+
+// ---------------------------------------------------------------------------------------------
+// Sign in, first run, boot
+// ---------------------------------------------------------------------------------------------
+let SETUP = false;
+let ELSEWHERE = null; // { url } when another service signs people in
+function showLock(msg) {
+  qsa('dialog[open]').forEach((d) => d.close());
+  closeMenu(true);
+  hideToast();
+  document.body.dataset.state = 'lock';
+  $('lockRetry').hidden = true;
+  $('lockForm').hidden = $('lockFoot').hidden = false;
+  document.title = (SETUP ? 'Set up' : 'Sign in') + ' · ' + PRODUCT;
+  $('lockTitle').textContent = SETUP ? 'Set up ' + PRODUCT : 'Sign in';
+  $('lockSub').textContent = SETUP ? 'Create the admin account for this server.' : 'Your files, links and keys live on this server.';
+  $('lockOwn').hidden = !SETUP;
+  $('lockUserHint').hidden = !SETUP;
+  $('lockPassHint').hidden = !SETUP;
+  // Typed once, on the day it is made, so it can be looked at.
+  $('lockShowRow').hidden = !SETUP;
+  $('lockShow').checked = false;
+  $('lockPass').type = 'password';
+  // Typed once, on the day it is made, so it can be looked at.
+  $('lockShowRow').hidden = !SETUP;
+  $('lockShow').checked = false;
+  $('lockPass').type = 'password';
+  $('lockSubmit').textContent = SETUP ? 'Create account' : 'Sign in';
+  $('lockSubmit').dataset.busy = SETUP ? 'Creating…' : 'Signing in…';
+  $('lockPass').setAttribute('autocomplete', SETUP ? 'new-password' : 'current-password');
+  $('lockPass').value = '';
+  $('lockError').textContent = msg || '';
+  // Another service signs people in here, so there is no password to ask for.
+  if (ELSEWHERE) {
+    $('lockForm').hidden = $('lockFoot').hidden = true;
+    $('lockLink').hidden = !ELSEWHERE.url;
+    if (ELSEWHERE.url) $('lockLink').href = ELSEWHERE.url;
+    $('lockSub').textContent = (msg ? 'Your session ended. ' : '') + 'Open this dashboard from your account page.';
+    return;
+  }
+  setTimeout(() => ($('lockUser').value ? $('lockPass') : $('lockUser')).focus(), 30);
+}
+function sessionLost() {
+  if (document.body.dataset.state !== 'app') return;
+  SETUP = false;
+  showLock('Your session ended. Sign in again to carry on.');
+}
+$('lockShow').addEventListener('change', () => { $('lockPass').type = $('lockShow').checked ? 'text' : 'password'; });
+$('lockShow').addEventListener('change', () => { $('lockPass').type = $('lockShow').checked ? 'text' : 'password'; });
+function shakeLock() { const c = $('lockCard'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); }
+guardSubmit($('lockForm'), async () => {
+  const username = $('lockUser').value.trim(), password = $('lockPass').value;
+  $('lockError').textContent = '';
+  if (!username || !password) { $('lockError').textContent = 'Enter your username and password.'; shakeLock(); return (username ? $('lockPass') : $('lockUser')).focus(); }
+  if (SETUP && !/^[a-zA-Z0-9._-]{3,32}$/.test(username)) { $('lockError').textContent = 'Usernames are 3 to 32 letters, digits, dots, dashes or underscores.'; return $('lockUser').focus(); }
+  if (SETUP && password.length < 8) { $('lockError').textContent = 'The password needs at least 8 characters.'; return $('lockPass').focus(); }
+  let res = null, d = {};
+  try {
+    res = await fetch(SETUP ? '/api/auth/setup' : '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }), signal: AbortSignal.timeout(30000) });
+    d = await res.json();
+  } catch {}
+  // No answer, or one that was cut off: the token in it never arrived.
+  if (!res || (res.ok && !d.csrf)) { $('lockError').textContent = NO_CONNECTION; return shakeLock(); }
+  if (!res.ok) {
+    $('lockError').textContent = res.status === 401 ? 'That username and password do not match.' : res.status === 429 ? 'Too many tries. Wait a few minutes, then try again.' : res.status >= 500 ? 'The server could not sign you in. Try again in a moment.' : (d.error || 'Sign in failed.');
+    shakeLock();
+    return $('lockPass').focus();
+  }
+  CSRF = d.csrf || '';
+  S.user = d.username || username;
+  store.set('dk-user', S.user);
+  SETUP = false;
+  showApp();
+});
+
+async function showApp() {
+  document.body.dataset.state = 'app';
+  $('whoName').textContent = S.user;
+  $('whoAv').textContent = $('whoAv2').textContent = (S.user || 'a').slice(0, 1);
+  $('whoBtn').setAttribute('aria-label', 'Account menu, ' + S.user);
+  $('whoBtn2').setAttribute('aria-label', 'Account menu, ' + S.user);
+  $('whoHost').textContent = hostOf();
+  S.loaded = false;
+  S.loadError = '';
+  shownSection = null;
+  // After a session ended and someone signed in again, the key list is that of the new session.
+  renderConnect.loaded = false;
+  $('keyReveal').innerHTML = '';
+  route(true);
+  await Promise.all([loadConfig(), loadData(), loadStart()]);
+  if (S.route.name === 'file' && bySlug(S.route.slug)) remember(S.route.slug);
+  renderAll();
+  arrive();
+  resumeRun();
+}
+// Only an answer from the server says whether someone is signed in. Without one the person is told
+// that, never shown the sign-in form.
+function showUnreachable(answered) {
+  showLock();
+  document.title = PRODUCT;
+  $('lockTitle').textContent = 'Could not reach your dashboard';
+  $('lockSub').textContent = answered ? 'The server answered with an error. Nothing was changed.' : NO_CONNECTION;
+  $('lockOwn').hidden = $('lockForm').hidden = $('lockLink').hidden = $('lockFoot').hidden = true;
+  $('lockRetry').hidden = false;
+  tryByItself();
+}
+// The server may be back: look every 5 seconds while somebody can see the page, for 5 minutes.
+let unreachableTimer, unreachableTries = 0;
+function tryByItself() {
+  clearTimeout(unreachableTimer);
+  if (unreachableTries >= 60) return;
+  unreachableTimer = setTimeout(async () => {
+    if ($('lockRetry').hidden || document.body.dataset.state !== 'lock' || document.hidden) return;
+    unreachableTries++;
+    const up = await fetch('/api/auth/session', { cache: 'no-store', signal: AbortSignal.timeout(4000) }).then((r) => r.ok, () => false);
+    if (up) return checkSession();
+    tryByItself();
+  }, 5000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('lockRetry').hidden && document.body.dataset.state === 'lock') { unreachableTries = 0; tryByItself(); } });
+let checking = false;
+async function checkSession() {
+  if (checking) return;
+  checking = true;
+  let res = null, s = null;
+  try {
+    res = await fetch('/api/auth/session', { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+    if (res.ok) s = await res.json();
+  } catch {}
+  checking = false;
+  if (typeof s?.authenticated !== 'boolean') return showUnreachable(!!res && !res.ok);
+  ELSEWHERE = s.signInElsewhere || null;
+  if (ELSEWHERE) {
+    S.user = 'Owner';
+    $('pwForm').hidden = true;
+  }
+  // Signed in but holding no token (the page came from a cache or a frame) counts as signed
+  // out: signing in hands one back.
+  if (s.authenticated && CSRF) return showApp();
+  SETUP = !!s.needsSetup;
+  showLock();
+}
+async function tryAgain() {
+  const done = busy($('lockRetry'), 'Trying…');
+  await checkSession();
+  done();
+}
+$('lockRetry').addEventListener('click', tryAgain);
+addEventListener('online', () => { if (!$('lockRetry').hidden && document.body.dataset.state === 'lock') tryAgain(); });
+// The name is on screen before the session check, as it will be after it.
+if (document.body.dataset.frame === 'app') {
+  $('whoName').textContent = S.user;
+  $('whoAv').textContent = $('whoAv2').textContent = S.user.slice(0, 1);
+}
+checkSession();

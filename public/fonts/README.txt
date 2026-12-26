@@ -1,4 +1,4 @@
-Brand fonts for the dashboard, served by GET /fonts/:file.
+Brand fonts for the dashboard and the viewer pages, served by GET /fonts/:file.
 
 bricolage.woff2        Bricolage Grotesque, SIL Open Font License 1.1
 funnel-sans-400.woff2  Funnel Sans, SIL Open Font License 1.1

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { chmod } from 'node:fs/promises';
+import path from 'node:path';
 import { startServer } from './helpers/server.js';
 
 test('shared unlocks stay in one project and follow the live epochs of all members', async (t) => {
@@ -34,6 +36,9 @@ test('shared unlocks stay in one project and follow the live epochs of all membe
   };
   assert.equal(await view(await unlock(gallery)), 404);
   await mode('shared');
+  // The dashboard warns before a move from this field.
+  const listed = async () => (await (await s.api('GET', '/api/projects')).json()).find((row) => row.path === path).access;
+  assert.equal(await listed(), 'shared');
   assert.equal((await fetch(visible)).headers.get('set-cookie'), null);
   let cookie = await unlock(gallery);
   assert.equal(await view(cookie), 200);
@@ -51,6 +56,7 @@ test('shared unlocks stay in one project and follow the live epochs of all membe
   assert.equal((await fetch(gallery, { redirect: 'manual' })).status, 404);
   cookie = await unlock(fresh);
   await mode('separate');
+  assert.equal(await listed(), undefined);
   assert.equal(await view(cookie), 404);
   assert.equal(await view(cookie, 'gallery'), 200);
   await mode('shared');
@@ -71,4 +77,23 @@ test('shared unlocks stay in one project and follow the live epochs of all membe
   assert.equal(await view(cookie), 404);
   await publish('gallery');
   assert.equal(await view(cookie), 404);
+});
+
+test('a record that cannot be read closes only its own file, not the other shared projects', async (t) => {
+  const s = await startServer();
+  t.after(() => s.stop());
+  const publish = async (slug, project) => (await (await s.api('POST', '/api/artifacts', { slug, project, content: slug })).json()).url;
+  const link = await publish('one', 'Trip');
+  await publish('two', 'Trip');
+  await publish('elsewhere', 'Other');
+  assert.equal((await s.api('PUT', '/api/projects/access', { path: 'Trip', access: 'shared' })).status, 200);
+  const record = path.join(s.dataDir, 'artifacts', 'elsewhere', 'meta.json');
+  await chmod(record, 0);
+  try {
+    const opened = await fetch(link, { redirect: 'manual' });
+    const cookie = opened.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    assert.equal((await fetch(s.base + '/a/two/source', { headers: { cookie } })).status, 200);
+  } finally {
+    await chmod(record, 0o600);
+  }
 });

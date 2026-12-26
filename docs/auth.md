@@ -16,7 +16,7 @@ On first boot no admin exists. Either:
 - Open the dashboard — it shows a one-time **Create admin account** screen (username + password). Whoever creates it is the admin; no second account can be created afterward. If the instance already has managed keys but no admin, the screen refuses with a `409`, because the new admin would take over those keys. Seed the admin from env instead.
 - Or seed it from env before boot:
 
-```bash
+```dotenv
 ARTIFACTS_ADMIN_USERNAME=admin
 ARTIFACTS_ADMIN_PASSWORD=<a strong password>
 ```
@@ -49,6 +49,7 @@ password. Set two variables and restart:
 |---|---|
 | `LOGIN_TICKET_PUBLIC_KEY` | The service's Ed25519 public key, in PEM form. In an env file, write line breaks as `\n`. |
 | `LOGIN_TICKET_URL` | Optional, and recommended. Where the sign-in screen sends people, such as the service's account page. Tickets posted from a page on any other address are refused. |
+| `LOGIN_TICKET_SUBJECT` | Optional. The one `sub` this server accepts. A ticket for anybody else is refused, also when it is signed correctly. Set it when the service signs tickets for more than one person. |
 
 The service sends the owner's browser to `POST /api/auth/ticket` with one form field, `ticket`:
 
@@ -79,16 +80,16 @@ With the key set:
 | Scope | Grants |
 |---|---|
 | `read` | list artifacts, read config, mint a share link, fetch an artifact's QR code, MCP `list_artifacts` |
-| `publish` | create / replace / patch artifacts, all MCP mutation tools (implies `read`) |
-| `full` | delete, write config, MCP `delete_artifact` (implies `publish`) |
+| `publish` | create / replace / patch artifacts, pin the current file, read [answers](api.md#answers), MCP publishing tools (implies `read`) |
+| `full` | delete, write config, pin an earlier version, list or manage [pins](api.md#private-pins), delete answers, MCP `delete_artifact` (implies `publish`) |
 
-A key carries one or more scopes; its effective level is the highest. Minting, listing, and revoking keys is **not** a scope — it requires the admin session or the bootstrap key. A managed key, even a `full` one, cannot manage keys.
+A key carries one or more scopes; its effective level is the highest. Minting, listing, and revoking keys is **not** a scope, and neither is turning [usage reports](deploy.md#usage-reports) on or off. Both require the admin session or the bootstrap key. A managed key, even a `full` one, cannot manage keys.
 
 ## Managing keys
 
-**Dashboard:** Press **Cmd+K** (**Ctrl+K** on Windows or Linux), type `token`, and select **New API key** to create a key without leaving the current view. You can also open **Connect** in the sidebar.
+**Dashboard:** Press **Cmd+K** (**Ctrl+K** on Windows or Linux), type `key`, and select **New key** to create a key without leaving the current view. You can also open **Connect** in the sidebar.
 
-Name the key, pick one scope and an expiry (30 days, 90 days, a year, never or a date), then select **Create key**. Copy the full token or the two `export` lines before you close the form. The dashboard shows the token only once. You can disable or revoke keys in **Connect**.
+In **Connect**, pick your tool, name the key and select **Make a key**. A key can add and change files unless you choose another scope, and it has no end date unless you set one. The dashboard shows it only once, inside the command to paste. You can turn off or remove keys in **Connect**.
 
 [Watch the 16-second recording of API key creation](command-palette.webp)
 
@@ -96,9 +97,14 @@ Name the key, pick one scope and an expiry (30 days, 90 days, a year, never or a
 
 ```bash
 artifacts keys create laptop-cli --scopes publish
-artifacts keys create ci --scopes read,publish --expires 2027-01-01
+artifacts keys create ci --scopes read,publish --expires YYYY-MM-DD
 artifacts keys list
-artifacts keys revoke <id>
+```
+
+To revoke a key, set `KEY_ID` to its ID from the list.
+
+```bash
+artifacts keys revoke "${KEY_ID:?Set KEY_ID to the ID to revoke}"
 ```
 
 **REST** (admin session cookie or bootstrap bearer):
@@ -109,6 +115,48 @@ artifacts keys revoke <id>
 | `POST` | `/api/keys` | `{ name, scopes?, expiresAt? }` → key shown once in `key` |
 | `PATCH` | `/api/keys/:id` | `{ disabled: true\|false }` |
 | `DELETE` | `/api/keys/:id` | revoke |
+
+### Connect a terminal
+
+`artifacts connect https://artifacts.example.com` gets a key without anyone copying one:
+
+1. The terminal shows a code and a computer name made of two random words.
+2. Open `/connect` on your dashboard, signed in, and type the code. Small letters work, with or without the dash, and you can paste the whole line from the terminal. A full code goes on by itself.
+3. Check that the page shows the same name and code, then select **Allow publishing**. **Deny** has the focus, and neither answer counts in the first moment after the page changes, so a double click cannot approve.
+4. The terminal collects the key. It is an ordinary managed key, listed under **Connect** by that computer name and marked **Made by artifacts connect**, and you can turn it off or remove it there.
+
+For Claude Code, Codex and OpenCode, **Connect** shows the whole command with your server's address in it. **Do it by hand** has the steps with a key. When another service signs you in, it can send you back to `/#connect/code`, which opens `/connect`.
+
+Only approve a code from a command you ran yourself just now. If someone sends you a code or a link, stop.
+
+The key can read your private files and what reviewers wrote, publish and replace files, rename them, change who can open a file, end links, take files offline and sort files into projects. It cannot delete files, change settings or manage keys. That is the `publish` scope, and a connected key never gets another one. It has no end date unless the command asked for one, and then the page shows the exact date. It works only at the `BASE_URL` it was approved for: after you change `BASE_URL`, run the command again.
+
+A request lasts five minutes, and a review on the page 90 seconds. A code works once. Signing out (here or everywhere) or changing the password ends an approval that no terminal has collected yet. Keys that were already collected keep working until you remove them. An older backup of `auth.json` brings removed keys back, so check the list under **Connect** after you restore one.
+
+What the server needs:
+
+- **https**, or `localhost`, `127.0.0.1` or `[::1]` in `BASE_URL`, which also works with Docker on your computer. The server checks `BASE_URL` and not where a call comes from. If others can reach its port, one of them can ask for a key too, and it travels over plain http once you allow it. For a server that only your computer uses, publish the port as `127.0.0.1:3000:3000`.
+- **The address in `BASE_URL`.** A proxy in front must pass on the `Host` header.
+- **One running process.** Waiting requests are kept in memory, so a restart loses them and the command has to be run again. The server cannot tell that you run several replicas. If a request lands on another replica, that replica does not know the code and no key is made.
+- **`SERVICE_MODE=active`**, or not set. A paused or closed server refuses new connections. A connected key can still look at itself and remove itself.
+- **A current browser.** The page needs the `Sec-Fetch-*` headers, which browsers send since 2023 or earlier.
+
+A page you published on the dashboard's own address cannot read `/connect`, put it in a frame or approve anything. [`CONTENT_URL`](deploy.md#a-separate-address-for-artifacts) is still the rule for content you do not trust.
+
+All answers are JSON. Errors have a `code` from [the list](api.md#errors).
+
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| `POST` | `/api/auth/connect/start` | terminal | ask for a key, get a `user_code` and a secret `device_code` |
+| `POST` | `/api/auth/connect/lookup` | signed-in page | see what a code asks for |
+| `POST` | `/api/auth/connect/decide` | signed-in page | allow or deny |
+| `POST` | `/api/auth/connect/exchange` | terminal | collect the key, once. Until then the `code` is `authorization_pending`, `slow_down`, `access_denied`, `expired_token` or `invalid_grant` |
+| `GET` | `/api/auth/connect/self` | connected key | its id, name, address, scope and end date, whether uploads are open, and whether a limit of room is reached (`full`: `false`, `files` or `storage`) |
+| `DELETE` | `/api/auth/connect/self` | connected key | remove itself, at once |
+
+Limits: 5 requests per address and 60 per server in five minutes, 5 wrong codes per session and 10 per address in five minutes, and 60 collection tries per address in a minute. After that the answer is `429` with `Retry-After`.
+
+### Redirect counts and broken keys
 
 `redirects` is how many stored [redirect artifacts](formats.md#redirects) that key has published,
 which is the number to look at if a key leaks and you want to know whether it started hosting
@@ -175,7 +223,7 @@ it read at boot, so it would keep using the old admin and the old keys until it 
 | `GET` | `/api/auth/session` | `{ authenticated, needsSetup }` |
 | `POST` | `/api/auth/setup` | create the admin account (only while no admin and no managed keys exist) |
 | `POST` | `/api/auth/login` | `{ username, password }` → sets session cookie |
-| `POST` | `/api/auth/logout` | clears the cookie and refuses every session token issued so far |
+| `POST` | `/api/auth/logout` | clears the cookie and refuses every session token issued so far. With `{"here": true}` it only clears this browser's cookie ("Sign out here") |
 | `POST` | `/api/auth/password` | `{ currentPassword, newPassword }` (logged in) |
 
 `POST /api/auth/login` is rate-limited to 10 failures per 15 minutes per client IP (a `429` with `Retry-After` after that); a successful login never consumes budget. Client-IP resolution honors `TRUST_PROXY` — see [rate limiting and the edge](deploy.md#rate-limiting-and-the-edge). Credential routes cap the request body at 16 kB.
@@ -185,11 +233,15 @@ itself, so a cookie that does not name one, or names one the server cannot read 
 refused rather than treated as a session with no end. The same rule covers capability links and
 unlock cookies.
 
-Logging out signs out every admin session on the instance that served it, not only the browser that
+"Sign out everywhere" signs out every admin session on the instance that served it, not only the browser that
 asked. The cookie is a signed payload and the server keeps no record of it. Clearing it in one
 browser leaves every other copy live for the rest of its 30 days: a copy taken off a shared machine,
 a backup or a proxy log. So logout rotates the secret that signs admin sessions, and that refuses
 all of them at once. This account is single-admin, so that is the whole set.
+
+"Sign out here" only clears the cookie in the browser that asked, so other devices stay signed in.
+The token in that cookie is not revoked. After a lost device or a shared computer, sign out
+everywhere.
 
 Three things that rotation does not do. A logout sent without a live session answers `200` and
 changes nothing, so a caller who does not already carry the operator's cookie cannot trigger it.
@@ -234,8 +286,8 @@ without script. Bearer callers send no token.
 
 Separate from admin/keys, each artifact can be `public`, `private` (the **default**), or `password`. See [Visibility](api.md#visibility). A valid dashboard session opens private and password views on the same host, including raw, framed, source, ZIP and install routes. The cookie remains host-only, `HttpOnly`, `Path=/`, `SameSite=Strict` and `Secure` on HTTPS. A separate artifact hostname still needs its own unlock. A bearer key alone grants no access to gated `/a/` views.
 
-- **`private`** is viewed through a **capability link**: the artifact's write returns a `?k=<token>` URL. Opening it sets a signed, HttpOnly unlock cookie scoped to `Path=/a/<slug>` and `302`s to a clean URL. No password is involved, so there is no admin-credential prompt on the artifact origin to phish. The token is an HMAC grant (`typ:'cap'`, bound to the slug and a per-artifact epoch) — no per-artifact secret is stored.
-- **`password`** validates the artifact's own shared password at `POST /a/:slug/unlock`, which sets the same kind of unlock cookie. Rate-limited to 10 failures per hour per client IP + slug.
+- **`private`** is viewed through a **capability link**: the artifact's write returns a `?k=<token>` URL. Opening it sets a signed, HttpOnly unlock cookie scoped to `Path=/a/<slug>` and `302`s to a clean URL. No password is involved, so there is no admin-credential prompt on the artifact origin to phish. The token is an HMAC grant (`typ:'cap'`, bound to the slug and a per-artifact epoch), so no per-artifact secret is stored.
+- **`password`** validates the artifact's own shared password at `POST /a/:slug/unlock`, which sets the same kind of unlock cookie. Rate-limited to 10 failures per hour per client IP + slug. Writes return the plain address, which asks for the password. A link that skips the password is given only on request, as `url_without_password` from [`GET /api/artifacts/:slug/link`](api.md#visibility).
 
 Both the capability token and the unlock cookie bind the artifact's epoch, so `PATCH {"rotateToken": true}` (bump the epoch) revokes every issued link **and** every live cookie for that slug on the next request. Links default to 30 days. Unlock cookies last at most seven days and never outlive the link. See [link lifetimes and shared projects](api.md#visibility).
 

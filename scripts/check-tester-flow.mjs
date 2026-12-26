@@ -54,7 +54,7 @@ try {
   };
   await p.goto(s.base + '/a/kiln-beta');
   assert.equal(await p.locator('#notes-text b').count(), 0);
-  assert.match(await p.textContent('dl'), /Link expiresin 3 days · /);
+  assert.match(await p.textContent('dl'), /Link endsin 3 days · /);
   await shot(p, 'install-android');
   await p.click('text=Show more');
   assert.equal(await p.getAttribute('.notes button', 'aria-expanded'), 'true');
@@ -205,9 +205,8 @@ try {
   const record = async (slug) => (await (await s.api('GET', '/api/artifacts')).json()).find((a) => a.slug === slug);
   assert.equal((await record('kiln-beta')).app.releaseNotes, NOTES);
   for (const [notes, expected] of [['Third build', 'Third build'], ['', undefined]]) {
-    const chooser = d.waitForEvent('filechooser');
     await d.click('[data-act=rebuild]');
-    await (await chooser).setFiles({ name: 'kiln.apk', mimeType: 'application/octet-stream', buffer: build(500) });
+    await d.setInputFiles('#dAsk input[type=file]', { name: 'kiln.apk', mimeType: 'application/octet-stream', buffer: build(500) });
     await d.fill('#dAsk textarea', notes);
     if (notes) await shot(d, 'upload-build');
     await d.click('#dAskOk');
@@ -221,7 +220,7 @@ try {
   await d.setInputFiles('#fileIn', { name: 'fresh.apk', mimeType: 'application/octet-stream', buffer: build(700) });
   await d.fill('#releaseNotes', '改'.repeat(4000));
   await d.click('#publish');
-  await d.waitForSelector('#tickets .linkchip');
+  await d.waitForSelector('#tickets [data-tcopy]');
   assert.equal((await record('fresh')).app.releaseNotes.length, 4000);
   await d.keyboard.press('Escape');
   console.log('release notes save from New, Details and Upload new build');

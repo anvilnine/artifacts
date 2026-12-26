@@ -3,6 +3,7 @@
 // into package.json and package-lock.json but before it makes the version commit.
 // Copies that version into the other files that carry one and stages them, so
 // `npm version patch` produces one commit with every version moved together.
+// server.json carries it twice: its own version and the tag of the Docker image it names.
 //
 // server.js does not need an edit: it reads the version out of package.json at boot.
 // The identity checks at the end of .github/workflows/smoke.sh assert these agree.
@@ -22,11 +23,17 @@ const targets = ['server.json'];
 const staged = [];
 
 for (const name of targets) {
-  const data = readJson(name);
+  const file = path.join(root, name);
+  const before = readFileSync(file, 'utf8');
+  const data = JSON.parse(before);
   if (!('version' in data)) throw new Error(`${name} has no version field to sync`);
-  if (data.version === version) continue;
   data.version = version;
-  writeFileSync(path.join(root, name), `${JSON.stringify(data, null, 2)}\n`);
+  for (const pkg of data.packages ?? []) {
+    if (pkg.registryType === 'oci') pkg.identifier = pkg.identifier.replace(/:[^:/]+$/, `:${version}`);
+  }
+  const after = `${JSON.stringify(data, null, 2)}\n`;
+  if (after === before) continue;
+  writeFileSync(file, after);
   staged.push(name);
   console.log(`synced ${name} to ${version}`);
 }

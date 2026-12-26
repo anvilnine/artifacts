@@ -3,60 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex, nofollow">
 <meta name="format-detection" content="telephone=no">
-<title>{{TITLE}}</title>
+<title>{{TITLE}}</title>{{FAVICON}}
 {{SOCIAL}}
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-  /* Light by default, Anvil Nine "Molten Steel" in dark, the same pair the pdf and markdown
-     shells use, so an install page reads like the rest of the viewer chrome. */
+{{PAGE_CSS}}
   :root {
-    color-scheme: light dark;
-    --bg: #f0ece7;
-    --card: #ffffff;
-    --fg: #1f2328;
-    --muted: #59636e;
-    --line: #e2dcd5;
-    --line-strong: #d0c8bf;
-    --accent: #c73d1d;
-    --accent-fg: #ffffff;
-    --accent-hover: #a8331a;
-    --quiet-bg: #f6f3ef;
-    --warn-bg: #fff4e0; --warn-fg: #7a4b00; --warn-line: #f0d39a;
-    --stop-bg: #fdecea; --stop-fg: #8a1f12; --stop-line: #f2c0b8;
-    --info-bg: #f6f3ef; --info-fg: #3d444c; --info-line: #e2dcd5;
-    --shadow: 0 1px 2px rgb(31 35 40 / 0.06), 0 12px 32px -12px rgb(31 35 40 / 0.18);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0b0d0f;
-      --card: #101317;
-      --fg: #edeae4;
-      --muted: #9da3a9;
-      --line: #242b33;
-      --line-strong: #333d47;
-      --accent: #f0502a;
-      --accent-fg: #ffffff;
-      --accent-hover: #ff7550;
-      --quiet-bg: #15191e;
-      --warn-bg: #2a2010; --warn-fg: #f3c77a; --warn-line: #4d3a17;
-      --stop-bg: #2b1310; --stop-fg: #ff9d80; --stop-line: #5a2418;
-      --info-bg: #15191e; --info-fg: #cfccc5; --info-line: #242b33;
-      --shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 16px 40px -16px rgb(0 0 0 / 0.7);
-    }
+    --line: var(--hair);
+    --shadow: 0 12px 32px -14px rgb(20 14 70 / .28);
   }
 
-  * { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
+  html { -webkit-text-size-adjust: 100%; background: var(--wall); }
   body {
     margin: 0;
     min-height: 100vh;
-    background: var(--bg);
-    color: var(--fg);
-    font: 400 14px/1.55 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--wall);
+    color: var(--ink);
+    font: 400 14px/1.55 var(--sans);
     padding: max(24px, env(safe-area-inset-top)) 16px max(32px, env(safe-area-inset-bottom));
   }
 
@@ -68,33 +33,45 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .card {
-    background: var(--card);
+    background: var(--paper);
     border: 1px solid var(--line);
     border-radius: 16px;
     box-shadow: var(--shadow);
   }
 
   /* ---- header ---- */
-  .hero { padding: 28px 24px 24px; }
+  /* The same folded corner as the password and dead-end sheets. */
+  .hero {
+    --ear: 28px; position: relative; padding: var(--s5);
+    clip-path: polygon(0 0, calc(100% - var(--ear)) 0, 100% var(--ear), 100% 100%, 0 100%);
+  }
+  .hero::after {
+    content: ''; position: absolute; top: -1px; right: -1px; width: var(--ear); height: var(--ear);
+    background: linear-gradient(225deg, var(--wall) 50%, var(--fold) 50%); border-radius: 0 0 0 6px;
+  }
+  .hero > .sender { margin-bottom: var(--s5); padding-bottom: var(--s4); border-bottom: 1px solid var(--line); padding-right: var(--s6); }
+  .side { display: grid; gap: 16px; align-content: start; grid-template-columns: minmax(0, 1fr); }
+  .trust { margin: var(--s5) 0 0; font-size: 14px; color: var(--muted); }
+  .trust + .panel { margin-top: var(--s3); }
   .id { display: flex; align-items: center; gap: 16px; }
   .share {
     flex: 0 0 auto; align-self: flex-start;
     margin-left: auto; width: 44px; height: 44px;
     display: grid; place-items: center;
     border: 1px solid var(--line); border-radius: 12px;
-    background: var(--quiet-bg); color: var(--fg); cursor: pointer;
+    background: var(--raised); color: var(--ink); cursor: pointer;
   }
-  .share:hover { border-color: var(--line-strong); }
+  .share:hover { border-color: var(--edge); }
   .share svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   [hidden] { display: none !important; }
 
   .notes { margin-top: 20px; }
-  .notes h2 { margin: 0 0 4px; font: 600 14px/1.4 Inter, system-ui, sans-serif; }
+  .notes h2 { margin: 0 0 4px; font: 600 14px/1.4 var(--sans); }
   .notes p { margin: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .notes .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
   .notes button, .copy {
-    border: 0; background: none; color: var(--accent); cursor: pointer;
-    font: 600 13px/1.4 Inter, system-ui, sans-serif;
+    border: 0; background: none; color: var(--acc-t); cursor: pointer;
+    font: 600 13px/1.4 var(--sans);
   }
   .notes button { min-height: 44px; padding: 0; margin-bottom: -14px; }
   .copy { float: right; min-width: 64px; min-height: 44px; margin: -12px -10px -8px 8px; padding: 0 10px; text-align: right; }
@@ -105,20 +82,20 @@
     display: grid; place-items: center;
     background: linear-gradient(145deg, var(--tile-a), var(--tile-b));
     color: #fff;
-    font: 700 34px/1 Archivo, Inter, system-ui, sans-serif;
+    font: 700 34px/1 var(--disp);
     letter-spacing: -0.02em;
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 6px 16px -6px var(--tile-b);
     user-select: none;
   }
   h1 {
     margin: 0;
-    font: 700 26px/1.15 Archivo, Inter, system-ui, sans-serif;
+    font: 700 26px/1.15 var(--disp);
     letter-spacing: -0.015em;
     overflow-wrap: anywhere;
   }
   .sub {
     margin-top: 6px;
-    font: 500 12px/1.4 "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 500 12px/1.4 var(--mono);
     letter-spacing: 0.02em;
     color: var(--muted);
   }
@@ -131,20 +108,20 @@
     display: flex; align-items: center; justify-content: center; gap: 8px;
     min-height: 50px; padding: 12px 18px;
     border-radius: 12px;
-    font: 600 16px/1.2 Inter, system-ui, sans-serif;
+    font: 600 16px/1.2 var(--sans);
     text-decoration: none;
     transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
     -webkit-tap-highlight-color: transparent;
   }
   .btn:active { transform: scale(0.985); }
-  .btn-primary { background: var(--accent); color: var(--accent-fg); }
-  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-primary { background: var(--btn); color: var(--on-btn); }
+  .btn-primary:hover { filter: brightness(1.12); }
   .btn-quiet {
-    background: var(--quiet-bg); color: var(--fg);
+    background: var(--raised); color: var(--ink);
     border: 1px solid var(--line);
     min-height: 46px;
   }
-  .btn-quiet:hover { border-color: var(--line-strong); }
+  .btn-quiet:hover { border-color: var(--edge); }
   .btn .dim { font-weight: 500; opacity: 0.72; }
   .btn[aria-disabled="true"] { cursor: progress; }
   .btn[data-state="transfer"] {
@@ -154,28 +131,27 @@
     background-repeat: no-repeat;
   }
   .btn[data-state="sent"] {
-    background: var(--info-bg); color: var(--info-fg); transition: none;
-    box-shadow: inset 0 0 0 1px var(--line-strong);
+    background: var(--raised); color: var(--ink); transition: none;
+    box-shadow: inset 0 0 0 1px var(--edge);
     flex-wrap: wrap;
   }
   .btn[data-state="sent"]::before { content: '✓'; }
   .btn[data-state="sent"] .dim { font-size: 13px; text-decoration: underline; }
-  .btn[data-state="error"] { background: var(--stop-bg); color: var(--stop-fg); }
+  .btn[data-state="error"] { background: var(--danger-bg); color: var(--danger); }
   button.btn { width: 100%; cursor: pointer; }
-  button:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   /* ---- notes and steps ---- */
   .note {
     margin: 0; padding: 11px 14px;
-    border-radius: 10px; border: 1px solid var(--info-line);
-    background: var(--info-bg); color: var(--info-fg);
+    border-radius: 10px; border: 1px solid var(--hair);
+    background: var(--raised); color: var(--ink);
     font-size: 14px;
   }
-  .note-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-line); }
-  .note-new { margin-top: 20px; border-color: var(--accent); }
-  .note-new strong { display: block; font-weight: 600; color: var(--fg); }
-  .note-stop { background: var(--stop-bg); color: var(--stop-fg); border-color: var(--stop-line); }
-  .note-quiet { background: transparent; border-color: transparent; padding: 0 2px; color: var(--muted); font-size: 12px; }
+  .note-warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+  .note-new { margin-top: 20px; border-color: var(--acc-t); }
+  .note-new strong { display: block; font-weight: 600; color: var(--ink); }
+  .note-stop { background: var(--danger-bg); color: var(--danger); border-color: var(--danger); }
+  .note-quiet { background: transparent; border-color: transparent; padding: 0 2px; color: var(--muted); font-size: 13px; }
 
   .steps {
     margin: 4px 0 0; padding: 0;
@@ -187,7 +163,7 @@
     position: relative;
     padding-left: 34px;
     font-size: 14px;
-    color: var(--fg);
+    color: var(--ink);
   }
   .steps li::before {
     content: counter(step);
@@ -195,8 +171,8 @@
     width: 22px; height: 22px;
     border-radius: 50%;
     display: grid; place-items: center;
-    border: 1px solid var(--line-strong);
-    font: 500 12px/1 "IBM Plex Mono", ui-monospace, monospace;
+    border: 1px solid var(--edge);
+    font: 500 12px/1 var(--mono);
     color: var(--muted);
   }
   .steps strong { font-weight: 600; }
@@ -204,10 +180,19 @@
   .cmd {
     margin: 0; padding: 12px 14px;
     border-radius: 10px;
-    background: var(--quiet-bg); border: 1px solid var(--line);
+    background: var(--raised); border: 1px solid var(--line);
     white-space: pre-wrap; overflow-wrap: anywhere;
-    font: 400 12px/1.6 "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font: 400 12px/1.6 var(--mono);
   }
+
+  /* ---- a problem report ---- */
+  .report summary { min-height: 52px; padding: 16px 24px; font-weight: 600; font-size: 1rem; cursor: pointer; }
+  .report summary:focus-visible { outline-offset: -3px; border-radius: 14px; }
+  .report > div { padding: 0 24px 24px; display: grid; gap: 12px; }
+  .report label { display: block; font-weight: 600; }
+  /* 16px or more, or iOS zooms the page when the field takes focus. */
+  .report textarea { display: block; width: 100%; margin-top: 8px; padding: 12px; border: 1.5px solid var(--edge); border-radius: 10px; background: var(--raised); color: var(--ink); font: 400 1rem/1.45 var(--sans); resize: vertical; }
+  .report p { margin: 0; color: var(--muted); font-size: .875rem; }
 
   /* ---- device switch: the body class picks one panel ---- */
   .for-ios, .for-android, .for-desktop { display: none; }
@@ -217,7 +202,7 @@
   .qr {
     display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: center;
     padding: 16px; border-radius: 12px;
-    border: 1px dashed var(--line-strong);
+    border: 1px dashed var(--edge);
   }
   .qr .code {
     width: 132px; height: 132px; padding: 8px;
@@ -225,7 +210,7 @@
   }
   .qr .code svg { display: block; width: 100%; height: 100%; }
   .qr p { margin: 0; font-size: 14px; color: var(--muted); }
-  .qr strong { display: block; color: var(--fg); font-weight: 600; font-size: 16px; margin-bottom: 4px; }
+  .qr strong { display: block; color: var(--ink); font-weight: 600; font-size: 16px; margin-bottom: 4px; }
   .no-qr .qr { display: none; }
 
   /* ---- details ---- */
@@ -239,7 +224,7 @@
   .row:first-child { border-top: 0; }
   dt { color: var(--muted); font-size: 12px; padding-top: 1px; }
   dd { margin: 0; font-size: 14px; }
-  dd.mono { font: 400 12px/1.5 "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+  dd.mono { font: 400 12px/1.5 var(--mono); }
   dd.wrap { overflow-wrap: anywhere; }
   .hash { color: var(--muted); font-size: 12px; }
 
@@ -253,21 +238,28 @@
   @media (prefers-reduced-motion: reduce) { .btn { transition: none; } .btn:active { transform: none; } }
 </style>
 </head>
-<body class="p-{{PLATFORM}} t-{{TYPE}} {{QR_CLASS}}" data-build="{{BUILD_SHA}}" data-version="{{BUILD_VERSION}}">
+<body class="p-{{PLATFORM}} t-{{TYPE}} {{QR_CLASS}}" data-build="{{BUILD_SHA}}" data-version="{{BUILD_VERSION}}" data-files="{{BUILD_FILES}}" data-mark="{{BUILD_MARK}}">
 <main>
   <section class="card hero" aria-labelledby="app-name">
+    {{PUBLISHER}}
     <div class="id">
       <div class="tile" style="{{TILE_STYLE}}" aria-hidden="true">{{TILE_LETTER}}</div>
       <div>
-        <h1 id="app-name">{{NAME}}</h1>
+        <h1 id="app-name" dir="auto">{{NAME}}</h1>
         <div class="sub">{{SUBLINE}}</div>
       </div>
       <button class="share" id="share" type="button" aria-label="Share" title="Share" data-url="{{SHARE_URL}}" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.7 10.7l6.6-3.4M8.7 13.3l6.6 3.4"/></svg></button>
     </div>
 
     <p class="note note-new" id="newer" hidden></p>
+    <div role="status"><div class="note note-new" id="replaced" hidden>
+      <strong>This link now has a different build</strong>
+      <span>This page and your report still describe the build you opened. Copy your report before you reload.</span>
+      <button class="btn btn-quiet" type="button">Reload page</button>
+    </div></div>
     {{NOTES}}
 
+    <p class="trust">{{TRUST}}</p>
     <div class="panel for-ios">{{PANEL_IOS}}</div>
     <div class="panel for-android">{{PANEL_ANDROID}}</div>
     <div class="panel for-desktop">
@@ -280,9 +272,26 @@
     </div>
   </section>
 
-  <section class="card details" aria-label="Build details">
-    <dl>{{DETAILS}}</dl>
-  </section>
+  <div class="side">
+    <section class="card details" aria-label="Build details">
+      <dl>{{DETAILS}}</dl>
+    </section>
+
+    <!-- A browser can refill a field it knows by name after Back or a reload. The checksum in the
+         name keeps a note about one build from landing next to the details of another. -->
+    <details class="card report" id="report">
+      <summary>Report a problem</summary>
+      <div>
+        <label>What went wrong? (optional)<textarea id="report-note" name="note-{{BUILD_FILES}}" rows="4" dir="auto"></textarea></label>
+        <p>Your report will include:</p>
+        <p id="report-last" hidden></p>
+        <pre class="cmd" id="report-build" translate="no">{{REPORT}}</pre>
+        <button class="btn btn-primary" id="report-copy" type="button" aria-live="polite" hidden>Copy report</button>
+        <label id="report-manual" hidden>This browser blocked the copy. The report is selected here, so you can copy it yourself.<textarea rows="8" readonly></textarea></label>
+        <p>This page sends nothing. Paste the report into a message to the person who sent you the app.</p>
+      </div>
+    </details>
+  </div>
 </main>
 <script>
   // The server guessed the platform from the User-Agent. An iPad in its default desktop mode
@@ -318,9 +327,13 @@
       notes.after(more);
     }
 
-    // navigator.clipboard is missing on plain HTTP, where a hidden field still copies.
-    async function copy(text) {
-      try { await navigator.clipboard.writeText(text); return true; } catch {}
+    // navigator.clipboard is missing on plain HTTP, where a hidden field still copies. A clipboard
+    // that never answers counts as a refusal. `still` says whether to go on after the wait.
+    async function copy(text, still = () => true) {
+      const late = new Promise((resolve, reject) => setTimeout(reject, 1500));
+      try { await Promise.race([navigator.clipboard.writeText(text), late]); return true; } catch {}
+      if (!still()) return false;
+      const before = document.activeElement;
       const field = document.createElement('textarea');
       field.value = text;
       field.readOnly = true;
@@ -329,6 +342,7 @@
       field.select();
       const ok = document.execCommand('copy');
       field.remove();
+      before?.focus({ preventScroll: true });
       return ok;
     }
     for (const button of document.querySelectorAll('[data-copy]')) {
@@ -341,6 +355,34 @@
         setTimeout(() => { button.textContent = 'Copy'; }, 1500);
       });
     }
+
+    const report = document.getElementById('report');
+    const problem = document.getElementById('report-note');
+    const copyReport = document.getElementById('report-copy');
+    const manual = document.getElementById('report-manual');
+    copyReport.hidden = false;
+    copyReport.addEventListener('click', async () => {
+      const note = problem.value;
+      const details = document.getElementById('report-build').textContent;
+      const text = note.trim() ? note + '\n\n' + details : details;
+      // Somebody who types on keeps the keyboard. The report they asked for is out of date by then.
+      const still = () => problem.value === note;
+      const ok = await copy(text, still);
+      copyReport.textContent = ok ? 'Copied' : 'Copy failed';
+      setTimeout(() => { copyReport.textContent = 'Copy report'; }, 1500);
+      if (!still()) return;
+      manual.hidden = ok;
+      const back = document.activeElement === problem; // they went back to the note while waiting
+      if (ok) return back || copyReport.focus();
+      const field = manual.querySelector('textarea');
+      field.value = text;
+      if (back) return;
+      field.focus();
+      field.setSelectionRange(0, field.value.length);
+    });
+    problem.addEventListener('input', () => { manual.hidden = true; });
+    // The browser puts a typed note back after Back, into a closed block.
+    addEventListener('pageshow', () => { if (problem.value) report.open = true; });
 
     // The build this browser last took from this link. A page cannot see what is installed, and
     // iOS never reports whether the install prompt was accepted.
@@ -358,17 +400,83 @@
         (last.version || 'a build') + ' on ' + when + '.');
       newer.hidden = false;
     }
+    // Read again each time, because another tab can request another build.
+    function lastRequest() {
+      let seen = null;
+      try { seen = JSON.parse(localStorage.getItem(storeKey)); } catch {}
+      const which = document.getElementById('report-last');
+      which.hidden = !(build && seen?.build && seen.build !== build);
+      if (which.hidden) return;
+      const apart = seen.version && version && seen.version !== version;
+      which.textContent = 'You last requested ' + (apart ? seen.version : 'another build') + ' here. This report is about ' +
+        (apart ? version : 'the build on this page') + '. If the problem is in the other one, say so in your note.';
+    }
+    lastRequest();
+    addEventListener('storage', lastRequest);
+    report.addEventListener('toggle', lastRequest);
     function remember(install) {
       newer.hidden = true;
       if (!build) return;
       try { localStorage.setItem(storeKey, JSON.stringify({ build, version, install, at: Date.now() })); } catch {}
+      lastRequest();
     }
+
+    // The links on this page keep their address when a new build goes up. This page describes the
+    // build it was opened with, so say when the link moved on and stop handing out the other one.
+    const replaced = document.getElementById('replaced');
+    const reload = replaced.querySelector('button');
+    reload.addEventListener('click', () => location.reload());
+    const [heading, advice] = replaced.querySelectorAll('strong, span');
+    const texts = [heading.textContent, advice.textContent];
+    let asked = 0, answered = 0, requested = false;
+    // `order` is when the question went out. An older answer cannot undo a newer one.
+    function judge(status, files, order) {
+      const gone = [401, 403, 404, 410].includes(status);
+      // A good answer without a build means that the link now shows something else.
+      const same = status === 200 && files === b.dataset.files;
+      // No verdict, as from a server that is down. An answer that gives none cannot count as newer.
+      if (!gone && status !== 200) return replaced.hidden ? null : true;
+      if (order < answered) return !replaced.hidden;
+      answered = order;
+      replaced.hidden = same;
+      if (same) { requested = false; return false; }
+      heading.textContent = gone && !files ? 'This link no longer opens' : texts[0];
+      advice.textContent = (requested ? 'What you just requested may fail. ' : '') + texts[1];
+      // Another tab may have requested the new build since.
+      if (requested) try { if (JSON.parse(localStorage.getItem(storeKey))?.build === build) localStorage.removeItem(storeKey); } catch {}
+      return true;
+    }
+    function check() {
+      const order = ++asked;
+      return fetch(location.pathname, { method: 'HEAD', cache: 'no-store' })
+        .then((res) => judge(res.status, res.headers.get('X-Artifact-Build'), order), () => judge(0, null, order));
+    }
+    // The addresses arrive with the build in them, for a browser without scripts. Here they lose
+    // it, so a copied link stays general, and every click puts it back.
+    const bound = (href) => href + (href.includes('?') ? '&' : '?') + 'build=' + b.dataset.mark;
+    // Never takes the keyboard from somebody who is writing a report.
+    function point(el) { if (!report.contains(document.activeElement)) el.focus(); }
+    function returned() { if (!document.hidden) check(); }
+    addEventListener('focus', returned);
+    document.addEventListener('visibilitychange', returned);
+    // Back can draw an old page from the browser's cache.
+    addEventListener('pageshow', (event) => {
+      if (event.persisted || performance.getEntriesByType('navigation')[0]?.type === 'back_forward') check();
+    });
 
     for (const link of document.querySelectorAll('.panel a.btn')) {
       const label = link.innerHTML;
       const install = link.protocol === 'itms-services:';
       const kind = install ? 'Install' : link.pathname.split('.').pop().toUpperCase();
       const bytes = Number(link.dataset.bytes);
+      let checked = false;
+      if (!install) link.href = link.href.replace(/[?&]build=[^&]*$/, '');
+      // Names the build for the request the browser is about to make.
+      function name() {
+        const plain = link.href;
+        link.href = bound(plain);
+        setTimeout(() => { link.href = plain; }, 0);
+      }
       link.setAttribute('aria-live', 'polite');
 
       function sent(message) {
@@ -384,17 +492,46 @@
         }, 1500);
       }
 
+      // The middle button, which opens a new tab.
+      if (!install) link.addEventListener('auxclick', (event) => { if (event.button === 1) name(); });
       link.addEventListener('click', (event) => {
-        if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (!replaced.hidden) {
+          event.preventDefault();
+          point(reload);
+          return;
+        }
+        if (event.defaultPrevented || event.button) return;
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return install || name();
         if (link.hasAttribute('aria-disabled')) {
           event.preventDefault();
           return;
         }
         link.setAttribute('aria-disabled', 'true');
+        const big = !bytes || bytes > 200 * 1024 * 1024 || !('download' in link) || !URL.createObjectURL || link.dataset.state === 'sent';
+        // The browser saves these itself, so make sure first that it will save this build.
+        if (big && !install && p !== 'ios' && !checked) {
+          event.preventDefault();
+          check().then((other) => {
+            link.removeAttribute('aria-disabled');
+            if (other) return point(reload);
+            if (other === null) {
+              link.textContent = 'Could not check this build · Retry';
+              return;
+            }
+            checked = true;
+            link.click();
+            checked = false;
+          });
+          return;
+        }
         // Keep native navigation for iOS, large builds and retries after a browser blocks a save.
-        if (install || p === 'ios' || !bytes || bytes > 200 * 1024 * 1024 ||
-            !('download' in link) || !URL.createObjectURL || link.dataset.state === 'sent') {
+        if (install || p === 'ios' || big) {
           sent(install ? 'Install requested' : kind + ' download requested');
+          // The browser is already fetching. Both kinds of request name this build, so they bring
+          // that one or an error.
+          requested = true;
+          if (!install) name();
+          check();
           return;
         }
 
@@ -410,8 +547,19 @@
         cancel.addEventListener('click', () => request.abort());
         link.after(cancel);
         request.onloadend = () => cancel.remove();
-        request.open('GET', link.href);
+        request.open('GET', bound(link.href));
         request.responseType = 'blob';
+        const order = ++asked;
+        request.onreadystatechange = () => {
+          if (request.readyState !== 2) return;
+          const files = request.getResponseHeader('X-Artifact-Build');
+          const other = judge(request.status, files, order);
+          // What this answer says about its own bytes counts, whatever a newer check said about the page.
+          if (!other && !(request.status === 200 && files !== b.dataset.files)) return;
+          replaced.hidden = false;
+          request.abort();
+          point(reload);
+        };
         let lastPercent = -1;
         request.onprogress = (e) => {
           if (request.status !== 200) return;
@@ -431,11 +579,12 @@
           link.removeAttribute('aria-disabled');
           delete link.dataset.state;
           link.innerHTML = label;
-          link.focus();
+          point(link);
         };
         request.onload = () => {
           const name = /filename="([^"]+)"/i.exec(request.getResponseHeader('Content-Disposition') || '');
-          if (request.status !== 200 || !name || !request.response?.size) return failed();
+          // The size also gives away a build that was being swapped while this one came in.
+          if (request.status !== 200 || !name || request.response?.size !== bytes) { check(); return failed(); }
           const save = document.createElement('a');
           save.href = URL.createObjectURL(request.response);
           save.download = name[1];

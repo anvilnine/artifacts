@@ -70,6 +70,7 @@ test('storage errors during a zip upload leave the old site live', async () => {
       }
     };
     const sites = createZipSites({
+      async getBuffer(key) { return data.get(key); },
       async put(key, value) {
         if (key.endsWith('/meta.json')) fail('meta.json');
         if (key.endsWith('/asset.txt')) fail('second file');
@@ -97,6 +98,7 @@ test('an in-flight request can finish reading a legacy ZIP across a replacement'
   const previous = { slug: 'legacy', type: 'zip' };
   const deleted = Promise.withResolvers();
   const sites = createZipSites({
+    async getBuffer(key) { return data.get(key); },
     async put(key, value) { data.set(key, value); },
     async deleteSlug(root) {
       for (const key of data.keys()) if (key.startsWith(root + '/')) data.delete(key);
@@ -118,7 +120,7 @@ test('a reader that never finishes cannot keep a replaced site on disk', async (
   const gone = [];
   let left;
   const deleted = new Promise((resolve) => { left = resolve; });
-  const storage = { put: async () => {}, deleteSlug: async (root) => { gone.push(root); left(); } };
+  const storage = { getBuffer: async () => null, put: async () => {}, deleteSlug: async (root) => { gone.push(root); left(); } };
   const sites = createZipSites(storage, { readerGraceMs: 1 });
   sites.track({ params: { slug: 'album' } }, new EventEmitter(), () => {});
   const old = { slug: 'album', type: 'zip', siteId: '0'.repeat(36), bytes: 5, files: 2 };
@@ -154,6 +156,9 @@ test('at start the sweep takes only folders nothing needs', async (t) => {
     await first.api('POST', `/api/artifacts/zip?slug=${slug}`, zip({ 'index.html': 'live' }), { 'Content-Type': 'application/zip' });
     await fs.cp(at(slug, `site-${(await read(slug)).siteId}`), at(slug, 'site'), { recursive: true });
   }
+  const { revision: expectedRevision } = await (await first.api('POST', '/api/artifacts', { slug: 'page', type: 'md', content: 'A' })).json();
+  const pin = await (await first.api('POST', '/api/artifacts/page/pins', { expectedRevision })).json();
+  await first.api('PUT', '/api/artifacts/page', { type: 'md', content: 'B' });
   const live = `site-${(await read('album')).siteId}`;
   // A folder copied by hand names the album and an older site of it. That says nothing about the album.
   await fs.mkdir(at('a-copy'));
@@ -172,6 +177,7 @@ test('at start the sweep takes only folders nothing needs', async (t) => {
   assert.deepEqual([await gone('album'), await gone('done')], [true, true]);
   assert.deepEqual(await kept(), before);
   assert.equal(await fs.readFile(at('album', live, 'index.html'), 'utf8'), 'live');
+  assert.equal((await fetch(pin.url.replace(first.base, server.base), { redirect: 'manual' })).status, 302);
 });
 
 test('a copy takes the live site and its picture, and no replaced folder', async (t) => {

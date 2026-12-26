@@ -2,28 +2,149 @@
 
 How to run artifacts on your own infrastructure. ([← back to README](../README.md))
 
-## docker compose (recommended)
+## Docker Compose (recommended)
+
+Build from source with Docker Compose. You need Git and OpenSSL.
+If your shell exports `ARTIFACTS_API_KEY`, run `unset ARTIFACTS_API_KEY` before any `docker compose` command.
+Compose would use that value instead of the key in `.env`.
 
 ```bash
-git clone https://github.com/anvilnine/artifacts && cd artifacts
-cp .env.example .env   # set ARTIFACTS_API_KEY and BASE_URL
-docker compose up -d
+( set -eC
+  git clone \
+    https://github.com/anvilnine/artifacts
+  cd artifacts
+  umask 077
+  key=$(openssl rand -hex 32)
+  sed "s/^ARTIFACTS_API_KEY=$/&$key/" \
+    .env.example > .env
+  docker compose up -d --build
+)
 ```
 
-Compose reads `.env` from the project directory. You can also pass the variables inline instead:
+Open http://localhost:3000 and create the admin account. To start again, run
+`docker compose up -d --build` inside `artifacts` to reuse your saved key in `.env`.
+If the very first run stopped before it saved a key, rename the new `artifacts` folder and paste the commands again.
+
+For a public host, set `BASE_URL` in `.env` to its HTTPS address and run `docker compose up -d` again.
+Every other setting below works the same way, except `PORT`, the paths `DATA_DIR`, `SQLITE_PATH` and `GIT_WORK_DIR`,
+and the ones that need more programs in the image.
+
+Next, [create a Publish key and publish a page](../README.md#3-publish-something).
+
+<a id="docker"></a>
+
+## Prebuilt image
+
+Use this option only after the [signed-out image check](../CONTRIBUTING.md#check-the-docker-image)
+passes for your tag. For a new install, use Compose above if the pull fails.
+
+**Already running the prebuilt image?** Build a replacement from source and keep your data, key and
+address. Find the container's name with `docker ps`, then read its settings while it still exists:
 
 ```bash
-ARTIFACTS_API_KEY=$(openssl rand -hex 32) BASE_URL=https://artifacts.example.com docker compose up -d
+docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' CONTAINER
+docker inspect -f '{{range .Mounts}}{{or .Name .Source}}:{{.Destination}}{{println}}{{end}}' CONTAINER
 ```
 
-## docker
+The first command prints your API key, including one that `openssl` generated in the original
+command. The second prints each volume name or host folder in the form `-v` takes. Build the image:
+
+```bash
+git clone https://github.com/anvilnine/artifacts artifacts-source
+docker build -t artifacts-local artifacts-source
+```
+
+Stop the old container. Start `artifacts-local` with the same `-v` value, `ARTIFACTS_API_KEY`,
+`BASE_URL` and any other settings you had. Remove the old container once your files open.
+
+The example below is for a new installation. It generates a new key and uses `artifacts-data`.
+A fresh Compose install in `artifacts` uses a different volume, `artifacts_artifacts-data`.
 
 ```bash
 docker run -d -p 3000:3000 -v artifacts-data:/data \
   -e ARTIFACTS_API_KEY=$(openssl rand -hex 32) \
-  -e BASE_URL=https://artifacts.example.com \
+  -e BASE_URL=http://localhost:3000 \
   ghcr.io/anvilnine/artifacts:latest
 ```
+
+Open http://localhost:3000 and create the admin account. Then
+[create a Publish key and publish a page](../README.md#3-publish-something).
+
+For a public host, set `BASE_URL` to its HTTPS address in the command above. If the container already
+exists, run the two `docker inspect` commands above and save what they print. Remove it with
+`docker rm -f CONTAINER`, then start it again with the same key, `-v` value and any other settings you
+had, plus the new `BASE_URL`. If you see the setup screen, a setting is missing: stop the container and
+check the list before you create an account.
+
+## Quick start troubleshooting
+
+### Links point to localhost
+
+Keep the quick start settings if you only use this computer. On another device, `localhost`
+points to that device. If you open the dashboard through a network address while the server
+still uses localhost, the links you copy do not work there.
+
+Set `BASE_URL` to the address people use to reach the server, including the scheme and any
+port. For example, behind an HTTPS proxy, use `BASE_URL=https://artifacts.example.com`.
+Leave off the path, query and fragment.
+
+With Compose, edit `.env` and run `docker compose up -d` again. For a
+[prebuilt image](#prebuilt-image), recreate the container with the new value.
+For Node, restart the server with the updated environment.
+
+Reload the dashboard, copy fresh links and replace any QR codes you shared. Update the
+CLI and MCP addresses from **Connect**. Claude Code keeps an entry it already has, so
+[remove the old one](#replace-the-key-in-claude-code) first. The CLI and MCP also return links
+built from `BASE_URL`.
+
+If you set [`CONTENT_URL`](#a-separate-address-for-artifacts), links to files use that address. Set it
+to one other devices can reach too.
+
+### Port 3000 is taken
+
+Docker says `port is already allocated`, or http://localhost:3000 opens another app. To use port 3001
+with Compose, save this as `docker-compose.override.yml` inside `artifacts`:
+
+```yaml
+services:
+  artifacts:
+    ports: !override
+      - "3001:3000"
+```
+
+Set `BASE_URL=http://localhost:3001` in `.env` so new links use the same port. Leave `PORT` alone.
+Then run `docker compose up -d`. This was tested with Docker Compose 2.40.
+
+With the prebuilt image, change the command to `-p 3001:3000` and `BASE_URL=http://localhost:3001`.
+
+Use `http://localhost:3001` in the rest of the quick start.
+
+### `unauthorized`
+
+The key is empty, wrong, expired, disabled or revoked. The `code` in the answer says which: `key_missing`,
+`key_ended` for an expired or disabled one, or `key_invalid`. Run the `Publish key:` command again in the
+shell you publish from and paste the key. If that fails, look at the key in **Connect**. Enable it if it
+is disabled. Otherwise create a new one.
+
+### Replace the key in Claude Code
+
+Run `claude mcp get dropkiln` and look at what follows `Authorization: Bearer`. An entry from before 1.10.0
+may be called `artifacts`.
+
+If it shows `${ARTIFACTS_API_KEY}`, Claude Code has only the name of the variable. Set `ARTIFACTS_API_KEY`
+to the new key in your shell and start Claude Code from there. Codex works the same way when its entry has
+`bearer_token_env_var`.
+
+Otherwise the key itself is in `~/.claude.json`, as it is after the command in **Connect** or
+[step 4 of the README](../README.md#4-let-an-agent-publish). `claude mcp add` reports success even when the key
+is wrong, and it does not replace a server that already exists. Remove the old entry first:
+
+```bash
+claude mcp remove dropkiln --scope user
+```
+
+Then make a new key in **Connect** and paste the command it shows. To keep the key out of that file, use
+[the command with the variable](mcp.md#claude-code).
 
 ## bare node
 
@@ -92,16 +213,14 @@ What to know before turning it on:
   list do not resolve either, and WebRTC is held to proxied UDP, which here means none.
 - A host on the list is reached directly, not through any HTTP proxy the server itself uses.
   Behind an egress proxy, either allow those hosts through or set `PREVIEW_ALLOW_HOSTS=` (empty).
-- jsx and tsx artifacts need `cdn.jsdelivr.net` (Babel) and `esm.sh` (React), and bpmn artifacts
-  need `cdn.jsdelivr.net` (the diagram viewer). With either left out of the list, those types are
-  not rendered at all and the dashboard keeps its drawn miniature. md and html render either way;
-  they only lose web fonts or a mermaid diagram.
+- React, BPMN and Markdown pages need no host on the list. A Mermaid diagram needs `cdn.jsdelivr.net`, and a
+  React page that imports other packages needs `esm.sh`.
 - A render that drew nothing is not stored: a screenshot of one flat colour, or a page whose
   viewer shell marked itself failed (the bpmn shell when bpmn-js did not load, the jsx shell on a
   script error), counts as a failed render. A failure on a CDN that is on the list but does not
   answer (an air-gapped host) is caught the same way only when it leaves one of those two signs;
   a page that half-draws without its CDN is stored as drawn.
-- Nothing phones home. Network time, sync, component updates, crash reports, pings and the
+- The browser does not phone home. Network time, sync, component updates, crash reports, pings and the
   other background requests Chromium makes on its own are off, and the browser's HOME and XDG
   directories point into the render's temp directory, so it writes nothing under the server's HOME.
 - A render's browser runs in its own process group. The server kills every live one, and
@@ -122,7 +241,12 @@ What to know before turning it on:
 | `ARTIFACTS_API_KEY` | yes | — | Bootstrap admin bearer — all-scope break-glass key; also mints [managed keys](auth.md) |
 | `ARTIFACTS_ADMIN_USERNAME` | no | — | Seed the admin account on first boot (else use the dashboard setup screen) |
 | `ARTIFACTS_ADMIN_PASSWORD` | no | — | Password for the seeded admin account |
-| `LOGIN_TICKET_PUBLIC_KEY`, `LOGIN_TICKET_URL` | no | unset | Let another service sign the owner in with a one-time ticket, in place of the password. See [Sign-in from another service](auth.md#sign-in-from-another-service) |
+| `LOGIN_TICKET_PUBLIC_KEY`, `LOGIN_TICKET_URL`, `LOGIN_TICKET_SUBJECT` | no | unset | Let another service sign the owner in with a one-time ticket, in place of the password. See [Sign-in from another service](auth.md#sign-in-from-another-service) |
+| `HOSTED` | no | unset | Set to `1` if a service runs this server for the owner. |
+| `ACCOUNT_URL` | no | unset | The owner's plan and billing link. Use a full HTTP or HTTPS address. |
+| `HELP_URL` | no | unset | A link to help for the owner. Use a full HTTP or HTTPS address. |
+| `AGENT_DOCS` | no | `on` | `/llms.txt` and `/openapi.json` tell anyone how to use this server: its address, formats and upload limits. Set to `off` to serve neither. See [what a server says about itself](api.md#what-a-server-says-about-itself). |
+| `FEEDBACK_URL` | no | unset | Where to send feedback submitted by the owner. Use a full HTTP or HTTPS address without a username or password. With no address, the dashboard can direct feedback to GitHub. |
 | `BASE_URL` | recommended | `http://localhost:3000` | Public origin in returned URLs, with `http://` or `https://` in front; an `https://` value marks the session cookie `Secure` |
 | `CONTENT_URL` | no | unset | Serve artifacts from an address of their own, such as `https://files.example.net`. See [A separate address for artifacts](#a-separate-address-for-artifacts) |
 | `STORAGE_BACKEND` | no | `local` | Storage backend: `local`, `s3`, `git`, `postgres`, or `sqlite` |
@@ -131,6 +255,7 @@ What to know before turning it on:
 | `STORAGE_LIMIT_MB`, `MAX_LIVE_FILES`, `UPLOAD_MAX_MB`, `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB`, `ALLOWED_TYPES`, `SERVICE_MODE` | no | unset | Limits for a server with a fixed amount of room. See [Limits](#limits) |
 | `TRUST_PROXY` | no | `none` | Client-IP source for rate limiting: `none` (socket address), `cloudflare` (`CF-Connecting-IP`), or `xff` (last hop of `X-Forwarded-For`). See the security note below. |
 | `DEFAULT_VISIBILITY` | no | `private` | Visibility for a new artifact when the caller gives none: `private` or `public`. Ships `private` (opt in to public). |
+| `PRIVATE_NO_STORE` | no | unset | Set to `1` to keep browsers from storing private and password-protected artifacts. By default a browser can keep a copy and must check access with the server before using it again. |
 | `APP_MAX_MB` | no | `200` | Largest app build (`.apk`, `.aab`, `.ipa`) the upload routes accept, in MB. The file is held in memory while it is checked. A value that is not a number from 1 to 4096 uses 200. See [app builds](formats.md#app-builds-apk-aab-ipa). |
 | `USAGE_REPORT_URL` | no | none | Where the optional daily [usage report](#usage-reports) goes. An `https` address. Nothing is sent until an admin also turns reports on. |
 | `CAP_TOKEN_TTL_DAYS` | no | `30` | Default lifetime of a capability share link (`?k=` token) for `private`/`password` artifacts. A value that is not a positive number (a typo, `0`, a negative) logs a warning and uses 30. |
@@ -149,12 +274,16 @@ Keeping them apart is what lets a password change sign out every admin session w
 
 ### Usage reports
 
-**Settings → Usage** counts what this server holds: files by format, sizes and how many were added in
-the last day. The counts stay on the server.
+**Settings → About** counts what this server holds: files by format, sizes and how many were added in
+the last day. Pins, earlier versions and Trash are not counted. The counts stay on the server.
 
-An admin can also send Anvil Nine one report a day, which helps decide what to support next. Reports
-are off by default. Two things turn them on: `USAGE_REPORT_URL` on the server, and the switch in
-**Settings → Usage**. The same page shows the exact report before you turn it on.
+An admin can also have the server send reports to Anvil Nine, which helps decide what to support next.
+Reports are off by default. Two things turn them on: `USAGE_REPORT_URL` on the server, and the switch in
+**Settings → About**. Only the admin login or the bootstrap key can use the switch. The same page shows
+the address and the exact report before you turn it on.
+
+The first report goes out when you turn them on. After that the server sends one a minute after each start
+and then every 24 hours. With several replicas, each one sends its own.
 
 A report looks like this, and holds no other field:
 
@@ -234,10 +363,41 @@ Artifact writes merge, the way auth writes do. A publish, replace, zip deploy, d
 delete reloads that slug's `meta.json` before it writes. One instance runs the writes to a single
 slug one at a time, so two one-field `PATCH`es to one artifact both land.
 
-On a fleet the one-request window applies again. Two replicas writing to one slug inside it can
-lose a field, and a rename and a publish aiming at one destination can both pass their collision
-check, which leaves one of them serving bytes under the other's record. Neither case can leave a
-`meta.json` that does not parse: a `put` replaces the whole object in one step on every backend.
+**What several servers on one store can still do to each other:** if two of them change the same file at
+the same moment, one change can be lost, or the text of one can end up under the title and settings of
+the other. A call that S3 carries out long after the server gave up on it can still write over or remove
+something newer. The server leaves room for half a minute. On an S3 store that ignores `If-None-Match` and `If-Match`, two
+servers that take or clear one address within the same request can also cost you one of the two files.
+
+A `put` replaces the whole object in one step on every backend, so no write leaves a `meta.json` that
+does not parse. A new file takes its address before it writes anything there. The server that comes
+second gets `409` and has changed nothing. AWS S3 and Cloudflare R2 document the check that makes this
+certain, and so does MinIO AIStor. Postgres does it too. Google Cloud Storage ignores these headers and
+Backblaze B2 refuses them. There the server only looks before and after it writes. Each start finds out
+what the store can do with a small object under `_boot_probe/`, which it removes again.
+
+### Renames and deletes on several servers
+
+No server removes a file that another one is renaming. On S3 a rename copies the files first, then
+stores the record at the new address, then removes the original. The file opens at the old address until
+that record is stored, and only at the new one from then on. A stop at any point leaves it at one of the
+two. What is left of the original is always cleared later, also when you change the file meanwhile.
+
+While a rename runs, the other servers answer `409` with the code `rename_unfinished` to a change or a
+delete of that file, and `409` to anything that wants the new address. If the server that renames has
+stopped, they wait until its mark has not changed for four minutes. That is longer than any write may
+take. Then they finish the rename or undo it by themselves. The file stays readable meanwhile. An address
+where a publish or a permanent delete stopped halfway is free again after the same time. So is one where
+S3 did not answer a rename or a delete, because that call could still land there.
+
+Each server measures the four minutes by itself, so their clocks do not have to agree. They begin when a
+server first sees the mark. After a restart that is two seconds after the start. If one of several servers
+crashes and the others keep running, it is the next request for that address, or their hourly scan.
+
+The same wait applies to one server that restarts on S3 or Postgres, because a new container can overlap
+the old one. With `local`, `sqlite` and `git` there is no wait: the next start settles it.
+
+Run the same version on every replica. An older one does not know these rules.
 
 ### A separate address for artifacts
 
@@ -255,16 +415,21 @@ artifact that the same visitor has already unlocked, so do not publish pages you
 private ones.
 
 New links use that address. Links you already shared on the dashboard's address redirect to it and keep
-their key. The dashboard, the API and MCP stop answering on the artifact address, and your sign-in
-counts for nothing there. Leave `CONTENT_URL` unset to keep one address for everything.
+their key. Pins, their feedback form and app installs use it too. The dashboard, the API and MCP stop
+answering on the artifact address, and your sign-in counts for nothing there. Leave `CONTENT_URL` unset
+to keep one address for everything.
 
 Open private and password files from the dashboard, which asks for a key first. If you type a file's
 dashboard address instead, you also get in over HTTPS. Over plain HTTP most browsers do not say who opened
 the link, except on `localhost`. The server then gives no key: a private file answers 404 and a password
 file asks for its password.
 
-Signing out does not close files you already opened in that browser. They can stay open there for up to
+Signing out does not close files or pins you already opened in that browser. They can stay open there for up to
 7 days. Rotate a file's link to end that sooner.
+
+### The agent pages as files
+
+Something that answers for a server while it sleeps needs `/llms.txt`, `/openapi.json` and `/robots.txt` as files. From a checkout or the Docker image, run `BASE_URL=https://desk.example.org node scripts/agent-docs.mjs <folder>`, with the same settings as the server (`ALLOWED_TYPES`, `UPLOAD_MAX_MB`, `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB`, `APP_MAX_MB`, `AGENT_DOCS`). The files are what that server answers, byte for byte, when `BASE_URL` is not localhost. It starts no server and opens no storage. The address stands in the files only as you gave it, so one run with a stand-in address serves many servers if each request puts its own address in its place. Give `scheme://host` or `scheme://host:port` in lower case, without a path or a default port. Write the files again after an upgrade or a change of those settings.
 
 ### Limits
 
@@ -272,17 +437,27 @@ Every setting here is optional. Leave them all unset to keep the built-in limits
 
 | Env | What it does |
 |---|---|
-| `STORAGE_LIMIT_MB` | Refuses an upload that would take the total over this. Live files, old versions, preview images and Trash all count. Each stored file counts 4 KB on top of its own size, because that is what a tiny one can take on disk. |
-| `MAX_LIVE_FILES` | Refuses a new file at this count. Disabled and expired files count. Files in Trash do not, and restoring one needs a free place. |
+| `STORAGE_LIMIT_MB` | Refuses an upload that would take the total over this. Live files, old versions, [pins](api.md#private-pins), feedback, preview images and Trash all count. Each stored file counts 4 KB on top of its own size, because that is what a tiny one can take on disk. |
+| `MAX_LIVE_FILES` | Refuses a new file at this count. Disabled and expired files count, and so does a file whose stored record is damaged. Files in Trash do not, and restoring one needs a free place. |
 | `UPLOAD_MAX_MB` | Largest file. It can only lower the built-in limits: 10 MB for JSON, 50 MB for a zip, `APP_MAX_MB` for an app build. |
 | `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB` | Lower the zip limits of 2,000 files and 100 MB unpacked. |
 | `ALLOWED_TYPES` | Formats this server accepts, separated by commas: `html`, `jsx`, `tsx`, `md`, `pdf`, `bpmn`, `redirect`, `zip`, `apk`, `aab`, `ipa`, `dmg`, `pkg`, `msix`, `deb`. |
-| `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). Signing in, downloading, editing details, renaming, deleting and restoring from Trash work in all three. |
+| `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). A new pin, restoring an earlier version and a reader's answer count as uploads. Pins you already shared follow the links. Signing in, editing details, renaming, deleting, revoking a pin and restoring from Trash work in all three. The owner can [download every file](api.md#getting-your-files-back) in all three. |
 
 A refused upload answers 403 for a format or a paused server, 409 at the file limit and 413 when it is
-too big or does not fit. A value the server cannot read stops it at start. **Settings → Usage** shows
-what is used and what is left. With `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` set, uploads are written one
+too big or does not fit. A full server answers with the `code` `no_room_files` or `no_room_storage`. A
+value the server cannot read stops it at start. **Settings → Room left** shows what is used and what is left. With `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` set, uploads are written one
 at a time. These limits cover one process, so replicas sharing a store can go over them together.
+
+The server checks storage for changes before each limited upload. It keeps counts in memory and
+rebuilds them after a restart or a failed count. If the server cannot list the files or read a record,
+it refuses the upload with `409` and `usage_unavailable`. Other files still open.
+
+If the record is there but the server cannot measure its content, the file still takes a place.
+The server logs the affected key and uses the best size it knows. Other uploads can continue.
+You can repair a missing source with [a replacement](api.md#editing-a-single-file), move the file to Trash
+or delete it. On local disk, replacing a file keeps its permissions. If the server cannot read it,
+check those permissions. During a long upload, the usage page shows the count from before the upload.
 
 An upload may ask for a few KB more than it ends up using, and a replacement needs room for the new file
 before the old one goes. Changes to details, such as a longer title or a move to Trash, count but are never
@@ -292,6 +467,20 @@ Automatic preview images count toward storage but are never refused. A `closed` 
 
 Files that no record names, such as a site folder left by a crash, do not count. On local storage an hourly
 clean-up removes such site folders once they are an hour old.
+
+#### What you can take out
+
+| | `active` | `no_uploads` | `closed` |
+|---|---|---|---|
+| Live files, zip sites and builds | yes | yes | yes |
+| Disabled or expired files | yes | yes | yes |
+| Files in Trash | yes | yes | yes |
+| Answers from readers | yes | yes | yes |
+| Earlier versions | restore one, then download it | first 4,096 bytes of a text file and the changed lines that [a comparison](api.md#comparing-a-version) shows, nothing of a PDF or build | same as `no_uploads` |
+| Pinned copies | open the pin link | open the pin link | no |
+
+The owner or a `full` key can also take [every file in one zip](api.md#getting-your-files-back). To get the
+rest, set `SERVICE_MODE=active` and restart, or copy the storage.
 
 ## Storage backends
 
@@ -436,9 +625,61 @@ Because S3 object keys mirror the on-disk layout, no special tooling is needed �
 existing files up, then switch the backend:
 
 ```bash
-aws s3 sync ./data/artifacts s3://my-artifacts        # or: rclone sync, for R2/B2/etc.
-# then set STORAGE_BACKEND=s3 and the S3_* vars and restart
+aws s3 sync ./data/artifacts s3://my-artifacts
 ```
+
+For R2 or B2, use `rclone sync`. Then set `STORAGE_BACKEND=s3` and the `S3_*` variables and restart.
+
+## Update
+
+Read "Before you upgrade" in the [changelog](../CHANGELOG.md) first. Your files, links and keys stay.
+
+With Docker Compose, in the folder with `docker-compose.yml`:
+
+```bash
+docker compose stop
+# A copy of everything, as artifacts-backup.tgz in this folder
+docker compose run --rm --no-deps -v "$PWD:/backup" artifacts tar czf /backup/artifacts-backup.tgz -C /data .
+git pull
+docker compose up -d --build
+```
+
+To put the copy back into an empty volume, stop the server and run this before you start it again:
+
+```bash
+docker compose run --rm --no-deps -v "$PWD:/backup" artifacts tar xzf /backup/artifacts-backup.tgz -C /data
+```
+
+With Node: stop the server and copy the whole storage folder. Then get the new version and start it with the same settings:
+
+```bash
+git pull
+npm ci
+node server.js
+```
+
+Without `npm ci` a version with new packages does not start. With SQLite, copy `artifacts.db`, `artifacts.db-wal`
+and `artifacts.db-shm` together. The newest files can be in the second one only. For S3, Git and Postgres, copy the bucket,
+the repository or the database with their own tools.
+
+### Go back to an older version
+
+Stop the server and keep a copy of the whole storage with `auth.json`. Then start the older version on it: follow the steps above
+with, for example, `git checkout v1.9.2` in place of `git pull`.
+Files, links, keys, Trash and earlier versions still work there. Use it only to read until you upgrade again:
+
+- A ZIP site that an older version replaces counts as a file with no known size until you replace it again.
+- A React page that you published or changed on this version stays on "Opening" there. It opens again after the update. Older pages open.
+- Links to pinned copies answer 404 there, and you do not see the answers. Both are back after you update again.
+- An older version ignores pins and revision checks. A change that ends pins does not end them there.
+  [Revoke them again](api.md#private-pins) after the upgrade.
+- 1.9.0 to 1.9.2 do not count pins and feedback toward `STORAGE_LIMIT_MB`. Versions before them ignore the limits, the
+  paused modes, `CONTENT_URL` and one-time sign-in.
+- A replacement, a restore or a new history limit rewrites the list of earlier versions without their draft
+  names and build file names. Restoring such a build then uses the title of the file.
+- A logo or icon over 8,192 characters is not shown there. If you save any setting there, it is gone and you must upload it again.
+- A key from `artifacts connect` works there like any other, also after you change `BASE_URL`. Remove it on the Connect page.
+- Do not run two versions on one storage at the same time.
 
 ## Any Dockerfile PaaS
 
@@ -446,7 +687,7 @@ Works on Coolify, CapRover, Dokploy, Railway, and similar: expose port `3000`, m
 
 Note for Coolify specifically: the `node:22-slim` image has no `curl`/`wget`, so leave Coolify's container healthcheck **disabled** — enabling it marks the container unhealthy and blocks routing. Use `/healthz` from an external monitor instead.
 
-Upgrade all readers before uploading ZIP sites with this release. The server reads existing `site/` directories and uses a new directory for each upload. Older servers cannot read the new layout. Keep the data directory and `auth.json` to preserve existing links.
+Servers before 1.7.0 cannot read ZIP sites uploaded with 1.7.0 or later. Keep the data directory and `auth.json` to preserve existing links.
 
 ## Deployment rule (security)
 

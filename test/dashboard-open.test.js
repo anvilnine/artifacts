@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 test('the dashboard asks for a key only when files have an address of their own', async () => {
-  const page = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-  const code = /(?:  const needsKey = [^\n]*\n[^]*?)?  async function openFile\([^]*?\n  \}\n/.exec(page)[0];
+  const script = await readFile(new URL('../public/dashboard/base.js', import.meta.url), 'utf8');
+  const code = /(?:const needsKey = [^\n]*\n[^]*?)?async function openFile\([^]*?\n\}\n/.exec(script)[0];
   async function open(artifactUrl, known = artifactUrl) {
     const asked = [];
     let shown;
@@ -21,8 +21,8 @@ test('the dashboard asks for a key only when files have an address of their own'
 });
 
 test('an address without https:// still gives an answer', async () => {
-  const page = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
-  const code = /  const needsKey = [^]*?\n  (?=\/\/ Open in a new tab)/.exec(page)[0];
+  const script = await readFile(new URL('../public/dashboard/base.js', import.meta.url), 'utf8');
+  const code = /const needsKey = [^]*?\n(?=\/\/ Open in a new tab)/.exec(script)[0];
   const needsKey = new Function('S', 'location', 'gated', `${code}; return needsKey;`)({ artifactUrl: 'desk.example.test' }, new URL('https://desk.example.test/'), (a) => a.gated);
   assert.deepEqual([needsKey({ gated: true }), needsKey({ gated: false })], [true, false]);
 });

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { writeSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -6,22 +7,40 @@ import { parseArgs } from 'node:util';
 import AdmZip from 'adm-zip';
 
 import { parseReleaseNotes } from './lib/app-build.js';
-import { APP_TYPES, DESKTOP_PLATFORMS, isAppType } from './lib/app-types.js';
+import { APP_TYPES, isAppType } from './lib/app-types.js';
 import { sweepOrphans, SWEEP_MIN_AGE_MS } from './lib/artifact-files.js';
 import { brandingPatchFromFlags } from './lib/branding.js';
 import { previewReach } from './lib/social.js';
 import { PREVIEW_MAX_BYTES, sniffImageType } from './lib/preview.js';
 import { artifactExpired } from './lib/expiry.js';
+import { KEY_IS_DEAD, savedConnection } from './lib/profiles.js';
+import { safeLine, safeText } from './lib/safe-text.js';
 import { createStorage } from './storage/index.js';
 
-const USAGE = `artifacts — publish to a self-hosted artifacts instance
+// Set once it is known, so that no answer that repeats it can bring it to the screen.
+let key;
+// Every command prints through these: most lines hold something a server wrote.
+const console = {
+  log: (...parts) => globalThis.console.log(...parts.map((part) => safeLine(part, key))),
+  error: (...parts) => globalThis.console.error(...parts.map((part) => safeLine(part, key))),
+  // For a text of several lines.
+  block: (text) => globalThis.console.log(safeText(text, key)),
+};
+
+const USAGE = `Publish to a self-hosted Dropkiln instance.
 
 Usage:
-  artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text]
+  artifacts --help
+  artifacts --version
+  artifacts connect <address> [--only agent] [--expires 30d] [--no-browser] [--dry-run]
+  artifacts disconnect <address> [--local-only] [--dry-run]
+  artifacts doctor [address] [--json]
+  artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable]
   artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw]
   artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
-  artifacts update <slug> <file> [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--notes text]
-  artifacts list [--tag t] [--project p]
+  artifacts deploy <dir|zip> --slug s --upsert [create options]
+  artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}] [--notes text] [--require-installable]
+  artifacts list [--tag t] [--project p [--descendants]] [--query text] [--limit n]
   artifacts rename <slug> <new-slug>
   artifacts disable <slug>
   artifacts enable <slug>
@@ -48,8 +67,23 @@ Usage:
 Maintenance (runs on the server host against its own storage, not over HTTP):
   artifacts sweep [--apply] [--older-than <hours>]
 
+connect lets Claude Code, Codex and OpenCode on this computer publish to your server. You allow it
+once in the browser and never handle a key. disconnect undoes all of it.
+
+doctor checks from this computer why publishing does not work, and says what to do. It changes
+nothing and exits 1 when something needs doing.
+
+The link of a password file asks for the password. --without-password on publish, deploy, update,
+rename, visibility or rotate prints a link that opens the file without it. Give that link only to
+someone who may skip the password.
+
+--json on deploy, publish, update and delete prints one result or error. With or
+without it, exit 3 means the server confirmed a missing artifact. --upsert creates only on that response.
+
 App builds publish an install or download page. \`update\` with one swaps the build and keeps
 the link. --notes shows testers what changed. An update without it clears the old notes.
+--require-installable refuses an IPA or AAB that the server knows cannot install from its page
+and leaves the current build up. APK and desktop files have no such check.
 
 Connection (flags override env):
   --url   server origin        [env: ARTIFACTS_URL]
@@ -66,26 +100,36 @@ const EXT_TYPES = {
 
 // App builds go to their own endpoint as the raw file, with the other settings in the query
 // string, the way a zip deploy does.
-async function sendAppBuild(method, apiPath, file, type, settings) {
+async function sendAppBuild(method, apiPath, file, bytes, type, settings) {
   // Checked before the upload, because the notes go up after it.
   let releaseNotes;
   try { releaseNotes = parseReleaseNotes(opts.notes ?? ''); } catch (err) { fail(err.message.replace('releaseNotes', '--notes')); }
-  const params = new URLSearchParams({ type });
+  const params = new URLSearchParams({ type, filename: path.basename(file) });
   for (const [k, v] of Object.entries(settings)) if (v !== undefined && v !== '') params.set(k, v);
-  const out = JSON.parse(await api(method, `${apiPath}?${params}`, {
-    body: await fs.readFile(file),
+  const out = confirmUpload(parse(await api(method, `${apiPath}${opts['require-installable'] ? '/installable' : ''}?${params}`, {
+    body: bytes,
     contentType: 'application/octet-stream',
-  }));
+  })), method === 'PUT' ? args[0] : settings.slug || undefined);
   const app = out.app || {};
   const version = app.version ? ` ${app.version}${app.build && app.build !== app.version ? ` (${app.build})` : ''}` : '';
-  console.log(out.url);
-  console.error(`${app.name || out.slug}${version} · ${out.type}`);
+  const link = await linkToPrint(out);
+  if (!opts.json) console.log(link);
+  if (!opts.json) console.error(`${app.name || out.slug}${version} · ${out.type}`);
+  if (!opts.json && opts['require-installable']) {
+    console.error(out.installCheck === 'not_checked'
+      ? `warning: --require-installable has nothing to check in a .${out.type} file, so it was uploaded unchecked`
+      : out.installCheck ? 'install check: no known blocker. Devices, the signature and the OS version were not checked.'
+        : 'warning: the server did not say whether it checked this build');
+  }
   // In a body: long notes do not fit in a URL, and URLs end up in proxy logs.
   if (releaseNotes) await apiJson('PATCH', `/api/artifacts/${out.slug}`, { releaseNotes });
   return out;
 }
 
-const { values: opts, positionals } = parseArgs({
+// Set once the server has stored an upload, for a failure in the notes or preview image after it.
+let stored;
+
+const parser = {
   options: {
     url: { type: 'string' },
     key: { type: 'string' },
@@ -94,11 +138,17 @@ const { values: opts, positionals } = parseArgs({
     tags: { type: 'string' },
     tag: { type: 'string' },
     project: { type: 'string' },
+    query: { type: 'string' },
+    limit: { type: 'string' },
+    descendants: { type: 'boolean' },
     description: { type: 'string' },
     'og-image': { type: 'string' },
     expires: { type: 'string' },
     ttl: { type: 'string' },
     replace: { type: 'boolean' },
+    upsert: { type: 'boolean' },
+    json: { type: 'boolean' },
+    'expected-revision': { type: 'string' },
     scopes: { type: 'string' },
     type: { type: 'string' },
     frame: { type: 'string' },
@@ -119,41 +169,162 @@ const { values: opts, positionals } = parseArgs({
     margin: { type: 'string' },
     preview: { type: 'string' },
     notes: { type: 'string' },
+    'require-installable': { type: 'boolean' },
+    'without-password': { type: 'boolean' },
     clear: { type: 'boolean' },
+    only: { type: 'string' },
+    'no-browser': { type: 'boolean' },
+    'dry-run': { type: 'boolean' },
+    'local-only': { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
+    version: { type: 'boolean' },
   },
   allowPositionals: true,
-});
+};
 
-const [command, ...args] = positionals;
-
-if (opts.help || !command) {
-  console.log(USAGE);
-  process.exit(command ? 0 : 1);
+let opts, positionals;
+try {
+  ({ values: opts, positionals } = parseArgs(parser));
+} catch (err) {
+  opts = { json: process.argv.slice(2).includes('--json') };
+  fail(err.message);
 }
 
+const [command, ...args] = positionals;
+// The commands that tell a missing file apart, with exit code 3.
+const JSON_COMMANDS = ['publish', 'deploy', 'update', 'delete'];
+if (opts.json && !JSON_COMMANDS.includes(command) && command !== 'doctor') {
+  fail('--json requires publish, deploy, update, delete or doctor');
+}
+
+if (opts.help) {
+  console.block(opts.json ? JSON.stringify({ usage: USAGE }) : USAGE);
+  process.exit(0);
+}
+if (opts.version) {
+  const { version } = JSON.parse(await fs.readFile(new URL('./package.json', import.meta.url), 'utf8'));
+  console.log(version);
+  process.exit(0);
+}
+if (!command) {
+  console.block(USAGE);
+  process.exit(1);
+}
+
+// These use the saved connection only, never --key or ARTIFACTS_API_KEY.
+if (['connect', 'disconnect', 'mcp-stdio'].includes(command)) {
+  const { runConnect } = await import('./lib/connect-cli.js');
+  process.exit(await runConnect(command, args, opts));
+}
+// It picks the key itself, so that no key reaches an address it does not belong to.
+if (command === 'doctor') {
+  const { runDoctor } = await import('./lib/doctor.js');
+  process.exit(await runDoctor(args, opts));
+}
+// Otherwise `delete x --dry-run` would delete.
+const connectOnly = ['only', 'no-browser', 'dry-run', 'local-only'].find((name) => opts[name] !== undefined);
+if (connectOnly) fail(`--${connectOnly} requires connect or disconnect`);
+
+const expectedRevision = opts['expected-revision'];
+if (expectedRevision !== undefined && command !== 'update') fail('--expected-revision requires update of a single file');
+if (opts.upsert && command !== 'deploy') fail('--upsert requires deploy');
+if (opts.replace && opts.upsert) fail('choose either --replace or --upsert');
 if (opts.replace && command !== 'deploy') fail('--replace requires deploy');
+if (opts['require-installable'] && !['publish', 'update'].includes(command)) fail('--require-installable requires publish or update');
+if (opts['without-password'] && !['publish', 'deploy', 'update', 'rename', 'visibility', 'rotate'].includes(command)) {
+  fail('--without-password requires publish, deploy, update, rename, visibility, or rotate');
+}
 if (opts.ttl !== undefined) {
   if (!['publish', 'deploy', 'rotate'].includes(command)) fail('--ttl requires publish, deploy, or rotate');
   if (!opts.ttl) fail('--ttl requires a number of days or never');
 }
 
-const url = (opts.url || process.env.ARTIFACTS_URL || '').replace(/\/$/, '');
-const key = opts.key || process.env.ARTIFACTS_API_KEY;
+let url = (opts.url || process.env.ARTIFACTS_URL || '').replace(/\/$/, '');
+key = opts.key || process.env.ARTIFACTS_API_KEY;
+// Without a key of its own, a command uses the connection `artifacts connect` saved for this address.
+let saved = null;
+if (!key && command !== 'sweep') {
+  saved = await savedConnection(url).catch((err) => fail(err.message));
+  if (saved) ({ origin: url, key } = saved);
+  // This switch would send the saved key to a server with a false certificate, as connect never does.
+  if (saved) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+}
 
-// Every verb but `sweep` talks to a running instance. `sweep` opens the configured store
-// directly, so it needs the server's env (DATA_DIR / STORAGE_BACKEND) and no URL at all.
-if (!url && command !== 'sweep') fail('server URL required: pass --url or set ARTIFACTS_URL');
+async function request(apiPath, options) {
+  if (!url) fail('Pass --url or set ARTIFACTS_URL to the server address.');
+  try {
+    // A saved key goes to its own server only.
+    return await fetch(url + apiPath, saved ? { ...options, redirect: 'manual' } : options);
+  } catch {
+    fail(`Check ARTIFACTS_URL because the server at ${url} could not be reached.`);
+  }
+}
 
-async function api(method, apiPath, { body, contentType, auth = true } = {}) {
-  if (auth && !key) fail('API key required: pass --key or set ARTIFACTS_API_KEY');
+const installHint = (message) => message.replace('Send it to the /app route without /installable', 'Upload it without --require-installable');
+
+function failResponse(res, body, exitCode = 1) {
+  let detail;
+  try { detail = JSON.parse(body); } catch {}
+  let message = `${res.status} ${res.statusText}: ${installHint(detail?.error || body.trim())}`;
+  if (res.status === 401) message = refusedKey(detail);
+  const scope = res.status === 403 && /requires (".+" scope)/.exec(detail?.error)?.[1];
+  if (scope) message = `This command needs an API key with ${scope}.`;
+  fail(message, res.status, detail, exitCode);
+}
+
+// A 401 from this server says why. Without its code, something in front of the server answered.
+function refusedKey(detail) {
+  if (detail?.code === 'admin_required') {
+    return `This command needs the admin key of the server.${saved ? ' Your saved connection is fine and stays.' : ''} Pass the admin key with --key, or do this in the dashboard.`;
+  }
+  if (!saved) return 'Check ARTIFACTS_API_KEY because the server refused your key.';
+  return KEY_IS_DEAD.includes(detail?.code)
+    ? `The saved connection to ${url} no longer works. Run: artifacts connect ${url}`
+    : `Something in front of ${url} asks for a sign-in (401). Your saved connection was not used up. Tell the person who runs the server.`;
+}
+
+async function api(method, apiPath, { body, contentType, auth = true, onHeaders, allowMissing = false } = {}) {
+  if (auth && !key) fail('API key required: run artifacts connect, pass --key or set ARTIFACTS_API_KEY');
   const headers = {};
   if (auth) headers.authorization = `Bearer ${key}`;
   if (contentType) headers['content-type'] = contentType;
-  const res = await fetch(url + apiPath, { method, headers, body });
+  const res = await request(apiPath, {
+    method, headers, body, redirect: opts.upsert || opts.json ? 'manual' : 'follow',
+  });
   const text = await res.text();
-  if (!res.ok) fail(`${res.status} ${res.statusText}: ${text.trim()}`);
+  if (!res.ok) {
+    let detail;
+    try { detail = JSON.parse(text); } catch {}
+    // An older server or a proxy can return 404 without confirming a free address.
+    const missing = res.status === 404 && detail?.code === 'artifact_not_found' && JSON_COMMANDS.includes(command);
+    if (allowMissing && missing) return null;
+    if (allowMissing && res.status === 404) {
+      fail('404 without confirmation that the slug is free. Check the server URL and version before retrying --upsert.', 404, detail);
+    }
+    // An older server has no route for a checked build, so it stored nothing.
+    if (res.status === 404 && (!detail?.code || detail.code === 'route_not_found') && opts['require-installable']) {
+      fail('this server is too old to check --require-installable. Nothing was uploaded. Update the server, or upload without the option.', 404);
+    }
+    if (!opts.json) failResponse(res, text, missing ? 3 : 1);
+    let message = saved && res.status === 401 ? refusedKey(detail) : detail?.error || `${res.status} ${res.statusText}`;
+    if (detail?.code === 'build_not_installable') message = installHint(message);
+    fail(message, res.status, detail, missing ? 3 : 1);
+  }
+  onHeaders?.(res.headers);
   return text;
+}
+
+// An answer that is not from this API must not pass for a stored upload. Its text stays out of the
+// message, because it can hold a private link.
+function confirmUpload(out, slug) {
+  const valid = typeof out?.slug === 'string' && (slug === undefined || out.slug === slug)
+    && typeof out.url === 'string' && out.url.includes(`/a/${out.slug}`)
+    && (out.visibility === undefined || ['public', 'private', 'password'].includes(out.visibility));
+  if (!valid) fail('The server did not confirm the upload. Check the server URL, then check the file before you retry.', 200);
+  stored = out;
+  const hidden = out.disabled ? 'disabled' : out.expired ? 'expired' : '';
+  if (hidden) console.error(`warning: ${out.slug} is ${hidden}, so its link does not open`);
+  return out;
 }
 
 async function apiJson(method, apiPath, body) {
@@ -161,7 +332,31 @@ async function apiJson(method, apiPath, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
     contentType: body === undefined ? undefined : 'application/json',
   });
-  return JSON.parse(text);
+  return parse(text);
+}
+
+// Node's own message quotes the text, which can hold a private link.
+function parse(text) {
+  try { return JSON.parse(text); } catch { fail('The server answer is not complete JSON. Check the server URL.', 200); }
+}
+
+// Written before exit, also to a slow reader. process.exit drops what console.log still holds.
+function printJson(value) {
+  const safe = (name, part) => (typeof part === 'string' ? safeText(part, key) : part);
+  let data = Buffer.from(safeText(JSON.stringify(value, safe), key) + '\n');
+  while (data.length) {
+    try {
+      data = data.subarray(writeSync(1, data));
+    } catch (err) {
+      if (err.code !== 'EAGAIN') process.exit(1); // nobody reads the answer
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+}
+
+// A pipe gets the file as it is. A screen gets it without the characters that would steer it.
+function printFile(bytes) {
+  process.stdout.write(process.stdout.isTTY ? safeText(bytes.toString('utf8'), key) : bytes);
 }
 
 function isZip(bytes) {
@@ -173,22 +368,52 @@ function isZip(bytes) {
   }
 }
 
-function fail(message) {
+function fail(message, status = null, detail, code = 1) {
+  if (opts.json) {
+    printJson({
+      error: message, status, code: detail?.code, next_step: detail?.next_step, docs_url: detail?.docs_url,
+      retry_after: detail?.retry_after, currentRevision: detail?.currentRevision,
+      ...(stored && { stored: true, slug: stored.slug, url: stored.url }),
+    });
+    process.exit(code);
+  }
   console.error(`artifacts: ${message}`);
-  process.exit(1);
+  // Written for an agent ("tell the person"). A person at a terminal has read the message already.
+  if (typeof detail?.next_step === 'string' && !process.stderr.isTTY) {
+    const wait = Number.isFinite(detail.retry_after) ? ` (retry_after: ${detail.retry_after} seconds)` : '';
+    console.error(`next: ${detail.next_step}${wait}`);
+  }
+  process.exit(code);
+}
+
+// A name as a shell takes it back.
+const inShell = (name) => (/^[\w./-]+$/.test(name) && !name.startsWith('-') ? name : `'${name.replaceAll("'", "'\\''")}'`);
+
+function readInputError(err, file) {
+  if (err.code === 'ENOENT' || err.code === 'ENOTDIR') fail(`No file called ${file} here.`);
+  if (err.code === 'EISDIR') fail(`${file} is a folder. To publish it as a website, use: artifacts deploy ${inShell(file)}`);
+  fail(`Can't read ${file}. Check the path and permissions.`);
+}
+
+function readInput(file) {
+  return fs.readFile(file).catch((err) => readInputError(err, file));
 }
 
 function inferType(file) {
   if (opts.type) return opts.type;
   const type = EXT_TYPES[path.extname(file).toLowerCase()];
+  const ext = path.extname(file).slice(1);
+  if (!type && ext.toLowerCase() === 'zip') fail(`${file} is a ZIP. To publish it as a website, use: artifacts deploy ${inShell(file)}`);
+  if (!type && ext) {
+    fail(`${ext.toUpperCase()} files cannot be published. Use HTML, JSX, TSX, Markdown, BPMN, PDF or an app build (${APP_TYPES.join(', ')}). If this is one of them under another name, say which with --type.`);
+  }
   if (!type) fail(`cannot infer type from "${file}": pass --type html|jsx|tsx|md|bpmn|pdf|redirect|${APP_TYPES.join('|')}`);
   return type;
 }
 
-// The bytes to send as `content`. A pdf is binary, and the API takes it base64-encoded in the
-// same field every other type uses, so the read encoding is the only thing that differs.
-function readContent(file, type) {
-  return fs.readFile(file, type === 'pdf' ? 'base64' : 'utf8');
+// The API takes PDF bytes as base64 in the same field as text uploads.
+function publishContent(bytes, type) {
+  return bytes.toString(type === 'pdf' ? 'base64' : 'utf8');
 }
 
 function need(count, hint) {
@@ -214,10 +439,25 @@ async function warnUnreachablePreview(slug) {
   } catch {}
 }
 
+// Publishing a file a second time makes a second file. Say so, with the command that would have
+// replaced the first. The dashboard takes the address from the file name, so that counts as well.
+async function tellSameFile(slug, file) {
+  try {
+    // Not through api(), which ends the command on an error. The file is published already.
+    const res = await fetch(`${url}/api/artifacts`, { headers: { authorization: `Bearer ${key}` }, redirect: 'manual', signal: AbortSignal.timeout(5000) });
+    const items = await res.json();
+    const made = items.find((item) => item.slug === slug);
+    const named = path.basename(file, path.extname(file)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const same = items.find((item) => item.slug !== slug && item.type === made.type && (item.slug === named || item.title === made.title)
+      && /^[a-z0-9][a-z0-9-]{2,63}$/.test(item.slug));
+    if (same) console.error(`This is a second file: "${same.slug}" has the same name. To change that one instead, use: artifacts update ${same.slug} ${inShell(file)}`);
+  } catch { /* only a hint */ }
+}
+
 // Upload a PNG, JPEG or WebP as the artifact's preview image. The bytes are checked here too, so
 // a wrong file fails before it is sent rather than as a 400 after the upload.
 async function uploadPreviewImage(slug, file) {
-  const bytes = await fs.readFile(file);
+  const bytes = await readInput(file);
   const type = sniffImageType(bytes);
   if (!type) fail(`${file} is not a PNG, JPEG or WebP image`);
   if (bytes.length > PREVIEW_MAX_BYTES) fail(`${file} is over the 2 MB preview limit`);
@@ -231,6 +471,22 @@ function parseBool(value, name) {
   fail(`${name} must be true or false`);
 }
 
+// The link to print. With --without-password, a password file's key link is asked for, added to
+// `out` for --json, and printed in place of the plain address.
+async function linkToPrint(out) {
+  if (!opts['without-password']) return out.url;
+  const ttl = opts.ttl ? `?ttl=${encodeURIComponent(opts.ttl)}` : '';
+  const link = await apiJson('GET', `/api/artifacts/${encodeURIComponent(out.slug)}/link${ttl}`);
+  if (!link.url_without_password) return out.url;
+  out.url_without_password = link.url_without_password;
+  out.url_without_password_note = link.url_without_password_note;
+  if (!opts.json) console.error(link.url_without_password_note);
+  return link.url_without_password;
+}
+
+// Delay JSON output until any notes and preview image have also succeeded.
+let result;
+try {
 switch (command) {
   case 'publish': {
     need(1, '<file> [--slug s] [--title t] [--expires ISO] [--type t] [--frame on|off]');
@@ -240,11 +496,12 @@ switch (command) {
     if (opts.visibility !== undefined && !['public', 'private', 'password'].includes(opts.visibility)) {
       fail('--visibility must be public, private, or password');
     }
+    const bytes = await readInput(args[0]);
     const publishType = inferType(args[0]);
     if (isAppType(publishType)) {
-      await sendAppBuild('POST', '/api/artifacts/app', args[0], publishType, {
+      result = await sendAppBuild('POST', '/api/artifacts/app', args[0], bytes, publishType, {
         slug: opts.slug,
-        title: opts.title ?? (Object.hasOwn(DESKTOP_PLATFORMS, publishType) ? path.parse(args[0]).name : undefined),
+        title: opts.title,
         tags: opts.tags,
         project: opts.project,
         description: opts.description,
@@ -253,13 +510,15 @@ switch (command) {
         ttl: opts.ttl,
         visibility: opts.visibility,
         password: opts.password,
-      }).then((out) => opts.preview && uploadPreviewImage(out.slug, opts.preview));
+      });
+      if (opts.preview) await uploadPreviewImage(result.slug, opts.preview);
       break;
     }
     if (opts.notes) fail('--notes only applies to app builds');
-    const content = await readContent(args[0], publishType);
-    const out = await apiJson('POST', '/api/artifacts', {
-      content,
+    if (opts['require-installable']) fail('--require-installable only applies to app builds');
+    const query = new URLSearchParams({ filename: path.basename(args[0]) });
+    const out = confirmUpload(await apiJson('POST', `/api/artifacts?${query}`, {
+      content: publishContent(bytes, publishType),
       type: publishType,
       ttl: opts.ttl,
       ...(opts.slug && { slug: opts.slug }),
@@ -272,30 +531,40 @@ switch (command) {
       ...(opts.frame && opts.frame !== 'default' && { frame: opts.frame === 'on' }),
       ...(opts.visibility !== undefined && { visibility: opts.visibility }),
       ...(opts.password !== undefined && { password: opts.password }),
-    });
-    console.log(out.url);
+    }), opts.slug || undefined);
+    result = out;
+    const link = await linkToPrint(out);
+    if (!opts.json) console.log(link);
+    if (!opts.json && out.revision) console.error('revision:', out.revision);
+    if (!opts.json) for (const warning of out.warnings ?? []) console.error(warning);
+    if (!opts.json && !opts.slug) await tellSameFile(out.slug, args[0]);
     if (opts.preview) await uploadPreviewImage(out.slug, opts.preview);
     if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
     break;
   }
 
   case 'deploy': {
-    need(1, '<dir|zip> [--slug s [--replace]] [--ttl days|never]');
+    need(1, '<dir|zip> [--slug s [--replace|--upsert]] [--ttl days|never]');
+    if ((opts.replace || opts.upsert) && !/^[a-z0-9][a-z0-9-]{2,63}$/.test(opts.slug || '')) {
+      fail(`${opts.replace ? '--replace' : '--upsert'} requires a valid --slug`);
+    }
+    if (opts.upsert && opts.visibility !== undefined && !['public', 'private', 'password'].includes(opts.visibility)) {
+      fail('--visibility must be public, private, or password');
+    }
     if (opts.replace) {
-      if (!opts.slug || !/^[a-z0-9][a-z0-9-]{2,63}$/.test(opts.slug)) fail('--replace requires a valid --slug');
-      const extra = Object.keys(opts).find((k) => !['url', 'key', 'slug', 'replace', 'ttl'].includes(k));
+      const extra = Object.keys(opts).find((k) => !['url', 'key', 'slug', 'replace', 'ttl', 'json', 'without-password'].includes(k));
       if (extra) fail(`--replace keeps existing settings. Omit --${extra}`);
     }
     const target = args[0];
     let zipBuffer;
-    if ((await fs.stat(target)).isDirectory()) {
+    if ((await fs.stat(target).catch((err) => readInputError(err, target))).isDirectory()) {
       const zip = new AdmZip();
       zip.addLocalFolder(target);
       zipBuffer = zip.toBuffer();
     } else {
-      zipBuffer = await fs.readFile(target);
+      zipBuffer = await readInput(target);
     }
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ filename: path.basename(target) });
     if (opts.slug && !opts.replace) params.set('slug', opts.slug);
     if (opts.ttl) params.set('ttl', opts.ttl);
     if (opts.title) params.set('title', opts.title);
@@ -306,23 +575,36 @@ switch (command) {
     if (opts.expires) params.set('expiresAt', opts.expires);
     if (opts.visibility) params.set('visibility', opts.visibility);
     if (opts.password) params.set('password', opts.password);
-    const qs = params.size ? `?${params}` : '';
-    const endpoint = opts.replace ? `/api/artifacts/${opts.slug}/zip` : '/api/artifacts/zip';
-    const out = JSON.parse(await api(opts.replace ? 'PUT' : 'POST', endpoint + qs, {
-      body: zipBuffer,
-      contentType: 'application/zip',
-    }));
+    const upload = { body: zipBuffer, contentType: 'application/zip' };
+    let response = null;
+    if (opts.replace || opts.upsert) {
+      const query = new URLSearchParams({ filename: path.basename(target), ...(opts.ttl && { ttl: opts.ttl }) });
+      response = await api('PUT', `/api/artifacts/${opts.slug}/zip?${query}`, {
+        ...upload, allowMissing: opts.upsert,
+      });
+    }
+    if (response === null) {
+      response = await api('POST', `/api/artifacts/zip?${params}`, upload);
+    }
+    const out = confirmUpload(parse(response), opts.slug || undefined);
+    if (!out.visibility && !opts.json) console.log(out.url);
+    if (!out.visibility) fail('The server did not say who can open the site. Update the server.', 200);
+    result = out;
+    const link = await linkToPrint(out);
+    if (opts.json) break;
     // A file count appended to a captured ?k= URL becomes part of the token.
     if (out.visibility === 'public') console.log(`${out.url} (${out.files} files)`);
-    else console.log(out.url);
+    else console.log(link);
     break;
   }
 
   case 'update': {
     need(2, '<slug> <file> [--title t] [--type t]');
+    const bytes = await readInput(args[1]);
     const updateType = inferType(args[1]);
     if (isAppType(updateType)) {
-      await sendAppBuild('PUT', `/api/artifacts/${args[0]}/app`, args[1], updateType, {
+      if (expectedRevision !== undefined) fail('App builds do not support --expected-revision');
+      result = await sendAppBuild('PUT', `/api/artifacts/${args[0]}/app`, args[1], bytes, updateType, {
         title: opts.title,
         tags: opts.tags,
         project: opts.project,
@@ -334,10 +616,19 @@ switch (command) {
       break;
     }
     if (opts.notes) fail('--notes only applies to app builds');
-    const content = await readContent(args[1], updateType);
-    const out = await apiJson('PUT', `/api/artifacts/${args[0]}`, {
-      content,
+    if (opts['require-installable']) fail('--require-installable only applies to app builds');
+    if (expectedRevision !== undefined) {
+      // An older server ignores the field and overwrites, so ask before the write. This header came with
+      // the revision check, and the list answers whatever state the file is in.
+      let checks;
+      await api('GET', '/api/artifacts?limit=1', { onHeaders: (headers) => { checks = headers.has('X-More-Matches'); } });
+      if (!checks) fail('this server is too old to check --expected-revision. Nothing was changed. Update the server, or omit the option to overwrite.');
+    }
+    const query = new URLSearchParams({ filename: path.basename(args[1]) });
+    const out = confirmUpload(await apiJson('PUT', `/api/artifacts/${args[0]}?${query}`, {
+      content: publishContent(bytes, updateType),
       type: updateType,
+      expectedRevision,
       ...(opts.title && { title: opts.title }),
       ...(opts.tags !== undefined && { tags: opts.tags }),
       ...(opts.project !== undefined && { project: opts.project }),
@@ -345,8 +636,12 @@ switch (command) {
       ...(opts['og-image'] !== undefined && { ogImage: opts['og-image'] }),
       ...(opts.visibility !== undefined && { visibility: opts.visibility }),
       ...(opts.password !== undefined && { password: opts.password }),
-    });
-    console.log(out.url);
+    }), args[0]);
+    result = out;
+    const link = await linkToPrint(out);
+    if (!opts.json) console.log(link);
+    if (!opts.json && out.revision) console.error('revision:', out.revision);
+    if (!opts.json) for (const warning of out.warnings ?? []) console.error(warning);
     if (opts.description || opts['og-image']) await warnUnreachablePreview(out.slug);
     break;
   }
@@ -355,8 +650,22 @@ switch (command) {
     const params = new URLSearchParams();
     if (opts.tag) params.set('tag', opts.tag);
     if (opts.project) params.set('project', opts.project);
+    if (opts.descendants) {
+      if (!opts.project) fail('--descendants requires --project');
+      params.set('descendants', '1');
+    }
+    if (opts.query !== undefined) {
+      if (!opts.query.trim()) fail('--query requires search text');
+      params.set('q', opts.query);
+    }
+    if (opts.limit !== undefined || opts.query) params.set('limit', opts.limit ?? '20');
     const qs = params.size ? `?${params}` : '';
-    const artifacts = await apiJson('GET', `/api/artifacts${qs}`);
+    let more;
+    const artifacts = parse(await api('GET', `/api/artifacts${qs}`, {
+      onHeaders: headers => { more = headers.get('x-more-matches'); },
+    }));
+    // An older server ignores both options and returns every file.
+    if (params.has('limit') && more === null) fail('this server does not support --query or --limit. Update it, or list without them.');
     for (const a of artifacts) {
       const frameFlag = a.frame === true ? 'frame:on' : a.frame === false ? 'frame:off' : null;
       const visFlag = a.visibility === 'private' ? 'private' : a.visibility === 'password' ? 'password' : null;
@@ -376,13 +685,14 @@ switch (command) {
         `${a.slug}\t${a.type}\t${a.title || ''}${meta ? `\t${meta}` : ''}${flags.length ? `\t[${flags.join(', ')}]` : ''}`,
       );
     }
+    if (more === 'true') console.log('More match. Narrow the search or raise --limit.');
     break;
   }
 
   case 'rename': {
     need(2, '<slug> <new-slug>');
     const out = await apiJson('PATCH', `/api/artifacts/${args[0]}`, { slug: args[1] });
-    console.log(out.url);
+    console.log(await linkToPrint(out));
     break;
   }
 
@@ -430,14 +740,15 @@ switch (command) {
       visibility: args[1],
       ...(opts.password !== undefined && { password: opts.password }),
     });
-    console.log(out.url); // tokened link for private/password, bare for public
+    console.log(await linkToPrint(out)); // tokened link for private, plain for password and public
     break;
   }
 
   case 'rotate': {
     need(1, '<slug> [--ttl days|never]');
     const out = await apiJson('PATCH', `/api/artifacts/${args[0]}`, { rotateToken: true, ttl: opts.ttl });
-    console.log(out.url); // fresh link; every previously shared link now 404s
+    console.log(await linkToPrint(out)); // every previously shared key link now 404s
+    if (out.note) console.error(out.note);
     break;
   }
 
@@ -455,7 +766,7 @@ switch (command) {
     const out = Object.keys(patch).length
       ? await apiJson('PUT', '/api/config', patch)
       : await apiJson('GET', '/api/config');
-    console.log(JSON.stringify(out, null, 2));
+    console.block(JSON.stringify(out, null, 2));
     break;
   }
 
@@ -534,8 +845,8 @@ switch (command) {
 
   case 'delete': {
     need(1, '<slug>');
-    await apiJson('DELETE', `/api/artifacts/${args[0]}`);
-    console.log(`${args[0]} deleted`);
+    result = await apiJson('DELETE', `/api/artifacts/${args[0]}`);
+    if (!opts.json) console.log(`${args[0]} deleted`);
     break;
   }
 
@@ -615,12 +926,12 @@ switch (command) {
     // decoding it as text would write a corrupt copy to -o.
     const slug = encodeURIComponent(args[0]);
     // With a key the API comes first: a zip site can hold a page of its own at /source.
-    const signedIn = key && await fetch(`${url}/api/artifacts/${slug}/source`, {
+    const signedIn = key && await request(`/api/artifacts/${slug}/source`, {
       headers: { Authorization: `Bearer ${key}` }, redirect: 'manual',
     });
     let res = signedIn;
     if (!signedIn?.ok) {
-      const open = await fetch(`${url}/a/${slug}/source`);
+      const open = await request(`/a/${slug}/source`);
       // A source comes as plain text or as a file to save. Anything else is a page of the site.
       if (open.ok && !/^text\/plain/.test(open.headers.get('content-type') || '') && !/^attachment/.test(open.headers.get('content-disposition') || '')) {
         fail(`${args[0]} is a site. ${key ? 'This server or key does not give out its files. A ZIP needs server 1.9.0 and a read key.' : 'Pass a read key to download its files as a ZIP.'}`);
@@ -629,20 +940,22 @@ switch (command) {
       if (open.ok || !signedIn || signedIn.status < 400) res = open;
     }
     const body = Buffer.from(await res.arrayBuffer());
-    if (!res.ok) fail(`${res.status} ${res.statusText}: ${body.toString('utf8').trim()}`);
+    if (!res.ok) failResponse(res, body.toString('utf8'));
     if (/\.zip$/i.test(opts.output || '') && !isZip(body)) fail(`${args[0]} did not come back as a ZIP, so ${opts.output} was not written.`);
+    const revision = res.headers.get('X-Artifact-Revision');
+    if (revision) console.error('revision:', revision);
     if (opts.output) {
       await fs.writeFile(opts.output, body);
       console.log(opts.output);
     } else {
-      process.stdout.write(body);
+      printFile(body);
     }
     break;
   }
 
   case 'qr': {
     need(1, '<slug> [--png] [--scale n] [--margin n] [-o file]');
-    if (!key) fail('API key required: pass --key or set ARTIFACTS_API_KEY');
+    if (!key) fail('API key required: run artifacts connect, pass --key or set ARTIFACTS_API_KEY');
     // `-o out.png` means a PNG, the same way publish infers the type from the extension.
     const png = opts.png || /\.png$/i.test(opts.output || '');
     // A PNG on a terminal is noise, so refuse before spending the request.
@@ -653,20 +966,27 @@ switch (command) {
     if (opts.margin !== undefined) query.set('margin', opts.margin);
     const suffix = [...query].length ? `?${query}` : '';
     // The PNG is binary, so this path reads the body as bytes rather than going through api().
-    const res = await fetch(`${url}/api/artifacts/${args[0]}/qr${suffix}`, {
+    const res = await request(`/api/artifacts/${args[0]}/qr${suffix}`, {
       headers: { authorization: `Bearer ${key}` },
     });
     const body = Buffer.from(await res.arrayBuffer());
-    if (!res.ok) fail(`${res.status} ${res.statusText}: ${body.toString('utf8').trim()}`);
+    if (!res.ok) failResponse(res, body.toString('utf8'));
     if (opts.output) {
       await fs.writeFile(opts.output, body);
       console.log(opts.output);
     } else {
-      process.stdout.write(body.toString('utf8'));
+      printFile(body);
     }
     break;
   }
 
   default:
-    fail(`unknown command "${command}"\n\n${USAGE}`);
+    fail(`Unknown command "${command}".`);
+}
+} catch (err) {
+  fail(err.message);
+}
+if (opts.json) {
+  if (command === 'delete' && result?.deleted !== args[0]) fail('The server did not confirm the deletion.', 200);
+  printJson(result);
 }

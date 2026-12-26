@@ -5,15 +5,15 @@
 </p>
 
 <p align="center">
-  POST HTML, a React component, Markdown, a PDF, a zipped static site, or an Android or iOS build. Get back an unguessable URL on your own domain.
+  POST HTML, a React component, Markdown, a PDF, a zipped static site, or an Android, iOS or desktop build. Get back an unguessable URL on your own domain.
 </p>
 
 <p align="center">
   <a href="https://github.com/anvilnine/artifacts/actions/workflows/ci.yml"><img src="https://github.com/anvilnine/artifacts/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <a href="package.json"><img src="https://img.shields.io/badge/node-%E2%89%A522-brightgreen.svg" alt="Node >= 22"></a>
-  <a href="#quick-start"><img src="https://img.shields.io/badge/docker-ghcr.io-2496ED.svg?logo=docker&logoColor=white" alt="Docker image on ghcr.io"></a>
-  <a href="https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.anvilnine/artifacts"><img src="https://img.shields.io/badge/MCP-registry-E2552D.svg" alt="Listed in the MCP registry"></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/docker-compose-2496ED.svg?logo=docker&logoColor=white" alt="Docker Compose"></a>
+  <a href="docs/mcp.md"><img src="https://img.shields.io/badge/MCP-built%20in-E2552D.svg" alt="Built-in MCP server"></a>
 </p>
 
 <p align="center">
@@ -37,34 +37,39 @@
 
 ## About
 
-AI assistants produce a lot of shareable output: dashboards, prototypes, reports, small apps. Claude's hosted artifacts work well, but the URLs live on someone else's infrastructure. This is the self-hosted version. You POST content, it serves the rendered result at an unguessable URL on a domain you control.
+AI assistants produce a lot of shareable output: dashboards, prototypes, reports, small apps. Claude's hosted artifacts work well, but the URLs live on someone else's infrastructure. This is the self-hosted version. You POST content, it serves the rendered result at an unguessable URL on a domain you control. The full app is free under the MIT license, and you run the server. A paid hosted version is planned: see [Self-hosted or Cloud](#self-hosted-or-cloud).
 
-It runs as one container with a single admin account and, by default, no database. Each artifact is a directory of plain files under `/data`, so backing up that directory backs up everything. On hosts that wipe local disk on restart, point it at durable external storage instead (an S3-compatible bucket, a git remote, or Postgres) by setting `STORAGE_BACKEND`. See [deploying](docs/deploy.md#storage-backends).
+It runs as one container with a single admin account and, by default, no database. Each artifact is a directory of plain files under `/data`, so with this default storage, backing up that directory backs up everything. On hosts that wipe local disk on restart, point it at durable external storage instead (an S3-compatible bucket, a git remote, or Postgres) by setting `STORAGE_BACKEND`. See [deploying](docs/deploy.md#storage-backends).
 
 ## Features
 
-- **Content types.** HTML, JSX/TSX (a single React component, no build step), Markdown, BPMN 2.0 process maps, PDF, zipped static sites, and APK, AAB and IPA app builds.
+- **Content types.** HTML, JSX/TSX (a single React component, no build step), Markdown, BPMN 2.0 process maps, PDF, zipped static sites, APK, AAB and IPA app builds, and DMG, PKG, MSIX and DEB desktop packages.
 - **Agent-native, human-friendly.** A built-in MCP server lets Claude Code, Codex, or any MCP client publish with one tool call. Humans get a drag-and-drop web UI at `/` (behind an admin login) and a [CLI](docs/cli.md).
 - **Two-tier auth.** An admin logs into the dashboard with a password; CLI and MCP carry scoped, revocable [API keys](docs/auth.md) (`read` / `publish` / `full`) with optional expiry, so you never share one master secret.
 - **Private by default, with per-artifact visibility.** A new artifact is `private`, shared through a signed capability link (`?k=…`) you can rotate to revoke. Switch any artifact to `public` (anyone with the bare link) or password-protected. Nothing is discoverable by default: unguessable slugs, `noindex` everywhere. See [visibility](docs/api.md#visibility).
-- **Optional viewer frame.** A slim top toolbar (title, copy link, hide) like Claude, Gemini, and ChatGPT artifacts. Toggle it globally in Settings or per artifact; `?raw=1` serves the bare content. Redirects and app install pages are never framed.
-- **Markdown render settings.** Pick the reading font, content width, base font size, and starting theme for every Markdown artifact in Settings. Markdown renders from its source on each view, so a change shows on existing artifacts too. Framed Markdown gets a navbar button that cycles Auto, Light, and Dark for that reader. A fenced `mermaid` code block is drawn as a diagram that follows the theme. See [docs/formats.md](docs/formats.md#markdown-render-settings).
+- **Optional viewer frame.** One slim row with your name and logo and the title. Download and Copy link sit in its menu, and a PDF keeps Download in view. It works on a phone. Toggle it globally in Settings or per artifact; `?raw=1` serves the bare content. If the draft changed while a tab was open, a reader who returns to that tab gets a button to load the newer one. Redirects and app install pages are never framed.
+- **Markdown render settings.** Pick the reading font, content width, base font size, and starting theme for every Markdown artifact in Settings. Markdown renders from its source on each view, so a change shows on existing artifacts too. Framed Markdown gets a light and dark button in the toolbar. A fenced `mermaid` code block is drawn as a diagram that follows the theme. See [docs/formats.md](docs/formats.md#markdown-render-settings).
 - **BPMN process maps.** Publish a BPMN 2.0 file and it gets a diagram viewer with pan, zoom, and SVG or `.bpmn` download. The XML is checked on publish, and a file with no diagram layout gets one drawn for it, pools and lanes included, so an agent can write the process and leave the coordinates to the server. See [docs/formats.md](docs/formats.md#bpmn-process-maps).
 - **PDF hosting.** Publish a PDF and it gets a viewer page plus a direct-download link. Three per-artifact viewer modes (standard, presentation, minimal) and a download toggle that removes the viewer's buttons. The toggle is a convenience, not protection: the file's URL still answers with the bytes. See [docs/formats.md](docs/formats.md#pdf).
-- **Over-the-air app installs.** Drop an `.apk`, `.aab` or `.ipa` and it gets an install page. An iPhone or iPad gets an Install button, an Android phone gets the download and the steps after it, and a computer gets a QR code to move the tester to their phone. The page shows the version, build number, bundle or package id, minimum OS and SHA-256, all read from the build at upload. For an IPA it also reads the provisioning profile: Ad Hoc or Development with its device count, Enterprise, or App Store. A build that cannot install from a link (signed for the App Store, an expired profile, or a server on plain HTTP) says why instead of showing a button that fails. Upload a new build to the same slug and testers keep one link. Release notes tell them what changed, and the page points out a new build to anyone who downloaded an earlier one in the same browser. A server with [AAB conversion enabled](docs/deploy.md#universal-apk-conversion) adds a signed universal APK to bundle uploads. See [docs/formats.md](docs/formats.md#app-builds-apk-aab-ipa).
+- **Over-the-air app installs.** Drop an `.apk`, `.aab` or `.ipa` and it gets an install page. An iPhone or iPad gets an Install button, an Android phone gets the download and the steps after it, and a computer gets a QR code to move the tester to their phone. An `.aab` gets an APK and a QR code only when [conversion is enabled](docs/deploy.md#universal-apk-conversion). The page shows the version, build number, bundle or package id, minimum OS and SHA-256, all read from the build at upload. For an IPA it also reads the provisioning profile: Ad Hoc or Development with its device count, Enterprise, or App Store. A build that cannot install from a link (signed for the App Store, an expired profile, or a server on plain HTTP) says why instead of showing a button that fails. Upload a new build to the same slug and testers keep one link. Release notes tell them what changed, and the page points out a new build to anyone who downloaded an earlier one in the same browser. See [docs/formats.md](docs/formats.md#app-builds-apk-aab-ipa).
 - **Redirects.** `type: "redirect"` turns a slug into a short link that answers an HTTP 301 at the server, where other hosts fall back to a JavaScript bounce. The target must be an absolute http(s) URL and cannot carry credentials, and the response is uncacheable, so repointing the slug takes effect on the next visit. Repoint one from its page in the dashboard, or with a `PUT`. Read the cost of running an open redirector on your domain first: [docs/formats.md](docs/formats.md#redirects).
 - **Embeddable.** A public artifact drops into any page as one `<iframe>`. The row menu writes the tag for you, pointing at `?raw=1` so the frame holds the artifact and not a second toolbar. Private and password-protected artifacts stay unembeddable on purpose, and the unlock prompt refuses to be framed at all. See [docs/embedding.md](docs/embedding.md).
 - **QR code per artifact.** Every artifact has a QR of its permanent URL, from the file's page in the dashboard, `GET /api/artifacts/:slug/qr`, or `artifacts qr <slug>`. SVG or PNG, generated in-process: no QR library, no third-party image service, nothing about your artifacts leaves the box. See [the API reference](docs/api.md).
 - **Preview images.** Give each artifact a picture for its dashboard card: upload a PNG, JPEG or WebP, or set `PREVIEW_CHROMIUM` and the server screenshots html, jsx, tsx, md, bpmn and zip artifacts itself after each publish, private ones included. See [preview images](docs/api.md#preview-images).
-- **Organize by project.** Browse nested projects in the sidebar or use **+** to search by path. Each project you open gets a tab with its own search and filters. Drag tabs to reorder them within the pinned or unpinned group. **All files** stays open and first. Closing a tab leaves the project and its files intact. On desktop, press Cmd+B or Ctrl+B to toggle the sidebar. The sidebar remembers when you collapse it.
-- **Library views.** Recent lists the last 50 files you opened or previewed in this browser. Use the file menu to star a file. The sidebar and Projects picker also show Unfiled, Expiring soon (30 days), Disabled and Trash.
-- **Version history.** Open Details to preview earlier content and restore it at the same address. Access, expiry and revoked links stay as they are. Each file keeps up to 10 versions including the current one. Lowering the limit deletes older copies immediately. Duplicates start fresh. ZIP replacements keep no version history.
+- **Organize by project.** Browse nested projects in the sidebar or use **+** to search by path. Projects and views you open share one tab; **+** or **Open in a new tab** keeps one more, each with its own search and filters. Drag tabs to reorder them within the pinned or unpinned group. **All files** stays open and first. Closing a tab leaves the project and its files intact. On desktop, press Cmd+B or Ctrl+B to toggle the sidebar. The sidebar remembers when you collapse it.
+- **Find a draft.** Search puts exact titles and file names first, then words found in the title, the file name and the project. From the terminal, use `artifacts list --query "launch plan" --project Acme --descendants` or pass `query` to `list_artifacts` over MCP.
+- **Library views.** Recent lists the last 50 files you opened or previewed in this browser. Use the file menu to star a file. The sidebar shows Recent, Starred, No project, Ends soon (30 days), Turned off and Trash once they hold something. The Projects picker lists them all. **Answers** stands under Library while a client's answer is unread. Ends soon also shows a private link you sent that is in its last week.
+- **One page per file.** The link comes first, with Copy link, Ask for an answer, who can open it and until when, and the page itself drawn small. Drop a file on that page, or press New version, to replace the content at the same address. The page of an HTML or Markdown file is drawn in a sandboxed frame that runs no scripts and loads nothing.
+- **[Ask for an answer](docs/api.md#private-pins).** One press shares a pinned copy of the current version and copies its link. Your client can say "Looks good" or "Needs changes" and write a few words, with no account. Each link has a name only you see, its own end date, and you can end it. A new version or trimmed history leaves it in place. Read the [answers](docs/api.md#answers) on the file's page or over MCP. A new answer is marked until you open it.
+- **Version history.** The file's page lists earlier versions: see one, compare it line by line with the current one, or bring it back at the same address. The [API](docs/api.md#comparing-a-version) does the same. Who can open it, the end date and revoked links stay as they are. Each file keeps up to 10 versions including the current one. Lowering the limit deletes older copies immediately. Duplicates start fresh. ZIP replacements keep no version history.
 - **Replace a ZIP site.** Run `artifacts deploy ./dist --slug gallery --replace` to update the files through `PUT /api/artifacts/:slug/zip`. Existing links, cookies and settings survive. A failed upload leaves the old files live.
-- **Trash.** Move a file to Trash to stop sharing it and reserve its address for 30 days. Restore keeps its access settings. Old key links stay revoked. After 30 days, the server deletes the file permanently. Delete permanently skips Trash.
-- **Keyboard commands.** Press Cmd+K or Ctrl+K to find a file, open a project or run an action. With a file focused, press C to copy its link or F2 to edit its title. Use the tab menu to pin a tab or move it left or right. This browser remembers open tabs, their order and pins.
-- **Quick preview.** Click a thumbnail, choose Preview in List, or press Space on a file title. Use the arrow keys to browse filtered files and Escape to close. The inspector shows a preview image, source excerpt or file summary without running the file. Use Compact cards to fit more files on the desk.
-- **Open a file.** In Desk or List, select the Open icon next to Copy link to open the published file in a new tab. Select the title for details.
+- **Trash.** Move a file to Trash to stop sharing it and reserve its address for 30 days. Undo within ten minutes brings everything back, the links you sent and the pinned copies too. A later restore keeps its access settings, and old private links stay dead. After 30 days, the server deletes the file for good. **Delete for good** skips Trash.
+- **Change many files.** Select cards or rows to copy their links, move, tag, turn off, trash or change who can open them. If some files do not change, the dashboard names each one, how it is now and why.
+- **Command palette.** Press Cmd+K or Ctrl+K to search with filters or a plain sentence, preview a file, and change files, projects and keys without leaving the keyboard. See [the command palette](docs/command-palette.md). With a file focused in the library, press C to copy its link or F2 to edit its title. Use the tab menu to pin a tab or move it left or right. This browser remembers open tabs, their order and pins.
+- **Quick preview.** Press the eye on a card, choose Preview in the file menu, or press Space on a file title. Use the arrow keys to browse filtered files and Escape to close. The inspector shows a preview image, source excerpt or file summary without running the file. Choose Small in the View control to fit more cards.
+- **Open a file.** In Cards or List, select the Open icon next to Copy link to open the published file in a new tab. On a phone, Open is in the file menu. Select the title for details.
 - **Lifecycle controls.** Custom slugs, rename, tags, disable without deleting, auto-expire, delete.
+- **Take your files with you.** `GET /api/export` sends one zip with the original of every file, turned off, expired and trashed ones included. See [docs/api.md](docs/api.md#getting-your-files-back).
 - **Abuse-resistant.** Login and unlock endpoints are rate-limited per client IP (failures only), and password hashing runs off the event loop, so a burst of guesses slows those two routes instead of stalling the server. Set `TRUST_PROXY` for the real client IP behind Cloudflare or a reverse proxy. See [deploying](docs/deploy.md#rate-limiting-and-the-edge).
 
 ## Ways to publish
@@ -82,7 +87,7 @@ It runs as one container with a single admin account and, by default, no databas
   <tr>
     <td width="50%" valign="top">
       <img src="docs/screenshot-view-framed.png" alt="A published artifact served with the viewer topbar"><br>
-      <sub>A published artifact with the optional viewer frame: title, copy link, hide.</sub>
+      <sub>A published artifact with the optional viewer frame.</sub>
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshot-redirect-compose.png" alt="The New file dialog on its Shortlink tab"><br>
@@ -109,44 +114,95 @@ It runs as one container with a single admin account and, by default, no databas
 
 ## Quick start
 
+To look around first, try the [local demo](examples/local-demo/README.md). One command starts a throwaway
+server with sample files on your computer, and another removes it.
+
 ### 1. Run it
 
-Clone, configure, start:
+Build from source with Docker Compose. You need Git and OpenSSL.
+If your shell exports `ARTIFACTS_API_KEY`, run `unset ARTIFACTS_API_KEY` before any `docker compose` command.
+Compose would use that value instead of the key in `.env`.
 
 ```bash
-git clone https://github.com/anvilnine/artifacts && cd artifacts
-cp .env.example .env   # set ARTIFACTS_API_KEY (openssl rand -hex 32) and BASE_URL
-docker compose up -d
+( set -eC
+  git clone \
+    https://github.com/anvilnine/artifacts
+  cd artifacts
+  umask 077
+  key=$(openssl rand -hex 32)
+  sed "s/^ARTIFACTS_API_KEY=$/&$key/" \
+    .env.example > .env
+  docker compose up -d --build
+)
 ```
 
-Or skip the clone and run the image directly:
+To start again, run
+`docker compose up -d --build` inside `artifacts` to reuse your saved key in `.env`.
+If the very first run stopped before it saved a key, rename the new `artifacts` folder and paste the commands again.
+If port 3000 is taken, [use another one](docs/deploy.md#port-3000-is-taken).
+
+For a public host, set `BASE_URL` in `.env` to its HTTPS address and run `docker compose up -d` again.
+
+For the [prebuilt image](docs/deploy.md#prebuilt-image), first [check that Docker can pull the tag while signed out](CONTRIBUTING.md#check-the-docker-image).
+
+### 2. Create your account
+
+Open [http://localhost:3000](http://localhost:3000) and create the admin account.
+
+### 3. Publish something
+
+Save a sample file.
 
 ```bash
-docker run -d -p 3000:3000 -v artifacts-data:/data \
-  -e ARTIFACTS_API_KEY=$(openssl rand -hex 32) \
-  -e BASE_URL=https://artifacts.example.com \
-  ghcr.io/anvilnine/artifacts:latest
+printf '<h1>Hello</h1>\n' > hello.html
 ```
 
-### 2. Publish something
+Click **Choose a file** in the dashboard, select `hello.html`, and click **Publish**. Open the link shown after the upload. Share that whole link. The browser drops `?k=…` from the address bar, and the short address opens only for you. The link works for 30 days unless you [choose another lifetime](docs/api.md#visibility).
 
+A `localhost` link opens only on this computer. To share with other people, set `BASE_URL` to an address they can reach. See [Deploying](docs/deploy.md).
+
+To get a newer version later, follow [Update](docs/deploy.md#update).
+
+To publish from your terminal, open **Connect**, make a key and copy it. Run this command, then paste the key and press Enter. Nothing appears while you paste.
 
 ```bash
-curl -s -X POST https://artifacts.example.com/api/artifacts \
-  -H "Authorization: Bearer $ARTIFACTS_API_KEY" \
+printf 'Publish key: '; read -rs PUBLISH_KEY; echo
+```
+
+Publish a page from the same shell:
+
+```bash
+curl -sS -X POST http://localhost:3000/api/artifacts \
+  -H "Authorization: Bearer $PUBLISH_KEY" \
   -H "Content-Type: application/json" \
   -d '{"content": "<h1>hello</h1>", "type": "html", "slug": "hello", "tags": ["demo"]}'
-# {"slug":"hello","url":"https://artifacts.example.com/a/hello"}
 ```
 
-### 3. Let an agent publish
+```json
+{"slug":"hello","url":"http://localhost:3000/a/hello?k=…","visibility":"private","revision":"…","updatedAt":"…"}
+```
 
-Add the MCP server to Claude Code. Codex and other clients are in [docs/mcp.md](docs/mcp.md).
+If the response says `unauthorized`, [check the key](docs/deploy.md#unauthorized). The [CLI](docs/cli.md) does the same with one command.
+
+### 4. Let an agent publish
+
+On macOS and Linux, one command sets up Claude Code, Codex and OpenCode:
 
 ```bash
-claude mcp add --transport http artifacts https://artifacts.example.com/mcp \
-  --header "Authorization: Bearer ${ARTIFACTS_API_KEY}" --scope user
+npm i -g github:anvilnine/artifacts && artifacts connect http://localhost:3000
 ```
+
+It shows a code. Type it on your dashboard and press **Allow publishing**. You never copy a key. `artifacts disconnect http://localhost:3000` undoes it. See [Connect your agents](docs/cli.md#connect-your-agents).
+
+For any other tool, **Connect** in the dashboard has a finished command. To add the MCP server to Claude Code by hand, use the same shell. Codex and other clients are in [docs/mcp.md](docs/mcp.md).
+
+```bash
+claude mcp add --transport http dropkiln http://localhost:3000/mcp \
+  --header "Authorization: Bearer ${PUBLISH_KEY:?Set PUBLISH_KEY first}" --scope user
+```
+
+Claude Code saves the key in `~/.claude.json`. A Publish key creates and updates files. It cannot delete them.
+To change the key later, [remove the server first](docs/deploy.md#replace-the-key-in-claude-code).
 
 ## Documentation
 
@@ -157,6 +213,7 @@ claude mcp add --transport http artifacts https://artifacts.example.com/mcp \
 | Keep artifacts in a Forgejo or Gitea repo | [docs/storage-forgejo.md](docs/storage-forgejo.md) |
 | Run on Coolify with MinIO as durable storage | [docs/coolify-minio.md](docs/coolify-minio.md) |
 | Publish preview deploys from GitHub Actions | [docs/ci-preview.md](docs/ci-preview.md) |
+| Publish Playwright reports from pull requests | [docs/ci-preview.md](docs/ci-preview.md#pattern-c-playwright-report-per-pull-request) |
 | Use the REST API (incl. zip sites and tags) | [docs/api.md](docs/api.md) |
 | Publish from the terminal | [docs/cli.md](docs/cli.md) |
 | Hook up Claude Code / Codex / any agent | [docs/mcp.md](docs/mcp.md) |
@@ -208,7 +265,7 @@ A <code>public</code> one, yes, as an <code>&lt;iframe&gt;</code> pointing at <c
 <details>
 <summary><b>Can CI publish a preview of every pull request?</b></summary>
 <br>
-Yes. Give CI its own scoped key, build the site for its subpath, and run <code>artifacts deploy</code>. Both patterns (one stable preview, or one per pull request) are in <a href="docs/ci-preview.md">docs/ci-preview.md</a>.
+Yes. Give CI its own scoped key, build the site for its subpath, and run <code>artifacts deploy</code>. The patterns (one stable preview, one per pull request, or a Playwright report per pull request) are in <a href="docs/ci-preview.md">docs/ci-preview.md</a>.
 </details>
 
 <details>
@@ -225,14 +282,18 @@ Set <code>TRUST_PROXY=cloudflare</code> to read <code>CF-Connecting-IP</code>, o
 
 ## Development
 
-No build step. Node ≥ 22.
+No build step. Use Node ≥ 22 and OpenSSL. The first run saves a bootstrap key in `.env`.
 
 ```bash
 npm install
-cp .env.example .env   # any ARTIFACTS_API_KEY works locally, e.g. "test"
+unset ARTIFACTS_API_KEY
+if [ ! -f .env ]; then
+  (umask 077; sed "s/^ARTIFACTS_API_KEY=$/&$(openssl rand -hex 32)/" .env.example > .env)
+fi
 npm run dev
-# UI at http://localhost:3000
 ```
+
+Open http://localhost:3000. Use a second terminal in the same directory for the tests.
 
 Run the whole suite, unit tests plus the end-to-end smoke script against a throwaway server:
 
@@ -240,24 +301,33 @@ Run the whole suite, unit tests plus the end-to-end smoke script against a throw
 npm run check
 ```
 
-To point the smoke script at a server you already run:
+To run the smoke script against the development server above, use its saved key.
 
 ```bash
-bash .github/workflows/smoke.sh http://localhost:3000 <your-key>
+bash .github/workflows/smoke.sh http://localhost:3000 "$(sed -n 's/^ARTIFACTS_API_KEY=//p' .env)"
 ```
 
 A few cases cannot be reached over HTTP, such as a hand-edited `auth.json`. Those run as unit
 tests on node's built-in runner (`npm test`), no server needed.
 
-That covers the dashboard too. `dashboard-check.mjs` fetches `/`, parses the inline script in
-`public/index.html`, and checks that every element the script grabs by id is still in the markup.
+That covers the dashboard too. `dashboard-check.mjs` fetches `/`, parses the scripts it names in
+`public/dashboard/`, and checks that every element they grab by id is still in the markup.
 It runs no browser, so it catches a syntax error or a deleted element but not a runtime error.
+
+To work on the design, `node scripts/preview.mjs` starts a throwaway server full of made-up files
+and prints how to sign in. `--state empty`, `one` or `many` sets how many. `--shots <folder>`
+saves screenshots of the dashboard and the visitor pages, at phone and desktop size, light and
+dark. The screenshots need Chrome, or the browser from `npx playwright-core install chromium`.
 
 PRs welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Hosted version
+## Self-hosted or Cloud
 
-Self-hosting is the product, and the open source version stays complete. If you would rather not run a server, [Anvil Nine](https://anvilnine.com) is building a managed version: same publishing flow, custom domains, backups handled for you. A waitlist page opens with the first cloud announcement; watch this repo's releases until then.
+Self-host to publish today. You get the full app and run the server yourself, with no software fee. Follow the [quick start](#quick-start).
+
+Dropkiln Cloud is a paid, invite-only pilot that [Anvil Nine](https://anvilnine.com) plans to run. It isn't open and has no price or launch date. It would accept HTML, PDF and zipped static sites only, with no Android, iOS or desktop installers and no custom domains.
+
+Read the [Cloud pilot plan](https://dropkiln.com/cloud/) before you join its email waitlist. Joining costs nothing and doesn't create an account.
 
 ## Security
 

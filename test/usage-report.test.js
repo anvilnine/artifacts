@@ -14,7 +14,7 @@ const METAS = [
   { slug: 'odd', type: 'Acme/HR', createdAt: '2026-01-01T00:00:00Z', updatedAt: 'a' },
 ];
 
-function setup({ answer = 204, reportUrl = 'https://reports.example.com/v1/usage' } = {}) {
+function setup({ answer = 204, reportUrl = 'https://reports.example.com/v1/usage', listMetas = async () => METAS } = {}) {
   const objects = new Map();
   const sent = [];
   const usage = createUsage({
@@ -23,7 +23,7 @@ function setup({ answer = 204, reportUrl = 'https://reports.example.com/v1/usage
       put: async (key, data) => { objects.set(key, Buffer.from(data)); },
       head: async (key) => ({ 'q4-layoffs/source.html': { size: 500 }, 'hop/source.url': { size: 30 } })[key] ?? null,
     },
-    listMetas: async () => METAS,
+    listMetas,
     version: '1.9.0', backend: 'local', reportUrl, now: () => NOW,
     send: async (url, init) => { sent.push({ url, body: JSON.parse(init.body) }); return new Response(null, { status: answer }); },
   });
@@ -44,6 +44,30 @@ test('nothing is sent until an admin turns reports on, and turning them off forg
   assert.equal(sent.length, 2);
   await usage.setEnabled(true);
   assert.notEqual(sent[2].body.installation, sent[0].body.installation);
+});
+
+test('a report that was being counted does not go out after an admin turned reports off', async () => {
+  let counting = () => {};
+  const { usage, sent } = setup({ listMetas: async () => { await counting(); return METAS; } });
+  await usage.setEnabled(true);
+  counting = () => { counting = () => {}; return usage.setEnabled(false); };
+  await usage.sendReport();
+  assert.equal(sent.length, 1);
+});
+
+test('turning reports on is saved and said when the files cannot be counted', async () => {
+  const { usage, sent } = setup({ listMetas: async () => { throw new Error('store is down'); } });
+  await usage.setEnabled(true);
+  const { report, reporting } = await usage.status({ partly: true });
+  assert.deepEqual([report, reporting.enabled, reporting.lastError, sent.length], [null, true, 'the files could not be counted', 0]);
+  await assert.rejects(usage.status(), /store is down/);
+});
+
+test('the size of a site that an older version replaced is not known', async () => {
+  const site = { slug: 's', type: 'zip', bytes: 5, bytesOf: 'one', createdAt: '2026-01-01T00:00:00Z', updatedAt: 'a' };
+  const { usage } = setup({ listMetas: async () => [{ ...site, siteId: 'one' }, { ...site, slug: 't', siteId: 'two' }] });
+  const { bytes, unmeasured } = (await usage.status()).report;
+  assert.deepEqual([bytes, unmeasured], [5, 1]);
 });
 
 test('a report holds counts and never what an artifact is called or where it points', async () => {

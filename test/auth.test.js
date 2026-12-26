@@ -48,6 +48,7 @@ function fakeRes() {
   return {
     out,
     cookies,
+    get() {},
     status(code) {
       out.code = code;
       return this;
@@ -122,11 +123,8 @@ test('a key record with no hash is skipped and the caller gets 401', async () =>
     { apiKey: 'bootstrap', baseUrl: 'http://localhost:3000' },
   );
 
-  assert.deepEqual(callGuard(store, 'publish', 'ak_live_unknown'), {
-    code: 401,
-    body: { error: 'unauthorized' },
-    nexted: false,
-  });
+  const refused = callGuard(store, 'publish', 'ak_live_unknown');
+  assert.deepEqual([refused.code, refused.body.code, refused.nexted], [401, 'key_invalid', false]);
   assert.equal(callGuard(store, 'publish', GOOD_TOKEN).nexted, true);
 });
 
@@ -158,8 +156,16 @@ test('disabled and expired keys are still rejected, a valid one is not', async (
     { apiKey: 'bootstrap', baseUrl: 'http://localhost:3000' },
   );
 
-  assert.equal(callGuard(store, 'publish', GOOD_TOKEN).code, 401);
-  assert.equal(callGuard(store, 'publish', 'ak_live_expired').code, 401);
+  const why = (scope, token) => {
+    const { code, body } = callGuard(store, scope, token);
+    return [code, body.code];
+  };
+  assert.deepEqual(why('publish', GOOD_TOKEN), [401, 'key_ended']);
+  assert.deepEqual(why('publish', 'ak_live_expired'), [401, 'key_ended']);
+  // Only the whole key may tell. Part of one, or its public prefix, is as unknown as any other text.
+  assert.deepEqual(why('publish', 'ak_live_expire'), [401, 'key_invalid']);
+  assert.deepEqual(why('publish', ''), [401, 'key_missing']);
+  assert.deepEqual(why('full', 'ak_live_valid'), [403, 'scope_missing']);
   assert.equal(callGuard(store, 'publish', 'ak_live_valid').nexted, true);
 });
 

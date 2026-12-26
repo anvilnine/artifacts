@@ -64,8 +64,8 @@ Bring it up, open the console (`:9001`), log in with the root creds, then:
 
 Add a second resource for this app:
 
-- **Source:** this repo with Build Pack **Dockerfile**, or the prebuilt image
-  `ghcr.io/anvilnine/artifacts:latest`.
+- **Source:** this repo with Build Pack **Dockerfile**. Use a prebuilt tag only after it
+  passes the [signed-out image check](../CONTRIBUTING.md#check-the-docker-image).
 - **Port:** `3000`. Point a domain at it (`https://artifacts.example.com`) through Coolify's proxy.
 - **No `/data` volume needed** — state lives in MinIO. (A volume does no harm, it just goes unused.)
 - **Healthcheck:** leave Coolify's container healthcheck **disabled**. `node:22-slim` has no
@@ -119,9 +119,12 @@ curl -s -X POST https://artifacts.example.com/api/artifacts \
   -H "Authorization: Bearer $ARTIFACTS_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"content":"<h1>minio ok</h1>","type":"html","slug":"minio-ok","visibility":"public"}'
+```
 
-# Redeploy the artifacts app in Coolify, then:
-curl -sS -o /dev/null -w '%{http_code}\n' https://artifacts.example.com/a/minio-ok   # still 200
+Redeploy the artifacts app in Coolify, then check for HTTP 200.
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' https://artifacts.example.com/a/minio-ok
 ```
 
 The artifact surviving a redeploy of the **app** (which has no volume) is the whole point — the

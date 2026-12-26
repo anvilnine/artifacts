@@ -27,7 +27,7 @@ Deploy the build with the [CLI](../../docs/cli.md) (from this directory):
 export ARTIFACTS_URL=https://artifacts.example.com
 export ARTIFACTS_API_KEY=your-key
 artifacts deploy ./dist --slug astro-demo
-# https://artifacts.example.com/a/astro-demo/ (N files)
+# https://artifacts.example.com/a/astro-demo/?k=…
 ```
 
 …or with plain `curl` against the [zip endpoint](../../docs/api.md#zip-sites-multi-file-static-projects):

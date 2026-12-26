@@ -790,3 +790,10 @@ jobs:
           docker push "$image:$version"
           docker push "$image:${version%.*}"
           docker push "$image:$version-android"
+      - name: Check signed-out pulls and persistence
+        run: |
+          tags=(latest)
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tags+=("${GITHUB_REF_NAME#v}")
+          fi
+          scripts/check-image.sh "ghcr.io/${{ github.repository_owner }}/artifacts" "${tags[@]}"

@@ -25,7 +25,7 @@ flowchart LR
 
 The drawing happens in the reader's browser, using Mermaid 11 from jsDelivr. The library is only
 fetched on pages that have a diagram, so plain Markdown loads nothing extra. Diagrams follow the
-page theme, and redraw when the reader flips it with the frame's theme button or their OS setting.
+page theme, and redraw when the reader flips it with the frame's Appearance control or their OS setting.
 
 If Mermaid cannot parse a block, or the reader has no route to jsDelivr, the block stays on the
 page as ordinary code, so nothing is lost. Mermaid runs at its `strict` security level: HTML in
@@ -52,7 +52,7 @@ curl -s -X PUT https://artifacts.example.com/api/config \
 
 A bad value on any key returns 400; absent keys keep their current value.
 
-When the viewer frame is on, a Markdown artifact gets a navbar button that cycles Auto, Light, and Dark. The choice is saved in that reader's browser and overrides `md.theme` for them only. With the frame off there is no button, and the artifact uses `md.theme` (and the reader's OS when that is `auto`).
+When the viewer frame is on, a Markdown artifact gets a light and dark button in the toolbar. A choice that matches the device follows the device again. The choice is saved in that reader's browser and overrides `md.theme` for them only. With the frame off there is no control, and the artifact uses `md.theme` (and the reader's OS when that is `auto`).
 
 ## BPMN process maps
 
@@ -61,7 +61,7 @@ it gets a viewer page at `/a/{slug}` that draws the process. Readers can drag to
 zoom. The buttons in the corner fit the diagram to the window, zoom in and out, and download it as
 SVG or as the `.bpmn` file itself. The SVG always comes out in the light theme, because it is
 usually headed for a document or a slide. The diagram follows the reader's theme, and the frame's
-theme button works on it the same way it does on Markdown.
+Appearance control works on it the same way it does on Markdown.
 
 The original XML stays at `/a/{slug}/source`, so the same file opens in Camunda Modeler, Signavio,
 Bizagi or anything else that reads BPMN 2.0.
@@ -146,14 +146,21 @@ A small example, with no layout section:
 
 ### What the reader's browser needs
 
-The viewer is [bpmn-js](https://bpmn.io/toolkit/bpmn-js/) 18.31, loaded from jsDelivr, so like JSX
-artifacts a BPMN page needs a route to the internet to draw. Without one the page says the viewer
-did not load and points at `/source`. bpmn-js draws a small bpmn.io mark in the bottom corner of
-the diagram. Its licence requires the mark to stay visible, so the viewer leaves it alone.
+Dropkiln serves [bpmn-js](https://bpmn.io/toolkit/bpmn-js/) 18.31 with the diagram. The reader
+only needs access to the Dropkiln server. The viewer keeps the bpmn.io mark visible in the
+bottom corner, as required by its licence.
 
 ## JSX/TSX artifacts
 
-Upload a single React component with a **default export**. Imports of `react`, `react-dom`, `recharts`, `lucide-react` are pinned; any other package import resolves via `https://esm.sh/<pkg>?external=react,react-dom` automatically. Tailwind classes work out of the box.
+Upload a single `.jsx` or `.tsx` file. It can contain several components. Dropkiln opens its
+default export, or looks for `App` or a named component when there is no default. A file that
+calls `createRoot` at the top level can render itself.
+
+Use regular React imports and TypeScript syntax, including type imports and hook types such as
+`useState<number>(0)`. Dropkiln compiles the file on publish and keeps the result with its source.
+It compiles older uploads and pinned copies from source when needed. Dropkiln serves React,
+React DOM and Tailwind CSS 3.4 from the same address as the page. Tailwind classes work without
+a build step, including classes added while the page runs.
 
 ```jsx
 import { useState } from 'react';
@@ -169,7 +176,13 @@ export default function Demo() {
 }
 ```
 
-Note: rendering uses esm.sh + Tailwind CDN, so artifacts need internet to render and take ~1–3 s on first load.
+Recharts, Lucide React and other package imports still load from esm.sh. Explicit CDN imports
+keep their addresses. The API, CLI and MCP tools report the outside URLs mentioned in imports,
+including literal dynamic imports. A reader who cannot reach a required library sees a
+**Try again** button. Syntax and runtime errors show the source line when available.
+
+For a project with local files or aliases such as `@/components/ui/button`, or a page that
+exceeds the server's compiler limits, build the site and [publish its output as a zip](#zip-sites).
 
 ## PDF
 
@@ -369,8 +382,8 @@ for a working, fully self-contained Flutter web app.
 
 > **Full-screen apps and the viewer frame:** by default artifacts render inside the viewer frame
 > (below). A full-page app like Flutter runs fine inside the frame's iframe, but if you want it
-> edge-to-edge, append `?raw=1` to the URL or turn the frame off for that artifact
-> (`artifacts frame <slug> off`).
+> edge-to-edge, append `?raw=1` to the URL (`&raw=1` if it already has `?k=…`) or turn the frame off for
+> that artifact (`artifacts frame <slug> off`).
 
 ## App builds (APK, AAB, IPA)
 
@@ -383,8 +396,11 @@ few hundred:
 ```bash
 curl -s -X POST "https://artifacts.example.com/api/artifacts/app?slug=kiln-beta&visibility=private" \
   -H "Authorization: Bearer $ARTIFACTS_API_KEY" --data-binary @Kiln.ipa
-# {"slug":"kiln-beta","url":"https://artifacts.example.com/a/kiln-beta?k=…","type":"ipa",
-#  "visibility":"private","app":{"name":"Kiln","id":"com.example.kiln","version":"2.3.1","build":"42","size":42992811}}
+```
+
+```json
+{"slug":"kiln-beta","url":"https://artifacts.example.com/a/kiln-beta?k=…","type":"ipa",
+ "visibility":"private","app":{"name":"Kiln","id":"com.example.kiln","version":"2.3.1","build":"42","size":42992811}}
 ```
 
 The CLI routes app builds there on its own (`artifacts publish Kiln.ipa`), and the
@@ -403,9 +419,22 @@ straight after: a password in a URL ends up in proxy and tunnel logs.
 | Debian or Ubuntu | `.deb` | ar archive with a debian-binary 2.0 header |
 
 ```bash
-artifacts publish Kiln.dmg --slug kiln-mac
-artifacts update kiln-mac Kiln.pkg
+artifacts publish Kiln-1.0.dmg --slug kiln-mac
+artifacts update kiln-mac Kiln-2.0.dmg
 ```
+
+The CLI uses the file name without its extension as the title. In this example,
+the title changes to `Kiln-2.0` and the download becomes `Kiln-2.0.dmg`. Restore the first
+build and both names go back to 1.0. A title you set in the dashboard or with `--title`
+stays through updates and restores.
+
+With REST, send `filename` on each upload. Without it, as with an older CLI, an automatic title
+stays as it is. Older records have no source file name, so Dropkiln keeps their titles. To start using
+file names on the next update, send `?title=&filename=Kiln-2.0.dmg` with the new build.
+
+A download address with another file name and the same type, such as one from an older version, leads
+to the current build under its own name. That
+keeps saved links working. A page left open during an update [does not hand out the new build](#when-another-build-takes-its-place).
 
 The download page shows the title, target system, size and SHA-256. Dropkiln checks the container format. It does not run the installer or verify its signature.
 
@@ -470,8 +499,9 @@ desktop mode reports itself as a Mac.
   link for a password build, so the phone asks for the password.
 - **Any device, AAB**: the page offers a signed universal APK when
   [conversion is enabled](deploy.md#universal-apk-conversion). The original bundle stays available.
-  Bundle pages without an APK show the `bundletool` commands for local conversion. The universal
-  APK includes dynamic feature modules configured for fusing.
+  If there is no APK, download the bundle and run the page's `bundletool` commands in the folder
+  where you saved it. The commands use the download name. The universal APK includes dynamic
+  feature modules configured for fusing.
 
 An IPA that cannot install from a link shows the reason in place of the button:
 
@@ -479,17 +509,18 @@ An IPA that cannot install from a link shows the reason in place of the button:
 |---|---|
 | Signed for the App Store (no device list, not Enterprise) | Export again with an Ad Hoc, Development or Enterprise profile, or use TestFlight |
 | No provisioning profile | Export with one of those profiles |
+| Profile damaged | Export the build again |
 | Profile expired | Rebuild with a current profile |
-| `BASE_URL` is `http://` | Serve the host over HTTPS: iOS refuses a manifest or IPA over plain HTTP |
+| `BASE_URL`, or `CONTENT_URL` if you set it, is `http://` | Serve the host over HTTPS: iOS refuses a manifest or IPA over plain HTTP |
 
 A profile that expires within 14 days gets a warning under the button.
 
-There is no app icon on the page. iOS stores icons in a crushed PNG variant browsers cannot draw,
-and an APK's icon sits behind its resource table, so the page draws a tile from the app's first
-letter on a colour taken from its id. Every build of one app gets the same tile.
+#### When another build takes its place
 
-App install pages are never framed: the Install button has to navigate the top window, and the
-page carries its own header.
+The download and install links on the page name the build it shows. When another build goes up while
+the page is open, those links bring the build on the page or fail. They never bring the other one.
+Reload the page to get the new build. A script can tell the two apart by the `X-Artifact-Build` header
+on the page and its files.
 
 ### URLs
 
@@ -503,8 +534,11 @@ page carries its own header.
 | `/a/{slug}/manifest.plist` | IPA only: the manifest iOS fetches after an Install tap |
 | `/a/{slug}/source` | the build, the same as every other type's `/source` |
 
-The download name keeps to letters, digits, `.`, `_` and `-`. Anything else under the slug is a
-404.
+The download name keeps to letters, digits, `.`, `_` and `-`. A download name of an earlier build, with the
+same extension, redirects to the current one. Anything else under the slug is a 404.
+
+The install page adds `?build=` to its own requests for the file. If the link has another build by then, the
+answer is a 404 and the tester has to reload the page. A copied link has no `build` and always brings the current build.
 
 ### Private and password builds
 
@@ -523,10 +557,34 @@ token, `?t=…`.
 
 ### A new build on the same link
 
-`PUT /api/artifacts/{slug}/app` with the new file swaps the build and keeps everything else: the
-slug, the link, visibility, tags, project and title. The page shows the new version on the next
+`PUT /api/artifacts/{slug}/app` swaps the build and keeps the slug, link, visibility, tags,
+project and title (an [automatic title](#desktop-packages) follows the file). The page shows the new version on the next
 view. From the CLI that is `artifacts update kiln-beta Kiln.ipa`, and the file's page in the dashboard
 has **Upload new build**.
+
+### Refuse a build that cannot install
+
+A new build takes the place of one that testers can install, even when the new one cannot install.
+Turn this check on to keep the current build in that case. It is off by default, so you can still
+store any build.
+
+- REST: send the build to `POST /api/artifacts/app/installable` or `PUT /api/artifacts/{slug}/app/installable`.
+- CLI: `artifacts update kiln-beta Kiln.ipa --require-installable`. `publish` takes it too.
+
+| Build | Refused when |
+|---|---|
+| IPA | The profile is missing, damaged, expired or for the App Store, or `BASE_URL` is `http://`. With `CONTENT_URL` set, that address counts instead. The install page [says the same](#the-install-page). A server on plain HTTP refuses every IPA. |
+| AAB | No APK came out of it: [conversion](deploy.md#universal-apk-conversion) is off, failed or timed out. |
+| APK, DMG, PKG, MSIX, DEB | Never. There is nothing to check beyond the file format, which every upload goes through. The response says `not_checked` and the CLI prints a warning. |
+
+The check reads the new file before the server stores anything. After a refusal, the current build,
+its release notes, its dates and its version history are as they were.
+
+A build that gets through can still fail on a phone. The server does not check the signature, the
+devices in a profile against your testers, the profiles of app extensions, or the OS version on their
+phones. It does not compare platforms either: an APK or a DMG can replace an IPA, and testers on
+iPhone then have nothing to install. A profile can also
+expire after the upload. Restoring an earlier build from version history skips the check.
 
 ### Release notes
 
@@ -597,7 +655,7 @@ Rules:
 - The target cannot carry a username or password. A redirect is a public hop: the credentials would show in the dashboard row, come back from the list API to every `read` key, and reach the target host from anyone who follows the link. A target already stored with credentials keeps redirecting, so an upgrade takes nothing off the air.
 - The stored target is the normalized URL, not the bytes you sent: surrounding whitespace goes, the scheme and host lowercase, and everything else percent-encodes. The 2048-character cap is measured on that normalized value.
 - The response carries `Cache-Control: no-store`. A browser would otherwise pin a 301 for good and strand returning visitors on the old target, so `no-store` is what makes repointing the slug with a `PUT` take effect on the next visit.
-- Repointing a redirect with a `PUT` has to carry `type: "redirect"`. A `PUT` that leaves `type` out rewrites the slug as an html page holding the target URL as its body, and the redirect stops answering 301. The CLI sends the type for you when you name it (`artifacts update pricing new-target.txt --type redirect`); the dashboard's Repoint button sends it too.
+- Repointing a redirect with a `PUT` keeps it a redirect. `type: "redirect"` is optional there.
 - Redirects skip the viewer frame, and `?raw=1` does not change that. `GET /a/:slug/source` returns the stored target as plain text.
 - The 301 carries `Referrer-Policy: no-referrer`, so the target never learns which slug sent the visitor. That also keeps a `?k=` capability token out of the referrer on the hop.
 - Visibility works the same as every other type. A private redirect with no capability link answers 404 on every path and never sends `Location`.
@@ -641,7 +699,10 @@ artifact's URL included). Set them on `POST` / `PUT` / `PATCH`, on the zip endpo
 string, from the row menu in the dashboard ("Description…" and "Preview image…"), or with the
 `description` and `ogImage` arguments on the `publish_artifact` and `update_artifact` MCP tools.
 
-The tags land in the three pages the server builds per request:
+With a product name set, the preview names it as the sender, and it is the description when the
+file has none. A password page's preview names the sender and never the file.
+
+The tags land in the pages the server builds per request:
 
 - The **viewer frame**, which is what a top-level visit to `/a/<slug>` gets while frames are on.
   This covers every type, html included.
@@ -697,4 +758,4 @@ The fields are for the preview card in a chat window, not for a search result.
 
 ## Viewer frame
 
-Every type above except redirects and app builds can render inside a slim top **frame** (a toolbar with the title, a copy-link button, and a hide toggle), with the artifact itself isolated in an iframe. Toggle it globally from the web UI's **Settings** panel (or `artifacts config`), and override it per artifact (`artifacts frame <slug> on|off|default`). Append `?raw=1` to any URL to view the artifact with no frame. Full behavior in [docs/api.md](api.md#viewer-frame).
+Every type above except redirects and app builds can render inside a slim top **frame** (a toolbar with the title, a copy-link button, and a hide toggle), with the artifact itself isolated in an iframe. Toggle it globally from the web UI's **Settings** panel (or `artifacts config`), and override it per artifact (`artifacts frame <slug> on|off|default`). Append `?raw=1` to a URL to view the artifact with no frame, or `&raw=1` if it already has `?k=…`. Full behavior in [docs/api.md](api.md#viewer-frame).

@@ -1,0 +1,10 @@
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #dcebf2; color: #17303d; font: 18px/1.5 system-ui, sans-serif; }
+main { display: flex; flex-wrap: wrap; gap: 48px; align-items: center; justify-content: center; padding: 24px; }
+form { width: 320px; padding: 28px; border-radius: 14px; background: #fff; }
+h1 { margin: 0; font-size: 32px; }
+label { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; }
+.check { justify-content: flex-start; gap: 10px; }
+#count { width: 80px; padding: 6px 8px; font: inherit; }
+.total { font-size: 24px; font-weight: 700; }
+button { width: 100%; padding: 12px; border: 0; border-radius: 8px; background: #b8432f; color: #fff; font: inherit; font-weight: 700; }
+#message { min-height: 1.5em; margin: 12px 0 0; }

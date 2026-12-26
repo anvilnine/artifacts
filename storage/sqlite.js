@@ -15,11 +15,23 @@ import { makeSqlStore, slugFromMetaKey } from './sqlstore.js';
 // must spell it the same way, or SQLite stops matching the index to the query.
 const META_KEYS = "key LIKE '%/meta.json'";
 
+// The newest writes are in a second file, `-wal`, until the database is closed. Without this a copy of
+// the database file alone, taken after a stop, can be empty.
+const open = new Set();
+function closeAtTheEnd(db) {
+  if (!open.size) {
+    process.on('exit', () => { for (const one of open) try { one.close(); } catch { /* closed already */ } });
+    for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130]]) process.once(signal, () => process.exit(code));
+  }
+  open.add(db);
+}
+
 export async function create() {
   const file =
     process.env.SQLITE_PATH || path.join(path.resolve(process.env.DATA_DIR || '/data'), 'artifacts.db');
 
   const db = new DatabaseSync(file);
+  closeAtTheEnd(db);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(
@@ -56,6 +68,12 @@ export async function create() {
       'ON CONFLICT(key) DO UPDATE SET data = excluded.data, content_type = excluded.content_type',
   );
 
+  // data_version changes only for writes by *other* connections.
+  const outside = db.prepare('PRAGMA data_version');
+  const inventory = db.prepare("SELECT key, length(data) AS size FROM artifacts WHERE key NOT LIKE '%/site%/%'");
+  const stamps = new Map();
+  let version;
+
   const driver = {
     kind: 'sqlite',
 
@@ -70,10 +88,28 @@ export async function create() {
     },
 
     put(key, buf, contentType) {
+      stamps.delete(key);
       putStmt.run(key, buf, contentType ?? null);
     },
 
-    listMetas() {
+    inventory() {
+      const current = outside.get().data_version;
+      if (current !== version) stamps.clear();
+      version = current;
+      const rows = inventory.all();
+      for (const row of rows) {
+        if (!slugFromMetaKey(row.key)) continue;
+        if (!stamps.has(row.key)) stamps.set(row.key, {});
+        row.stamp = stamps.get(row.key);
+      }
+      return rows;
+    },
+
+    listMetas(keys) {
+      if (keys) return keys.flatMap(key => {
+        const row = getStmt.get(key);
+        return row ? [{ slug: slugFromMetaKey(key), buffer: Buffer.from(row.data) }] : [];
+      });
       const out = [];
       for (const row of listStmt.all()) {
         const slug = slugFromMetaKey(row.key);
@@ -87,6 +123,8 @@ export async function create() {
     },
 
     move(oldSlug, newSlug) {
+      stamps.delete(`${oldSlug}/meta.json`);
+      stamps.delete(`${newSlug}/meta.json`);
       moveStmt.run(newSlug, oldSlug.length + 1, `${oldSlug}/`, `${oldSlug}0`);
     },
 
@@ -96,10 +134,12 @@ export async function create() {
 
     delete(key) {
       // Equality, not a range: this drops one object, so a row that is not there is a no-op.
+      stamps.delete(key);
       deleteKeyStmt.run(key);
     },
 
     deleteSlug(slug) {
+      stamps.delete(`${slug}/meta.json`);
       deleteStmt.run(`${slug}/`, `${slug}0`);
     },
 

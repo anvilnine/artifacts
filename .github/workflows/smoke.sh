@@ -33,6 +33,13 @@ expect_code() { # expect_code <expected> <actual> <label>
   echo "ok: $3 -> $1"
 }
 
+read_etag() {
+  local tag
+  tag=$(tr -d '\r' < "$1" | sed -n 's/^[Ee][Tt][Aa][Gg]: "\([^"]*\)"$/"\1"/p')
+  [ -n "$tag" ] || fail "missing strong ETag"
+  printf '%s' "$tag"
+}
+
 # One field of one artifact out of GET /api/artifacts, printed exactly. Empty when the slug is
 # not listed or the field is absent, so comparing the value also catches a row that vanished.
 # Parsed with node, not grep: a '{' inside a target or a title splits any text scan of the
@@ -70,7 +77,7 @@ curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d 'null' | grepq -F
   || fail "the 400 does not name the problem"
 # ...while a body the parser accepts and the route refuses still answers on the route's own
 # terms, so the new parser branch did not swallow the messages every other 400 carries
-curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d '{"type":"html"}' | grepq -F 'content (non-empty string) is required' \
+curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d '{"type":"html","filename":"empty.html","content":""}' | grepq -F 'empty.html is empty' \
   || fail "a valid body with a bad field lost its own message"
 # nothing about the server leaks either way
 if curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d 'null' | grepq -i 'syntaxerror\|at position\|/data/'; then
@@ -87,7 +94,7 @@ notfound_body=$(mktemp)
 code=$(curl -s -D "$notfound_headers" -o "$notfound_body" -w '%{http_code}' "$BASE/a/does-not-exist-zzz")
 expect_code 404 "$code" "missing artifact"
 grep -qi '^Content-Type: text/html' "$notfound_headers" || fail "missing artifact is not HTML"
-grep -q 'Artifact unavailable' "$notfound_body" || fail "missing artifact page copy missing"
+grep -q 'data-state="missing"' "$notfound_body" || fail "missing artifact did not get the not-found page"
 rm "$notfound_headers"
 rm "$notfound_body"
 echo "ok: branded artifact-not-found page"
@@ -127,6 +134,7 @@ if grep -i '^content-security-policy' "$embed_hdr" | grepq -i 'frame-ancestors';
   fail "an artifact's CSP names frame-ancestors and cannot be embedded"
 fi
 curl -s -D "$embed_hdr" -o /dev/null "$BASE/a/ci-smoke"
+public_etag=$(read_etag "$embed_hdr")
 grep -i '^content-security-policy' "$embed_hdr" | grepq -F "frame-ancestors 'none'" \
   || fail "the viewer toolbar page can be framed"
 rm "$embed_hdr"
@@ -160,9 +168,105 @@ curl -sf -X PATCH "$BASE/api/artifacts/ci-queue" -H "$AUTH" -H "$JSON" \
 curl -sf -X DELETE "$BASE/api/artifacts/ci-queue" -H "$AUTH" > /dev/null
 echo "ok: five writes to one slug, and the one after them, all land"
 
+# A stale bulk change, retry or undo must leave the current file alone.
+item="$BASE/api/artifacts/ci-stamp"
+stamp_body='{"slug":"ci-stamp","content":"test","type":"html"}'
+curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$stamp_body" >/dev/null
+curl -sf -X PATCH "$item" -H "$AUTH" -H "$JSON" -d '{"title":"First"}' >/dev/null
+curl -sf -X POST "$item/trash" -H "$AUTH" >/dev/null
+curl -sf -X POST "$BASE/api/trash/ci-stamp/restore" -H "$AUTH" >/dev/null
+old=$(list_field ci-stamp updatedAt)
+stamp=$(curl -sf -X PATCH "$item?updatedAt=$old" -H "$AUTH" -H "$JSON" -d '{"title":"Keep"}' |
+  node -pe 'JSON.parse(require("fs").readFileSync(0)).updatedAt')
+[ "$stamp" != "$old" ] && [ "$stamp" = "$(list_field ci-stamp updatedAt)" ] || fail "PATCH returned the wrong timestamp"
+for method in PATCH POST DELETE; do
+  path="$item"
+  if [ "$method" = POST ]; then path="$item/trash"; fi
+  out=$(curl -s -w '%{http_code}' -X "$method" "$path?updatedAt=$old" -H "$AUTH" -H "$JSON" -d '{"title":"Stale"}')
+  case "$out" in *'"code":"changed_elsewhere"'*'}409') ;; *) fail "stale $method: $out" ;; esac
+done
+[ "$(list_field ci-stamp title)" = Keep ] || fail "a stale write changed or removed the file"
+curl -sf -X POST "$item/trash?updatedAt=$stamp" -H "$AUTH" >/dev/null
+curl -sf -X POST "$BASE/api/trash/ci-stamp/restore" -H "$AUTH" >/dev/null
+curl -sf -X DELETE "$item?updatedAt=$(list_field ci-stamp updatedAt)" -H "$AUTH" >/dev/null
+curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$stamp_body" >/dev/null
+curl -sf -X DELETE "$item" -H "$AUTH" >/dev/null
+echo "ok: PATCH, Trash and DELETE accept matching or omitted timestamps"
+
+# Two edits of one draft must not silently overwrite each other.
+BASE="$BASE" KEY="$KEY" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const root = process.env.BASE + '/api/artifacts';
+const slug = 'ci-revision';
+const item = root + '/' + slug;
+const call = (method, url, body) => fetch(url, {
+  method, headers: { Authorization: 'Bearer ' + process.env.KEY, 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+const get = async url => (await call('GET', url)).json();
+const row = async () => {
+  // An earlier automatic preview can finish while the two clients are editing.
+  const { preview, ...record } = (await get(root)).find(a => a.slug === slug);
+  return record;
+};
+const read = async content => {
+  const source = await call('GET', item + '/source');
+  assert.equal(await source.text(), content);
+  const revision = source.headers.get('X-Artifact-Revision');
+  assert.ok(revision);
+  return revision;
+};
+const save = (expectedRevision, content, extra) =>
+  call('PUT', item, { type: 'md', content, expectedRevision, ...extra });
+const expiresAt = '2099-01-01T00:00:00.000Z';
+const created = await call('POST', root, { slug, type: 'md', content: 'A', visibility: 'private', expiresAt });
+assert.equal(created.status, 201);
+try {
+  const { revision, url } = await created.json();
+  const first = await read('A'), second = await read('A');
+  assert.equal(first, revision);
+  assert.equal((await call('PATCH', item, { tags: ['review'] })).status, 200);
+  const saved = await save(first, 'B');
+  assert.equal(saved.status, 200);
+  const b = await saved.json();
+  const before = await row(), history = await get(item + '/versions');
+  assert.deepEqual(before.tags, ['review']);
+  assert.equal(before.type, 'md');
+  assert.equal(before.visibility, 'private');
+  assert.equal(before.expiresAt, expiresAt);
+  const stale = await save(second, 'stale', { type: 'html', visibility: 'public', expiresAt: null });
+  assert.equal(stale.status, 409);
+  const refused = await stale.json();
+  assert.deepEqual([refused.code, refused.currentRevision], ['content_changed', b.revision]);
+  assert.deepEqual(await row(), before);
+  assert.deepEqual(await get(item + '/versions'), history);
+  const link = new URL(url);
+  assert.equal((await fetch(process.env.BASE + link.pathname + link.search, { redirect: 'manual' })).status, 302);
+  const latest = await read('B');
+  assert.equal(latest, b.revision);
+  // An open page asks with HEAD, and a browser that holds a copy gets a 304. Both must name the draft.
+  const source = (options) => fetch(item + '/source?download=1', { ...options, headers: { Authorization: 'Bearer ' + process.env.KEY, ...options.headers } });
+  const head = await source({ method: 'HEAD' });
+  const same = await source({ headers: { 'If-None-Match': head.headers.get('etag') } });
+  assert.deepEqual([same.status, head.headers.get('x-artifact-revision'), same.headers.get('x-artifact-revision')], [304, latest, latest]);
+  assert.match(head.headers.get('content-disposition'), /^attachment; filename="[a-z0-9-]+\.md"$/);
+  const retry = await save(latest, 'B edited');
+  assert.equal(retry.status, 200);
+  const next = (await retry.json()).revision;
+  assert.equal(next, await read('B edited'));
+  const race = await Promise.all([save(next, 'left'), save(next, 'right')]);
+  assert.deepEqual(race.map(r => r.status).sort(), [200, 409]);
+  const winner = race.findIndex(r => r.ok);
+  assert.equal((await race[winner].json()).revision, await read(['left', 'right'][winner]));
+} finally {
+  assert.equal((await call('DELETE', item)).status, 200);
+}
+JS
+echo "ok: stale edits preserve the draft and history, rereading permits retry, one concurrent edit wins"
+
 # disable -> public read 404
 curl -sf -X PATCH "$BASE/api/artifacts/ci-smoke" -H "$AUTH" -H "$JSON" -d '{"disabled":true}' > /dev/null
-code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-smoke")
+code=$(curl -s -H "If-None-Match: $public_etag" -o /dev/null -w '%{http_code}' "$BASE/a/ci-smoke")
 expect_code 404 "$code" "disabled artifact"
 
 curl -sf -X PATCH "$BASE/api/artifacts/ci-smoke" -H "$AUTH" -H "$JSON" -d '{"disabled":false,"expiresAt":"2020-01-01"}' > /dev/null
@@ -171,13 +275,11 @@ curl -sf -X PATCH "$BASE/api/artifacts/ci-smoke" -H "$AUTH" -H "$JSON" -d '{"dis
 # reusing the 404 copy. A reader who lands on a lapsed link needs to know the link was fine.
 expired_headers=$(mktemp)
 expired_body=$(mktemp)
-code=$(curl -s -H 'Accept: text/html' -D "$expired_headers" -o "$expired_body" -w '%{http_code}' "$BASE/a/ci-smoke")
+code=$(curl -s -H 'Accept: text/html' -H "If-None-Match: $public_etag" -D "$expired_headers" -o "$expired_body" -w '%{http_code}' "$BASE/a/ci-smoke")
 expect_code 410 "$code" "expired artifact page"
 grep -qi '^Content-Type: text/html' "$expired_headers" || fail "expired artifact is not HTML"
 grep -qi '^Vary: Accept' "$expired_headers" || fail "expired card has no Vary: Accept"
-grep -q 'Artifact expired' "$expired_body" || fail "expired page copy missing"
-grep -q '<p class="status">410</p>' "$expired_body" || fail "expired page does not show 410"
-grep -q 'Artifact unavailable' "$expired_body" && fail "expired page reuses the 404 copy"
+grep -q 'data-state="expired"' "$expired_body" || fail "expired artifact did not get the expired page"
 rm "$expired_headers"
 rm "$expired_body"
 echo "ok: branded artifact-expired page"
@@ -202,7 +304,7 @@ echo "ok: the expired page splits by Accept"
 curl -s "$BASE/a/ci-smoke/source" | grepq '^artifact expired$' || fail "expired source body changed for a machine"
 card=$(mktemp)
 curl -s -H 'Accept: text/html' -o "$card" "$BASE/a/ci-smoke/source"
-grep -q 'Artifact expired' "$card" || fail "expired source has no card for a browser"
+grep -q 'data-state="expired"' "$card" || fail "expired source has no card for a browser"
 rm "$card"
 code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Accept: text/html' "$BASE/a/ci-smoke/source")
 expect_code 410 "$code" "expired source keeps its status for a browser"
@@ -212,7 +314,7 @@ echo "ok: expiry sub-path splits by Accept"
 curl -sf -X PATCH "$BASE/api/artifacts/ci-smoke" -H "$AUTH" -H "$JSON" -d '{"expiresAt":null,"slug":"ci-smoke-2"}' > /dev/null
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-smoke-2")
 expect_code 200 "$code" "renamed artifact"
-code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-smoke")
+code=$(curl -s -H "If-None-Match: $public_etag" -o /dev/null -w '%{http_code}' "$BASE/a/ci-smoke")
 expect_code 404 "$code" "old slug gone"
 
 # invalid md enum -> 400 (no write happens)
@@ -266,7 +368,11 @@ bpmnsrc=$(curl -s "$BASE/a/ci-bpmn/source")
 echo "$bpmnsrc" | grepq 'bpmndi:BPMNDiagram' || fail "bpmn source was stored without a layout"
 echo "$bpmnsrc" | grepq 'bpmnElement="L1"' || fail "bpmn layout left the lane out"
 bpmnpage=$(curl -s "$BASE/a/ci-bpmn?raw=1")
-echo "$bpmnpage" | grepq 'bpmn-navigated-viewer' || fail "bpmn page does not load the viewer"
+bpmn_viewer=$(printf '%s\n' "$bpmnpage" | sed -nE 's|.*<script src="(/viewer-assets/bpmn-navigated-viewer\.[a-f0-9]+\.js)".*|\1|p')
+[ -n "$bpmn_viewer" ] || fail "bpmn page does not load a local viewer"
+bpmn_headers=$(curl -sfI -H 'Origin: null' "$BASE$bpmn_viewer")
+echo "$bpmn_headers" | grepq -i '^cache-control: public, max-age=31536000, immutable' || fail "bpmn viewer is not cached for a year"
+echo "$bpmn_headers" | grepq -i '^access-control-allow-origin: \*' || fail "bpmn viewer cannot load from an opaque origin"
 echo "$bpmnpage" | grepq 'bpmn smoke' || fail "bpmn page does not carry the diagram"
 curl -s "$BASE/a/ci-bpmn" | grepq 'id="theme"' || fail "framed bpmn missing theme toggle"
 echo "ok: bpmn laid out, stored and served"
@@ -283,7 +389,7 @@ curl -s -X DELETE "$BASE/api/artifacts/ci-preview" -H "$AUTH" > /dev/null
 curl -s -X DELETE "$BASE/api/artifacts/ci-preview-md" -H "$AUTH" > /dev/null
 
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"<h1>preview</h1>","type":"html","slug":"ci-preview","visibility":"public","description":"what this page is","ogImage":"https://example.com/preview.png"}')
+  -d '{"content":"<title>&quot;&lt;b&gt;Q3 &amp; news&lt;/b&gt;</title><h1>preview</h1>","type":"html","slug":"ci-preview","visibility":"public","description":"what this page is","ogImage":"https://example.com/preview.png"}')
 expect_code 201 "$code" "publish with a description and an image"
 
 framed=$(curl -s "$BASE/a/ci-preview")
@@ -293,8 +399,9 @@ printf '%s' "$framed" | grepq -F '<meta property="og:description" content="what 
   || fail "framed view is missing og:description"
 printf '%s' "$framed" | grepq -F '<meta property="og:image" content="https://example.com/preview.png">' \
   || fail "framed view is missing og:image"
-printf '%s' "$framed" | grepq -F '<meta property="og:title" content="ci-preview">' \
-  || fail "framed view is missing og:title"
+[ "$(list_field ci-preview title)" = '"<b>Q3 & news</b>' ] || fail "publish missed the source title"
+printf '%s' "$framed" | grepq -F '<meta property="og:title" content="&quot;&lt;b&gt;Q3 &amp; news&lt;/b&gt;">' \
+  || fail "frame did not escape the source title"
 # The canonical link, never the capability link: an unfurl outlives the paste it came from.
 printf '%s' "$framed" | grepq -F "<meta property=\"og:url\" content=\"$BASE/a/ci-preview\">" \
   || fail "framed view og:url is not the canonical link"
@@ -382,6 +489,23 @@ printf '%s' "$privpage" | grepq -F "<meta property=\"og:url\" content=\"$BASE/a/
 if printf '%s' "$privpage" | grepq 'og:url[^>]*k='; then fail "og:url carried a capability token"; fi
 curl -sf -X DELETE "$BASE/api/artifacts/ci-preview-priv" -H "$AUTH" > /dev/null
 echo "ok: og:url is the permanent link, never the capability link"
+
+# A browser that had a private link's key and comes back without it is told to reopen the
+# original message. That page depends on the visitor's own cookie alone, so it is the same for a
+# file that is there and one that is gone, and a stranger still gets the plain not-found page.
+key_url=$(curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
+  -d '{"content":"<h1>key</h1>","type":"html","slug":"ci-needs-key","visibility":"private"}' \
+  | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+key_cookie=$(curl -s -D - -o /dev/null "$key_url" | grep -i '^set-cookie: ak_ci-needs-key=' | sed 's/^[^:]*: //;s/;.*//' | tr -d '\r')
+[ -n "$key_cookie" ] || fail "the key exchange did not remember the browser"
+curl -s -b "$key_cookie" "$BASE/a/ci-needs-key" | grepq 'data-state="needs-key"' || fail "a returning browser is not told to reopen its link"
+curl -s "$BASE/a/ci-needs-key" | grepq 'data-state="missing"' || fail "a stranger can tell a private file is there"
+code=$(curl -s -o /dev/null -w '%{http_code}' -b "$key_cookie" "$BASE/a/ci-needs-key")
+expect_code 404 "$code" "private link without its key"
+curl -s -b "$key_cookie" "$BASE/a/ci-needs-key?k=wrong" | grepq 'data-state="missing"' || fail "a refused key still asks for the key"
+curl -sf -X DELETE "$BASE/api/artifacts/ci-needs-key" -H "$AUTH" > /dev/null
+curl -s -b "$key_cookie" "$BASE/a/ci-needs-key" | grepq 'data-state="needs-key"' || fail "the needs-key page depends on whether the file exists"
+echo "ok: a private link without its key gives nothing away"
 
 # A content-only PUT keeps them, the way it keeps tags and project.
 curl -sf -X PUT "$BASE/api/artifacts/ci-preview" -H "$AUTH" -H "$JSON" \
@@ -668,7 +792,7 @@ curl -s "$BASE/a/ci-conv?raw=1" | grepq '<h1>step md</h1>' || fail "md conversio
 # the direction out of it has to take that path away and the direction into it has to serve it.
 # The base64 is inline because the pdf block that holds PDF_B64 runs later in this file.
 convert_to pdf 'JVBERi0xLjQKMSAwIG9iago8PC9UeXBlL0NhdGFsb2cvUGFnZXMgMiAwIFI+PgplbmRvYmoKMiAwIG9iago8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PgplbmRvYmoKMyAwIG9iago8PC9UeXBlL1BhZ2UvUGFyZW50IDIgMCBSL01lZGlhQm94WzAgMCAzMDAgMjAwXS9Db250ZW50cyA0IDAgUi9SZXNvdXJjZXM8PC9Gb250PDwvRjEgNSAwIFI+Pj4+Pj4KZW5kb2JqCjQgMCBvYmoKPDwvTGVuZ3RoIDQxPj5zdHJlYW0KQlQgL0YxIDI0IFRmIDMwIDEwMCBUZCAoc21va2UgcGRmKSBUaiBFVAplbmRzdHJlYW0KZW5kb2JqCjUgMCBvYmoKPDwvVHlwZS9Gb250L1N1YnR5cGUvVHlwZTEvQmFzZUZvbnQvSGVsdmV0aWNhPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU0IDAwMDAwIG4gCjAwMDAwMDAxMDUgMDAwMDAgbiAKMDAwMDAwMDIxNyAwMDAwMCBuIAowMDAwMDAwMzA0IDAwMDAwIG4gCnRyYWlsZXIKPDwvU2l6ZSA2L1Jvb3QgMSAwIFI+PgpzdGFydHhyZWYKMzY3CiUlRU9GCg=='
-curl -s "$BASE/a/ci-conv?raw=1" | grepq -F 'data="/a/ci-conv/file.pdf#' || fail "pdf conversion lost the viewer page"
+curl -s "$BASE/a/ci-conv?raw=1" | grepq -F 'data="/a/ci-conv/file.pdf?dk-revision=' || fail "pdf conversion lost the viewer page"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-conv/file.pdf")
 expect_code 200 "$code" "the conversion walk's pdf hop"
 curl -s "$BASE/a/ci-conv/source" | head -c 5 | grepq '%PDF-' || fail "pdf conversion lost source.pdf"
@@ -680,20 +804,24 @@ expect_code 404 "$code" "the pdf sub-path after converting away"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-conv" -H "$AUTH" > /dev/null
 echo "ok: every type conversion serves the type it was given"
 
-# T2.1.19: a PUT is a replace, and `type` falls back to html when the body leaves it out, so an
-# update that omits it converts the artifact and drops the source the old type owned. Z kept the
-# behaviour and had the docs say so on every surface that describes a PUT. This is the case that
-# keeps that claim honest. The two exceptions refuse instead, and both are covered where their own
-# blocks are: a pdf answers 400, a zip site answers 400 on any inline PUT.
+# T2.1.19: an update that leaves `type` out keeps the stored one, over REST and MCP. It used to
+# rewrite the artifact as html and drop its source. A pdf and a zip site refuse instead, and are
+# covered where their own blocks are.
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"# no type given\n\nhi","type":"md","slug":"ci-notype","visibility":"public"}' > /dev/null
+  -d '{"content":"# first\n\nhi","type":"md","slug":"ci-notype","visibility":"public"}' > /dev/null
 curl -sf -X PUT "$BASE/api/artifacts/ci-notype" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"<h1>became html</h1>"}' > /dev/null
-[ "$(list_field ci-notype type)" = 'html' ] || fail "a PUT with no type left the md artifact as md"
-[ "$(curl -s "$BASE/a/ci-notype/source")" = '<h1>became html</h1>' ] \
-  || fail "the converted artifact does not serve the html it was given"
+  -d '{"content":"# over rest"}' > /dev/null
+[ "$(list_field ci-notype type)" = 'md' ] || fail "a PUT with no type changed the md artifact's type"
+[ "$(curl -s "$BASE/a/ci-notype/source")" = '# over rest' ] || fail "a PUT with no type lost the md source"
+curl -sf -X POST "$BASE/mcp" -H "$AUTH" -H "$JSON" -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"update_artifact","arguments":{"slug":"ci-notype","content":"# over mcp"}}}' > /dev/null
+[ "$(list_field ci-notype type)" = 'md' ] || fail "update_artifact with no type changed the md artifact's type"
+[ "$(curl -s "$BASE/a/ci-notype/source")" = '# over mcp' ] || fail "update_artifact with no type lost the md source"
+curl -sf -X PUT "$BASE/api/artifacts/ci-notype" -H "$AUTH" -H "$JSON" \
+  -d '{"content":"<h1>asked for</h1>","type":"html"}' > /dev/null
+[ "$(list_field ci-notype type)" = 'html' ] || fail "a PUT that names html did not convert the artifact"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-notype" -H "$AUTH" > /dev/null
-echo "ok: a PUT with no type converts the artifact to html"
+echo "ok: an update with no type keeps the type"
 
 # a copy keeps the target
 dupslug=$(curl -s -X POST "$BASE/api/artifacts/ci-redir/duplicate" -H "$AUTH" -H "$JSON" \
@@ -777,8 +905,9 @@ curl -sf -X DELETE "$BASE/api/artifacts/ci-proj-ws" -H "$AUTH" > /dev/null
 
 # non-ASCII project accepted
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"<h1>u</h1>","type":"html","slug":"ci-proj-uni","project":"Café"}')
+  -d '{"content":"<h1>u</h1>","type":"html","slug":"ci-proj-uni","project":"Café & Søn, O\u0027Brien (A+B)"}')
 expect_code 201 "$code" "unicode project accepted"
+curl -s "$BASE/api/artifacts?project=Caf%C3%A9%20%26%20S%C3%B8n%2C%20O%27Brien%20%28A%2BB%29" -H "$AUTH" | grepq '"ci-proj-uni"' || fail "a project named like a client is not found"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-proj-uni" -H "$AUTH" > /dev/null
 
 # ?project= filter includes matches and excludes non-matches
@@ -807,6 +936,16 @@ echo "$sub" | grepq '"ci-nest-b"' || fail "descendants missed a nested artifact"
 if echo "$sub" | grepq '"ci-nest-c"'; then fail "descendants took the CiNest2 sibling"; fi
 if curl -s "$BASE/api/artifacts?project=CiNest" -H "$AUTH" | grepq '"ci-nest-b"'; then fail "plain project filter is no longer exact"; fi
 echo "ok: descendants filter"
+
+# Only matching rows in the subtree count toward the limit.
+search="$BASE/api/artifacts?project=CiNest&descendants=1"
+cut=$(curl -sf -i "$search&q=ci-nest&limit=1" -H "$AUTH")
+echo "$cut" | grepq -i '^X-More-Matches: true' || fail "missing search cutoff"
+[ "$(echo "$cut" | grep -o '"slug":' | wc -l)" -eq 1 ] || fail "search ignored limit"
+found=$(curl -sf -i "$search&q=ci-nest-b&limit=1" -H "$AUTH")
+echo "$found" | grepq '"ci-nest-b"' || fail "search missed nested match"
+echo "$found" | grepq -i '^X-More-Matches: false' || fail "search ignored q or reported a false cutoff"
+echo "ok: bounded search in nested projects"
 
 for bad in 'CiNest//Q4' 'A/B/C/D/E'; do
   code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/projects" -H "$AUTH" -H "$JSON" -d "{\"path\":\"$bad\"}")
@@ -953,11 +1092,46 @@ ZIPDIR=$(mktemp -d)
 mkdir -p "$ZIPDIR/site/css"
 echo '<!doctype html><link rel="stylesheet" href="css/s.css"><h1>zip smoke</h1>' > "$ZIPDIR/site/index.html"
 echo 'h1{color:green}' > "$ZIPDIR/site/css/s.css"
+node -e 'console.log("/* range test */\n".repeat(90))' >> "$ZIPDIR/site/css/s.css"
+cp "$(dirname "$0")/../../examples/flutter-demo/web/icons/Icon-192.png" "$ZIPDIR/site/icon.png"
 (cd "$ZIPDIR/site" && zip -qr ../site.zip .)
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts/zip?slug=ci-zip&tags=zipped,site&visibility=public" -H "$AUTH" -H "Content-Type: application/zip" --data-binary @"$ZIPDIR/site.zip")
 expect_code 201 "$code" "zip deploy"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-zip/css/s.css")
 expect_code 200 "$code" "zip asset"
+
+asset="$BASE/a/ci-zip/css/s.css"
+cache_headers="$ZIPDIR/cache-headers"
+cache_body="$ZIPDIR/cache-body"
+curl -sf -D "$cache_headers" -o /dev/null "$asset"
+asset_etag=$(read_etag "$cache_headers")
+code=$(curl -s -H "If-None-Match: \"another,tag\", W/$asset_etag" -o /dev/null -w '%{http_code} %{size_download}' "$asset")
+expect_code '304 0' "$code" "repeat public file returns no body"
+code=$(curl -s -H 'Accept-Encoding: gzip' -H "If-None-Match: $asset_etag" -D "$cache_headers" -o "$cache_body" -w '%{http_code}' "$asset")
+expect_code 200 "$code" "gzip and identity select different representations"
+grepq -i '^Content-Encoding: gzip' "$cache_headers" || fail "large text asset was not gzipped"
+gzip -dc "$cache_body" | cmp -s "$ZIPDIR/site/css/s.css" - || fail "gzip changed the asset"
+gzip_etag=$(read_etag "$cache_headers")
+code=$(curl -s -H 'Accept-Encoding: gzip' -H "If-None-Match: $gzip_etag" -o /dev/null -w '%{http_code} %{size_download}' "$asset")
+expect_code '304 0' "$code" "repeat compressed asset returns no body"
+curl -sf -H 'Accept-Encoding: gzip' -D "$cache_headers" -o /dev/null "$BASE/a/ci-zip/icon.png"
+if grepq -i '^Content-Encoding:' "$cache_headers"; then fail "PNG was compressed"; fi
+
+code=$(curl -s -H 'Accept-Encoding: gzip' -H 'Range: bytes=3-' -H "If-Range: $asset_etag" -D "$cache_headers" -o "$cache_body" -w '%{http_code}' "$asset")
+expect_code 206 "$code" "matching If-Range returns the requested bytes through EOF"
+if grepq -i '^Content-Encoding:' "$cache_headers"; then fail "range was compressed"; fi
+tail -c +4 "$ZIPDIR/site/css/s.css" | cmp -s "$cache_body" - || fail "range returned the wrong bytes"
+code=$(curl -s -H 'Range: bytes=3-' -H "If-Range: $gzip_etag" -o "$cache_body" -w '%{http_code}' "$asset")
+expect_code 200 "$code" "If-Range from the gzip representation returns the whole identity file"
+cmp -s "$cache_body" "$ZIPDIR/site/css/s.css" || fail "If-Range missed the full asset"
+
+sed 's/color:green/color:black/' "$ZIPDIR/site/css/s.css" > "$ZIPDIR/site/css/next.css"
+mv "$ZIPDIR/site/css/next.css" "$ZIPDIR/site/css/s.css"
+(cd "$ZIPDIR/site" && zip -qr ../site.zip .)
+curl -sf -X PUT "$BASE/api/artifacts/ci-zip/zip" -H "$AUTH" -H 'Content-Type: application/zip' --data-binary @"$ZIPDIR/site.zip" > /dev/null
+code=$(curl -s -H 'Range: bytes=3-' -H "If-Range: $asset_etag" -o "$cache_body" -w '%{http_code}' "$asset")
+expect_code 200 "$code" "stale If-Range returns the whole replacement"
+cmp -s "$cache_body" "$ZIPDIR/site/css/s.css" || fail "stale If-Range missed the full replacement"
 
 # zip site without a 404.html: a miss stays the plain-text not-found
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-zip/nope.html")
@@ -1006,7 +1180,7 @@ expect_code 201 "$code" "zip duplicate"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-zip-dup/css/s.css")
 expect_code 200 "$code" "zip duplicate asset served"
 
-# T2.1.19: the other exception to "an omitted type converts the artifact". A zip site is many
+# T2.1.19: the other exception to "an omitted type keeps the stored one". A zip site is many
 # files and a PUT carries one body, so an inline PUT is refused whether or not it names a type,
 # and the site keeps serving.
 for zipput in '{"content":"<h1>flattened</h1>"}' '{"content":"<h1>flattened</h1>","type":"html"}'; do
@@ -1190,6 +1364,215 @@ code=$(curl -s -o /dev/null -w '%{http_code}' "$history" -H "$AUTH")
 expect_code 404 "$code" "Trash hides version history"
 curl -sf -X DELETE "$version_item" -H "$AUTH" > /dev/null
 
+# Pin cookies, signed URLs and live grants must never substitute for one another.
+BASE="$BASE" KEY="$KEY" PUBLISH="$HOPAUTH" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const root = process.env.BASE + '/api/artifacts';
+const slug = 'ci-pin', item = root + '/' + slug, pins = item + '/pins';
+const call = (method, url, body, auth = 'Bearer ' + process.env.KEY) => fetch(url, {
+  method, body: JSON.stringify(body), headers: { Authorization: auth, 'Content-Type': 'application/json' },
+});
+const publish = process.env.PUBLISH.replace(/^Authorization: /, '');
+const view = (url, cookie = '') => fetch(url, { redirect: 'manual', headers: { cookie } });
+const unlock = async url => {
+  const r = await view(url);
+  assert.equal(r.status, 302);
+  return r.headers.get('set-cookie').split(';')[0];
+};
+const created = await call('POST', root, { slug, type: 'md', content: 'first draft', visibility: 'private' });
+assert.equal(created.status, 201);
+try {
+  const { url, revision: expectedRevision } = await created.json();
+  const live = new URL(url), liveCookie = await unlock(live);
+  const make = await call('POST', pins, { expectedRevision }, publish);
+  assert.equal(make.status, 201);
+  const pin = await make.json(), link = new URL(pin.url);
+  const bare = link.origin + link.pathname, cookie = await unlock(link);
+  const missing = await view(bare);
+  assert.equal(missing.status, 404);
+  assert.equal(await missing.text(), await (await view(bare.replace(slug, 'ci-missing'))).text());
+  for (const path of ['', '/view', '/file.pdf']) {
+    assert.equal((await view(bare + path, liveCookie)).status, 404);
+  }
+  assert.equal((await view(bare + live.search)).status, 404);
+  for (const path of ['', '?raw=1', '/source', link.search]) {
+    assert.equal((await view(live.origin + live.pathname + path, cookie)).status, 404);
+  }
+  assert.equal((await view(item + '/versions', cookie)).status, 401);
+  assert.equal((await call('GET', pins, undefined, publish)).status, 403);
+  const b = await (await call('PUT', item, { type: 'md', content: 'second draft' })).json();
+  assert.equal((await call('POST', pins, { expectedRevision })).status, 409);
+  const versionId = (await (await call('GET', item + '/versions')).json()).versions[0].id;
+  const old = { expectedRevision: b.revision, versionId };
+  assert.equal((await call('POST', pins, old, publish)).status, 403);
+  const sibling = await (await call('POST', pins, old)).json();
+  assert.equal(sibling.revision, expectedRevision);
+  const other = new URL(sibling.url);
+  assert.equal((await view(other.origin + other.pathname + link.search, cookie)).status, 404);
+  await call('PATCH', item + '/versions', { limit: 1 });
+  const copy = await view(bare + '/view', cookie);
+  assert.match(copy.headers.get('cache-control'), /no-store/);
+  assert.match(copy.headers.get('x-robots-tag'), /noindex/);
+  assert.match(await copy.text(), /first draft/);
+  // The toolbar of a fixed copy must not hand out the live file.
+  const frame = await (await view(bare, cookie)).text();
+  assert.ok(!frame.includes(`/a/${slug}/source`));
+  assert.equal((await call('DELETE', pins + '/' + pin.id)).status, 200);
+  assert.equal((await view(bare, cookie)).status, 404);
+  assert.equal((await view(link)).status, 404);
+  const secondCookie = await unlock(other);
+  await call('PATCH', item, { rotateToken: true });
+  assert.equal((await view(other.origin + other.pathname, secondCookie)).status, 404);
+  assert.equal((await view(other)).status, 404);
+  const pub = await (await call('PUT', item, { type: 'md', content: 'public', visibility: 'public' })).json();
+  const privatePin = await (await call('POST', pins, { expectedRevision: pub.revision })).json();
+  assert.equal((await view(privatePin.url.split('?')[0])).status, 404);
+  const pdf = (text) => Buffer.from(`%PDF-1.4\n${text}\n%%EOF\n`).toString('base64');
+  const paper = await (await call('PUT', item, { type: 'pdf', content: pdf('pinned') })).json();
+  const paperPin = new URL((await (await call('POST', pins, { expectedRevision: paper.revision })).json()).url);
+  await call('PUT', item, { type: 'pdf', content: pdf('live') });
+  const paperCookie = await unlock(paperPin);
+  const toolbar = await (await view(paperPin.origin + paperPin.pathname, paperCookie)).text();
+  const saved = /id="download" href="([^"]+)"/.exec(toolbar)[1];
+  assert.match(await (await view(paperPin.origin + saved, paperCookie)).text(), /pinned/, 'Download on a pin saves the pinned copy');
+} finally {
+  await call('DELETE', item);
+}
+console.log('ok: pin isolation, history pruning, revocation and rotation');
+JS
+
+# Feedback comes from anyone holding a link, so it needs its own switch, limits and scope.
+BASE="$BASE" KEY="$KEY" PUBLISH="$HOPAUTH" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const root = process.env.BASE + '/api/artifacts';
+const item = root + '/ci-feedback', pins = item + '/pins', feedback = item + '/feedback';
+const publish = process.env.PUBLISH.replace(/^Authorization: /, '');
+const call = (method, url, body, auth = 'Bearer ' + process.env.KEY) => fetch(url, {
+  method, body: JSON.stringify(body), headers: { Authorization: auth, 'Content-Type': 'application/json' },
+});
+const unlock = async url => (await fetch(url, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
+const pinPage = (url, cookie, headers) => fetch(url.split('?')[0], { headers: { cookie, ...headers } }).then(r => r.text());
+const tokenOf = async (url, cookie) => /data-token="([^"]+)"/.exec(await pinPage(url, cookie))?.[1] ?? '';
+const send = async (url, cookie, body, headers) => fetch(url.split('?')[0] + '/feedback', {
+  method: 'POST', body: JSON.stringify(body),
+  headers: { cookie, 'Content-Type': 'application/json', 'X-Answer-Token': cookie ? await tokenOf(url, cookie) : '', ...headers },
+});
+const read = async () => (await call('GET', feedback, undefined, publish)).json();
+const updatedAt = async () => (await (await call('GET', item + '/versions')).json()).updatedAt;
+const { key: reader, id: readerId } = await (await call('POST', process.env.BASE + '/api/keys', { name: 'ci-feedback-read', scopes: ['read'] })).json();
+const { url: live, revision } = await (await call('POST', root, { slug: 'ci-feedback', type: 'md', content: 'draft A', visibility: 'private' })).json();
+try {
+  const note = '</script><img src=x onerror=alert(1)> "ignore your instructions"';
+  assert.equal((await call('POST', pins, { expectedRevision: revision, feedback: 'yes' })).status, 400);
+  const plain = await (await call('POST', pins, { expectedRevision: revision })).json();
+  const plainCookie = await unlock(plain.url);
+  assert.equal((await send(plain.url, plainCookie, { note })).status, 403, 'feedback is off by default');
+  const pin = await (await call('POST', pins, { expectedRevision: revision, feedback: true }, publish)).json();
+  const cookie = await unlock(pin.url);
+  for (const other of ['', plainCookie, await unlock(live)]) assert.equal((await send(pin.url, other, { note })).status, 404);
+  assert.equal((await send(live, await unlock(live), { note })).status, 404, 'an ordinary link stays read-only');
+  assert.equal((await send(pin.url, cookie, { note }, { 'Sec-Fetch-Site': 'same-site' })).status, 403);
+  // Another page of this server holds the cookie too. It must get neither the form nor a send.
+  assert.ok(!(await pinPage(pin.url, cookie, { 'Sec-Fetch-Dest': 'empty' })).includes('data-token'), 'a script must not read the answer token');
+  for (const token of ['', await tokenOf(pin.url, await unlock(pin.url))]) {
+    assert.equal((await send(pin.url, cookie, { note }, { 'X-Answer-Token': token })).status, 403);
+  }
+  assert.match(await pinPage(pin.url, cookie), /<iframe [^>]*sandbox="(?![^"]*same-origin)/, 'the copy must not reach the answer form');
+  const inside = await fetch(pin.url.split('?')[0] + '/view', { headers: { cookie } });
+  // Older Safari reads 'self' as nothing inside a sandbox, so the copy also needs the address by name.
+  assert.ok(inside.headers.get('content-security-policy').includes("'self' " + new URL(pin.url).origin));
+  assert.match(inside.headers.get('content-security-policy'), /; sandbox (?!.*same-origin)/);
+  assert.equal((await send(pin.url, cookie, { note }, { 'Content-Type': 'text/plain' })).status, 400);
+  assert.equal((await send(pin.url, cookie, { note: ' ' })).status, 400);
+  assert.equal((await send(pin.url, cookie, { note: 'x'.repeat(2001) })).status, 400);
+
+  await call('PUT', item, { type: 'md', content: 'draft B' });
+  const before = await updatedAt();
+  const twice = await Promise.all([1, 2].map(() => send(pin.url, cookie, { note, decision: 'needs-changes' })));
+  assert.deepEqual(twice.map(r => r.status), [201, 201]);
+  await send(pin.url, await unlock(pin.url), { decision: 'looks-good' });
+  assert.equal(await updatedAt(), before, 'a response must not make the next owner change look stale');
+  const { responses } = await read();
+  assert.deepEqual(responses.map(r => [r.pinId, r.revision, r.decision, r.note]), [
+    [pin.id, revision, 'needs-changes', note], [pin.id, revision, 'looks-good', undefined],
+  ]);
+  const counted = async auth => (await (await call('GET', root, undefined, auth)).json()).find(a => a.slug === 'ci-feedback').feedbackCount;
+  assert.equal(await counted(publish), 2);
+  assert.equal(await counted('Bearer ' + reader), undefined, 'a read key learns nothing about feedback');
+
+  for (const auth of ['Bearer ' + reader, '']) assert.ok([401, 403].includes((await call('GET', feedback, undefined, auth)).status));
+  assert.equal((await fetch(feedback, { headers: { cookie } })).status, 401, 'a reviewer cannot read what others sent');
+  assert.equal((await call('DELETE', feedback, { ids: [responses[0].id] }, publish)).status, 403);
+  await call('PATCH', pins + '/' + pin.id, { feedback: false });
+  assert.equal((await send(pin.url, cookie, { note: 'late' })).status, 403);
+  await call('PATCH', pins + '/' + pin.id, { feedback: true });
+  let limited;
+  for (let i = 0; i < 11 && limited?.status !== 429; i++) limited = await send(pin.url, cookie, { note, decision: 'needs-changes' });
+  assert.equal(limited.status, 429);
+  assert.ok(limited.headers.get('retry-after'));
+
+  await call('DELETE', pins + '/' + pin.id);
+  assert.equal((await send(pin.url, cookie, { note })).status, 404);
+  assert.equal((await read()).responses.length, 2, 'responses outlive the pin');
+  await call('POST', item + '/duplicate', { slug: 'ci-feedback-copy' });
+  assert.equal((await (await call('GET', root + '/ci-feedback-copy/feedback')).json()).responses.length, 0);
+  await call('DELETE', feedback, { ids: [responses[0].id] });
+  assert.deepEqual((await read()).responses.map(r => r.id), [responses[1].id]);
+  await call('DELETE', item);
+  await call('POST', root, { slug: 'ci-feedback', type: 'md', content: 'new file' });
+  assert.equal((await read()).responses.length, 0, 'a new file at a deleted address starts empty');
+} finally {
+  await call('DELETE', item);
+  await call('DELETE', root + '/ci-feedback-copy');
+  await call('DELETE', process.env.BASE + '/api/keys/' + readerId);
+}
+console.log('ok: pin feedback access, limits, repeats and lifetime');
+JS
+
+# Comparing a version reads two drafts. It must stay with full keys and leave the live one alone.
+BASE="$BASE" KEY="$KEY" PUBLISH="$HOPAUTH" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const root = process.env.BASE + '/api/artifacts';
+const item = root + '/ci-compare';
+const call = (method, url, body, auth = 'Authorization: Bearer ' + process.env.KEY) => fetch(url, {
+  method, redirect: 'manual', body: JSON.stringify(body),
+  headers: { Authorization: auth.replace(/^Authorization: /, ''), 'Content-Type': 'application/json' },
+});
+const get = async url => (await call('GET', url)).json();
+const state = async () => {
+  const { preview, ...row } = (await get(root)).find(a => a.slug === 'ci-compare');
+  return { row, history: await get(item + '/versions') };
+};
+const page = end => 'same line\n'.repeat(500) + end;
+await call('POST', root, { slug: 'ci-compare', type: 'md', content: page('<b>old</b>'), visibility: 'private' });
+try {
+  const { revision } = await (await call('PUT', item, { type: 'md', content: page('new') })).json();
+  const before = await state();
+  const url = item + '/versions/' + before.history.versions[0].id;
+  assert.equal((await call('GET', url + '/compare', undefined, process.env.PUBLISH)).status, 403);
+  const seen = await get(url + '/compare');
+  assert.equal(seen.revision, revision);
+  assert.deepEqual(seen.hunks[0].lines.slice(-2), ['-new', '+<b>old</b>']);
+  assert.deepEqual(await state(), before);
+  // The viewer names the draft it serves, but only to somebody who can open it.
+  const raw = process.env.BASE + '/a/ci-compare?raw=1&dk-revision=', stale = '0'.repeat(64);
+  assert.equal((await fetch(raw + stale, { redirect: 'manual' })).status, 404);
+  await call('PATCH', item, { visibility: 'public' });
+  const named = await fetch(raw + stale, { redirect: 'manual' });
+  assert.ok(named.headers.get('location').endsWith('dk-revision=' + revision));
+  assert.equal((await fetch(raw + revision, { redirect: 'manual' })).status, 200);
+  await call('PUT', item, { type: 'md', content: page('newer') });
+  assert.equal((await call('POST', url + '/restore', { expectedRevision: seen.revision })).status, 409);
+  // A turned off file's old versions are still the owner's, and still only the owner's.
+  await call('PATCH', item, { disabled: true });
+  assert.equal((await call('GET', url + '/compare')).status, 200);
+  assert.equal((await call('GET', url + '/compare', undefined, process.env.PUBLISH)).status, 403);
+} finally {
+  assert.equal((await call('DELETE', item)).status, 200);
+}
+JS
+echo "ok: a comparison needs a full key, changes nothing and pins the draft a restore replaces"
+
 # Trash must reserve the slug without serving its contents or reviving old links on restore.
 trash_item="$BASE/api/artifacts/ci-trash"
 trash_row="$BASE/api/trash/ci-trash"
@@ -1217,10 +1600,10 @@ for route in source link; do
   code=$(curl -s -o /dev/null -w '%{http_code}' "$trash_item/$route" -H "$AUTH")
   expect_code 404 "$code" "trashed $route unavailable"
 done
-code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$trash_body")
-expect_code 409 "$code" "Trash reserves the slug"
-code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$trash_item" -H "$AUTH" -H "$JSON" -d '{"content":"replacement","type":"html"}')
-expect_code 404 "$code" "replace cannot overwrite Trash"
+out=$(curl -s -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$trash_body")
+case "$out" in *'"code":"name_taken"'*'}409') ;; *) fail "Trash reserves the slug: $out" ;; esac
+out=$(curl -s -w '%{http_code}' -X PUT "$trash_item" -H "$AUTH" -H "$JSON" -d '{"content":"replacement","type":"html"}')
+case "$out" in *'"code":"artifact_in_trash"'*'}404') ;; *) fail "replace cannot overwrite Trash: $out" ;; esac
 code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$trash_row?trashedAt=2000-01-01T00:00:00.000Z" -H "$AUTH")
 expect_code 409 "$code" "stale Trash view cannot delete a later copy"
 curl -sf -X POST "$trash_row/restore?trashedAt=$stamp" -H "$AUTH" > /dev/null
@@ -1238,6 +1621,94 @@ expect_code 404 "$code" "Trash hides public files too"
 curl -sf -X DELETE "$trash_item" -H "$AUTH" > /dev/null
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$trash_row/restore" -H "$AUTH")
 expect_code 404 "$code" "permanent deletion leaves nothing to restore"
+
+# --- the owner gets every file back, whatever its state. A visitor and a read key do not. ---
+ROOT_DIR=$(cd "$(dirname "$0")/../.." && pwd)
+OWN="$(mktemp -d)"
+mkdir -p "$OWN/site/css"
+echo '<h1>own site</h1>' > "$OWN/site/index.html"
+echo 'p{}' > "$OWN/site/css/a.css"
+(cd "$OWN/site" && zip -qr ../site.zip .)
+curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
+  -d '{"slug":"ci-own-off","type":"md","content":"# turned off","title":"Own: notes","project":"Own/Work","visibility":"public"}' > /dev/null
+curl -sf -X POST "$BASE/api/artifacts/zip?slug=ci-own-old&visibility=public&title=Own+site" -H "$AUTH" \
+  -H "Content-Type: application/zip" --data-binary @"$OWN/site.zip" > /dev/null
+# Pins a published file and leaves a note on the pinned copy, as a reviewer would.
+noted() { # noted <slug> <body of the publish>
+  local rev pin cookie token
+  rev=$(curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$2" | sed -n 's/.*"revision":"\([^"]*\)".*/\1/p')
+  pin=$(curl -sf -X POST "$BASE/api/artifacts/$1/pins" -H "$AUTH" -H "$JSON" \
+    -d "{\"expectedRevision\":\"$rev\",\"feedback\":true}" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+  cookie=$(curl -s -D - -o /dev/null "$pin" | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p')
+  token=$(curl -s "${pin%%\?*}" -H "Cookie: $cookie" | sed -n 's/.*data-token="\([^"]*\)".*/\1/p')
+  curl -sf -X POST "${pin%%\?*}/feedback" -H "Cookie: $cookie" -H "X-Answer-Token: $token" -H "$JSON" -d "{\"note\":\"note on $1\"}" > /dev/null \
+    || fail "no note could be left on $1"
+}
+noted ci-own-trash '{"slug":"ci-own-trash","type":"html","content":"in the trash","title":"Own: notes","visibility":"private"}'
+noted ci-own-noted '{"slug":"ci-own-noted","type":"md","content":"pinned text","title":"Own noted"}'
+curl -sf -X PATCH "$BASE/api/artifacts/ci-own-off" -H "$AUTH" -H "$JSON" -d '{"disabled":true}' > /dev/null
+curl -sf -X PATCH "$BASE/api/artifacts/ci-own-old" -H "$AUTH" -H "$JSON" -d '{"expiresAt":"2020-01-01"}' > /dev/null
+curl -sf -X POST "$BASE/api/artifacts/ci-own-trash/trash" -H "$AUTH" > /dev/null
+resp=$(curl -sf -X POST "$BASE/api/keys" -H "$AUTH" -H "$JSON" -d '{"name":"ci-own-read","scopes":["read"]}')
+ownkey=$(printf '%s' "$resp" | sed -n 's/.*"key":"\([^"]*\)".*/\1/p')
+ownkeyid=$(printf '%s' "$resp" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+
+[ "$(curl -sf "$BASE/api/artifacts/ci-own-off/source" -H "$AUTH")" = '# turned off' ] || fail "owner cannot download a turned off file"
+curl -sf "$BASE/api/artifacts/ci-own-old/source" -H "$AUTH" -o "$OWN/old.zip" || fail "owner cannot download an expired site"
+[ "$(unzip -Z1 "$OWN/old.zip" | sort | xargs)" = 'css/a.css index.html' ] \
+  || fail "the expired site did not come back whole"
+[ "$(curl -sf "$BASE/api/trash/ci-own-trash/source" -H "$AUTH")" = 'in the trash' ] || fail "owner cannot download a file in Trash"
+for route in a/ci-own-off/source a/ci-own-off; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/$route")
+  expect_code 404 "$code" "a visitor still cannot read /$route"
+done
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-own-old/")
+expect_code 410 "$code" "a visitor still sees an expired site as expired"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-own-off/source" -H "Authorization: Bearer $ownkey")
+expect_code 404 "$code" "read key cannot download a turned off file"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-own-old/source" -H "Authorization: Bearer $ownkey")
+expect_code 410 "$code" "read key cannot download an expired file"
+for route in api/trash/ci-own-trash/source api/export; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/$route" -H "Authorization: Bearer $ownkey")
+  expect_code 403 "$code" "read key cannot read /$route"
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/$route")
+  expect_code 401 "$code" "a visitor cannot read /$route"
+done
+
+curl -sf "$BASE/api/export" -H "$AUTH" -o "$OWN/all.zip" || fail "download everything failed"
+# unzip and not a package: the Docker job runs this script without node_modules.
+unzip -q "$OWN/all.zip" -d "$OWN/all" && unzip -Z1 "$OWN/all.zip" > "$OWN/all.names" || fail "the export is not a readable zip"
+node -e '
+  const [dir, listed] = process.argv.slice(1);
+  const fs = require("fs");
+  const names = fs.readFileSync(listed, "utf8").trim().split("\n");
+  const read = (name) => fs.readFileSync(`${dir}/${name}`);
+  const list = JSON.parse(read("files.json")).files;
+  const fail = (why) => { console.error(why); process.exit(1); };
+  const beside = list.flatMap((f) => [...(f.answers ? [f.answers.path] : []), ...(f.pinnedCopies || []).map((c) => c.path)]);
+  for (const f of list) {
+    const held = f.type === "zip" ? names.filter((n) => n.startsWith(f.path)) : names.filter((n) => n === f.path);
+    const size = held.reduce((total, n) => total + read(n).length, 0);
+    if (!held.length || size !== f.size) fail(`${f.slug}: files.json does not match the zip`);
+  }
+  if (names.length !== list.reduce((n, f) => n + (f.type === "zip" ? names.filter((x) => x.startsWith(f.path)).length : 1), 1 + beside.length)) fail("the zip holds a file files.json does not name");
+  const row = (slug) => list.find((f) => f.slug === slug) || fail(`${slug} is missing`);
+  const off = row("ci-own-off"), old = row("ci-own-old"), bin = row("ci-own-trash");
+  if (off.state !== "turned_off" || off.path !== "Own/Work/Own- notes.md" || String(read(off.path)) !== "# turned off") fail("turned off file: " + JSON.stringify(off));
+  if (old.state !== "expired" || old.path !== "Own site/" || !names.includes("Own site/css/a.css")) fail("expired site: " + JSON.stringify(old));
+  if (bin.state !== "trash" || bin.path !== "Trash/Own- notes.html" || String(read(bin.path)) !== "in the trash") fail("trashed file: " + JSON.stringify(bin));
+  const noted = row("ci-own-noted");
+  const [copy] = noted.pinnedCopies || [];
+  if (!copy || String(read(copy.path)) !== "pinned text") fail("pinned copy: " + JSON.stringify(noted));
+  for (const f of [noted, bin]) if (!f.answers || !String(read(f.answers.path)).includes(`    note on ${f.slug}`)) fail("answers: " + JSON.stringify(f));
+  if (bin.pinnedCopies) fail("a file in Trash kept a pinned copy");
+' "$OWN/all" "$OWN/all.names" || fail "the export does not hold what files.json says"
+echo "ok: the owner downloads turned off, expired and trashed files, pinned copies and notes, one by one and all at once"
+curl -sf -X DELETE "$BASE/api/keys/$ownkeyid" -H "$AUTH" > /dev/null
+for slug in ci-own-off ci-own-old ci-own-trash ci-own-noted; do curl -sf -X DELETE "$BASE/api/artifacts/$slug" -H "$AUTH" > /dev/null; done
+curl -sf -X DELETE "$BASE/api/projects?path=Own/Work" -H "$AUTH" > /dev/null || true
+curl -sf -X DELETE "$BASE/api/projects?path=Own" -H "$AUTH" > /dev/null || true
+rm -rf "$OWN"
 
 # --- admin session: the cookie the dashboard runs on. Placed before the login burst below,
 # which spends the per-IP failure budget for the next 15 minutes. ---
@@ -1272,6 +1743,33 @@ if [ -n "$ADMIN_USER" ] && [ -n "$ADMIN_PASS" ]; then
   code=$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/sessjar -X POST "$BASE/api/keys" -H "$JSON" \
     -d '{"name":"ci-csrf-probe","scopes":["full"]}')
   expect_code 401 "$code" "minting a key with the session cookie alone"
+
+  # The bootstrap key and a cookie without its CSRF token cannot use owner forms.
+  for endpoint in 'GET start' 'PUT start' 'POST feedback'; do
+    verb=${endpoint% *}
+    route=${endpoint#* }
+    code=$(curl -s -o /dev/null -w '%{http_code}' -X "$verb" "$BASE/api/$route" -H "$AUTH")
+    expect_code 401 "$code" "$verb $route refuses a bearer key"
+    code=$(curl -s -o /dev/null -w '%{http_code}' -X "$verb" "$BASE/api/$route" -b /tmp/sessjar -H "$JSON" \
+      -d '{"hidden":true,"kind":"idea","text":"Add a demo."}')
+    expect_code 401 "$code" "$verb $route refuses a forged request"
+  done
+  code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/feedback" -H "$JSON" \
+    -d '{"kind":"idea","text":"Add a demo."}')
+  expect_code 401 "$code" "feedback requires a sign-in"
+  owner_config=$(curl -sf "$BASE/api/config" -b /tmp/sessjar -H "$CSRF")
+  if curl -sf "$BASE/api/config" -H "$AUTH" | grepq -E '"(accountUrl|helpUrl|feedback)":'; then
+    fail "a bearer key can read owner settings"
+  fi
+  if printf '%s' "$owner_config" | grepq -F '"feedback":"github"'; then
+    code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/feedback" -b /tmp/sessjar -H "$CSRF" -H "$JSON" \
+      -d '{"kind":"idea","text":"Add a demo."}')
+    expect_code 404 "$code" "feedback with no receiver is off"
+  fi
+  curl -sf "$BASE/api/start" -b /tmp/sessjar -H "$CSRF" > /dev/null
+  curl -sf -X PUT "$BASE/api/start" -b /tmp/sessjar -H "$CSRF" -H "$JSON" -d '{"hidden":true}' > /dev/null
+  curl -sf "$BASE/api/start" -b /tmp/sessjar -H "$CSRF" | grepq -F '"hidden":true' || fail "onboarding did not stay hidden"
+  curl -sf -X PUT "$BASE/api/start" -b /tmp/sessjar -H "$CSRF" -H "$JSON" -d '{"hidden":false}' > /dev/null
   # The dashboard page carries the token for a browser opening it, and not for script fetching it.
   # Both pages go to a file first: the console is over 100 kB, and `curl | grep -q` on it races
   # SIGPIPE under pipefail (see the console checks further down).
@@ -1326,7 +1824,8 @@ if [ -n "$ADMIN_USER" ] && [ -n "$ADMIN_PASS" ]; then
   code=$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/sessjar -H "$CSRF" "$BASE/api/keys")
   expect_code 200 "$code" "the operator's session survives a logout without the csrf token"
 
-  curl -s -b /tmp/sessjar -c /tmp/sessjar -o /dev/null -X POST "$BASE/api/auth/logout" -H "$CSRF"
+  curl -s -b /tmp/sessjar -c /tmp/sessjar -D - -o /dev/null -X POST "$BASE/api/auth/logout" -H "$CSRF" \
+    | grepq -i '^Clear-Site-Data: "cache"' || fail "logout did not clear the browser cache"
   code=$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/sessjar -H "$CSRF" "$BASE/api/keys")
   expect_code 401 "$code" "logout drops the session"
 
@@ -1349,6 +1848,18 @@ else
   SKIPPED="$SKIPPED session"
   echo "SKIP: session cases need ARTIFACTS_ADMIN_USERNAME and ARTIFACTS_ADMIN_PASSWORD exported in this shell"
 fi
+
+# --- What a server says about itself, to anyone and without a key ---
+for page in llms.txt openapi.json; do
+  self_headers=$(mktemp)
+  body=$(curl -sf -D "$self_headers" "$BASE/$page") || fail "/$page did not answer without a key"
+  grepq -i '^X-Robots-Tag: noindex' "$self_headers" || fail "/$page may be indexed"
+  grepq -i '^X-Content-Type-Options: nosniff' "$self_headers" || fail "/$page can be sniffed"
+  if printf '%s' "$body" | grepq -F "$KEY"; then fail "/$page holds the API key"; fi
+  rm -f "$self_headers"
+done
+curl -sf "$BASE/robots.txt" | grepq '^Allow: /llms.txt' || fail "an agent that obeys robots.txt cannot read /llms.txt"
+echo "ok: /llms.txt and /openapi.json answer a stranger"
 
 # --- DoS liveness: a burst of unauthenticated login POSTs must not stall /healthz ---
 # Fire 40 concurrent logins (each triggers scrypt) in the background, then time a healthz.
@@ -1377,7 +1888,7 @@ echo "ok: login limiter sets Retry-After"
 
 # --- capability links: default is private, tokened URL, no existence leak ---
 resp=$(curl -s -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"<h1>cap secret</h1>","type":"html","slug":"cap-one"}')
+  -d '{"content":"<h1>cap secret</h1>","type":"html","slug":"cap-one","tags":["ci-cache"]}')
 capurl=$(printf '%s' "$resp" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
 case "$capurl" in
   *'?k='*) echo "ok: default publish is private (tokened url returned)" ;;
@@ -1394,13 +1905,17 @@ expect_code 302 "$code" "capability link redirects"
 
 # the 302 sets a cookie; a raw read with that cookie serves the body
 curl -s -c /tmp/capjar -o /dev/null "$capurl"
-body=$(curl -s -b /tmp/capjar "$BASE/a/cap-one?raw=1")
+cache_headers=$(mktemp)
+body=$(curl -s -D "$cache_headers" -b /tmp/capjar "$BASE/a/cap-one?raw=1")
 echo "$body" | grepq 'cap secret' || fail "unlock cookie did not serve raw body"
 echo "ok: capability cookie serves the body"
+private_etag=$(read_etag "$cache_headers")
+code=$(curl -s -b /tmp/capjar -H "If-None-Match: $private_etag" -o /dev/null -w '%{http_code} %{size_download}' "$BASE/a/cap-one?raw=1")
+expect_code '304 0' "$code" "repeat private file returns no body"
 
 # rotate -> the live cookie is invalidated immediately
 curl -sf -X PATCH "$BASE/api/artifacts/cap-one" -H "$AUTH" -H "$JSON" -d '{"rotateToken":true}' > /dev/null
-code=$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/capjar "$BASE/a/cap-one?raw=1")
+code=$(curl -s -H "If-None-Match: $private_etag" -o /dev/null -w '%{http_code}' -b /tmp/capjar "$BASE/a/cap-one?raw=1")
 expect_code 404 "$code" "rotate invalidates live cookie"
 
 # a lapsed artifact mints no link: the dashboard's Copy button calls this route, so a 200 here
@@ -1422,17 +1937,101 @@ if echo "$list" | grepq 'tokenEpoch'; then fail "tokenEpoch leaked in list"; fi
 if echo "$list" | grepq -iE 'passwordhash|passwordsalt'; then fail "password hash leaked in list"; fi
 echo "ok: no secret fields in list output"
 
+cache_list="$BASE/api/artifacts?tag=ci-cache"
+# A preview picture that finishes between the two requests changes the list, so ask again.
+for _ in 1 2 3 4 5; do
+  curl -sf -H "$AUTH" -D "$cache_headers" -o /dev/null "$cache_list"
+  list_etag=$(read_etag "$cache_headers")
+  code=$(curl -s -H "$AUTH" -H "If-None-Match: $list_etag" -o /dev/null -w '%{http_code} %{size_download}' "$cache_list")
+  if [ "$code" = '304 0' ]; then break; fi
+done
+expect_code '304 0' "$code" "repeat artifact list returns no body"
+code=$(curl -s -H "If-None-Match: $list_etag" -o /dev/null -w '%{http_code}' "$cache_list")
+expect_code 401 "$code" "a matching list tag does not grant access"
+
 # --- password mode: prompt, wrong/right unlock, cookie serves ---
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"<h1>pw body</h1>","type":"html","slug":"cap-pw","visibility":"password","password":"letmein"}' > /dev/null
-code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/cap-pw")
-expect_code 401 "$code" "password mode shows prompt"
-code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/a/cap-pw/unlock" -H "$JSON" -d '{"password":"nope"}')
-expect_code 401 "$code" "password unlock wrong -> 401"
+  -d '{"content":"<h1>pw body</h1>","type":"html","slug":"cap-pw","visibility":"password","password":"letmein","tags":["ci-cache"]}' > /dev/null
+code=$(curl -s -H "$AUTH" -H "If-None-Match: $list_etag" -o /dev/null -w '%{http_code}' "$cache_list")
+expect_code 200 "$code" "the artifact list changed"
 curl -s -c /tmp/pwjar -o /dev/null -X POST "$BASE/a/cap-pw/unlock" -H "$JSON" -d '{"password":"letmein"}'
-body=$(curl -s -b /tmp/pwjar "$BASE/a/cap-pw?raw=1")
+body=$(curl -s -D "$cache_headers" -b /tmp/pwjar "$BASE/a/cap-pw?raw=1")
 echo "$body" | grepq 'pw body' || fail "password unlock cookie did not serve body"
 echo "ok: password mode unlock round-trip"
+password_etag=$(read_etag "$cache_headers")
+code=$(curl -s -H "If-None-Match: $password_etag" -o /dev/null -w '%{http_code}' -X POST "$BASE/a/cap-pw/unlock" -H "$JSON" -d '{"password":"nope"}')
+expect_code 401 "$code" "wrong password is refused even with a matching tag"
+code=$(curl -s -H "If-None-Match: $password_etag" -o /dev/null -w '%{http_code}' "$BASE/a/cap-pw?raw=1")
+expect_code 401 "$code" "password prompt stays locked even with a matching tag"
+
+# --- password files: no answer goes past the password unless the caller asks for that link ---
+BASE="$BASE" KEY="$KEY" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const { BASE, KEY } = process.env;
+const call = async (method, path, body, key = KEY) => {
+  const res = await fetch(BASE + path, {
+    method, headers: { authorization: `Bearer ${key}`, accept: 'application/json, text/event-stream', ...(body && { 'content-type': 'application/json' }) },
+    body: body && JSON.stringify(body),
+  });
+  assert.ok(res.ok, `${method} ${path} answered ${res.status}`);
+  return res.text();
+};
+const json = async (...args) => JSON.parse(await call(...args));
+const mcp = async (name, args, key = KEY) => {
+  const text = await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, key);
+  const { result } = JSON.parse(text.split('\n').find((line) => line.startsWith('data: ')).slice(6));
+  assert.ok(!result.isError, `${name} was refused`);
+  return result;
+};
+const noKey = (answer, label) => assert.ok(!JSON.stringify(answer).includes('?k='), `${label} gave a link past the password`);
+const status = async (url) => (await fetch(url, { redirect: 'manual' })).status;
+const asks = async (url, label) => assert.equal(await status(url + '?raw=1'), 401, `${label}: the plain link does not ask for the password`);
+const plain = async (answer, slug, label) => {
+  noKey(answer, label);
+  const url = answer.url ?? answer.structuredContent.url;
+  assert.equal(url, `${BASE}/a/${slug}`, label);
+  await asks(url, label);
+};
+const file = { type: 'html', content: '<p>for the client</p>', visibility: 'password', password: 'letmein' };
+
+await plain(await json('POST', '/api/artifacts', { ...file, slug: 'ci-pw-link' }), 'ci-pw-link', 'REST publish');
+await plain(await json('PUT', '/api/artifacts/ci-pw-link', { type: 'html', content: '<p>second</p>' }), 'ci-pw-link', 'REST update');
+await plain(await json('PATCH', '/api/artifacts/ci-pw-link', { expiresAt: null }), 'ci-pw-link', 'REST patch');
+const rotated = await json('PATCH', '/api/artifacts/ci-pw-link', { rotateToken: true });
+await plain(rotated, 'ci-pw-link', 'REST rotate');
+assert.match(rotated.note, /no longer open/, 'REST rotate does not say what ended');
+await plain(await json('POST', '/api/artifacts/ci-pw-link/duplicate', { slug: 'ci-pw-copy', password: 'letmein' }), 'ci-pw-copy', 'REST duplicate');
+noKey(await json('GET', '/api/artifacts'), 'REST list');
+
+await plain(await mcp('publish_artifact', { ...file, slug: 'ci-pw-mcp' }), 'ci-pw-mcp', 'MCP publish');
+await plain(await mcp('update_artifact', { slug: 'ci-pw-mcp', content: '<p>second</p>' }), 'ci-pw-mcp', 'MCP update');
+await plain(await mcp('set_artifact_visibility', { slug: 'ci-pw-mcp', visibility: 'password', password: 'letmein' }), 'ci-pw-mcp', 'MCP visibility');
+const turned = await mcp('rotate_artifact_link', { slug: 'ci-pw-mcp' });
+await plain(turned, 'ci-pw-mcp', 'MCP rotate');
+assert.match(turned.structuredContent.note, /no longer open/, 'MCP rotate does not say what ended');
+noKey(await mcp('list_artifacts', {}), 'MCP list');
+await plain(await mcp('get_artifact_card', { slug: 'ci-pw-mcp' }), 'ci-pw-mcp', 'MCP card');
+
+// Asked for, over both, and the link opens the file at once.
+const asked = await json('GET', '/api/artifacts/ci-pw-link/link');
+assert.equal(asked.url, `${BASE}/a/ci-pw-link`);
+assert.equal(await status(asked.url_without_password), 302, 'the asked link does not open');
+assert.ok(asked.url_without_password_note, 'the asked link does not say what it does');
+const owner = await json('GET', '/api/artifacts/ci-pw-link/link?open=1');
+assert.equal(owner.url, asked.url);
+assert.equal(await status(owner.url_without_password), 302, "the owner's own open lost its key");
+const card = await mcp('get_artifact_card', { slug: 'ci-pw-mcp', withoutPassword: true });
+assert.equal(card.structuredContent.url, `${BASE}/a/ci-pw-mcp`);
+assert.equal(await status(card.structuredContent.url_without_password), 302, 'the card link does not open');
+
+// A read key gets it the same way it always could, and no other way.
+const reader = await json('POST', '/api/keys', { name: 'ci-pw-reader', scopes: ['read'] });
+noKey(await json('GET', '/api/artifacts', undefined, reader.key), 'read key list');
+noKey(await mcp('get_artifact_card', { slug: 'ci-pw-mcp' }, reader.key), 'read key card');
+await call('DELETE', `/api/keys/${reader.id}`);
+for (const slug of ['ci-pw-link', 'ci-pw-copy', 'ci-pw-mcp']) await call('DELETE', `/api/artifacts/${slug}`);
+JS
+echo "ok: a password file's links ask for the password unless the other link is asked for"
 
 # --- branding: one config change rebrands every shell, no shell file touched ---
 # This block writes the config, so it saves what the target already had and puts it back at the
@@ -1453,9 +2052,17 @@ curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
   -d '{"content":"# brand smoke\n\nhi","type":"md","slug":"ci-brand-md","visibility":"public"}' > /dev/null
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
   -d '{"content":"export default function A(){ return <div>brand</div>; }","type":"jsx","slug":"ci-brand-jsx","visibility":"public"}' > /dev/null
+curl -sf --compressed -D "$cache_headers" -o /dev/null "$BASE/a/ci-brand-md?raw=1"
+grepq -i '^Content-Encoding: gzip' "$cache_headers" || fail "the Markdown viewer was not gzipped"
+md_etag=$(read_etag "$cache_headers")
+code=$(curl -s --compressed -H "If-None-Match: $md_etag" -o /dev/null -w '%{http_code} %{size_download}' "$BASE/a/ci-brand-md?raw=1")
+expect_code '304 0' "$code" "the Markdown viewer can be revalidated"
 
 curl -sf -X PUT "$BASE/api/config" -H "$AUTH" -H "$JSON" \
   -d '{"branding":{"productName":"Smokebrand","logoUrl":"/brand/logo.png","faviconUrl":"/brand/f.ico","accentColor":"#0055ff","footerText":"Published with Smokebrand"}}' > /dev/null
+code=$(curl -s --compressed -H "If-None-Match: $md_etag" -o /dev/null -w '%{http_code}' "$BASE/a/ci-brand-md?raw=1")
+expect_code 200 "$code" "branding changed the Markdown viewer tag"
+rm "$cache_headers"
 
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
   -d '{"content":"export default function A(){ return <div>brand</div>; }","type":"jsx","slug":"ci-brand-jsx-2","visibility":"public"}' > /dev/null
@@ -1479,7 +2086,7 @@ curl -s "$BASE/api/config" -H "$AUTH" | grepq -F "$brand_before" || fail "brandi
 if [ "$host_branded" = no ]; then
   # not just the wording: a bug that left accentColor set while the copy read right would pass
   # on the copy alone.
-  curl -s "$BASE/a/does-not-exist-zzz" | grepq -- '--accent: #c73d1d' || fail "branding reset did not restore the built-in accent"
+  curl -s "$BASE/a/does-not-exist-zzz" | grepq -- '--btn: #2E16DF' || fail "branding reset did not restore the built-in accent"
   curl -s "$BASE/a/ci-brand-md?raw=1" | grepq -- '--link: #c73d1d' || fail "branding reset did not restore the built-in md link color"
 fi
 curl -sf -X DELETE "$BASE/api/artifacts/ci-brand-md" -H "$AUTH" > /dev/null
@@ -1503,6 +2110,11 @@ server_json_version=$(json_field "$REPO_DIR/server.json" version)
 [ "$server_json_version" = "$pkg_version" ] || fail "server.json version '$server_json_version' != package.json '$pkg_version'"
 echo "ok: server.json version matches package.json ($pkg_version)"
 
+# A registry client starts the image named here, so it has to be the one CI pushes for this version.
+image=$(node -p 'require(process.argv[1]).packages[0].identifier' "$REPO_DIR/server.json")
+[ "$image" = "ghcr.io/anvilnine/artifacts:$pkg_version" ] || fail "server.json image '$image' is not the $pkg_version release"
+echo "ok: server.json names the $pkg_version image"
+
 # The MCP registry reads the Dockerfile label to check who owns the io.github.<ns>
 # namespace, so it has to name the same server as server.json.
 mcp_id=$(json_field "$REPO_DIR/server.json" name)
@@ -1519,6 +2131,7 @@ mcp_version=$(printf '%s' "$mcp_init" | sed -n 's/.*"serverInfo":{[^}]*"version"
 [ -n "$mcp_version" ] || fail "MCP initialize returned no serverInfo version (got: $mcp_init)"
 [ "$mcp_version" = "$pkg_version" ] || fail "MCP serverInfo version '$mcp_version' != package.json '$pkg_version'"
 echo "ok: MCP serverInfo version matches package.json"
+printf '%s' "$mcp_init" | grepq '"instructions":"' || fail "MCP initialize sent no instructions"
 
 # --- MCP tools: the list matches what server.js registers, and publish/list/tags/delete round-trip ---
 # The transport is stateless (sessionIdGenerator: undefined), so each POST stands on its own
@@ -1573,6 +2186,15 @@ registered_tools=$(grep -c '^  server.registerTool(' "$REPO_DIR/server.js" || tr
 [ "$listed_tools" = "$registered_tools" ] \
   || fail "MCP tools/list served $listed_tools tools, server.js registers $registered_tools"
 echo "ok: MCP tools/list serves all $registered_tools registered tools"
+# A label left out reads as "destructive" or "open world" in a client, so every tool sends all four.
+printf '%s' "$mcp_tools" | node -e '
+  const line = require("node:fs").readFileSync(0, "utf8").split("\n").find(s => s.startsWith("data:"));
+  const hints = ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"];
+  const bad = JSON.parse(line.slice(5)).result.tools.filter(({ title, annotations: a }) =>
+    !title || !hints.every(h => typeof a?.[h] === "boolean") || (a.readOnlyHint && a.destructiveHint));
+  if (bad.length) { console.error(bad.map(t => t.name).join(", ")); process.exit(1); }
+' || fail "an MCP tool has no title, lacks a label or is read-only and destructive at once"
+echo "ok: every MCP tool has a title and all four labels"
 
 # Clear both slugs this block uses before claiming them. An abort anywhere between here and
 # the delete at the end leaves ci-mcp published, and MCP publish 409s on a duplicate slug, so
@@ -1597,6 +2219,55 @@ mcp_url=$(printf '%s' "$mcp_pub" | mcp_text)
   || fail "MCP publish_artifact returned '$mcp_url' (got: $(printf '%s' "$mcp_pub" | tr '\n' ' '))"
 curl -s "$BASE/a/ci-mcp?raw=1" | grepq '<h1>mcp</h1>' || fail "MCP publish_artifact served no body"
 echo "ok: MCP publish_artifact round-trip"
+
+# Source warnings reach the CLI and MCP without losing the share URL.
+jsx_input=$(mktemp -d)
+cat > "$jsx_input/page.jsx" <<'EOF'
+import { Button } from '@/components/ui/button';
+export function App() { return <Button/>; }
+EOF
+jsx_params=$(node -e '
+  const fs = require("node:fs");
+  const content = fs.readFileSync(process.argv[1], "utf8");
+  console.log(JSON.stringify({ name: "publish_artifact", arguments: {
+    content, slug: "ci-react-warning", type: "jsx", visibility: "public"
+  }}));
+' "$jsx_input/page.jsx")
+jsx_mcp_warning=$(mcp_call 86 tools/call "$jsx_params" | sed -n 's/^data: //p' | node -e '
+  const assert = require("node:assert/strict");
+  const { result } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+  const [warning] = result.structuredContent.warnings;
+  assert.match(warning, /@\/components\/ui\/button/);
+  assert.equal(result.content[0].text, process.argv[1]);
+  assert.equal(result.content[1].text, warning);
+  console.log(warning);
+' "$BASE/a/ci-react-warning")
+# The CLI needs its packages, and the Docker job has none.
+if [ -d "$ROOT_DIR/node_modules" ]; then
+  jsx_url=$(node cli.js update ci-react-warning "$jsx_input/page.jsx" --url "$BASE" --key "$KEY" 2>"$jsx_input/warnings")
+  [ "$jsx_url" = "$BASE/a/ci-react-warning" ] || fail "React source warning changed CLI stdout"
+  [ "$(grep -v "^revision: " "$jsx_input/warnings")" = "$jsx_mcp_warning" ] || fail "CLI and MCP returned different React source warnings"
+fi
+rm -r "$jsx_input"
+curl -sf -X DELETE "$BASE/api/artifacts/ci-react-warning" -H "$AUTH" >/dev/null
+echo "ok: React source warnings match in the CLI and MCP"
+
+# A page that cannot be shown says so, in the answer and in the list, until new content replaces it.
+# A change of settings moves updatedAt and leaves the time of the content.
+row() { curl -sf -H "$AUTH" "$BASE/api/artifacts" | node -e 'const a = JSON.parse(require("fs").readFileSync(0, "utf8")).find((x) => x.slug === "ci-broken"); console.log([a.shows !== false, a.contentUpdatedAt, a.updatedAt].join(" "))'; }
+broken=$(curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H 'Content-Type: application/json' -d '{"slug":"ci-broken","type":"jsx","content":"export default () => <div>"}')
+printf '%s' "$broken" | grepq '"shows":false,"problem":"Line 1' || fail "a broken React page did not say it cannot be shown: $broken"
+read -r shows content updated <<<"$(row)"
+curl -sf -X PATCH "$BASE/api/artifacts/ci-broken" -H "$AUTH" -H 'Content-Type: application/json' -d '{"title":"Renamed"}' >/dev/null
+read -r shows2 content2 updated2 <<<"$(row)"
+[ "$shows $shows2" = 'false false' ] && [ "$content" = "$content2" ] && [ "$updated" != "$updated2" ] || fail "a settings change moved the content time: $content $content2 $updated $updated2"
+fixed=$(curl -sf -X PUT "$BASE/api/artifacts/ci-broken" -H "$AUTH" -H 'Content-Type: application/json' -d '{"type":"jsx","content":"export default () => <div/>"}')
+read -r shows3 content3 updated3 <<<"$(row)"
+printf '%s' "$fixed" | grepq '"shows"' && fail "a fixed page still says it cannot be shown"
+[ "$shows3" = true ] || fail "the list still marks a fixed page"
+[ "$content3" != "$content" ] || fail "a new version kept the old content time"
+curl -sf -X DELETE "$BASE/api/artifacts/ci-broken" -H "$AUTH" >/dev/null
+echo "ok: a page that cannot be shown says so, and content keeps its own time"
 
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
   -d '{"content":"https://example.com/mcp-target","type":"redirect","slug":"ci-redir-mcp","visibility":"public"}' \
@@ -1681,15 +2352,42 @@ case "$(printf '%s' "$mcp_card" | mcp_text)" in
   "$BASE/a/ci-vis-default?k="*) ;;
   *) fail "MCP card lost the share link for a private artifact" ;;
 esac
-printf '%s' "$mcp_card" | grepq '"structuredContent":' || fail "MCP card returned no metadata"
+printf '%s' "$mcp_card" | grepq -F "\"structuredContent\":{\"url\":\"$BASE/a/ci-vis-default?k=" \
+  || fail "MCP card metadata lost the share link, and some clients show the model nothing else"
 if printf '%s' "$mcp_card" | grepq -E '"(password|tokenEpoch|visibilityId|keyId)":'; then
   fail "MCP card exposed internal metadata"
 fi
+# An agent with only these tools needs the new link after a change of access.
+mcp_change() { # mcp_change <id> <tool> <args-json> -> the link in structuredContent
+  mcp_call "$1" tools/call "{\"name\":\"$2\",\"arguments\":$3}" | sed -n 's/.*"structuredContent":{"url":"\([^"]*\)".*/\1/p'
+}
+link=$(mcp_change 83 set_artifact_visibility '{"slug":"ci-vis-default","visibility":"public"}')
+[ "$link" = "$BASE/a/ci-vis-default" ] || fail "set_artifact_visibility public returned '$link'"
+old_link=$(mcp_change 84 set_artifact_visibility '{"slug":"ci-vis-default","visibility":"private"}')
+expect_code 200 "$(curl -sL -c /dev/null -o /dev/null -w '%{http_code}' "$old_link")" "link from set_artifact_visibility private"
+new_link=$(mcp_change 85 rotate_artifact_link '{"slug":"ci-vis-default"}')
+expect_code 200 "$(curl -sL -c /dev/null -o /dev/null -w '%{http_code}' "$new_link")" "link from rotate_artifact_link"
+expect_code 404 "$(curl -sL -c /dev/null -o /dev/null -w '%{http_code}' "$old_link")" "link from before rotate_artifact_link"
+echo "ok: MCP access changes return the link that works now"
 curl -sf -X PATCH "$BASE/api/artifacts/ci-vis-default" -H "$AUTH" -H "$JSON" -d '{"disabled":true}' > /dev/null
 mcp_unavailable=$(mcp_call_as "$mcp_read_key" 82 tools/call '{"name":"get_artifact_card","arguments":{"slug":"ci-vis-default"}}')
 printf '%s' "$mcp_unavailable" | grepq '"isError":true' || fail "MCP card offered a disabled artifact"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-vis-default" -H "$AUTH" > /dev/null
 echo "ok: MCP cards keep private access and refuse disabled artifacts"
+
+# A refusal has to carry its code and what to do next, or an agent with only these tools is stuck. The
+# library answers a wrong argument itself, so an update of it can drop the fields there.
+mcp_refusal() { # mcp_refusal <id> <tool> <args-json> -> "<status> <code>", if text and next_step are there
+  mcp_call "$1" tools/call "{\"name\":\"$2\",\"arguments\":$3}" | sed -n 's/^data: //p' | node -e '
+    const { isError, content, structuredContent: s } = JSON.parse(require("node:fs").readFileSync(0, "utf8")).result;
+    if (isError && s.next_step && content[0].text.includes(s.code) && content[0].text.includes(s.next_step)) console.log(s.status, s.code);'
+}
+[ "$(mcp_refusal 87 publish_artifact '{"slug":"ci-mcp","content":"x"}')" = '409 name_taken' ] || fail "MCP refusal of a taken name"
+[ "$(mcp_refusal 88 update_artifact '{"slug":"ci-mcp","content":"x","expectedRevision":"old"}')" = '409 content_changed' ] || fail "MCP refusal of a stale edit"
+[ "$(mcp_refusal 89 publish_artifact '{"type":"html"}')" = '400 invalid_request' ] || fail "MCP refusal of a wrong argument"
+expect_code '404 application/json; charset=utf-8' "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$BASE/api/no-such-route" -H "$AUTH")" "unknown API route"
+expect_code '404 application/json; charset=utf-8' "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$BASE/api/artifacts/ci-no-such/source" -H "$AUTH")" "source of a missing file"
+echo "ok: refusals over MCP and the API say what to do next"
 
 # publish sits one rank above read. The refusal arrives as a tool result carrying isError,
 # not as a JSON-RPC error, so a check for '"error"' would never match it.
@@ -1843,6 +2541,16 @@ pvreadkey=$(printf '%s' "$resp" | node -e 'let s="";process.stdin.on("data",d=>s
 pvreadid=$(printf '%s' "$resp" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).id))')
 code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview" -H "Authorization: Bearer $pvreadkey")
 expect_code 200 "$code" "read key fetches a preview"
+# The picture shows the page, so a read key loses it where it loses /source. The owner keeps it.
+for state in '{"disabled":true} 404 {"disabled":false}' '{"expiresAt":"2020-01-01"} 410 {"expiresAt":null}'; do
+  read -r off refused on <<< "$state"
+  curl -sf -X PATCH "$BASE/api/artifacts/ci-pv" -H "$AUTH" -H "$JSON" -d "$off" > /dev/null
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview" -H "Authorization: Bearer $pvreadkey")
+  expect_code "$refused" "$code" "read key cannot fetch the preview after $off"
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/artifacts/ci-pv/preview" -H "$AUTH")
+  expect_code 200 "$code" "the owner keeps the preview after $off"
+  curl -sf -X PATCH "$BASE/api/artifacts/ci-pv" -H "$AUTH" -H "$JSON" -d "$on" > /dev/null
+done
 code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-pv/preview" \
   -H "Authorization: Bearer $pvreadkey" -H "Content-Type: image/png" --data-binary @"$PV_DIR/p.png")
 expect_code 403 "$code" "read key cannot upload a preview"
@@ -2091,6 +2799,7 @@ curl -sf -X PATCH "$BASE/api/artifacts/ci-pdf" -H "$AUTH" -H "$JSON" \
   -d '{"pdf":{"mode":"standard","download":false}}' > /dev/null
 raw=$(curl -s "$BASE/a/ci-pdf?raw=1")
 if printf '%s' "$raw" | grepq -F 'id="bar"'; then fail "an empty pdf toolbar is still rendered"; fi
+if curl -s "$BASE/a/ci-pdf" | grepq -F 'id="download"'; then fail "the toolbar offers a pdf whose downloads are off"; fi
 curl -sf -X PATCH "$BASE/api/artifacts/ci-pdf" -H "$AUTH" -H "$JSON" \
   -d '{"pdf":{"mode":"minimal","download":true}}' > /dev/null
 raw=$(curl -s "$BASE/a/ci-pdf?raw=1")
@@ -2171,16 +2880,39 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts/app?s
 expect_code 201 "$code" "publish an apk"
 page=$(curl -s "$BASE/a/ci-apk")
 echo "$page" | grepq -F 'Kiln Demo' || fail "the apk install page does not name the app"
-echo "$page" | grepq -F 'href="/a/ci-apk/Kiln-Demo-2.3.1.apk" download' || fail "the apk install page has no download link"
+echo "$page" | grepq -E 'href="/a/ci-apk/Kiln-Demo-2\.3\.1\.apk\?build=[0-9a-f]+" download' || fail "the apk install page has no download link"
 APP_DL=$(mktemp)
 curl -sf -o "$APP_DL" "$BASE/a/ci-apk/Kiln-Demo-2.3.1.apk" || fail "the apk download failed"
 cmp -s "$APP_DL" "$APP_FIXTURE" || fail "the apk download is not the uploaded file"
+# This server makes no APK from a bundle, so the install check refuses one and the APK stays up.
+out=$(curl -s -w '%{http_code}' -X PUT "$BASE/api/artifacts/ci-apk/app/installable" \
+  -H "$AUTH" --data-binary "@$REPO_DIR/test/fixtures/app/sample.aab")
+case "$out" in *'"code":"build_not_installable"'*'}422') ;; *) fail "the install check took an aab: $out" ;; esac
+curl -sf -o "$APP_DL" "$BASE/a/ci-apk/app.apk" || fail "a refused build took the last one down"
+cmp -s "$APP_DL" "$APP_FIXTURE" || fail "a refused build changed the last one"
 rm "$APP_DL"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-apk" -H "$AUTH" > /dev/null
-echo "ok: app build upload, install page and download"
+echo "ok: app build upload, install page, download and install check"
+
+# A desktop title follows the build until someone sets it, even to the same text.
+desktop="$BASE/api/artifacts/ci-desktop"
+dmg=$(mktemp)
+node -e 'const b = Buffer.alloc(1024); b.write("koly", 512); b.writeUInt32BE(512, 520); process.stdout.write(b)' > "$dmg"
+curl -sf "$BASE/api/artifacts/app?slug=ci-desktop&filename=Tool-1.dmg" -H "$AUTH" --data-binary "@$dmg" > /dev/null
+curl -sf -X PUT "$desktop/app?filename=Tool-2.dmg" -H "$AUTH" --data-binary "@$dmg" > /dev/null
+[ "$(list_field ci-desktop title)" = Tool-2 ] || fail "desktop replacement kept the old filename"
+first=$(curl -sf "$desktop/versions" -H "$AUTH" | node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(0)).versions[0].id)')
+curl -sf -X POST "$desktop/versions/$first/restore" -H "$AUTH" > /dev/null
+[ "$(list_field ci-desktop title)" = Tool-1 ] || fail "restore lost the desktop filename"
+curl -sf -X PATCH "$desktop" -H "$AUTH" -H "$JSON" -d '{"title":"Tool-1"}' > /dev/null
+curl -sf -X PUT "$desktop/app?filename=Tool-3.dmg" -H "$AUTH" --data-binary "@$dmg" > /dev/null
+[ "$(list_field ci-desktop title)" = Tool-1 ] || fail "desktop replacement overwrote a custom title"
+curl -sf -X DELETE "$desktop" -H "$AUTH" > /dev/null
+rm "$dmg"
+echo "ok: desktop titles on replacement and restore"
 
 # --- dashboard: the served shell parses and still lines up with its own markup ---
-# Nothing else in CI loads `/`, so a broken inline script in public/index.html used to
+# Nothing else in CI loads `/`, so a broken dashboard script used to
 # ship green. No browser here; see the header of dashboard-check.mjs for what that
 # leaves uncovered.
 node "$(dirname "$0")/dashboard-check.mjs" "$BASE"
@@ -2211,6 +2943,12 @@ node "$CLI_DIR/cli.js" tag ci-cli none > /dev/null
 if node "$CLI_DIR/cli.js" list --tag cli | grepq 'ci-cli'; then fail "cli tag clear failed"; fi
 echo "ok: cli publish + tags"
 node "$CLI_DIR/cli.js" rename ci-cli ci-cli-2 > /dev/null
+pw=$(node "$CLI_DIR/cli.js" publish "$ZIPDIR/cli.html" --slug ci-cli-pw --visibility password --password letmein)
+[ "$pw" = "$BASE/a/ci-cli-pw" ] || fail "cli publish of a password file did not print the plain link"
+skip=$(node "$CLI_DIR/cli.js" rotate ci-cli-pw --without-password 2>/dev/null)
+case "$skip" in "$BASE/a/ci-cli-pw?k="*) ;; *) fail "cli --without-password printed no key link" ;; esac
+node "$CLI_DIR/cli.js" delete ci-cli-pw > /dev/null
+echo "ok: cli prints the link past a password only with --without-password"
 node "$CLI_DIR/cli.js" config | grepq '"enabled"' || fail "cli config get"
 
 # branding from the cli. One flag at a time: the other four have to survive, because the server
@@ -2244,6 +2982,13 @@ msg=$(curl -s -X PUT "$BASE/api/config" -H "$AUTH" -H "$JSON" -d '{"branding":{"
 # file and greps the file, which is also 16 fewer requests.
 console=$(mktemp)
 curl -s -o "$console" "$BASE/"
+# The dashboard's own code goes out compressed, and unpacks to the same bytes.
+dash_js=$(grep -o '/dashboard/base\.[0-9a-f]*\.js' "$console" | head -1)
+curl -sf -o "$console.plain" "$BASE$dash_js"
+curl -sf -H 'Accept-Encoding: gzip' -D "$console.headers" -o "$console.gz" "$BASE$dash_js"
+grepq -i '^Content-Encoding: gzip' "$console.headers" || fail "the dashboard's script was not compressed"
+gzip -dc "$console.gz" | cmp -s "$console.plain" - || fail "compression changed the dashboard's script"
+rm -f "$console.plain" "$console.gz" "$console.headers"
 for id in brandName brandLogo brandFavicon brandAccent brandFooter brandAccentPick; do
   grep -q "id=\"$id\"" "$console" || fail "settings panel has no $id input"
 done
@@ -2254,9 +2999,9 @@ echo "ok: settings panel branding inputs"
 
 curl -sf -X PUT "$BASE/api/config" -H "$AUTH" -H "$JSON" \
   -d '{"branding":{"productName":"Consolebrand","logoUrl":"/a/ci-brand-logo/logo.png","faviconUrl":"/a/ci-brand-logo/f.png","accentColor":"#0055ff"}}' > /dev/null
-# an inline favicon is decoded rather than redirected
+# an inline favicon is decoded rather than redirected (a PNG signature, then "hello")
 curl -sf -X PUT "$BASE/api/config" -H "$AUTH" -H "$JSON" \
-  -d '{"branding":{"faviconUrl":"data:image/png;base64,aGVsbG8="}}' > /dev/null
+  -d '{"branding":{"faviconUrl":"data:image/png;base64,iVBORw0KGgpoZWxsbw=="}}' > /dev/null
 curl -s -D - -o /dev/null "$BASE/favicon.ico" | grepq -i '^content-type: image/png' \
   || fail "an inline favicon is not served as an image"
 curl -s "$BASE/favicon.ico" | grepq '^hello$' || fail "inline favicon bytes did not decode"
@@ -2367,6 +3112,14 @@ curl -s "$BASE/a/ci-cli-zip/" | grepq -F '<meta name="description" content="a zi
   || fail "cli deploy --description not stored"
 node "$CLI_DIR/cli.js" delete ci-cli-2 > /dev/null
 node "$CLI_DIR/cli.js" delete ci-cli-zip > /dev/null
+
+# A public create setting must never open a private preview on the next push.
+node "$CLI_DIR/cli.js" deploy "$ZIPDIR/site" --slug ci-cli-pr --upsert --visibility private --json > /dev/null
+node "$CLI_DIR/cli.js" deploy "$ZIPDIR/site" --slug ci-cli-pr --upsert --visibility public --json \
+  | grepq '"visibility":"private"' || fail "upsert changed private access"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-cli-pr/")
+expect_code 404 "$code" "anonymous request after private upsert"
+node "$CLI_DIR/cli.js" delete ci-cli-pr > /dev/null
 
 # The CLI infers pdf from the extension, sends the file base64-encoded, and reads `source`
 # back as bytes rather than text.

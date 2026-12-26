@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper boats</title>
+<link rel="stylesheet" href="shop.css">
+</head>
+<body>
+<main>
+  <img src="boat.svg" alt="A folded paper boat" width="260" height="190">
+  <form>
+    <h1>Paper boats</h1>
+    <p>$4 each. 10% off when you order five or more.</p>
+    <label>Boats <input id="count" type="number" min="0" max="20" value="1"></label>
+    <label class="check"><input id="wrap" type="checkbox"> Gift wrap, $2</label>
+    <p class="total">Total <span id="total"></span></p>
+    <button>Order</button>
+    <p id="message" role="status"></p>
+  </form>
+</main>
+<script src="shop.js"></script>
+</body>
+</html>

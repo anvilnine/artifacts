@@ -4,9 +4,10 @@
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
+import { constants } from 'node:fs';
 import path from 'node:path';
 
+import { checkRecord, readRecords, RecordChanged } from './read-many.js';
 import { assertSafeKey, UnsafeKeyError } from './index.js';
 
 function isMissing(err) {
@@ -31,7 +32,7 @@ export function isScratchFile(name) {
   return SCRATCH_RE.test(name);
 }
 
-// The root and one level down, which is where auth.json and every meta.json live. Not a full
+// Scan the root, each slug and its pin directory for interrupted writes. Avoid a full
 // recursive walk: that would read every file of every zip site before the port opens, and it
 // would follow a symlinked directory out of the storage root. Dirent.isDirectory() is false for
 // a symlink, so this descends into real directories only.
@@ -53,12 +54,20 @@ async function sweepScratch(root) {
     throw err;
   }
   await clear(root, top);
-  for (const entry of top) {
-    if (!entry.isDirectory()) continue;
-    const dir = path.join(root, entry.name);
-    const inner = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
-    await clear(dir, inner);
-  }
+  // Several folders at a time: the start waits for this.
+  const folders = top.filter((entry) => entry.isDirectory()).map((entry) => path.join(root, entry.name)).values();
+  await Promise.all(Array.from({ length: 16 }, async () => {
+    for (const dir of folders) {
+      const inner = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+      await clear(dir, inner);
+      if (!inner.some((entry) => entry.name === 'versions' && entry.isDirectory())) continue;
+      const history = path.join(dir, 'versions');
+      const versions = await fs.readdir(history, { withFileTypes: true }).catch(() => []);
+      if (!versions.some((entry) => entry.name === 'pins' && entry.isDirectory())) continue;
+      const pins = path.join(history, 'pins');
+      await clear(pins, await fs.readdir(pins, { withFileTypes: true }).catch(() => []));
+    }
+  }));
   if (swept) {
     console.log(`storage: cleared ${swept} half-written file(s) left behind by a previous run.`);
   }
@@ -103,12 +112,12 @@ export async function createAt(root) {
   async function statFile(abs) {
     let st;
     try {
-      st = await fs.lstat(abs);
+      st = await fs.lstat(abs, { bigint: true });
     } catch (err) {
       if (isMissing(err)) return null;
       throw err;
     }
-    if (st.isSymbolicLink() || st.isDirectory()) return null;
+    if (!st.isFile()) return null;
     let real;
     try {
       real = await fs.realpath(abs);
@@ -118,6 +127,11 @@ export async function createAt(root) {
     }
     if (!contained(real)) return null;
     return st;
+  }
+
+  // App writes replace the inode. The timestamps also catch changes made in place.
+  function fingerprint(st) {
+    return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
   }
 
   // The write side of the same guard. Reads refuse a symlink and re-check the real path, but
@@ -172,20 +186,32 @@ export async function createAt(root) {
       const st = await statFile(resolveKey(key));
       // mtime is what the sweep's age floor reads (lib/artifact-files.js). The stat is already
       // done here, so it costs nothing.
-      return st ? { size: st.size, mtime: st.mtimeMs } : null;
+      return st ? {
+        size: Number(st.size), mtime: Number(st.mtimeNs) / 1e6, fingerprint: fingerprint(st),
+        ...(!(st.mode & 0o444n) && { unreadable: true }),
+      } : null;
     },
 
-    async get(key, { range } = {}) {
+    async get(key, { range, ifMatch } = {}) {
       const abs = resolveKey(key);
-      const st = await statFile(abs);
-      if (!st) return null;
-      if (range) {
-        return {
-          stream: createReadStream(abs, { start: range.start, end: range.end }),
-          size: st.size,
-        };
+      if (!(await statFile(abs))) return null;
+      let file;
+      try {
+        // Stat the open handle so the validator and the stream refer to the same inode.
+        file = await fs.open(abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const st = await file.stat({ bigint: true });
+        if (!st.isFile()) return null;
+        const tag = fingerprint(st);
+        if (ifMatch !== undefined && ifMatch !== tag) return { changed: true };
+        const stream = file.createReadStream(range);
+        file = null; // the stream closes its handle
+        return { stream, size: Number(st.size), fingerprint: tag };
+      } catch (err) {
+        if (isMissing(err) || err.code === 'ELOOP') return null;
+        throw err;
+      } finally {
+        await file?.close();
       }
-      return { stream: createReadStream(abs), size: st.size };
     },
 
     // Write the bytes to a scratch file beside the target, then rename it into place.
@@ -226,32 +252,62 @@ export async function createAt(root) {
       }
     },
 
-    async listMetas() {
+    async listMetas({ strict = false, previous, final, unreadable } = {}) {
       let entries;
       try {
         entries = await fs.readdir(root, { withFileTypes: true });
       } catch (err) {
-        if (isMissing(err)) return [];
+        if (!strict && isMissing(err)) return [];
         throw err;
       }
       const slugs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
-      const metas = await Promise.all(
-        slugs.map(async (slug) => {
-          const buffer = await this.getBuffer(`${slug}/meta.json`).catch(() => null);
-          return buffer ? { slug, buffer } : null;
-        }),
-      );
-      return metas.filter(Boolean);
+      return readRecords(slugs, async slug => {
+        const key = `${slug}/meta.json`;
+        if (!previous) {
+          const buffer = await this.getBuffer(key);
+          return buffer && { slug, buffer };
+        }
+        // A folder without a record is an unfinished upload. Once we see the record,
+        // losing it before we can read it makes this count uncertain.
+        let st;
+        try {
+          st = await fs.lstat(resolveKey(key), { bigint: true });
+        } catch (err) {
+          if (!isMissing(err)) throw err;
+          // A rename can move a record out from under a directory listing.
+          if (strict && !(await fs.lstat(resolveKey(slug)).catch(() => null))) {
+            if (!final) throw new RecordChanged(slug);
+            return previous.get(slug);
+          }
+          return null;
+        }
+        // A folder or a link in its place holds no record. It counts as a damaged file.
+        if (!st.isFile()) return { slug, buffer: Buffer.alloc(0), stamp: fingerprint(st), sizes: new Map() };
+        const stamp = fingerprint(st);
+        const known = previous.get(slug);
+        if (known?.stamp === stamp) {
+          // A failed replacement can leave a changed source under the old record.
+          if (strict) {
+            for (const [name, size] of known.sizes) {
+              const file = await fs.lstat(resolveKey(name)).catch(() => null);
+              if (!file?.isFile() || !(file.mode & 0o444) || file.size !== size) return { ...known, sizes: new Map() };
+            }
+          }
+          return known;
+        }
+        const buffer = await this.getBuffer(key);
+        return checkRecord({ slug, buffer, stamp, sizes: new Map() }, Number(st.size));
+      }, strict, undefined, unreadable);
     },
 
-    async listKeys(folder) {
+    async listKeys(folder, { strict = false } = {}) {
       const keys = [];
       async function walk(key) {
         let entries;
         try {
           entries = await fs.readdir(resolveKey(key), { withFileTypes: true });
         } catch (err) {
-          if (isMissing(err)) return;
+          if (!strict && isMissing(err)) return;
           throw err;
         }
         for (const entry of entries) {
@@ -299,6 +355,8 @@ export async function createAt(root) {
       // live artifact with missing files.
       // A retired ZIP directory has no commit marker. Its own meta.json can be a directory.
       if (!slug.includes('/')) await fs.rm(resolveKey(`${slug}/meta.json`), { force: true });
+      // Below a slug, a linked folder could lead out of the store. Deleting a link itself is safe.
+      else await assertInsideRoot(slug, resolveKey(slug));
       await fs.rm(resolveKey(slug), { recursive: true, force: true });
     },
   };

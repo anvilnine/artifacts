@@ -17,6 +17,7 @@ import {
   parseAccentColor,
   parseBrandUrl,
   parseFooterText,
+  updateBranding,
 } from '../lib/branding.js';
 
 function memStorage() {
@@ -214,6 +215,15 @@ test('footerText collapses whitespace and refuses markup', () => {
   assert.throws(() => parseFooterText('<a href=x>y</a>'), /footerText/);
 });
 
+// A dark brand colour used as a button fill would vanish into the dark paper without this.
+test('the dashboard button fill reads 3:1 on dark paper and still carries a white label', () => {
+  for (const accentColor of ['#000000', '#2E16DF', '#0B5FFF']) {
+    const css = dashboardBrandSlots({ accentColor }).BRAND_STYLE;
+    const fill = /\[data-theme="dark"\] \{ --dk-accent: (#[0-9a-f]{6});/.exec(css)[1];
+    assert.ok(contrastOn(fill, '#201F37') >= 3 && contrastOn('#FFFFFF', fill) >= 4.5, `${accentColor} -> ${fill}`);
+  }
+});
+
 // .env.example promises a valid BRAND_* var supplies the value and an invalid one is logged and
 // ignored rather than stopping the boot. Nothing pinned that until now.
 test('BRAND_ env vars supply the values, and a bad one warns and is ignored', async () => {
@@ -251,3 +261,10 @@ test('a flag nobody passed stays out of the patch, so the other four survive a s
   assert.deepEqual(brandingPatchFromFlags(undefined), {});
 });
 
+
+// A file that only says it is an image would be saved, then shown as a broken logo to every client.
+test('a new inline image must be the kind it says it is', () => {
+  const png = `data:image/png;base64,${Buffer.from('89504e470d0a1a0a', 'hex').toString('base64')}`;
+  assert.equal(updateBranding({ logoUrl: png }, {}).logoUrl, png);
+  assert.throws(() => updateBranding({ logoUrl: `data:image/png;base64,${Buffer.from('<html>').toString('base64')}` }, {}), /logoUrl is not a png/);
+});

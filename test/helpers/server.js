@@ -83,6 +83,7 @@ export async function startServer(env = {}, tries = 3) {
     dataDir,
     api,
     output: () => output,
+    signal: (name) => child.kill(name),
     async stop() {
       child.kill();
       await new Promise((r) => (child.exitCode !== null ? r() : child.once('exit', r)));

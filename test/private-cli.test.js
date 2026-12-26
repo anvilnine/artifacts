@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -17,8 +17,10 @@ test('CLI replaces a zip with one PUT and sends link lifetimes to the right endp
   const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
+    // The look for a file of the same name fails here, and the publish must not.
+    if (req.method === 'GET' && req.url === '/api/artifacts') return res.writeHead(500).end();
     requests.push({ method: req.method, url: req.url, body: Buffer.concat(chunks) });
-    res.end(JSON.stringify({ url: 'https://example.test/a/demo/?k=token', visibility: 'private', files: 1 }));
+    res.end(JSON.stringify({ slug: 'demo', url: 'https://example.test/a/demo/?k=token', visibility: 'private', files: 1 }));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
@@ -35,14 +37,14 @@ test('CLI replaces a zip with one PUT and sends link lifetimes to the right endp
   assert.equal(replaced.stdout.trim(), 'https://example.test/a/demo/?k=token');
   assert.equal(requests.length, 1);
   assert.equal(requests[0].method, 'PUT');
-  assert.equal(requests[0].url, '/api/artifacts/demo/zip?ttl=never');
+  assert.equal(requests[0].url, `/api/artifacts/demo/zip?${new URLSearchParams({ filename: basename(dir), ttl: 'never' })}`);
   assert.equal(new AdmZip(requests[0].body).readAsText('index.html'), 'new site');
 
   const zip = join(dir, 'demo.zip');
   await writeFile(zip, requests[0].body);
   await cli('deploy', zip, '--ttl', '60');
   assert.equal(requests[1].method, 'POST');
-  assert.equal(requests[1].url, '/api/artifacts/zip?ttl=60');
+  assert.equal(requests[1].url, '/api/artifacts/zip?filename=demo.zip&ttl=60');
   assert.deepEqual(requests[1].body, requests[0].body);
 
   await cli('publish', page, '--ttl', '90');
@@ -57,6 +59,82 @@ test('CLI replaces a zip with one PUT and sends link lifetimes to the right endp
   assert.equal(requests[5].method, 'PUT');
   assert.equal(requests[5].url, '/api/projects/access');
   assert.deepEqual(JSON.parse(requests[5].body), { path: 'Sites/Gallery', access: 'shared' });
+});
+
+test('upsert creates only on a confirmed miss and keeps create settings off the PUT', async (t) => {
+  const requests = [];
+  let code;
+  const server = createServer((req, res) => {
+    requests.push([req.method, req.url]);
+    req.resume();
+    if (req.method === 'PUT') {
+      res.writeHead(404);
+      res.end(JSON.stringify({ error: 'missing', code }));
+    } else {
+      res.writeHead(201);
+      res.end(JSON.stringify({ slug: 'demo', url: 'https://example.test/a/demo/', visibility: 'public', files: 1 }));
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const dir = await tmpDir();
+  await writeFile(join(dir, 'index.html'), 'site');
+  const env = { ARTIFACTS_URL: `http://127.0.0.1:${server.address().port}`, ARTIFACTS_API_KEY: 'test' };
+  const script = fileURLToPath(new URL('../cli.js', import.meta.url));
+  const deploy = () => promisify(execFile)(process.execPath, [
+    script, 'deploy', dir, '--slug', 'demo', '--upsert', '--visibility', 'public', '--json',
+  ], { env });
+  await assert.rejects(deploy(), (err) => err.code === 1 && JSON.parse(err.stdout).status === 404);
+  const put = ['PUT', `/api/artifacts/demo/zip?filename=${basename(dir)}`];
+  assert.deepEqual(requests, [put]);
+  code = 'artifact_not_found';
+  const { stdout } = await deploy();
+  assert.equal(JSON.parse(stdout).visibility, 'public');
+  assert.deepEqual(requests.slice(1), [
+    put,
+    ['POST', `/api/artifacts/zip?filename=${basename(dir)}&slug=demo&visibility=public`],
+  ]);
+});
+
+test('--require-installable uses a route that an older server does not have', async (t) => {
+  const requests = [];
+  let old = true;
+  const server = createServer((req, res) => {
+    requests.push(`${req.method} ${req.url}`);
+    req.resume();
+    res.statusCode = old ? 404 : 200;
+    res.end(JSON.stringify(old ? { error: 'not found' } : { slug: 'demo', url: 'https://example.test/a/demo', type: 'ipa', installCheck: 'no_known_blocker' }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const file = join(await tmpDir(), 'Kiln.ipa');
+  await writeFile(file, 'build');
+  const env = { ARTIFACTS_URL: `http://127.0.0.1:${server.address().port}`, ARTIFACTS_API_KEY: 'test' };
+  const script = fileURLToPath(new URL('../cli.js', import.meta.url));
+  const update = () => promisify(execFile)(process.execPath, [script, 'update', 'demo', file, '--require-installable'], { env });
+  await assert.rejects(update(), /Nothing was uploaded/);
+  old = false;
+  await update();
+  assert.deepEqual(new Set(requests), new Set(['PUT /api/artifacts/demo/app/installable?type=ipa&filename=Kiln.ipa']));
+});
+
+test('a second publish names the first file, and a folder is sent to deploy, in words a shell takes back', async (t) => {
+  const srv = await startServer();
+  t.after(() => srv.stop());
+  const dir = await tmpDir();
+  const file = join(dir, "it's a draft.md");
+  await writeFile(file, '# Plan');
+  const script = fileURLToPath(new URL('../cli.js', import.meta.url));
+  const run = (...args) => promisify(execFile)(process.execPath, [script, ...args], { env: { PATH: process.env.PATH, ARTIFACTS_URL: srv.base, ARTIFACTS_API_KEY: TEST_KEY } });
+  const first = await run('publish', file);
+  assert.doesNotMatch(first.stderr, /second file/);
+  const slug = new URL(first.stdout.trim()).pathname.split('/').at(-1);
+  const command = (await run('publish', file)).stderr.match(/use: (artifacts update .+)/)[1];
+  const { stdout } = await promisify(execFile)('/bin/sh', ['-c', `artifacts() { printf '%s\\n' "$@"; }; ${command}`]);
+  assert.deepEqual(stdout.trim().split('\n'), ['update', slug, file]);
+  await assert.rejects(run('publish', dir), /artifacts deploy/);
+  await writeFile(join(dir, 'a.png'), 'x');
+  await assert.rejects(run('publish', join(dir, 'a.png')), /PNG files cannot be published/);
 });
 
 test('source gives the files of a site as a ZIP, never the page the site has at that address', async (t) => {

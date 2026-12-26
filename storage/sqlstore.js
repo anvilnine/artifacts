@@ -13,22 +13,30 @@
 // leave bytes from both. The local backend builds that with a temp file plus rename. These
 // stores get it from the driver.
 
+import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 
 import { assertSafeKey } from './index.js';
+import { checkRecord, reuseRecord } from './read-many.js';
 
 function toBuffer(data) {
   return typeof data === 'string' ? Buffer.from(data) : Buffer.from(data);
+}
+
+function hashBytes(buf) {
+  return createHash('sha256').update(buf).digest('hex');
 }
 
 // driver: {
 //   kind,
 //   get(key)         -> Promise<Buffer|null>
 //   size(key)        -> Promise<number|null>
-//   put(key, buf, contentType) -> Promise<void>   (upsert)
-//   listMetas()      -> Promise<[{slug, buffer}]>
+//   fingerprint?(key) -> Promise<{ size, fingerprint }|null>
+//   put(key, buf, contentType, onlyIf?) -> Promise<boolean|void>   (upsert; onlyIf: see storage/index.js)
+//   inventory()      -> Promise<[{key, size, stamp}]>  record versions and lengths outside ZIP folders
+//   listMetas(keys?) -> Promise<[{slug, buffer}]>
 //   listKeys(folder) -> Promise<[key]>
-//   move(oldSlug, newSlug) -> Promise<void>
+//   move(oldSlug, newSlug, record?) -> Promise<true|void>   (true: stored `record` as the new meta.json in the same step)
 //   copySlug(srcSlug, dstSlug) -> Promise<void>
 //   delete(key)      -> Promise<void>
 //   deleteSlug(slug) -> Promise<void>
@@ -45,27 +53,59 @@ export function makeSqlStore(driver) {
       return driver.get(key);
     },
 
-    async head(key) {
+    async head(key, { fingerprint = false } = {}) {
       assertSafeKey(key);
+      if (fingerprint) {
+        if (driver.fingerprint) return driver.fingerprint(key);
+        const buf = await driver.get(key);
+        return buf ? { size: buf.length, fingerprint: hashBytes(buf) } : null;
+      }
       const size = await driver.size(key);
       return size == null ? null : { size };
     },
 
-    async get(key, { range } = {}) {
+    async get(key, { range, ifMatch } = {}) {
       assertSafeKey(key);
       const buf = await driver.get(key);
       if (!buf) return null;
+      const fingerprint = hashBytes(buf);
+      if (ifMatch !== undefined && ifMatch !== fingerprint) return { changed: true };
       const body = range ? buf.subarray(range.start, range.end + 1) : buf;
-      return { stream: Readable.from(body), size: buf.length };
+      return { stream: Readable.from(body), size: buf.length, fingerprint };
     },
 
-    async put(key, data, { contentType } = {}) {
+    async put(key, data, { contentType, onlyIf } = {}) {
       assertSafeKey(key);
-      await driver.put(key, toBuffer(data), contentType);
+      const buf = toBuffer(data);
+      const stored = await driver.put(key, buf, contentType, onlyIf);
+      return onlyIf && stored ? hashBytes(buf) : stored;
     },
 
-    async listMetas() {
-      return driver.listMetas();
+    async listMetas({ previous } = {}) {
+      if (!previous) return driver.listMetas();
+      // One query for lengths avoids a round trip per source. The second query
+      // brings back only records whose version changed since the last count.
+      const rows = new Map();
+      for (const { key, size, stamp } of await driver.inventory()) {
+        const slug = key.split('/', 1)[0];
+        if (!rows.has(slug)) rows.set(slug, { slug, sizes: new Map() });
+        const row = rows.get(slug);
+        row.sizes.set(key, size);
+        if (slugFromMetaKey(key)) row.stamp = stamp;
+      }
+      const needed = [];
+      const records = [];
+      for (const row of rows.values()) {
+        const key = `${row.slug}/meta.json`;
+        if (!row.sizes.has(key)) continue;
+        const record = reuseRecord(row, previous.get(row.slug));
+        if (!record.buffer) needed.push(key);
+        records.push(record);
+      }
+      if (needed.length) {
+        for (const { slug, buffer } of await driver.listMetas(needed)) rows.get(slug).buffer = buffer;
+      }
+      return records.map(row => checkRecord(row, row.sizes.get(`${row.slug}/meta.json`)));
     },
 
     async listKeys(folder) {
@@ -73,10 +113,10 @@ export function makeSqlStore(driver) {
       return driver.listKeys(folder);
     },
 
-    async move(oldSlug, newSlug) {
+    async move(oldSlug, newSlug, record) {
       assertSafeKey(oldSlug);
       assertSafeKey(newSlug);
-      await driver.move(oldSlug, newSlug);
+      return driver.move(oldSlug, newSlug, record);
     },
 
     async copySlug(srcSlug, dstSlug) {

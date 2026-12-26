@@ -1,0 +1,13 @@
+name: Idea
+description: Suggest an improvement to Dropkiln.
+body:
+  - type: markdown
+    attributes:
+      value: This issue is public. Remove private links, file contents, keys and account details before posting.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to be able to do?
+      description: Tell us what this would help you do and how you do it today.
+    validations:
+      required: true

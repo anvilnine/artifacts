@@ -82,6 +82,9 @@ export async function create() {
 
   const common = { fs, http, dir: workDir, url: remoteUrl, onAuth, onAuthFailure };
   const artifactsRoot = path.join(workDir, 'artifacts');
+  // A commit the remote does not have yet. A retry of a write whose push failed changes no file,
+  // so without this it would be reported saved and never pushed.
+  let unpushed = false;
 
   async function hasRepo() {
     try {
@@ -117,7 +120,26 @@ export async function create() {
       if (populated) {
         // Remote is the source of truth: fetch it and hard-checkout the branch.
         await git.fetch({ ...common, ref: branch, singleBranch: true, tags: false });
+        const remote = await git.resolveRef({ fs, dir: workDir, ref: `refs/remotes/origin/${branch}` });
+        // No local branch: this copy was set up on an empty remote and never saved anything.
+        const local = await git.resolveRef({ fs, dir: workDir, ref: `refs/heads/${branch}` }).catch(() => remote);
+        const contains = (oid, ancestor) => git.isDescendent({ fs, dir: workDir, oid, ancestor, depth: -1 }).catch(() => false);
+        if (local !== remote) {
+          // Checkout keeps an existing local branch where it is, so a copy that is behind moves first.
+          // Any other copy has commits the remote lacks. If the remote moved on as well, the push is
+          // refused, and every write says so until the two are reconciled by hand.
+          if (await contains(remote, local)) await git.writeRef({ fs, dir: workDir, ref: `refs/heads/${branch}`, value: remote, force: true });
+          else {
+            unpushed = true;
+            if (!(await contains(local, remote))) {
+              console.error('This copy and the Git remote went separate ways. Nothing can be saved until you reconcile them: docs/storage-github.md, "When the copies disagree".');
+            }
+          }
+        }
         await git.checkout({ fs, dir: workDir, ref: branch, force: true });
+      } else {
+        // The first push failed.
+        unpushed = await git.resolveRef({ fs, dir: workDir, ref: `refs/heads/${branch}` }).then(() => true, () => false);
       }
       return;
     }
@@ -189,14 +211,15 @@ export async function create() {
 
   async function commitAndPush() {
     const changes = await stageAll();
-    if (!changes) return; // nothing to persist
-    await git.commit({ fs, dir: workDir, message: 'update artifacts', author });
+    if (!changes && !unpushed) return; // nothing to persist
+    if (changes) await git.commit({ fs, dir: workDir, message: 'update artifacts', author });
+    unpushed = true;
     try {
       await git.push({ ...common, ref: branch, remoteRef: branch });
+      unpushed = false;
     } catch (err) {
       // Durability failed. Surface it (the API returns 5xx, never a false 201). The local
-      // commit stays and a later successful flush will carry it; on restart the remote is
-      // the source of truth. A non-fast-forward here means a second writer exists — the git
+      // commit stays and the next flush carries it, also after a restart. A non-fast-forward here means a second writer exists — the git
       // backend requires a single writer (documented).
       throw new Error(`git push failed (is the remote reachable and are you the only writer?): ${scrub(err.message)}`);
     }
@@ -208,9 +231,9 @@ export async function create() {
 
     get: (key, opts) => files.get(key, opts),
     getBuffer: (key) => files.getBuffer(key),
-    head: (key) => files.head(key),
-    listMetas: () => files.listMetas(),
-    listKeys: (folder) => files.listKeys(folder),
+    head: (key, opts) => files.head(key, opts),
+    listMetas: (options) => files.listMetas(options),
+    listKeys: (folder, options) => files.listKeys(folder, options),
     put: (key, data, opts) => files.put(key, data, opts),
     move: (oldSlug, newSlug) => files.move(oldSlug, newSlug),
     copySlug: (src, dst) => files.copySlug(src, dst),

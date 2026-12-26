@@ -4,6 +4,10 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY . .
+# Node's compiled code, made once here so no start has to make it. Nothing needs to write to it.
+ENV NODE_COMPILE_CACHE=/app/.compile-cache
+# Node writes these files for their owner only, so let other users read them.
+RUN node scripts/warm-compile-cache.mjs && chmod -R a+rX,a-w /app/.compile-cache
 EXPOSE 3000
 VOLUME /data
 CMD ["node", "server.js"]

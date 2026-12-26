@@ -1,6 +1,6 @@
 {
   "name": "artifacts-host",
-  "version": "1.9.2",
+  "version": "1.10.0",
   "description": "Self-hosted publishable artifacts: POST HTML/JSX/Markdown/zip, get a public non-crawlable URL",
   "license": "MIT",
   "author": {
@@ -25,6 +25,20 @@
   "bin": {
     "artifacts": "./cli.js"
   },
+  "files": [
+    "cli.js",
+    "lib/",
+    "public/",
+    "ratelimit.js",
+    "server.js",
+    "server.json",
+    "shells/",
+    "storage/",
+    "!**/.*",
+    "!**/.*/**",
+    "!**/data/**",
+    ".agents/skills/dropkiln-publish/SKILL.md"
+  ],
   "scripts": {
     "start": "node server.js",
     "dev": "node --env-file=.env server.js",
@@ -37,12 +51,20 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@babel/core": "7.29.21",
+    "@babel/parser": "7.29.21",
+    "@babel/preset-react": "7.29.17",
+    "@babel/preset-typescript": "7.29.17",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "adm-zip": "^0.6.1",
+    "bpmn-js": "18.31.0",
     "bpmn-moddle": "^10.3.1",
     "express": "^4.22.3",
     "marked": "^15.0.0",
     "nanoid": "^5.0.9",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "scheduler": "0.23.2",
     "zod": "^4.6.7"
   },
   "optionalDependencies": {
@@ -52,5 +74,8 @@
   },
   "overrides": {
     "qs": "^6.17.1"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
   }
 }

@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { createLimits } from '../lib/limits.js';
 
 // aws4fetch is an optional dependency, and storage/s3.js imports it at the top.
 const s3 = await import('../storage/s3.js').catch(() => null);
@@ -52,3 +53,141 @@ test('a body that outlasts the deadline still streams to the end', { skip }, asy
   }
 });
 
+
+// Use the real signer and intercept only the request leaving it.
+async function bucket(t, fetch, hosted = false) {
+  const env = { S3_ENDPOINT: 'https://store.invalid', S3_BUCKET: 'files', S3_ACCESS_KEY_ID: 'key',
+    S3_SECRET_ACCESS_KEY: 'secret', S3_PREFIX: '', HOSTED: hosted ? '1' : '' };
+  const saved = { ...process.env };
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const key in env) {
+      if (key in saved) process.env[key] = saved[key];
+      else delete process.env[key];
+    }
+  });
+  t.mock.method(globalThis, 'fetch', fetch);
+  return s3.create();
+}
+
+const page = body => new Response(`<ListBucketResult><IsTruncated>false</IsTruncated>${body}</ListBucketResult>`);
+const entry = (key, size, tag = '') =>
+  `<Contents><Key>${key}</Key><Size>${size}</Size>${tag && `<ETag>"${tag}"</ETag>`}</Contents>`;
+
+test('an unlimited list starts all record reads in one round', { skip }, async t => {
+  const slugs = Array.from({ length: 40 }, (_, i) => 'row-' + i);
+  let pending = 0, peak = 0;
+  const store = await bucket(t, async () => page(slugs.map(s => `<CommonPrefixes><Prefix>${s}/</Prefix></CommonPrefixes>`).join('')));
+  store.getBuffer = async () => {
+    peak = Math.max(peak, ++pending);
+    await Promise.resolve();
+    pending--;
+    return Buffer.from('{}');
+  };
+  assert.equal((await store.listMetas()).length, slugs.length);
+  assert.equal(peak, slugs.length);
+});
+
+test('a write with a lost reply can land after the next hosted count', { skip }, async t => {
+  let title = 'old';
+  const body = () => JSON.stringify({ slug: 'one', title });
+  const store = await bucket(t, async req => {
+    if (req.method === 'PUT') throw new Error('lost reply');
+    if (req.url.includes('list-type')) return page(entry('one/meta.json', body().length));
+    return new Response(body());
+  }, true);
+  let previous = new Map();
+  const read = async () => {
+    const [row] = await store.listMetas({ strict: true, previous });
+    previous.set('one', row);
+    return JSON.parse(row.buffer).title;
+  };
+  assert.equal(await read(), 'old');
+  await assert.rejects(store.put('one/meta.json', body().replace('old', 'new')), /lost reply/);
+  assert.equal(await read(), 'old');
+  title = 'new';
+  assert.equal(await read(), 'new');
+});
+
+test('a record edited between LIST and GET cannot stop unrelated uploads', { skip }, async t => {
+  const { createLimits } = await import('../lib/limits.js');
+  let changes = 0, stableReads = 0;
+  const stable = JSON.stringify({ slug: 'stable', type: 'md' });
+  const body = () => JSON.stringify({ slug: 'one', type: 'md', title: 'x'.repeat(changes) });
+  const store = await bucket(t, async req => {
+    if (req.url.includes('list-type')) return page(entry('one/meta.json', body().length) + entry('one/source.md', 123)
+      + entry('stable/meta.json', stable.length, 'fixed') + entry('stable/source.md', 50));
+    if (req.url.endsWith('/stable/meta.json')) {
+      stableReads++;
+      return new Response(stable);
+    }
+    changes++;
+    return new Response(body());
+  });
+  const limits = createLimits({ storage: store, env: { MAX_LIVE_FILES: '3' },
+    listMetas: rows => rows.map(row => JSON.parse(row.buffer)) });
+  await limits.write({ isNew: true }, async () => {});
+  assert.ok(changes > 1 && changes < 5);
+  assert.equal(stableReads, 1);
+  assert.equal((await limits.usage()).files, 2);
+});
+
+test('a bucket full of old site assets needs no HEADs and a plain list can skip them', { skip }, async t => {
+  const { createLimits } = await import('../lib/limits.js');
+  const record = JSON.stringify({ slug: 'old', type: 'zip' });
+  let flat = 0, heads = 0;
+  const store = await bucket(t, async req => {
+    const query = new URL(req.url).searchParams;
+    if (query.has('delimiter')) return page('<CommonPrefixes><Prefix>old/</Prefix></CommonPrefixes>');
+    if (query.has('list-type')) {
+      flat++;
+      return page(entry('old/meta.json', record.length) +
+        Array.from({ length: 1001 }, (_, i) => entry('old/site/' + i, 2)).join(''));
+    }
+    if (req.method === 'HEAD') heads++;
+    return new Response(record);
+  }, true);
+  const limits = createLimits({ storage: store, env: { STORAGE_LIMIT_MB: '10' },
+    listMetas: rows => rows.map(row => JSON.parse(row.buffer)) });
+  const room = await limits.usage();
+  assert.equal(room.bytes, 1002 * 4096 + 2002 + record.length);
+  await limits.usage();
+  assert.equal((await limits.records()).length, 1);
+  assert.equal(heads, 0);
+  assert.equal(flat, 2);
+});
+
+test('a record the store cannot give is named, and a cut list of files fails', { skip }, async t => {
+  let cut = false;
+  const store = await bucket(t, async req => {
+    if (!req.url.includes('list-type')) return new Response('{}', { status: req.url.includes('/two/') ? 403 : 200 });
+    const list = await page(['one', 'two'].map(s => `<CommonPrefixes><Prefix>${s}/</Prefix></CommonPrefixes>`).join('')).text();
+    return new Response(cut ? list.slice(0, 120) : list);
+  });
+  const unread = [];
+  const rows = await store.listMetas({ strict: true, unreadable: slug => unread.push(slug) });
+  assert.deepEqual([rows.map(row => row.slug), unread], [['one'], ['two']]);
+  cut = true;
+  await assert.rejects(store.listMetas({ strict: true, unreadable: () => {} }), /Incomplete/);
+});
+
+// A rename between two pages hides the file from both, and a server at its limit would take one too many.
+test('a count looks once more when a file is on no page of the listing', { skip }, async t => {
+  const body = slug => JSON.stringify({ slug, type: 'md', createdAt: '2026-01-01T00:00:00.000Z' });
+  let home = 'old', hidden = false, lists = 0;
+  const store = await bucket(t, async req => {
+    const url = new URL(req.url);
+    if (!url.searchParams.has('list-type')) return new Response(body(url.pathname.split('/').at(-2)));
+    const second = url.searchParams.has('continuation-token');
+    if (!second) lists++;
+    const file = slug => entry(`${slug}/meta.json`, body(slug).length, slug) + entry(`${slug}/source.md`, 5);
+    if (!second) return new Response(`<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>n</NextContinuationToken>${file('first')}</ListBucketResult>`);
+    if (hidden) { hidden = false; return page(''); }
+    return page(file(home));
+  });
+  const limits = createLimits({ env: { MAX_LIVE_FILES: '9' }, storage: store, listMetas: rows => rows.map(row => JSON.parse(row.buffer)) });
+  assert.equal((await limits.snapshot()).room.files, 2);
+  [home, hidden, lists] = ['new', true, 0];
+  assert.equal((await limits.snapshot()).room.files, 2);
+  assert.equal(lists, 2);
+});
