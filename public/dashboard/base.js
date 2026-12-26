@@ -234,7 +234,9 @@ const APP_TYPES = new Set(['apk', 'aab', 'ipa', ...Object.keys(DESKTOP_TYPES)]);
 const TEXT_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn']);
 // A picture's extensions, and what a file chooser asks a phone for.
 const PICTURE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
-const PICTURE_ACCEPT = [...PICTURE_EXTS.map((e) => '.' + e), 'image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+// A computer greys out what is not listed, so a HEIC photo is listed there: it is made a JPEG or told what
+// to do. An iPhone makes the JPEG itself, but only while HEIC is not listed.
+const PICTURE_ACCEPT = [...PICTURE_EXTS.map((e) => '.' + e), 'image/png', 'image/jpeg', 'image/webp', 'image/gif', ...(TOUCH ? [] : ['.heic', '.heif'])];
 const TYPE_BY_EXT = { ...Object.fromEntries(PICTURE_EXTS.map((e) => [e, 'image'])), html: 'html', htm: 'html', jsx: 'jsx', tsx: 'tsx', md: 'md', markdown: 'md', bpmn: 'bpmn', pdf: 'pdf', zip: 'zip', ...Object.fromEntries([...APP_TYPES].map((t) => [t, t])) };
 const AUTO_PREVIEW_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'zip']);
 // The server's PDF cap (PDF_MAX_BYTES in lib/pdf.js). A bigger file never reaches it: base64

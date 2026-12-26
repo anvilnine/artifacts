@@ -13,3 +13,12 @@ test('a HEIC says whether it was taken somewhere', () => {
   assert.equal(heicHasPlace(heic(exif({ gps: false }))), false);
   assert.equal(heicHasPlace(heic(exif({ gps: true }).subarray(0, 12))), false);
 });
+
+// A computer greys out a file that the picker does not list, and an iPhone sends the HEIC itself when it is listed.
+test('the picker lists HEIC on a computer and not on a phone', () => {
+  const base = readFileSync(new URL('../public/dashboard/base.js', import.meta.url), 'utf8');
+  const lines = [/^const PICTURE_EXTS = .*$/m, /^const PICTURE_ACCEPT = .*$/m].map((line) => base.match(line)[0]).join('\n');
+  const accept = (touch) => new Function('TOUCH', `${lines}; return PICTURE_ACCEPT;`)(touch);
+  assert.ok(accept(false).includes('.heic') && accept(false).includes('.heif'));
+  assert.ok(!accept(true).some((kind) => kind.includes('hei')));
+});
