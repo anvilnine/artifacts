@@ -1013,6 +1013,9 @@ function buildStatusHtml(copy) {
   return fillShell(NOT_FOUND_SHELL, { ...notFoundBrandSlots(config.current.branding), ...copy });
 }
 
+// Older publish routes could store a title the viewer cannot render.
+const displayTitle = (meta) => typeof meta.title === 'string' ? meta.title : meta.slug;
+
 // Serving and editing see only live records. Name checks also see the slugs reserved by Trash.
 async function readMeta(slug) {
   const meta = zipSites.visible(slug, await readStoredMeta(slug));
@@ -1044,7 +1047,10 @@ const isRenaming = async (meta) => !!meta.renamingTo && checkSettled(meta.slug, 
 function parseRecord(buf) {
   try {
     const meta = JSON.parse(buf.toString('utf8'));
-    if (meta && typeof meta === 'object' && !Array.isArray(meta) && typeof meta.slug === 'string') return meta;
+    if (meta && typeof meta === 'object' && !Array.isArray(meta) && typeof meta.slug === 'string') {
+      if (meta.title !== undefined) meta.title = displayTitle(meta);
+      return meta;
+    }
   } catch {}
   return null;
 }
@@ -1740,9 +1746,18 @@ const loops = (target, slug) => [ARTIFACT_URL, BASE_URL].some((base) => pointsAt
 
 const JSON_MAX_BYTES = BUILT_IN.jsonBytes;
 
+// null counts as left empty, as it always did.
+function requirePublishText(value, field) {
+  if (value !== undefined && value !== null && typeof value !== 'string') {
+    throw new ApiError(400, `${field} must be a string`);
+  }
+}
+
 async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false, handsOut = false, mark } = {}) {
   const ttlMs = capLifetime(input.ttl);
   const { content, title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf, alt } = input;
+  requirePublishText(title, 'title');
+  requirePublishText(input.filename, 'filename');
   const name = fileName(input.filename) || fileName(input.slug) || 'This file';
   // A Buffer is a pdf or a picture sent as its own bytes.
   if (Buffer.isBuffer(content) ? !content.length : typeof content !== 'string' || !content.trim()) {
@@ -1994,6 +2009,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
 // (stored hashed), so a password-visibility copy requires a new password in the body.
 async function duplicateArtifact(sourceSlug, body = {}, { keyId = null, handsOut = false } = {}) {
   if (!SLUG_RE.test(sourceSlug)) throw missingArtifact(sourceSlug);
+  requirePublishText(body.title, 'title');
   // Validated after the fallback, the way it always was here: an empty or absent slug on a copy
   // means "pick one", where the same value on a publish is a 400.
   const targetSlug = wantedSlug(body.slug) || nanoid();
@@ -2237,6 +2253,7 @@ async function listArtifactMetas({ trash = false, own = trash !== false } = {}, 
         if (trash !== null && trash !== (meta.trashedAt !== undefined)) return null;
         if (meta.renamingTo === slug && meta.slug !== slug) return null; // see settleRename
         if (own && (meta.slug !== slug || !SLUG_RE.test(slug))) return null;
+        if (meta.title !== undefined) meta.title = displayTitle(meta);
         return meta;
       } catch {
         return null; // skip a corrupt meta rather than failing the whole list
@@ -4218,6 +4235,15 @@ function headerPassword(req) {
   }
 }
 
+function uploadPassword(req) {
+  const header = headerPassword(req);
+  const { password } = req.query;
+  if (header !== undefined && password !== undefined) {
+    throw new ApiError(400, `send the password once, in ${PASSWORD_HEADER} or in the address`);
+  }
+  return header ?? password;
+}
+
 // Everything that can be refused is refused before the file is read.
 function bytesBody(req, res, next) {
   if (!sendsBytes(req)) return next();
@@ -4284,12 +4310,18 @@ app.put('/api/artifacts/:slug/zip', requireAuth('publish'), accepts('zip'), zipB
 async function uploadZip(req, res, next) {
   try {
     rejectUnsupportedRevision(req.query.expectedRevision);
+    requirePublishText(req.query.title, 'title');
+    requirePublishText(req.query.filename, 'filename');
+    requirePublishText(req.query.description, 'description');
     if (!Buffer.isBuffer(req.body) || !req.body.length) {
       const name = fileName(req.query.filename) || fileName(req.params.slug) || 'This ZIP upload';
       throw new ApiError(400, `${name} is empty or unreadable. Send the ZIP file as the request body with Content-Type: application/zip.`);
     }
     const replace = req.method === 'PUT';
-    const input = replace ? { slug: req.params.slug, ttl: req.query.ttl, filename: req.query.filename } : req.query;
+    if (replace && req.get(PASSWORD_HEADER) !== undefined) {
+      throw new ApiError(400, 'new files do not change who can open a site. Change its password with PATCH.');
+    }
+    const input = replace ? { slug: req.params.slug, ttl: req.query.ttl, filename: req.query.filename } : { ...req.query, password: uploadPassword(req) };
     res.status(replace ? 200 : 201).json(await saveZipArtifact(req.body, input, replace, { handsOut: byKey(req), upload: uploadFrom(req) }));
   } catch (err) {
     next(err);
@@ -4301,12 +4333,16 @@ async function uploadZip(req, res, next) {
 // both work. requireAuth runs first, so nobody below publish scope gets a body buffered.
 const appBody = express.raw({ type: () => true, limit: limits.uploadMax(appMaxBytes()) });
 
-function appQuery(query) {
+function appQuery(req) {
+  const { query } = req;
   rejectUnsupportedRevision(query.expectedRevision);
   // Another server version could ignore this option and replace the build, so it is a route of its own.
   if (query.requireInstallable !== undefined) throw new ApiError(400, 'send a build that must install to the /app/installable route');
-  const { slug, type, title, filename, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes, createdAt } = query;
-  const fileTitle = fileStem(query.filename);
+  const { slug, type, title, filename, description, ogImage, expiresAt, tags, project, visibility, ttl, releaseNotes, createdAt } = query;
+  requirePublishText(title, 'title');
+  requirePublishText(filename, 'filename');
+  const fileTitle = fileStem(filename);
+  const password = uploadPassword(req);
   return { slug, type, title, filename, fileTitle, description, ogImage, expiresAt, tags, project, visibility, password, ttl, releaseNotes, createdAt };
 }
 
@@ -4316,7 +4352,7 @@ const newBuild = (mustInstall) => async (req, res, next) => {
       const name = fileName(req.query.filename) || 'This app build';
       throw new ApiError(400, `${name} is empty. Send the app build file as the request body.`);
     }
-    res.status(201).json(await saveAppArtifact(req.body, appQuery(req.query), { mustInstall, handsOut: byKey(req), upload: uploadFrom(req) }));
+    res.status(201).json(await saveAppArtifact(req.body, appQuery(req), { mustInstall, handsOut: byKey(req), upload: uploadFrom(req) }));
   } catch (err) {
     next(err);
   }
@@ -4328,7 +4364,7 @@ const nextBuild = (mustInstall) => async (req, res, next) => {
       const name = fileName(req.query.filename) || req.params.slug;
       throw new ApiError(400, `${name} is empty. Send the app build file as the request body.`);
     }
-    res.json(await saveAppArtifact(req.body, { ...appQuery(req.query), slug: req.params.slug }, { replace: true, mustInstall, handsOut: byKey(req), upload: uploadFrom(req) }));
+    res.json(await saveAppArtifact(req.body, { ...appQuery(req), slug: req.params.slug }, { replace: true, mustInstall, handsOut: byKey(req), upload: uploadFrom(req) }));
   } catch (err) {
     next(err);
   }
@@ -5205,6 +5241,7 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
   try {
     const bytes = Object.keys(BYTE_KINDS).filter((type) => limits.settings.types?.includes(type) ?? true);
     if (bytes.length) res.set('X-Takes-Bytes', bytes.join(', '));
+    res.set('X-Password-Header', PASSWORD_HEADER);
     const { tag, project, descendants, q, limit } = req.query;
     const opts = { feedback: hasScope(req.principal.scopes, 'publish'), owner: Boolean(req.principal.session) };
     if (typeof tag === 'string' && tag !== '') opts.tag = tag;
