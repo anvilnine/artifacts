@@ -103,4 +103,9 @@ test('without import maps every import is an address, with one React for the pag
   const plain = compile("export default () => <p/>");
   const alone = writtenOut(plain, reactPageImports(plain, runtimes, base).map.imports, base);
   assert.deepEqual(names(alone), ['https://artifacts.example.com/viewer-assets/react.js']);
+  // A text of the page that happens to be the name of a package stays a text.
+  const text = compile("import { useState } from 'react';\nexport const lib = 'react';\nexport default () => <p>{useState(lib)[0]}</p>");
+  const kept = writtenOut(text, reactPageImports(text, runtimes, base).map.imports, base).code;
+  assert.match(kept, /lib = ["']react["']/);
+  assert.match(kept, /from\s*["']https:\/\/artifacts\.example\.com\/viewer-assets\/react\.js["']/);
 });
