@@ -232,6 +232,7 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `server_error` | 500 | The server failed. Its log has the reason. |
 | `preview_failed` | 502 | The browser on the server could not draw the preview. |
 | `storage_timeout` | 503 | The storage did not answer in time. The change may still have been saved. |
+| `storage_refused` | 507 | The storage is full, or the server may not write to it. The change was not finished. The log has the reason. |
 
 These come only from [`artifacts connect`](auth.md#connect-a-terminal), its page and its routes under `/api/auth/connect`:
 

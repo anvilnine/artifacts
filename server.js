@@ -5650,7 +5650,7 @@ function toolRefusal(err) {
   if (!answer) {
     console.error('MCP tool failed', err);
     answer = { status: 500, message: 'internal server error' };
-  }
+  } else if (answer.code === 'storage_refused') console.error(err);
   const { error, code, next_step, docs_url, retry_after, currentRevision } = errorBody(answer);
   const text = [
     `${error} [${code}]`,
@@ -6343,7 +6343,11 @@ app.use((err, req, res, next) => {
   if (res.headersSent) return next(err); // Express ends the connection, so half an answer looks like one
   const publishing = ['POST', 'PUT'].includes(req.method) && PUBLISH_PATH.test(req.path);
   if (publishing && hasScope(identify(req)?.scopes ?? [], 'publish')) usage.failed(err);
-  const answer = clientFacingError(err);
+  let answer = clientFacingError(err);
+  if (answer?.code === 'storage_refused') {
+    console.error(err); // the store's own words are for whoever runs the server
+    if (req.path.startsWith('/a/')) answer = { status: 500, message: 'internal server error' };
+  }
   // A person who followed a link reads this, so no data and no words about storage.
   const visitor = req.method === 'GET' && req.path.startsWith('/a/') && wantsHtmlPage(req.headers.accept);
   if (visitor && [429, 503].includes(answer?.status) && answer.retryAfter) return sendTrouble(res.set('Retry-After', String(answer.retryAfter)), 503);
