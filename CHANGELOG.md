@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A page that shows nothing is named.** After publishing an HTML page with no words, script, style, picture or form, the dashboard says "This page looks empty. Open it before you share it." It is published all the same.
 - **A full storage says the numbers.** A file that does not fit says what it needs and what is free, and offers **Review storage** when something takes the room. Trash and earlier versions are named only when they hold something, also in the answer of the API.
 - **A second answer does not replace the first.** A client who has sent an answer reads beside **Send another** that both stay, and that something urgent is best told to the sender directly.
 - **Closing a link promises less.** Changing, turning off, ending or deleting a link says that it stops opening, and that someone who already opened the file may still see it or have a copy. It no longer says that open browsers lose it at once.

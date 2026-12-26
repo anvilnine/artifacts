@@ -391,7 +391,8 @@ function settleDraft(id) {
 }
 function arrived(job, r) {
   PUBLISHED_NOW.add(r.data.slug);
-  Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, note: [job.spec.said, r.data.note].filter(Boolean).join(' '), problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
+  const blank = job.spec.type === 'html' && looksBlank(job.spec.content) ? BLANK_SAYS : '';
+  Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, note: [job.spec.said, r.data.note, blank].filter(Boolean).join(' '), problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
   settleDraft(job.spec.draft);
 }
 

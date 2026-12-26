@@ -1304,7 +1304,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     $('dAskOk').textContent = 'Replace it with mine';
     $('dAskErr').textContent = '';
   });
-  let result = null;
+  let result = null, blank = false;
   // Why nothing more can be said or sent now, or '' with `result` when the version is live.
   const confirmed = (found) => {
     if (found.ok) { hold(null); dropDraft(draftId); result = found; return ''; }
@@ -1368,6 +1368,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     } else {
       const content = !file ? typed : await file.text();
       const body = { content, type: file ? TYPE_BY_EXT[extOf(file.name)] : a.type };
+      blank = body.type === 'html' && looksBlank(content);
       // `null` says the stored file is missing and this repairs it.
       if (press.revision !== undefined) body.expectedRevision = press.revision;
       r = await sendJson('PUT', fileApi(a), body, onProgress, headers);
@@ -1414,7 +1415,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
   // after the result has taken it.
   if (asked) opener.delete($('dAsk'));
   const said = result.found ? 'Your version is live.' : app ? 'New build' + (result.data.app && result.data.app.version ? ' ' + result.data.app.version : '') + ' is live at the same link.' : 'New version is live at the same link.';
-  const note = [file?.said, result.data.note].filter(Boolean).join(' ');
+  const note = [file?.said, result.data.note, blank && BLANK_SAYS].filter(Boolean).join(' ');
   await published(result.data.slug || a.slug, said, result.warn, { ...result.data, note }, asked, result.found);
   return true;
 }

@@ -347,6 +347,20 @@ const sections = {
     }
   },
 
+  // A page that shows nothing is named once it is published; a page that might show something is not.
+  async 'blank-page'() {
+    const page = await open();
+    await signIn(page);
+    await page.evaluate(() => openNew({ text: '<!doctype html><title>White page</title><div id="root"></div>' }));
+    await page.click('#publish');
+    await page.waitForSelector('#dDone [data-tcopy]');
+    assert.match(await page.innerText('#tickets'), /looks empty/);
+    const doubts = ['<div id="root"></div><script src="app.js"></script>', '<img src="a.png">', '<body bgcolor="red"></body>', '<div style="height:9px;background:red"></div>',
+      '<style>body{background:url(a.png)}</style>', '<hr>', '<ul><li></li></ul>', '<form></form>', '<meta http-equiv="refresh" content="0;url=/">', '<p>Hi</p>'];
+    assert.deepEqual(await page.evaluate((all) => all.filter(looksBlank), doubts), []);
+    await page.context().close();
+  },
+
   // Opening Trash, and every restore, once read the whole list out.
   async trash() {
     for (const slug of ['old-menu', 'old-flyer']) { await publish(slug, slug); await api('POST', `/api/artifacts/${slug}/trash`, {}); }

@@ -586,6 +586,23 @@ $('newForm').addEventListener('submit', async (e) => {
   openDlg($('dNew'), taken && !$('slug').disabled ? $('slug') : aboutFile ? $('fileIn') : $('newErr'));
 });
 
+// ---- a page that shows nothing ----
+// Said after publishing, and only of a page that surely shows nothing: no words, no script, style,
+// picture, drawing, frame or form, nothing but empty boxes. Any doubt says nothing.
+const BLANK_SAYS = 'This page looks empty. Open it before you share it.';
+const BLANK_BOXES = new Set(['div', 'span', 'p', 'main', 'section', 'article', 'header', 'footer', 'nav', 'aside', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'b', 'i', 'em', 'strong', 'small', 'br', 'wbr', 'template']);
+// Attributes that paint nothing without a style or a script.
+const BLANK_ATTRS = /^(id|class|lang|dir|role|title|aria-.*|data-.*)$/;
+function looksBlank(html) {
+  // A script or a style can draw anything, and is not looked into.
+  if (typeof html !== 'string' || html.length > 200000 || /<(script|style)\b|\sstyle\s*=|stylesheet/i.test(html)) return false;
+  const page = new DOMParser().parseFromString(html, 'text/html');
+  const plain = (el) => [...el.attributes].every((a) => BLANK_ATTRS.test(a.name));
+  if (page.querySelector('meta[http-equiv=refresh i]') || [...page.head.children].some((el) => !['TITLE', 'META', 'LINK', 'BASE'].includes(el.tagName))) return false;
+  return page.body.tagName === 'BODY' && !page.body.textContent.trim() && [page.documentElement, page.body].every(plain)
+    && [...page.body.querySelectorAll('*')].every((el) => BLANK_BOXES.has(el.localName) && plain(el));
+}
+
 function guessTitle(type, text) {
   let m = null;
   if (type === 'md') m = /^\s*#\s+(.+)$/m.exec(text);
