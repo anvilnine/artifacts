@@ -717,7 +717,7 @@ Calls without both receive `401` with the `code` `sign_in_required`.
   "helpUrl": null,
   "feedback": "github",
   "events": false,
-  "version": "1.9.2",
+  "version": "1.11.0",
   "localOnly": true
 }
 ```
