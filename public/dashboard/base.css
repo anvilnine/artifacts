@@ -242,16 +242,21 @@ html.large-text { --bnav: calc(var(--s8) * 2); }
 .mi-sub { color: var(--muted); font: var(--t-small); }
 
 /* The live link and the review link, each with what it gives, under the buttons that copy them. */
-.two-links { margin: var(--s2) 0 0; color: var(--muted); font: var(--t-small); text-align: left; }
-.two-links div { display: flex; flex-wrap: wrap; column-gap: var(--s2); }
-.two-links dt { color: var(--ink); font-weight: 600; }
-.two-links dd { margin: 0; }
+/* Each link with its own buttons, and under them what it gives. */
+.link-pairs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--s4) var(--s5); margin: 0 0 var(--s4); }
+.link-pair { min-width: 0; }
+.link-acts { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.link-acts > .btn { flex: 1 1 auto; }
+.link-says { margin-top: var(--s2); color: var(--muted); font: var(--t-small); text-wrap: pretty; }
+.link-pair .hears { margin-top: var(--s1); }
 .mi.mi-danger, .mi.mi-danger:hover { color: var(--danger); }
 .mi.mi-danger svg { color: currentColor; }
 #menu .mi { overflow-wrap: anywhere; }
 
 /* ---- tooltips: give a control a title, base.js draws it ---- */
 .tip { position: fixed; inset: auto; margin: 0; max-width: 240px; padding: var(--s1) var(--s2); border: 0; border-radius: var(--r-ctl); background: var(--ink); color: var(--paper); font: var(--t-micro); text-align: center; overflow-wrap: anywhere; pointer-events: none; }
+/* Before Safari 17 it is no popover and gets no words, so there is nothing to show. */
+.tip:empty { display: none; }
 
 /* ---- toasts: a message slot and a stack of Undo rows that a later message never replaces. They
    move to the top when the bottom corner holds what they are about. ---- */

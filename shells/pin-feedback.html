@@ -18,7 +18,7 @@
     <div class="send-row">
       <button class="main-btn" id="answerSend" type="submit">Send answer</button>
       <p class="send-state" id="answerState" role="status"></p>
-      <button class="line-btn" id="answerCopy" type="button" hidden>Copy your answer</button>
+      <button class="line-btn" id="answerCopy" type="button" hidden>Copy my answer</button>
     </div>
   </form>
   <div class="sent" id="answerSent" hidden>
@@ -106,6 +106,7 @@
   const error = $('answerError'), state = $('answerState'), count = $('answerCount'), copy = $('answerCopy');
   const open = $('answerOpen'), sent = $('answerSent'), name = $('answerName');
   const choices = [...form.querySelectorAll('.choice')];
+  const noteLabel = form.querySelector('label[for="answerNote"]');
   const LIMIT = 2000;
   // Kept in this tab until it is sent, so a reload or a phone that drops the page does not lose what was
   // typed. Never longer: other pages on this address could read the name of a client.
@@ -115,7 +116,12 @@
   };
   const stored = (area, key) => { try { return window[area].getItem(key); } catch { return null; } };
   const decision = () => choices.find(c => c.getAttribute('aria-pressed') === 'true')?.dataset.decision || '';
-  const choose = value => choices.forEach(c => c.setAttribute('aria-pressed', String(c.dataset.decision === value)));
+  // The words are asked for by what was chosen.
+  const ASKS = { 'looks-good': 'Add a note (optional)', 'needs-changes': 'What should change?' };
+  const choose = value => {
+    choices.forEach(c => c.setAttribute('aria-pressed', String(c.dataset.decision === value)));
+    noteLabel.textContent = ASKS[value] || 'In your words';
+  };
   let sending = false;
   // What the reader can keep: the work, which version of it, and what they said. No address.
   const receipt = $('receiptCopy');
@@ -194,15 +200,32 @@
   });
   note.addEventListener('input', () => { calm(); measure(); keep(); });
   name.addEventListener('input', keep);
+  const said = () => Boolean(decision() || note.value.trim());
+  // What both copy buttons give: the work, which version of it, the choice and the words. No address.
+  const asText = (choice, words) => [
+    form.dataset.title, 'Version of ' + $('pinDate').textContent,
+    choices.find(c => c.dataset.decision === choice)?.textContent.trim(), words.trim(),
+  ].filter(Boolean).join('\n');
   copy.addEventListener('click', async () => {
+    const text = asText(decision(), note.value);
+    let done = true;
     try {
-      await navigator.clipboard.writeText(note.value);
-      copy.textContent = 'Copied';
+      await navigator.clipboard.writeText(text);
     } catch {
-      note.select();
-      copy.textContent = document.execCommand('copy') ? 'Copied' : 'Select your words and copy them';
+      // Plain HTTP has no clipboard object, where a hidden field still copies.
+      const field = document.createElement('textarea');
+      field.value = text;
+      field.readOnly = true;
+      field.style.cssText = 'position:fixed;opacity:0';
+      form.append(field);
+      field.select();
+      done = document.execCommand('copy');
+      field.remove();
+      copy.focus();
+      if (!done) note.select();
     }
-    setTimeout(() => { copy.textContent = 'Copy your answer'; }, 2000);
+    copy.textContent = done ? 'Copied' : 'Select your words and copy them';
+    setTimeout(() => { copy.textContent = 'Copy my answer'; }, 2000);
   });
 
   receipt.addEventListener('click', async () => {
@@ -242,13 +265,19 @@
     // Refusals that leave a note with nowhere to go also offer to copy it.
     const refuse = (message, offerCopy) => {
       state.textContent = message;
-      copy.hidden = !offerCopy || !note.value.trim();
+      copy.hidden = !offerCopy || !said();
     };
+    let asked = false, timer;
     try {
-      const r = await fetch(location.pathname + '/feedback', {
+      // A timer, not AbortSignal.timeout, which older phones do not have.
+      const stop = new AbortController();
+      timer = setTimeout(() => stop.abort(), 20000);
+      const reply = fetch(location.pathname + '/feedback', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Answer-Token': form.dataset.token },
-        body: JSON.stringify(mine), signal: AbortSignal.timeout(20000),
+        body: JSON.stringify(mine), signal: stop.signal,
       });
+      asked = true;
+      const r = await reply;
       if (r.ok) {
         store('localStorage', sentKey, '1');
         marked();
@@ -260,7 +289,8 @@
         keep();
         const word = choices.find(c => c.dataset.decision === mine.decision)?.textContent.trim();
         $('sentText').textContent = [word, mine.note.trim()].filter(Boolean).join('\n\n');
-        kept = [form.dataset.title, 'Version of ' + $('pinDate').textContent, word, mine.note.trim()].filter(Boolean).join('\n');
+        sent.classList.toggle('yes', mine.decision === 'looks-good');
+        kept = asText(mine.decision, mine.note);
         receipt.textContent = 'Copy my answer';
         $('receiptState').textContent = '';
         form.hidden = true;
@@ -280,10 +310,13 @@
       else if (r.status === 403) refuse('Not sent. This link is not taking answers now. Copy your answer and send it to the person who shared this link.', true);
       else throw new Error('unknown result');
     } catch {
-      refuse(navigator.onLine === false
-        ? 'Not sent. You are offline. Your answer is kept here. Send it when you are back.'
-        : 'We could not confirm that it arrived. Your answer is still here. Send it again: it will not be stored twice.');
+      refuse(!asked
+        ? 'Your answer wasn’t sent. Copy it and send it to the person who shared this page.'
+        : navigator.onLine === false
+          ? 'Not sent. You are offline. Your answer is kept here. Send it when you are back.'
+          : 'We could not confirm that it arrived. Your answer is still here. Send it again: it will not be stored twice.', true);
     } finally {
+      clearTimeout(timer);
       sending = false;
       send.removeAttribute('aria-disabled');
       send.textContent = 'Send answer';

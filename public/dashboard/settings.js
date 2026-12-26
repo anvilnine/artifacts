@@ -292,7 +292,7 @@ function meterHtml(label, used, limit, usedText, limitText, state) {
 const PARTS = [
   ['current', 'Current files', 'The files as they are now.'],
   ['versions', 'Earlier versions', 'Older copies kept after you replace a file.'],
-  ['pins', 'Pinned copies and notes', 'Versions kept for a pinned link, and the answers sent to it.'],
+  ['pins', 'Saved copies and answers', 'Versions kept for your links, and the answers sent to them.'],
   ['previews', 'Preview pictures', 'The small pictures on your cards.'],
   ['trash', 'Trash', 'Kept for 30 days, then removed.'],
 ];
@@ -326,7 +326,7 @@ function renderRoom() {
   if (!room) {
     body.innerHTML = `<div class="panel"><h3 class="set-h">What you use</h3>
       <p class="big">${esc(plural(report.artifacts, 'file'))}, ${esc(roomSize(report.bytes))}</p>
-      <p class="hint">${cfg.hosted ? 'There is no limit on files or storage.' : 'This server has no limit on files or storage.'} Earlier versions, pinned copies and Trash are not counted here.${esc(upload)}</p>
+      <p class="hint">${cfg.hosted ? 'There is no limit on files or storage.' : 'This server has no limit on files or storage.'} Earlier versions, saved copies and Trash are not counted here.${esc(upload)}</p>
       <div class="set-foot"><a class="btn" href="#library">Open the library</a></div></div>` + planHtml(cfg, false);
     return;
   }
@@ -365,7 +365,7 @@ function renderRoom() {
       <p class="hint">Each stored item counts as 4 KB more than its size.</p></div>
     ${largest ? `<div class="panel" id="largest"><h3 class="set-h" tabindex="-1">Largest files</h3><ul class="biggest">${largest}</ul></div>` : ''}
     <div class="panel"><h3 class="set-h">At the limit</h3>
-      <p class="hint">${room.limitFiles ? 'With no room for another file, you cannot publish a new one. You can still replace a file. Files in Trash do not count. Turned off and ended files do. ' : ''}${room.limitBytes ? 'With storage full, uploads that need more room are refused. Trash, earlier versions and pinned copies count until they are removed. ' : ''}Links you already shared keep working.</p></div>`;
+      <p class="hint">${room.limitFiles ? 'With no room for another file, you cannot publish a new one. You can still replace a file. Files in Trash do not count. Turned off and ended files do. ' : ''}${room.limitBytes ? 'With storage full, uploads that need more room are refused. Trash, earlier versions and saved copies count until they are removed. ' : ''}Links you already shared keep working.</p></div>`;
 }
 $('roomBody').addEventListener('click', (e) => {
   if (!e.target.closest('[data-largest]')) return;

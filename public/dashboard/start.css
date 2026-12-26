@@ -83,8 +83,13 @@ body.dk-drag:has(#vEmpty:not([hidden])) .dragmask div { display: none; }
 .result-acts .btn { height: var(--ctl-touch); }
 .result-acts .btn { flex: 1 1 auto; }
 .result .fresh { margin-top: var(--s4); text-align: left; }
-.result-links .two-links { text-align: center; }
-.result-links .two-links div { justify-content: center; }
+.result-links { align-self: stretch; }
+/* Under several files: what is true of all of them, once. */
+.result-shared { color: var(--muted); font: var(--t-small); text-align: center; text-wrap: balance; }
+.result-shared p + p { margin-top: var(--s2); }
+.result-links .link-pairs { grid-template-columns: minmax(0, 1fr); margin: var(--s4) 0 0; }
+.result .link-acts .btn { height: var(--ctl-touch); }
+.result-acts:empty { display: none; }
 .result-who { margin-top: var(--s3); max-width: 44ch; font: var(--t-small); color: var(--muted); text-wrap: balance; }
 /* One row, so the dot stays between the two: a long link wraps inside itself. */
 .result-change { display: flex; justify-content: center; align-items: center; margin-top: var(--s2); font: var(--t-label); }

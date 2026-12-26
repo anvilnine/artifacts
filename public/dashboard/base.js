@@ -22,6 +22,9 @@ const store = {
 let CSRF = document.querySelector('meta[name="artifacts-csrf"]')?.content || '';
 const csrfHeader = () => ({ 'X-Artifacts-Csrf': CSRF });
 
+// Missing before Firefox 100 and Chrome 103, where every read below would report no connection.
+AbortSignal.timeout ||= (ms) => { const stop = new AbortController(); setTimeout(() => stop.abort(), ms); return stop.signal; };
+
 const READ_WAIT = 45000;
 // The one sentence for a request that got no answer. An upload has its own: it may have arrived.
 const NO_CONNECTION = 'No connection. Nothing was changed. Try again.';
@@ -397,6 +400,10 @@ function keyEndsAt(a) {
   return days ? Date.now() + Math.min(days, max) * DAY : NaN;
 }
 const endsOn = (at) => fmtDate(at, true);
+const longDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+const dayMonth = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long' });
+// When a link ends: the year only when the day is far off, and the date never breaks over two lines.
+const linkDay = (at) => (at - Date.now() < 300 * DAY ? dayMonth : longDate).format(at).replace(/ /g, '\u00a0');
 
 // A capability link's key is a signed JSON payload; its exp is the honest "works until".
 function keyExpiry(url) {

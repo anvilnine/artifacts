@@ -303,6 +303,13 @@ function pinCalled(pin, all, when) {
   if (!pin.name) return 'the link for the version of ' + pinDayFmt.format(new Date(pin.savedAt)) + ' made ' + pinTimeFmt.format(new Date(pin.createdAt));
   return '“' + pin.name + '”' + (when ? ' (made ' + pinTimeFmt.format(new Date(pin.createdAt)) + ')' : '');
 }
+// A link that takes answers is a review link, one that only shows is a saved copy.
+function copiesNoun(pins, n = pins.length) {
+  const reviews = pins.filter((p) => p.feedback).length;
+  if (reviews && reviews < pins.length) return 'review links and saved copies';
+  if (reviews) return n === 1 ? 'review link' : 'review links';
+  return n === 1 ? 'saved copy' : 'saved copies';
+}
 function pinsCalled(pins, all = pins) {
   // A copy without a name goes by when its link was made, to the second where the minute is not enough.
   const madeAt = (p) => (all.some((o) => o.id !== p.id && !o.name && pinTimeFmt.format(new Date(o.createdAt)) === pinTimeFmt.format(new Date(p.createdAt))) ? pinSecondFmt : pinTimeFmt).format(new Date(p.createdAt));
@@ -310,11 +317,11 @@ function pinsCalled(pins, all = pins) {
   const rest = pins.length - names.length;
   if (rest) names.push(rest + ' more');
   const last = names.pop();
-  return (pins.length === 1 ? 'the pinned copy ' : 'the pinned copies ') + (names.length ? names.join(', ') + ' and ' + last : last);
+  return 'the ' + copiesNoun(pins) + ' ' + (names.length ? names.join(', ') + ' and ' + last : last);
 }
 
 // ---------------------------------------------------------------------------------------------
-// Turning a file off or moving it to Trash ends its pinned copies, and an Undo within ten minutes
+// Turning a file off or moving it to Trash ends its review links and saved copies, and an Undo within ten minutes
 // brings them back. So that is asked about first, and only when there is a copy.
 // ---------------------------------------------------------------------------------------------
 async function withPins(list) {
@@ -331,12 +338,13 @@ async function withPins(list) {
   await Promise.all([worker(), worker(), worker(), worker()]);
   return { files, pins, missed };
 }
-// A new password leaves pinned links open. `n` is how many there are, or null while that is not
-// known. Nothing to say when there are none.
-function pinsSkipPassword(n) {
-  if (n === null) return 'Pinned links open without the password.';
+// A new password leaves review links and saved copies open. `pins` is what there is, or null while
+// that is not known. Nothing to say when there are none.
+function pinsSkipPassword(pins) {
+  if (pins === null) return 'Review links and saved copies open without the password.';
+  const n = pins.length;
   if (!n) return '';
-  return 'Live links will ask for the password. Your ' + (n === 1 ? 'pinned link' : n + ' pinned links') + ' will still open without it.';
+  return 'Live links will ask for the password. Your ' + (n === 1 ? '' : n + ' ') + copiesNoun(pins) + ' will still open without it.';
 }
 async function pinsMayEnd(list, title, okText, after) {
   const { files, pins } = await withPins(list);
@@ -471,7 +479,7 @@ async function askAccess(list) {
   let password;
   if (v === 'password') {
     const { pins, missed } = await withPins(list);
-    password = await ask({ title: 'Set one password for ' + fileNames(list), body: pinsSkipPassword(missed ? null : pins.length) || undefined, input: { label: 'Password', type: 'password', autocomplete: 'new-password' }, okText: 'Protect', validate: (x) => (x ? '' : 'Type a password first.') });
+    password = await ask({ title: 'Set one password for ' + fileNames(list), body: pinsSkipPassword(missed ? null : pins) || undefined, input: { label: 'Password', type: 'password', autocomplete: 'new-password' }, okText: 'Protect', validate: (x) => (x ? '' : 'Type a password first.') });
     if (!password) return false;
   }
   if (v === 'public' && list.some(gated) && !(await confirmDlg('Make ' + fileNames(list) + ' public?', 'Anyone with the address can open ' + (list.length === 1 ? 'it' : 'them') + '.' + (hadPrivate(list) ? publicAgain(list) : ''), 'Make public'))) return false;
@@ -488,7 +496,7 @@ async function turnOff(list) {
     patch: () => ({ disabled: true }),
     doing: 'Turning off ' + plural(on.length, 'file'),
     message: (done) => {
-      const pins = done.some((a) => a.pinsHeld) ? 'Within 10 minutes the pinned copies come back too.' : '';
+      const pins = done.some((a) => a.pinsHeld) ? 'Within 10 minutes your review links and saved copies come back too.' : '';
       // On the file's page the warning there says it, with the Undo in it.
       if (onPage) {
         FILE.justOff = { slug: done[0].slug, pins };
@@ -506,7 +514,7 @@ function turnOn(list) {
   return changeMany(list, {
     patch: () => ({ disabled: false }),
     doing: 'Turning on ' + plural(list.length, 'file'),
-    message: (done) => 'Turned on ' + fileNames(done) + '.' + (done.some((a) => a.pinsRestored) ? ' The pinned copies work again.' : ''),
+    message: (done) => 'Turned on ' + fileNames(done) + '.' + (done.some((a) => a.pinsRestored) ? ' The review links and saved copies work again.' : ''),
   });
 }
 

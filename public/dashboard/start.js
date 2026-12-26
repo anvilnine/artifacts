@@ -4,7 +4,6 @@
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const REPO = 'https://github.com/anvilnine/artifacts';
 const hosted = () => !!(S.cfg && S.cfg.hosted);
-const longDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 const mbText = (bytes) => { const mb = bytes / 1048576; return (mb >= 10 ? Math.round(mb) : mb.toFixed(1)) + ' MB'; };
 const sentence = (text) => String(text || '').replace(/^./, (c) => c.toUpperCase()).replace(/([^.!?])$/, '$1.');
 
@@ -549,17 +548,7 @@ async function finishRun() {
     }
     if (job.warn) job.el.insertAdjacentHTML('beforeend', `<p class="err" role="alert">${esc(job.warn)}</p>`);
   }
-  // Several files share one place for the two lines, under the last of them.
-  if (RUN.jobs.length > 1) {
-    qs('#tickets > .result-links')?.remove();
-    const asked = done.filter((j) => !j.problem && !j.replaced).map((j) => bySlug(j.slug)).find((a) => a && canAsk(a));
-    if (asked) {
-      const said = document.createElement('div');
-      said.className = 'result-links';
-      $('tickets').append(said);
-      sayLinks(said, asked);
-    }
-  }
+  saySeveral();
   const every = (key) => failed.every((j) => j[key]);
   const waiting = failed.filter((j) => j.signedOut && !j.unsure).length;
   const chooses = failed.filter((j) => j.waits).length;
@@ -650,12 +639,19 @@ function readyToast(text, label, act, failed) {
 function shareUrlFor(a, minted) {
   return a.visibility === 'private' && minted ? minted : canonicalLink(a);
 }
-function whoLine(a, url) {
+// `many` when it is said of more than one link.
+function whoLine(a, url, many = canAsk(a)) {
   const file = a.expiresAt ? Date.parse(a.expiresAt) : NaN;
-  const fileEnds = Number.isFinite(file) ? ' The file ends on ' + longDate.format(file) + '.' : '';
+  const fileEnds = Number.isFinite(file) ? ' The file ends on ' + linkDay(file) + '.' : '';
+  const link = many ? 'one of these links' : 'this link';
+  // With two links there is no one end to say here: each link says its own, beside its button.
+  if (canAsk(a)) {
+    if (a.visibility === 'password') return 'People with the live link also need the password. Send it separately.';
+    return 'Anyone with ' + link + ' can open it' + (a.visibility === 'private' ? ', also if it is forwarded.' : '.');
+  }
   if (a.visibility === 'private') {
     const ends = [keyExpiry(url), file].filter(Number.isFinite);
-    return 'Anyone with this link can open it, also if it is forwarded.' + (ends.length ? ' Links you copy today end on ' + longDate.format(Math.min(...ends)) + '.' : '');
+    return 'Anyone with ' + link + ' can open it, also if it is forwarded.' + (ends.length ? ' Links you copy today end on ' + linkDay(Math.min(...ends)) + '.' : '');
   }
   if (a.visibility === 'password') return 'People with the link also need the password. Send it separately.' + fileEnds;
   return 'Anyone with the link can open it.' + fileEnds;
@@ -759,28 +755,26 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
   const here = onlyHere(url), ask = canAsk(a);
   const moment = reduced() ? '' : opts.moment || '';
   el.className = 'result' + (moment ? ' moment-' + moment : '');
+  const copyButton = `<button class="btn btn-blue" type="button" data-tcopy>${ic('copy')}${liveWords(a, url)}</button>`;
+  const shareButton = navigator.share && TOUCH ? `<button class="btn" type="button" data-tshare>${ic('share')}${shareWords(a)}</button>` : '';
+  const bothButton = opts.password && a.visibility === 'password' ? `<button class="btn result-both" type="button" data-tboth>${ic('key')}Copy link and password</button>` : '';
   // The dialog's title already says that the link is the same. Links left behind say what to send instead.
   el.innerHTML = `<div class="stage"><div class="page"><div class="pv" aria-hidden="true">${miniature(a)}</div></div>${moment === 'first' ? `<div class="stage-kiln">${kilnSvg('fed')}</div>` : ''}</div>
     <div class="result-name"><p class="result-title" dir="auto">${esc(titleOf(a))}</p><p class="result-file">${esc(fileName(a))}</p></div>
-    ${opts.stays ? '' : `<div class="result-acts">
-      <button class="btn btn-blue" type="button" data-tcopy>${ic('copy')}${liveWords(a, url)}</button>
-      ${ask ? `<button class="btn" type="button" data-tanswer>${ic('note')}${REVIEW_WORDS}</button>` : ''}
-      ${navigator.share && TOUCH ? `<button class="btn" type="button" data-tshare>${ic('share')}Share</button>` : ''}
-      ${opts.password && a.visibility === 'password' ? `<button class="btn result-both" type="button" data-tboth>${ic('key')}Copy link and password</button>` : ''}
-    </div>`}
+    ${opts.stays ? '' : `${ask ? `<div class="result-links">${linkPairs(a, { url, live: copyButton + shareButton, review: `<button class="btn" type="button" data-tanswer>${ic('note')}${REVIEW_WORDS}</button>` })}</div>` : ''}<div class="result-acts">${ask ? bothButton : copyButton + shareButton + bothButton}</div>`}
     <p class="result-who">${esc(whoLine(a, url))}</p>
-    <p class="result-change"><a data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open</a><span aria-hidden="true"> ·&nbsp;</span><a href="#a/${encodeURIComponent(a.slug)}" data-close>Change who can open it</a></p>
+    <p class="result-change"><a data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open</a><span aria-hidden="true">&nbsp;·&nbsp;</span><a href="#a/${encodeURIComponent(a.slug)}" data-close>Change who can open it</a></p>
     ${here ? reachNote(here) : ''}`;
   const copy = qs('[data-tcopy]', el);
   if (copy) copy.addEventListener('click', () => { ready.then(noteCopied); copyInto(copy, ready, liveWords(a, url), () => copyMessage(a, url)).then((ok) => { if (ok) offerFirst(a, url); }); });
-  if (ask && !opts.stays) {
-    const said = document.createElement('div');
-    said.className = 'result-links';
-    qs('.result-acts', el).after(said);
-    sayLinks(said, a);
-  }
+  if (ask && !opts.stays) followReview(el, a);
   if (opts.stays) qs('.result-name', el).after(leftLinks(a, opts.stays));
-  ready.then(() => { if (el.isConnected) qs('.result-who', el).textContent = whoLine(a, url); });
+  ready.then(() => {
+    if (!el.isConnected) return;
+    qs('.result-who', el).textContent = whoLine(a, url);
+    const live = qs('[data-live-says]', el);
+    if (live && !opts.stays) live.textContent = liveSays(a, url);
+  });
   const answer = qs('[data-tanswer]', el);
   if (answer) answer.addEventListener('click', () => askForAnswer(bySlug(a.slug) || a, answer));
   openWithKey(qs('[data-topen]', el), a);
@@ -796,8 +790,13 @@ function fillRow(el, a, mintedUrl, replaced, stays) {
   let url = shareUrlFor(a, mintedUrl);
   const ready = lasting(a, url).then((u) => (el.dataset.url = url = u));
   el.className = 'slip done';
+  // A file whose earlier links stay behind says its two links in its own block.
+  el.says = () => {
+    const two = canAsk(a) && !stays, at = two && liveEnd(a, url);
+    return { who: whoLine(a, url, true), two, live: at ? linkDay(at) : '', review: two ? linkDay(REVIEW_ENDS.get(a.slug) || reviewEnds(a)) : '' };
+  };
   el.innerHTML = `<p class="result-title" dir="auto">${esc(titleOf(a))}</p><p class="fname">${esc(fileName(a))}${replaced ? ' ·\u00a0new version, same link' : ''}</p>
-    <p class="result-who">${esc(whoLine(a, url))}</p>
+    <p class="result-who" hidden></p>
     <div class="slip-acts">${stays ? '' : `<button class="btn sm" type="button" data-tcopy>${liveWords(a, url)}</button>${canAsk(a) ? `<button class="btn sm btn-ghost" type="button" data-tanswer>${REVIEW_WORDS}</button>` : ''}`}<a class="btn sm btn-ghost" data-topen href="${esc(needsKey(a) ? url : canonicalLink(a))}" target="_blank" rel="noopener noreferrer">Open</a></div>`;
   el.dataset.url = url;
   if (stays) qs('.slip-acts', el).before(leftLinks(a, stays));
@@ -806,6 +805,24 @@ function fillRow(el, a, mintedUrl, replaced, stays) {
   const answer = qs('[data-tanswer]', el);
   if (answer) answer.addEventListener('click', () => askForAnswer(bySlug(a.slug) || a, answer));
   openWithKey(qs('[data-topen]', el), a);
+  ready.then(() => { if (el.isConnected) saySeveral(); });
+  // A file that was here before may already have a review link for this version, with its own end.
+  if (replaced && canAsk(a) && !stays) lookReviewEnds(a, () => saySeveral());
+}
+function saySeveral() {
+  qs('#tickets > .result-shared')?.remove();
+  const rows = qsa('#tickets > .slip.done').filter((el) => el.says);
+  if (!rows.length) return;
+  const facts = rows.map((el) => el.says()), { all, each } = severalSays(facts);
+  rows.forEach((el, i) => {
+    const line = qs('.result-who', el);
+    line.textContent = each[i];
+    line.hidden = !each[i];
+  });
+  const box = document.createElement('div');
+  box.className = 'result-shared';
+  box.innerHTML = all.map((words) => `<p>${esc(words)}</p>`).join('') + (facts.some((f) => f.two) ? hearsLine() : '');
+  if (box.innerHTML) $('tickets').append(box);
 }
 // A published page that cannot be shown: what is wrong, and the way to put it right.
 function fillBroken(el, a, mintedUrl, problem, alone) {

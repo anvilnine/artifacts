@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Publish a picture.** PNG, JPEG, WebP and GIF are a format of their own, `image`, up to 7 MB: drop, choose or paste one, or send it through the API, CLI and MCP. A visitor sees the whole picture, and one tap shows it at full size. It has review links with answers, versions, and a field for what it shows. SVG is not taken. A server with `ALLOWED_TYPES` set takes pictures only once `image` is in the list. [Pictures](docs/formats.md#pictures).
-- **A photo published on its own does not tell where it was taken.** The location in a JPEG, PNG or WebP is removed at upload, without encoding the picture again, and the answer says so.
+- **A photo published on its own does not tell where it was taken.** The location in a JPEG, PNG or WebP is removed at upload, with the camera maker's notes, without encoding the picture again, and the answer says so.
 - **Hear about an answer.** Set `EVENTS_URL` and the server sends a `POST` there when a client answers, with no title, link, name or words in it. Off when unset. [How to set it up](docs/configuration.md#events). Opening `#answers` while one new answer waits now opens that file.
 - **Two links, said clearly.** A file has **Copy live link** (was Copy link) and **Copy review link** (was Ask for an answer), also in the result of a publish, in a card's menu and in the command palette. The lines under the two buttons say what each gives: the latest version with no answers, or this version with answers until a date. A password file asks first, because a review link opens without the password.
 - **A client keeps their answer.** After sending, **Copy my answer** copies the title, the date of the version, the decision and the note, with no address in it. The client is told who can read the answer and that it does not replace a signature, and the owner is told beside a yes to get one if they need it.
@@ -11,9 +11,18 @@
 - What a client or a tester reads shows dates as March 17, 2027.
 - In a hosted copy, the words about keys no longer mention a password, and the link to help is called **Common questions**.
 - A hosted copy opens light or dark as the service it came from did, until the owner chooses in the dashboard. See [sign-in from another service](docs/auth.md#sign-in-from-another-service).
+- **Each link says its own end.** **Share** is now **Share live link** and stands with the live link. Under each button: what the link gives and until when. A date less than 300 days away has no year. Several files published at once say what they share once, and each row only what differs.
+- **One name for the review link.** The section on a file's page is **Review links and saved copies**, and no screen says "pinned link". The API and the docs still say pin.
+- **The client is asked what they think.** Beside the answer button: "What do you think?" and until which day, with the hour when the link ends before 6 PM where the client is. The version and the hour are behind the three dots. A link that takes no answers is called **Saved copy**.
+- The answer sheet asks "Add a note (optional)" after **Looks good** and "What should change?" after **Needs changes**. The sheet that drops into the fire after a yes has a tick on it.
+- On a phone the title of the file stands below **Answers**, and the hint about a signature is said once.
+- On a server that does not take pictures, a picture that is refused says what to do: save it as a PDF.
 
 ## 1.10.0
 
+- **Older phones can open and answer.** In Safari 15.4, Chrome 100 and Firefox 100 the menu stays shut until pressed, an answer is sent, a send that fails offers **Copy my answer**, and React pages and pinned copies draw.
+- **Mermaid 11.17.2.** The diagrams in Markdown pages use the version with the published security fixes. Older phones get 10.9.8, which has them too.
+- **A newer browser, said in words.** Before Safari 16.4 the dashboard says it needs a newer browser instead of staying grey, and signing in on Firefox 97 no longer reports a lost connection.
 - **Small phone layout fixes.** A list row and the end date on a card are no longer cut, the Copy and result buttons stay on one line, lines in a text box no longer touch, a long dialog keeps its title and close button in view, the tab strip shows that it goes on, and the bpmn.io mark can be read in the dark.
 
 ### Before you upgrade

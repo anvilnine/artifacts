@@ -1,7 +1,6 @@
 <div class="pinrow{{ASK_CLASS}}" id="pinrow">
   <p class="pinline">
-    <strong>Pinned copy</strong>
-    <span>The version from <time id="pinDate" datetime="{{SAVED_ISO}}">{{SAVED_DATE}}</time>, kept as it was. Open until <time id="pinEnd" datetime="{{ENDS_ISO}}">{{ENDS_AT}}</time>.</span>
+    {{SAYS}}
     <span class="answered" id="answered" hidden>Your answer was sent.</span>
   </p>{{ASK_BUTTON}}
 </div>
@@ -26,7 +25,7 @@
     min-height: 40px; padding: var(--s2) var(--s3) var(--s2) var(--s4);
     background: var(--paper); border-bottom: 1px solid var(--hair);
   }
-  .pinline { flex: 1 1 11rem; min-width: 0; margin: 0; color: var(--muted); font-size: .8125rem; line-height: 1.45; }
+  .pinline { flex: 1 1 11rem; min-width: 0; margin: 0; color: var(--muted); font-size: .875rem; line-height: 1.45; }
   .pinline strong { color: var(--ink); font-weight: 600; margin-right: var(--s2); }
   .pinline time { white-space: nowrap; }
   .pinline .answered { display: block; color: var(--ink); font-weight: 600; }
@@ -35,8 +34,8 @@
   /* On a phone the answer is one press from the thumb: its own row at the bottom. */
   @media (max-width: 699px) {
     .pinrow.ask { order: 9; border-bottom: 0; border-top: 1px solid var(--hair); padding: var(--s2) var(--s2) max(var(--s2), env(safe-area-inset-bottom)) var(--s3); }
-    .pinrow.ask .pinline { flex-basis: 9rem; font-size: .75rem; }
-    .pinrow.ask .pinline strong { display: block; font-size: .8125rem; }
+    .pinrow.ask .pinline { flex-basis: 9rem; }
+    .pinrow.ask .pinline strong { display: block; }
     body.answering .pinrow.ask { display: none; }
   }
 
@@ -51,16 +50,25 @@
 <script>
 (() => {
   // The dates in the reader's own time zone, before the page is first drawn.
+  // Where the reader can answer, the exact version and hour are in the menu behind the three dots.
   const time = document.getElementById('pinDate');
   const saved = new Date(time.dateTime);
   if (!Number.isNaN(saved.getTime())) {
     time.textContent = saved.toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' });
     time.title = 'Saved ' + saved.toLocaleString('en-US', { month: 'long', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   }
+  // A day alone promises the whole of it, so a link that ends before 6 PM here says the hour too.
+  const answerBy = (at) => {
+    const day = at.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+    const words = at.getHours() < 18 ? [day, at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })] : [day];
+    return words.map((w) => w.replace(/\s/g, '\u00a0')).join(', ');
+  };
   const until = document.getElementById('pinEnd');
   const cutoff = new Date(until.dateTime);
   if (!Number.isNaN(cutoff.getTime())) {
     until.textContent = cutoff.toLocaleString('en-US', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' });
+    const day = document.getElementById('pinDay');
+    if (day) day.textContent = answerBy(cutoff);
   }
 
   let checking = false, ended = false;

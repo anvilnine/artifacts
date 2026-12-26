@@ -131,12 +131,13 @@ function offerTypes() {
   const said = names.join(', ');
   $('typeHint').textContent = said.charAt(0).toUpperCase() + said.slice(1) + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (mb <= 7 ? '.' : offers('image') ? ', 7 MB for a PDF or a picture.' : offers('pdf') ? ', 7 MB for a PDF.' : '.') : '');
 }
-// What a picture is told where it cannot go up, and what an SVG is told, or ''.
+// What a picture that cannot go up as it is gets told, or ''. A server without pictures says so for
+// every kind of them, and one with pictures says what to do with the two kinds it does not take.
 function pictureRefusal(file) {
   const ext = extOf(file.name);
+  if (!offers('image')) return /^(png|jpe?g|gif|webp|svg|heic|heif|avif|bmp|tiff?)$/.test(ext) && offers('pdf') ? 'Dropkiln can’t publish a picture on its own yet. Save it as a PDF and choose that.' : '';
   if (ext === 'svg') return 'An SVG can carry scripts, so it is not taken on its own. Put it in a page.';
-  if (TYPE_BY_EXT[ext] === 'image' && !offers('image')) return 'Dropkiln can’t publish a picture on its own yet. Save it as a PDF and choose that.';
-  if ((ext === 'heic' || ext === 'heif') && offers('image')) return 'Save this photo as a JPEG and choose that.';
+  if (ext === 'heic' || ext === 'heif') return 'Save this photo as a JPEG and choose that.';
   return '';
 }
 // Why a chosen file cannot go up, in a line that fits beside its name, or ''.
@@ -696,7 +697,7 @@ async function liveFile(a) {
   box.dataset.links = copies;
   box.innerHTML = `<div class="shot">${pagePicture(a, 'Picture of ' + titleOf(a))}</div>
     <dl><dt>Project</dt><dd>${esc(a.project ? pathLabel(a.project) : 'No project')}</dd>
-    <dt>Who has it</dt><dd>${esc(who + (copies ? ', and ' + plural(copies, 'pinned copy', 'pinned copies') : ''))}</dd>
+    <dt>Who has it</dt><dd>${esc(who + (copies ? ', and ' + plural(copies, 'review link or saved copy', 'review links and saved copies') : ''))}</dd>
     <dt>Last changed</dt><dd>${esc(fmtFull(a.updatedAt))}</dd></dl>`;
   wirePreviews(box);
   return box;
