@@ -3200,6 +3200,11 @@ const ARTIFACT_CSP = [
   "img-src * data: blob:",
 ].join(' ');
 
+// For a pinned copy that runs apart. Safari before 16 matches 'self' against the page's own origin, which
+// a sandbox leaves empty, so the copy could load nothing from this server. The address is named too.
+const ARTIFACT_ORIGIN = URL.canParse(ARTIFACT_URL) ? new URL(ARTIFACT_URL).origin : ARTIFACT_URL;
+const APART_CSP = ARTIFACT_CSP.replaceAll("'self'", `'self' ${ARTIFACT_ORIGIN}`);
+
 // Artifact hardening headers, set before any object body is streamed.
 const ARTIFACT_HEADERS = {
   'Content-Security-Policy': ARTIFACT_CSP,
@@ -3501,7 +3506,7 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
       }));
     }
     const apart = runsApart(pin.type) && part === 'view';
-    res.set('Content-Security-Policy', ARTIFACT_CSP + "; frame-ancestors 'self'" + (apart ? `; sandbox ${PIN_SANDBOX}` : ''));
+    res.set('Content-Security-Policy', (apart ? APART_CSP : ARTIFACT_CSP) + "; frame-ancestors 'self'" + (apart ? `; sandbox ${PIN_SANDBOX}` : ''));
     if (part === 'file.pdf' && pin.type === 'pdf') {
       if (wantsPdfDownload(req.query.download)) {
         res.set('Content-Disposition', `attachment; filename="${pdfDownloadName(view)}"`);
