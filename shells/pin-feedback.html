@@ -106,6 +106,7 @@
   const error = $('answerError'), state = $('answerState'), count = $('answerCount'), copy = $('answerCopy');
   const open = $('answerOpen'), sent = $('answerSent'), name = $('answerName');
   const choices = [...form.querySelectorAll('.choice')];
+  const noteLabel = form.querySelector('label[for="answerNote"]');
   const LIMIT = 2000;
   // Kept in this tab until it is sent, so a reload or a phone that drops the page does not lose what was
   // typed. Never longer: other pages on this address could read the name of a client.
@@ -115,7 +116,12 @@
   };
   const stored = (area, key) => { try { return window[area].getItem(key); } catch { return null; } };
   const decision = () => choices.find(c => c.getAttribute('aria-pressed') === 'true')?.dataset.decision || '';
-  const choose = value => choices.forEach(c => c.setAttribute('aria-pressed', String(c.dataset.decision === value)));
+  // The words are asked for by what was chosen.
+  const ASKS = { 'looks-good': 'Add a note (optional)', 'needs-changes': 'What should change?' };
+  const choose = value => {
+    choices.forEach(c => c.setAttribute('aria-pressed', String(c.dataset.decision === value)));
+    noteLabel.textContent = ASKS[value] || 'In your words';
+  };
   let sending = false;
   // What the reader can keep: the work, which version of it, and what they said. No address.
   const receipt = $('receiptCopy');
@@ -260,6 +266,7 @@
         keep();
         const word = choices.find(c => c.dataset.decision === mine.decision)?.textContent.trim();
         $('sentText').textContent = [word, mine.note.trim()].filter(Boolean).join('\n\n');
+        sent.classList.toggle('yes', mine.decision === 'looks-good');
         kept = [form.dataset.title, 'Version of ' + $('pinDate').textContent, word, mine.note.trim()].filter(Boolean).join('\n');
         receipt.textContent = 'Copy my answer';
         $('receiptState').textContent = '';
