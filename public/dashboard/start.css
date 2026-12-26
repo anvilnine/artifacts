@@ -126,6 +126,8 @@ dialog.flare { animation: round-flare var(--moment-first) var(--ease); }
 .welcome { display: flex; max-width: 720px; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); margin-bottom: var(--s4); }
 .welcome h2 { font: var(--t-section); }
 .welcome p { flex: 1; min-width: 0; font: var(--t-body); color: var(--muted); }
+.first-month { display: flex; align-items: center; gap: var(--s2); }
+.first-month .flame { flex: none; width: 16px; height: 16px; }
 .next-strip { max-width: 720px; margin-bottom: var(--s4); padding: var(--s4) var(--s5); border-radius: var(--r-panel); background: var(--paper); box-shadow: inset 0 0 0 1px var(--hair); }
 .next-head { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s2); }
 .next-head h2 { flex: 1; font: var(--t-section); }

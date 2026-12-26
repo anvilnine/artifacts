@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Your first month.** On the first visit a month after the first file, the dashboard says once how many files and answers there were. A server that is already older than 60 days says nothing.
 - **A public picture shows itself in a chat.** A link to a public picture shows the picture in Slack, WhatsApp or iMessage, unless you set a preview address of your own. A large one needs the small copy the dashboard draws, when you publish it there or open its page. A private, password, turned off or ended file shows what it did before.
 
 - **A full or read-only storage says so.** When the storage refuses a change, the API, MCP and CLI answer `507` with the code `storage_refused` instead of "internal server error", and the log has the reason. An S3 store that answers `507` is not asked again for half a minute. [All codes](docs/api.md#errors).

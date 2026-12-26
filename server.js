@@ -64,7 +64,7 @@ import { agentDocsOn, agentPages, BUILT_IN, describedServer, robotsTxt } from '.
 import { createConfigStore } from './lib/config.js';
 import { createConnectRoutes } from './lib/connect-routes.js';
 import { createFeedback, httpUrl } from './lib/feedback.js';
-import { START_MARKS, createStartStore } from './lib/getting-started.js';
+import { START_MARKS, createStartStore, monthCounts, monthDue, tooOld } from './lib/getting-started.js';
 import { fileName, guessArtifactTitle } from './lib/artifact-title.js';
 import { answerEvent, createEvents } from './lib/events.js';
 import { errorBody, refuse } from './lib/error-codes.js';
@@ -5268,6 +5268,27 @@ app.post('/api/feedback', requireSession, jsonFeedback, async (req, res, next) =
   }
 });
 
+// The line about the first month, see lib/getting-started.js. The server's age is judged once, the
+// first time it runs a version that has the line.
+async function settleMonth() {
+  if ((await readStart()).month) return;
+  const records = await listArtifactMetas({ trash: null });
+  await readStart({ month: { never: tooOld([...records, ...auth.keys].map((record) => record.createdAt)) } });
+}
+
+async function monthLine(state) {
+  // What was deleted for good only holds its address, and is not counted.
+  const records = (await listArtifactMetas({ trash: null })).filter((meta) => !heldAddress(meta.trashedAt));
+  const days = monthDue(records, state);
+  if (!days) return undefined;
+  if (!state.month.visit) await readStart({ month: { visit: state.lastVisitAt } });
+  const answers = [];
+  for (const meta of records.filter((record) => record.feedbackCount)) {
+    answers.push(...await readFeedback(storage, meta.slug).catch(() => []));
+  }
+  return monthCounts(records, answers, days);
+}
+
 async function startStatus(req, res, next) {
   try {
     const { hidden, seen } = req.method === 'PUT' ? req.body ?? {} : {};
@@ -5280,9 +5301,12 @@ async function startStatus(req, res, next) {
       }
     }
     const metas = await listArtifactMetas({ own: true });
-    const state = await readStart({ visit: req.method === 'GET', hidden, seen });
+    await settleMonth();
+    const { month, ...state } = await readStart({ visit: req.method === 'GET', hidden, seen });
+    const line = req.method === 'GET' ? await monthLine({ ...state, month }) : undefined;
     res.set('Cache-Control', 'no-store').json({
       ...state,
+      ...(line && { month: line }),
       steps: {
         published: metas.length > 0,
         versioned: metas.some((meta) => versionList(meta).versions.length > 0),
@@ -6378,6 +6402,7 @@ app.use((err, req, res, next) => {
 });
 
 async function cleanTrashAndPins() {
+  await settleMonth().catch((err) => console.error('Could not note the age of this server', err));
   await scanTrashAndPins();
   setTimeout(cleanTrashAndPins, 60 * 60 * 1000).unref();
 }
