@@ -1,6 +1,6 @@
 /* Tokens, type, buttons, fields, menus, dialogs, toasts. Load order: base, shell, library, file, connect, settings. */
 /* Dropkiln "Paper Stack" at app density. Self-hosted brand fonts, served by GET /fonts/:file. */
-@font-face { font-family: 'Bricolage'; src: url('/fonts/bricolage.woff2?v=1') format('woff2'); font-weight: 200 800; font-stretch: 75% 100%; font-display: swap; }
+@font-face { font-family: 'Bricolage'; src: url('/fonts/bricolage.woff2?v=2') format('woff2'); font-weight: 700 800; font-stretch: 75% 100%; font-display: swap; }
 @font-face { font-family: 'Funnel Sans'; src: url('/fonts/funnel-sans-400.woff2?v=1') format('woff2'); font-weight: 400; font-display: swap; }
 @font-face { font-family: 'Funnel Sans'; src: url('/fonts/funnel-sans-600.woff2?v=1') format('woff2'); font-weight: 600; font-display: swap; }
 @font-face { font-family: 'JB Mono'; src: url('/fonts/jbmono-500.woff2?v=1') format('woff2'); font-weight: 500; font-display: swap; }

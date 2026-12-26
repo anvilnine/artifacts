@@ -1217,7 +1217,7 @@ const SAMPLE_PAGE = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>How private links work</title>
 <style>
-@font-face { font-family: 'Bricolage'; src: url('/fonts/bricolage.woff2?v=1') format('woff2'); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: 'Bricolage'; src: url('/fonts/bricolage.woff2?v=2') format('woff2'); font-weight: 700 800; font-display: swap; }
 :root { color-scheme: light dark; --wall: #EDEEF9; --paper: #FFFFFF; --ink: #0C0B15; --muted: #4B4766; --line: #CFCDE3; --blue: #2E16DF; --tint: #E4E0FF; }
 @media (prefers-color-scheme: dark) { :root { --wall: #0C0B15; --paper: #201F37; --ink: #F0EFF7; --muted: #B6B2D2; --line: #3A3760; --blue: #ADA3FF; --tint: #2B2566; } }
 * { box-sizing: border-box; }
