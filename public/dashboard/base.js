@@ -239,11 +239,9 @@ const PICTURE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
 const PICTURE_ACCEPT = [...PICTURE_EXTS.map((e) => '.' + e), 'image/png', 'image/jpeg', 'image/webp', 'image/gif', ...(TOUCH ? [] : ['.heic', '.heif'])];
 const TYPE_BY_EXT = { ...Object.fromEntries(PICTURE_EXTS.map((e) => [e, 'image'])), html: 'html', htm: 'html', jsx: 'jsx', tsx: 'tsx', md: 'md', markdown: 'md', bpmn: 'bpmn', pdf: 'pdf', zip: 'zip', ...Object.fromEntries([...APP_TYPES].map((t) => [t, t])) };
 const AUTO_PREVIEW_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'zip']);
-// The server's PDF cap (PDF_MAX_BYTES in lib/pdf.js). A bigger file never reaches it: base64
-// costs 4 bytes for every 3, so past about 7.5 MB the 10 MB JSON limit answers first, with an
-// error that mentions neither PDFs nor 7 MB.
+// The server's PDF cap (PDF_MAX_BYTES in lib/pdf.js), known here so that a larger file is refused before it goes up.
 const PDF_MAX_BYTES = 7 * 1024 * 1024;
-// Pictures travel the same way, so they have the same cap (IMAGE_MAX_BYTES in lib/image.js).
+// Pictures have the same cap (IMAGE_MAX_BYTES in lib/image.js).
 const IMAGE_MAX_BYTES = PDF_MAX_BYTES;
 // The types whose file is no text: sent as it is and compared byte by byte.
 const isBinary = (type) => type === 'pdf' || type === 'image';
