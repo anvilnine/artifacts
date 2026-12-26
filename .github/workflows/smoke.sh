@@ -2927,6 +2927,31 @@ curl -s -X DELETE "$BASE/api/artifacts/ci-pic" -H "$AUTH" > /dev/null
 rm -rf "$PIC_DIR"
 echo "ok: a review link keeps its picture"
 
+# A public picture is its own preview in a chat. The moment it is not public, nothing about it is said.
+CHAT=$(node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; process.stdout.write(png().toString("base64"))')
+curl -s -X DELETE "$BASE/api/artifacts/ci-chat" -H "$AUTH" > /dev/null
+curl -s -o /dev/null -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "{\"type\":\"image\",\"slug\":\"ci-chat\",\"visibility\":\"public\",\"content\":\"$CHAT\"}"
+page=$(curl -s "$BASE/a/ci-chat")
+printf '%s' "$page" | grepq "og:image\" content=\"$BASE/a/ci-chat/file.png\"" || fail "a public picture is not its own preview"
+printf '%s' "$page" | grepq 'og:image:width" content="4"' || fail "the preview of a picture has no size"
+since=$(curl -s "$BASE/api/artifacts" -H "$AUTH" | node -pe 'JSON.parse(require("fs").readFileSync(0)).find((a) => a.slug === "ci-chat").contentUpdatedAt')
+node --input-type=module -e 'import { png } from "./test/helpers/pictures.js"; process.stdout.write(png({ width: 3, height: 2 }))' |
+  curl -s -o /dev/null -X PUT "$BASE/api/artifacts/ci-chat/preview?drawn=$since" -H "$AUTH" -H "Content-Type: image/png" --data-binary @-
+curl -s "$BASE/a/ci-chat" | grepq "og:image\" content=\"$BASE/a/ci-chat/card.png?at=" || fail "the small copy of a public picture is not its preview"
+expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-chat/card.png")" "the small copy of a public picture"
+curl -s -o /dev/null -X PATCH "$BASE/api/artifacts/ci-chat" -H "$AUTH" -H "$JSON" -d '{"visibility":"password","password":"chat-password"}'
+expect_code 404 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-chat/card.png")" "the small copy of a picture with a password"
+curl -s "$BASE/a/ci-chat" | grepq 'og:image' && fail "a password page shows the picture to a chat"
+link=$(curl -s -X PATCH "$BASE/api/artifacts/ci-chat" -H "$AUTH" -H "$JSON" -d '{"visibility":"private"}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).url')
+CHAT_JAR=$(mktemp)
+private=$(curl -s -L -c "$CHAT_JAR" -b "$CHAT_JAR" "$link")
+printf '%s' "$private" | grepq 'og:title' || fail "the private page did not open with its link"
+printf '%s' "$private" | grepq 'og:image' && fail "a private page shows the picture to a chat"
+rm "$CHAT_JAR"
+expect_code 404 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/a/ci-chat/card.png")" "the small copy of a private picture"
+curl -s -X DELETE "$BASE/api/artifacts/ci-chat" -H "$AUTH" > /dev/null
+echo "ok: only a public picture shows itself in a chat"
+
 # --- app builds: an apk uploads raw, gets an install page, and downloads byte for byte ---
 # The fixture is a real aapt2 build (test/fixtures/app/build.sh). The private install-token
 # flow needs an https BASE_URL for the Install button, so it is covered by

@@ -761,6 +761,12 @@ string, from the row menu in the dashboard ("Descriptionâ€¦" and "Preview imageâ
 With a product name set, the preview names it as the sender, and it is the description when the
 file has none. A password page's preview names the sender and never the file.
 
+A **public picture** is its own preview when you set no `ogImage`: the small copy the dashboard drew of it
+(at `/a/{slug}/card.jpg`), or else the file itself while it is under 300 KB and at most 8 megapixels. With
+neither, the preview has no picture of it, as before. The tags give its width, height, type and what it shows.
+A private, password, turned off or ended picture is never named, and `card` answers `404` for it. A picture
+that stops being public stops at once on this server. A chat app can keep the copy it already fetched.
+
 The tags land in the pages the server builds per request:
 
 - The **viewer frame**, which is what a top-level visit to `/a/<slug>` gets while frames are on.

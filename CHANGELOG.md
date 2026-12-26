@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A public picture shows itself in a chat.** A link to a public picture shows the picture in Slack, WhatsApp or iMessage, unless you set a preview address of your own. A large one needs the small copy the dashboard draws, when you publish it there or open its page. A private, password, turned off or ended file shows what it did before.
+
 - **A full or read-only storage says so.** When the storage refuses a change, the API, MCP and CLI answer `507` with the code `storage_refused` instead of "internal server error", and the log has the reason. An S3 store that answers `507` is not asked again for half a minute. [All codes](docs/api.md#errors).
 - **Publish a picture.** PNG, JPEG, WebP and GIF are a format of their own, `image`, up to 7 MB: drop, choose or paste one, or send it through the API, CLI and MCP. A visitor sees the whole picture, and one tap shows it at full size. It has review links with answers, versions, and a field for what it shows. SVG is not taken. A server with `ALLOWED_TYPES` set takes pictures only once `image` is in the list. [Pictures](docs/formats.md#pictures).
 - **A photo published on its own does not tell where it was taken.** The location in a JPEG, PNG or WebP is removed at upload, with the camera maker's notes, without encoding the picture again, and the answer says so.
