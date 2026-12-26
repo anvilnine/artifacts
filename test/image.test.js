@@ -76,7 +76,7 @@ test('where a photo was taken is taken out, and its turn and copyright stay', ()
   // The WebP header stops saying there is XMP once there is none.
   assert.equal(prepareImage(webpExif).bytes[20], 0x08);
   const clean = jpeg({ extra: [exifSegment(exif({ gps: false }))] });
-  assert.deepEqual(prepareImage(clean), { bytes: clean, kind: 'jpg', width: 4, height: 3, removedLocation: false });
+  assert.deepEqual(prepareImage(clean), { bytes: clean, kind: 'jpg', width: 4, height: 3, removedLocation: false, turned: true });
 });
 
 test('a small file cannot make the server unpack or walk without end', () => {

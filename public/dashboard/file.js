@@ -1208,8 +1208,15 @@ async function newVersion(a, dropped, to, asked, compare, check) {
   const guard = app ? guardBox('', false) : null;
   if (guard) qs('.kept', box).before(guard.el);
   if (zip) qs('.kept', box).before(notKeptBox(a));
-  let file = null;
+  let file = null, pick = 0;
   const take = (next) => {
+    const mine = ++pick; // a later choice wins over a photo still being read
+    if (next && needsJpeg(next)) {
+      file = null;
+      picked.hidden = false;
+      picked.textContent = 'Reading the photo…';
+      return void readyPictures([next]).then(([ready]) => { if (mine === pick) take(ready); });
+    }
     file = next || null;
     picked.hidden = !file;
     picked.textContent = file ? file.name + ' ·\u00a0' + bytesText(file.size) : '';
@@ -1365,7 +1372,8 @@ async function newVersion(a, dropped, to, asked, compare, check) {
   // after the result has taken it.
   if (asked) opener.delete($('dAsk'));
   const said = result.found ? 'Your version is live.' : app ? 'New build' + (result.data.app && result.data.app.version ? ' ' + result.data.app.version : '') + ' is live at the same link.' : 'New version is live at the same link.';
-  await published(result.data.slug || a.slug, said, result.warn, result.data, asked, result.found);
+  const note = [file?.said, result.data.note].filter(Boolean).join(' ');
+  await published(result.data.slug || a.slug, said, result.warn, { ...result.data, note }, asked, result.found);
   return true;
 }
 // After the content changed: say so where it happened, and offer what comes next. A page that cannot

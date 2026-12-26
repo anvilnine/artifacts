@@ -1268,6 +1268,7 @@ async function send(specs) {
 function publish({ files, text }) {
   const blocked = publishBlock();
   if (blocked) return toast(blocked, { error: true });
+  if (files?.some(needsJpeg)) return void readyPictures(files).then((ready) => publish({ files: ready, text }));
   let chosen = files;
   const kind = () => detectType(text || '') || 'md';
   const wrap = node('<div class="pal-src"><div class="pal-files"></div><label class="btn sm"><input class="sr" type="file" multiple><span></span></label></div>');
@@ -1277,7 +1278,7 @@ function publish({ files, text }) {
     qs('.pal-files', wrap).innerHTML = (chosen || []).map((f) => `<p>${ic('files')}<b>${esc(f.name)}</b><span>${f.size > 1048576 ? (f.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1024)) + ' KB'}</span></p>`).join('');
     qs('label span', wrap).textContent = chosen ? 'Choose others' : 'Choose files';
   };
-  picker.onchange = () => { if (picker.files.length) { chosen = [...picker.files]; drawFiles(); picker.form.dispatchEvent(new Event('input')); } };
+  picker.onchange = async () => { if (picker.files.length) { chosen = await readyPictures([...picker.files]); drawFiles(); picker.form?.dispatchEvent(new Event('input')); } };
   drawFiles();
   const byText = () => !chosen;
   push(form({

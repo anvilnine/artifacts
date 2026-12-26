@@ -64,7 +64,7 @@ import { agentDocsOn, agentPages, BUILT_IN, describedServer, robotsTxt } from '.
 import { createConfigStore } from './lib/config.js';
 import { createConnectRoutes } from './lib/connect-routes.js';
 import { createFeedback, httpUrl } from './lib/feedback.js';
-import { START_MARKS, createStartStore } from './lib/getting-started.js';
+import { START_MARKS, createStartStore, monthCounts, monthDue, tooOld } from './lib/getting-started.js';
 import { fileName, guessArtifactTitle } from './lib/artifact-title.js';
 import { answerEvent, createEvents } from './lib/events.js';
 import { errorBody, refuse } from './lib/error-codes.js';
@@ -127,7 +127,7 @@ import {
 import { CONTROLS_CSS, KILN_CSS, KILN_SVG, PAPER_CSS, noticeCss, tokenCss } from './lib/page-style.js';
 import { PIN_SANDBOX, runsApart, withStorageShim } from './lib/pin-frame.js';
 import {
-  dropIfRefused, escapeHtml, parseDescription, parseOgImage, socialTags,
+  chatPicture, dropIfRefused, escapeHtml, parseDescription, parseOgImage, socialTags,
 } from './lib/social.js';
 import { atOrUnder, createProjectRegistry, createProjects, parseProject, rewritePrefix } from './lib/projects.js';
 
@@ -571,7 +571,8 @@ const MD_SIZE_PX  = { small: '15px', normal: '16px', large: '18px' };
 // Preview tags for the pages the server builds, with the sender's name and logo when set.
 // A pinned copy names no address: the one it could name is the live file's.
 function pageSocial(meta, branding = config.current.branding) {
-  return socialTags(meta, meta.pinned ? '' : canonicalUrl(meta), socialBranding(branding, ARTIFACT_URL));
+  const picture = chatPicture(meta);
+  return socialTags(meta, meta.pinned ? '' : canonicalUrl(meta), socialBranding(branding, ARTIFACT_URL), picture && { ...picture, url: `${ARTIFACT_URL}${picture.path}` });
 }
 
 // The script that tells a returning reader about a newer draft. `revision` is the content on the
@@ -1892,8 +1893,8 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   if (type !== 'pdf') delete meta.pdf;
   else if (pdf !== undefined) meta.pdf = pdfSettingsForMeta(parsePdfSettings(pdf, pdfSettings(existing)));
   if (picture) {
-    const { kind, width, height } = picture;
-    meta.image = { kind, width, height, bytes: body.length };
+    const { kind, width, height, turned } = picture;
+    meta.image = { kind, width, height, bytes: body.length, ...(turned && { turned }) };
     // The words about the old picture are kept for the new one, so whoever sends it is told.
     if (existing?.type === 'image' && meta.alt) note = [note, altStayedNote(meta.alt)].filter(Boolean).join(' ');
   } else {
@@ -4066,6 +4067,14 @@ app.get('/a/:slug/*', zipSites.track, async (req, res) => {
     return serveObject(req, res, `${slug}/source.pdf`, meta);
   }
   if (meta.type === 'image') {
+    // The small copy a chat app fetches. It is there only while the page's own tags name it.
+    const card = /^card\.(png|jpg|webp)$/.exec(req.params[0]);
+    if (card) {
+      const preview = chatPicture(meta)?.card && cleanPreview(meta.preview);
+      if (!preview || card[1] !== PREVIEW_TYPES[preview.type]) return notFound(res);
+      const small = await storage.getBuffer(previewKey(slug, preview.type));
+      return small ? sendPicture(req, res, meta, small) : notFound(res);
+    }
     const bytes = await readSource(storage, meta).catch(() => null);
     if (!bytes || req.params[0] !== `file.${imageKind(bytes)}`) return notFound(res);
     // The page names the draft it is about, so it never shows one file under another file's label.
@@ -4868,13 +4877,13 @@ async function dropPreviewObject(slug, type) {
 // automatic render back off when the record changed under it (an upload landed, the type moved).
 // `renderedAt` is the meta.updatedAt the render started from: when the record moved on while the
 // browser ran, the new picture is stored but stays stale, since a newer render is queued.
-async function writePreview(slug, bytes, type, source, keep = () => true, renderedAt = undefined) {
+async function writePreview(slug, bytes, type, source, keep = () => true, renderedAt = undefined, shape = undefined) {
   const meta = await readToChange(slug);
   if (!meta) throw missingArtifact(slug);
   if (!keep(meta)) return null;
   const old = cleanPreview(meta.preview);
   await storage.put(previewKey(slug, type), bytes, { contentType: type });
-  meta.preview = { type, size: bytes.length, updatedAt: new Date().toISOString(), source };
+  meta.preview = { type, size: bytes.length, updatedAt: new Date().toISOString(), source, ...shape };
   if (renderedAt !== undefined && renderedAt !== meta.updatedAt) meta.preview.stale = true;
   await storage.put(`${slug}/meta.json`, JSON.stringify(meta, null, 2), { contentType: 'application/json' });
   if (old && old.type !== type) await dropPreviewObject(slug, old.type);
@@ -5006,7 +5015,7 @@ app.put('/api/artifacts/:slug/preview', requireAuth('publish'), accepts(), previ
       throw new ApiError(400, `the body is ${sniffed} but was sent as ${declared}`);
     }
     // The same walk as a published picture: no more than 100 megapixels, no location, nothing after it.
-    const { bytes } = prepareImage(req.body, 'This preview');
+    const { bytes, width, height } = prepareImage(req.body, 'This preview');
     // `?drawn=` is the small copy of a picture that a browser drew, with the time its content arrived.
     // It goes with that content, as an automatic preview does, and never replaces one a person chose.
     const { drawn } = req.query;
@@ -5014,7 +5023,7 @@ app.put('/api/artifacts/:slug/preview', requireAuth('publish'), accepts(), previ
     const fits = drawn === undefined ? undefined
       : (meta) => meta.type === 'image' && contentUpdatedAt(meta) === drawn && meta.preview?.source !== 'upload';
     const preview = await withMetaChain(slug, () =>
-      limits.write({ bytes: bytes.length, record: 200 }, () => writePreview(slug, bytes, sniffed, source, fits)));
+      limits.write({ bytes: bytes.length, record: 200 }, () => writePreview(slug, bytes, sniffed, source, fits, undefined, { width, height })));
     res.json({ slug, preview });
   } catch (err) {
     next(err);
@@ -5259,6 +5268,28 @@ app.post('/api/feedback', requireSession, jsonFeedback, async (req, res, next) =
   }
 });
 
+// The line about the first month, see lib/getting-started.js. The server's age is judged once, the
+// first time it runs a version that has the line.
+async function settleMonth(rows) {
+  if ((await readStart()).month) return;
+  const records = await listArtifactMetas({ trash: null }, rows);
+  await readStart({ month: { never: tooOld([...records, ...auth.keys].map((record) => record.createdAt)) } });
+}
+
+async function monthLine(state, rows) {
+  if (state.month.never || state.seen.includes('month')) return undefined;
+  // What was deleted for good only holds its address, and is not counted.
+  const records = (await listArtifactMetas({ trash: null }, rows)).filter((meta) => !heldAddress(meta.trashedAt));
+  const days = monthDue(records, state);
+  if (!days) return undefined;
+  if (!state.month.visit) await readStart({ month: { visit: state.lastVisitAt } });
+  const answers = [];
+  for (const meta of records.filter((record) => record.feedbackCount)) {
+    answers.push(...await readFeedback(storage, meta.slug).catch(() => []));
+  }
+  return monthCounts(records, answers, days);
+}
+
 async function startStatus(req, res, next) {
   try {
     const { hidden, seen } = req.method === 'PUT' ? req.body ?? {} : {};
@@ -5270,10 +5301,15 @@ async function startStatus(req, res, next) {
         throw new ApiError(400, 'Send hidden as true or false.');
       }
     }
-    const metas = await listArtifactMetas({ own: true });
-    const state = await readStart({ visit: req.method === 'GET', hidden, seen });
+    // The records are read once for both lists: in a store such as S3 each one is a request.
+    const rows = await limits.records();
+    const metas = await listArtifactMetas({ own: true }, rows);
+    await settleMonth(rows);
+    const { month, ...state } = await readStart({ visit: req.method === 'GET', hidden, seen });
+    const line = req.method === 'GET' ? await monthLine({ ...state, month }, rows) : undefined;
     res.set('Cache-Control', 'no-store').json({
       ...state,
+      ...(line && { month: line }),
       steps: {
         published: metas.length > 0,
         versioned: metas.some((meta) => versionList(meta).versions.length > 0),
@@ -6369,6 +6405,7 @@ app.use((err, req, res, next) => {
 });
 
 async function cleanTrashAndPins() {
+  await settleMonth().catch((err) => console.error('Could not note the age of this server', err));
   await scanTrashAndPins();
   setTimeout(cleanTrashAndPins, 60 * 60 * 1000).unref();
 }
