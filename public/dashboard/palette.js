@@ -327,7 +327,7 @@ function drawFoot() {
 }
 
 // ---- keys ----
-input.addEventListener('input', () => { nav = false; peek = false; draw(); });
+input.addEventListener('input', () => { holdPreviews(); nav = false; peek = false; draw(); });
 main.addEventListener('keydown', (e) => {
   if (e.isComposing || !stack.length || top().body || ![input, heading, list].includes(e.target)) return;
   const plain = !e.metaKey && !e.ctrlKey && !e.altKey;

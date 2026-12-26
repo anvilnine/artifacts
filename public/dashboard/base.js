@@ -26,6 +26,8 @@ const csrfHeader = () => ({ 'X-Artifacts-Csrf': CSRF });
 AbortSignal.timeout ||= (ms) => { const stop = new AbortController(); setTimeout(() => stop.abort(), ms); return stop.signal; };
 
 const READ_WAIT = 45000;
+// Requests of the person's that are out. The card previews wait for none (library.js).
+let lineBusy = 0;
 // The one sentence for a request that got no answer. An upload has its own: it may have arrived.
 const NO_CONNECTION = 'No connection. Nothing was changed. Try again.';
 const UNCONFIRMED = 'We could not confirm the upload.';
@@ -46,6 +48,7 @@ async function api(method, url, body, opts) {
   // A read that never answers says so in the end. A change is left alone: giving up on it would
   // not stop it.
   if (method === 'GET') init.signal = AbortSignal.timeout(READ_WAIT);
+  lineBusy++;
   try {
     const res = await fetch(url, init);
     let data = {};
@@ -58,6 +61,8 @@ async function api(method, url, body, opts) {
     return { ok: res.ok, status: res.status, data };
   } catch {
     return { ok: false, status: 0, data: { error: NO_CONNECTION } };
+  } finally {
+    lineBusy--;
   }
 }
 // A server fault has no words for a person ("internal error"), so ours are said: that it failed,
@@ -72,6 +77,8 @@ const storageText = (r) => (r.data?.code !== 'storage_refused' ? ''
 // fetch() reports no upload progress, and a build can run to hundreds of megabytes, so builds go
 // through XHR and their ticket shows a percentage while they upload.
 function upload(method, url, file, type, onProgress, headers) {
+  holdPreviews(); // what is being published goes first
+  lineBusy++;
   return new Promise((resolve) => {
     // No answer, or one that was cut off: not a refusal, and it may well be done.
     const lost = () => resolve({ ok: false, status: 0, data: { code: 'answer_lost', error: UNCONFIRMED } });
@@ -94,6 +101,7 @@ function upload(method, url, file, type, onProgress, headers) {
       resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data });
     };
     xhr.onerror = lost;
+    xhr.onloadend = () => { lineBusy--; };
     xhr.send(file);
   });
 }

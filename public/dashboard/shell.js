@@ -186,6 +186,8 @@ function route(initial) {
   if (r.name === 'file') endCheer();
   S.route = r;
   S.hash = location.hash;
+  // An opened file goes before the card previews, and takes over the one already on its way.
+  if (r.name === 'file') holdPreviews(r.slug);
   if (r.name === 'trash' && document.body.dataset.state === 'app') loadTrash();
   if (r.name === 'file' && bySlug(r.slug)) remember(r.slug);
   closeMenu(true);
@@ -401,6 +403,7 @@ function loadPalette() {
 async function commands() {
   if (PALETTE.open) return PALETTE.open();
   const dialog = $('dCommands'), wait = qs('.pal-wait', dialog), input = $('commandQuery');
+  globalThis.holdPreviews?.(); // library.js may still be on its way
   backToCommands();
   openDlg(dialog);
   input.focus();
