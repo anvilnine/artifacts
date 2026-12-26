@@ -81,7 +81,7 @@
     const unsent = [decision, note].filter(Boolean).join('\n\n');
     // An answer that was sent and never confirmed may be there (pin-feedback.html).
     let maybe = '';
-    try { maybe = document.getElementById('answerForm')?.maybe?.() ?? (localStorage.getItem('dk-unconfirmed:' + location.pathname) ? 'same' : ''); } catch {}
+    try { maybe = document.querySelector('.answer form')?.maybe?.() ?? (localStorage.getItem('dk-unconfirmed:' + location.pathname) ? 'same' : ''); } catch {}
     const page = document.getElementById('endedPage').content.cloneNode(true);
     // The sheet's styles sit beside this row, and would leave with the rest of the page.
     document.head.append(...document.body.querySelectorAll('style'));
