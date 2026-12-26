@@ -6358,7 +6358,8 @@ app.get('/', (req, res, next) => {
   }
   // Nothing from the request is written into this page, so compressing it beside the token is safe.
   const meta = `<meta name="artifacts-csrf" content="${csrf}">`;
-  const html = page.html.replace('</head>', `${meta}\n</head>`);
+  // Near the top, so the page can ask for the library from its first lines.
+  const html = page.html.replace('<!--session-->', meta);
   res.set('ETag', `W/"${crypto.createHash('sha1').update(html).digest('base64url')}"`);
   sendPacked(req, res, { body: Buffer.from(html) }).catch(next);
 });

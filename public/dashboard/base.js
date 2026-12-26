@@ -28,6 +28,12 @@ AbortSignal.timeout ||= (ms) => { const stop = new AbortController(); setTimeout
 const READ_WAIT = 45000;
 // Requests of the person's that are out. The card previews wait for none (library.js).
 let lineBusy = 0;
+// The first lines of the page asked for what it needs first (index.html). Each answer is taken
+// once; one that was lost on the way is asked for again.
+function answerOf(url, ask) {
+  const early = globalThis.EARLY?.take(url);
+  return early ? early.catch(ask) : ask();
+}
 // The one sentence for a request that got no answer. An upload has its own: it may have arrived.
 const NO_CONNECTION = 'No connection. Nothing was changed. Try again.';
 const UNCONFIRMED = 'We could not confirm the upload.';
@@ -50,7 +56,7 @@ async function api(method, url, body, opts) {
   if (method === 'GET') init.signal = AbortSignal.timeout(READ_WAIT);
   lineBusy++;
   try {
-    const res = await fetch(url, init);
+    const res = await (method === 'GET' ? answerOf(url, () => fetch(url, init)) : fetch(url, init));
     let data = {};
     // A good answer cut off halfway is no answer. Taken as one, it reads as "there is nothing".
     try { data = await res.json(); } catch { if (res.ok) throw new Error('cut'); }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **The library opens sooner.** The page asks for your files from its first lines, sends a third less before the first cards, and fetches Connect when you go there. At 400 kbit/s, 300 files show in 6 seconds instead of 9.5.
+- **Search from the first moment.** A press on "Search or run", or Cmd or Ctrl+K, opens the box before the page has finished loading, and keeps what you type. The library's search field keeps it too.
 - **Your file goes first.** Card previews are read two at a time and only for cards on the screen. Opening a file, searching or publishing goes before them, and they carry on when the line is quiet.
 - **A lighter headline font.** The font of the headings is half the size, 42 KB, so pages arrive sooner on a slow line. The letters look the same.
 - **Copy answers at once.** While a private link is being made, the button says "Copying…" and a second press does nothing. A link that does not come says "Not copied" there, and you can press again.

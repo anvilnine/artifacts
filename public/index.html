@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="robots" content="noindex, nofollow">
+<!--session-->
 <title>{{DOC_TITLE}}</title>{{FAVICON}}
 <script>
   // Signing in elsewhere ends at /#connect/code. The code is typed on /connect, so go there before
@@ -16,6 +17,52 @@
     }
     addEventListener('hashchange', function (event) { if (toCode()) event.stopImmediatePropagation(); });
     if (toCode()) document.documentElement.hidden = true;
+  })();
+</script>
+<script>
+  // The first lines of the page ask who is signed in and, for a browser that holds the token, for
+  // the library: beside the stylesheets and scripts, not after them. The scripts take each answer up
+  // once. A signed-out browser asks only who it is.
+  (function () {
+    if (document.documentElement.hidden) return; // on its way to /connect
+    var asked = {};
+    var token = document.querySelector('meta[name="artifacts-csrf"]');
+    function ask(url) {
+      var stop = new AbortController();
+      setTimeout(function () { stop.abort(); }, 45000);
+      asked[url] = fetch(url, { headers: token && url !== '/api/auth/session' ? { 'X-Artifacts-Csrf': token.content } : {}, cache: 'no-store', signal: stop.signal });
+      asked[url].catch(function () {});
+    }
+    // "Search or run" answers before the scripts are here: the box opens and keeps what is typed.
+    function search(event) {
+      var box = document.getElementById('dCommands'), key = event.type === 'keydown';
+      if (!box) return;
+      if (!key && event.target.closest('#dCommands [data-close]')) return box.close();
+      if (key ? !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k' : !event.target.closest('[data-commands]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!box.open) box.showModal();
+      var wait = box.querySelector('.pal-wait');
+      wait.textContent = 'Loading…';
+      wait.hidden = false;
+      document.getElementById('commandQuery').focus();
+    }
+    window.EARLY = {
+      take: function (url) { var read = asked[url]; delete asked[url]; return read; },
+      drop: function () { asked = {}; },
+      // Every script is here: search is theirs from now. True when the box is open and waiting.
+      handOver: function () {
+        removeEventListener('click', search, true);
+        removeEventListener('keydown', search, true);
+        var box = document.getElementById('dCommands');
+        return !!box && box.open;
+      }
+    };
+    ask('/api/auth/session');
+    if (!token) return;
+    ['/api/config', '/api/artifacts', '/api/projects', '/api/trash', '/api/start'].forEach(ask);
+    addEventListener('click', search, true);
+    addEventListener('keydown', search, true);
   })();
 </script>
 <script>
@@ -39,6 +86,9 @@
     var narrow = !matchMedia('(width > 1100px)').matches, closed = false;
     try { closed = localStorage.getItem('dk-rail-collapsed') === 'true'; } catch (e) {}
     document.documentElement.classList.toggle('compact', narrow || closed);
+    // Until this browser holds the headline and code fonts, a signed-in one asks for them after the
+    // cards, not beside the scripts (laterFonts in boot.js).
+    try { if (document.querySelector('meta[name="artifacts-csrf"]') && localStorage.getItem('dk-fonts') !== '2') document.documentElement.classList.add('fonts-later'); } catch (e) {}
   })();
 </script>
 <script>
@@ -75,7 +125,6 @@ html[data-theme=dark] #broken button { background: #6450F7; }
 <link rel="stylesheet" href="/dashboard/shell.css">
 <link rel="stylesheet" href="/dashboard/library.css">
 <link rel="stylesheet" href="/dashboard/file.css">
-<link rel="stylesheet" href="/dashboard/connect.css">
 <link rel="stylesheet" href="/dashboard/settings.css">
 <link rel="stylesheet" href="/dashboard/start.css">
 <link rel="stylesheet" href="/dashboard/answers.css">
@@ -315,8 +364,9 @@ html[data-theme=dark] #broken button { background: #6450F7; }
       <section class="view" id="vFile" hidden><nav class="crumbs" aria-label="Breadcrumb"><a href="#library">Library</a></nav><div class="skel file-skel"></div></section>
 
       <!-- CONNECT -->
-      <section class="view" id="vConnect" hidden aria-labelledby="conTitle">
+      <section class="view" id="vConnect" hidden aria-labelledby="conTitle" data-script="/dashboard/connect.js" data-style="/dashboard/connect.css">
         <div class="page-head"><div><h1 id="conTitle">Connect</h1><p>MCP is how AI tools talk to other apps. Paste one thing and your agent can publish here for you.</p></div><a class="con-enter" href="/connect" target="_blank" rel="noopener">Enter a code from your terminal</a></div>
+        <div id="conLoad" role="status"></div>
         <div class="con">
           <div class="con-main">
             <div class="con-phone" id="conPhone" hidden>
@@ -782,7 +832,6 @@ html[data-theme=dark] #broken button { background: #6450F7; }
 <script defer src="/dashboard/library.js"></script>
 <script defer src="/dashboard/publish.js"></script>
 <script defer src="/dashboard/file.js"></script>
-<script defer src="/dashboard/connect.js"></script>
 <script defer src="/dashboard/settings.js"></script>
 <script defer src="/dashboard/start.js"></script>
 <script defer src="/dashboard/boot.js"></script>

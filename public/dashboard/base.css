@@ -78,6 +78,9 @@
   /* A card on the desk: its height, and its picture, normal and compact. */
   --card-h: 264px; --thumb: 112px; --thumb-dense: 72px; --card-min-dense: 192px;
 }
+/* A first visit, until the cards are drawn: the look-alikes stand in, so neither file downloads
+   beside the scripts (boot.js, laterFonts). */
+:root.fonts-later { --disp: 'Bricolage Fallback', sans-serif; --mono: ui-monospace, Menlo, Consolas, monospace; }
 @media (max-width: 719px) {
   :root { --t-hero: 800 min(2.375rem, 11vw)/1 var(--disp); --t-page: 800 min(1.75rem, 10vw)/1.15 var(--disp); }
 }

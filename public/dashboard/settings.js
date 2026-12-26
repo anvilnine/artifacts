@@ -85,7 +85,7 @@ async function loadConfig() {
   renderYou();
   renderNow();
   // The keys can arrive first, and what is said about one depends on where this copy runs.
-  if (S.route.name === 'connect') renderKeys();
+  if (S.route.name === 'connect') globalThis.renderKeys?.(); // connect.js may still be on its way
   renderBanners();
   syncBlocked();
   if (S.limits.limited) loadUsage();
