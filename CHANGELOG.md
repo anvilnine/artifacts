@@ -12,6 +12,9 @@
 - **Room left** says "30 GB of storage left", and counts files as 1,500. **About** shows the kiln and says **Dropkiln, version** also where your own name stands elsewhere.
 - **One blue in the dark.** The main button on a client's page, the password page and the other pages around a file is the dashboard's blue with white letters. An accent colour of your own looks as before.
 - **One name for each thing.** **Live link**, **Save a copy of this version** (was Pin this version), **New version** (was Publish a revision), **End of the link** (was Address, in New file and Rename link), **Connect your terminal**, **your agent**, **Download my files**, **letters, numbers and dashes**, and **Your account** in a hosted copy (was Plan and billing).
+- Publish and copy requests with a non-text title return `400 invalid_request`. Older files with such a title show their slug on the page and in the library.
+- ZIP and app uploads accept passwords in `X-Artifact-Password`. The artifact list advertises support, and older clients can still send a password in the query string.
+- **Download everything** works on Node 22.0 and 22.1 too.
 - **The library opens sooner.** The page asks for your files from its first lines, sends a third less before the first cards, and fetches Connect when you go there. At 400 kbit/s, 300 files show in 6 seconds instead of 9.5.
 - **Search from the first moment.** A press on "Search or run", or Cmd or Ctrl+K, opens the box before the page has finished loading, and keeps what you type. The library's search field keeps it too.
 - **Your file goes first.** Card previews are read two at a time and only for cards on the screen. Opening a file, searching or publishing goes before them, and they carry on when the line is quiet.

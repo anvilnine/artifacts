@@ -56,6 +56,13 @@ const focused = (page) => page.evaluate(() => {
   return el && el !== document.body ? (el.getAttribute('aria-label') || el.innerText || el.value || el.id || el.tagName).replace(/\s+/g, ' ').trim() : '';
 });
 
+// A dialog that closes gives its Back step back to the browser, which takes a moment. An address opened
+// within it would be undone.
+async function escape(page) {
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]') && !history.state?.dkOver && !backLeaving);
+}
+
 // In the forced colours of Windows, shadows and fills are gone. What is left in the page, run in it:
 // the fields and buttons with no edge, and the chosen things that look like the ones beside them.
 function unmarked() {
@@ -409,11 +416,11 @@ const sections = {
       await look('new file');
       await page.locator('#dNew input[name=src][value=paste]').check({ force: true });
       await look('new file, pasted');
-      await page.keyboard.press('Escape');
+      await escape(page);
       await page.locator('[data-commands]').filter({ visible: true }).first().click();
       await page.waitForSelector('#dCommands [role=option]');
       await look('search or run');
-      await page.keyboard.press('Escape');
+      await escape(page);
       for (const [hash, ready] of [['#a/seen-colours', '#pinsHead'], ['#settings', '#setNav a'], ['#settings/you', '#pwForm'], ['#settings/sharing', '#frameState'], ['#settings/brand', '#brandSave'], ['#settings/files', '#exportBtn'], ['#connect', '#vConnect .con'], ['#trash', '#trashList .trash-row'], ['#a/asks-password', '#accessHead']]) {
         await page.goto(`${server.base}/${hash}`);
         await page.waitForSelector(ready, { state: 'attached' });
