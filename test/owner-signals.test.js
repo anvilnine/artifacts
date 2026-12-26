@@ -29,6 +29,9 @@ async function reader(srv, slug, revision) {
   const exchange = await fetch(`${srv.base}${link.pathname}${link.search}`, { redirect: 'manual' });
   const cookie = exchange.headers.get('set-cookie').split(';')[0];
   const page = await (await fetch(`${srv.base}${link.pathname}`, { headers: { Cookie: cookie } })).text();
+  // The receipt reads the version by this id, which moved into the menu: once, and behind the three dots.
+  assert.deepEqual(page.match(/id="pin(Date|End|Day)"/g).sort(), ['id="pinDate"', 'id="pinDay"', 'id="pinEnd"']);
+  assert.ok(page.indexOf('id="menu"') < page.indexOf('id="pinDate"') && page.indexOf('id="pinDate"') < page.indexOf('</header>'));
   const token = /data-token="([^"]+)"/.exec(page)[1];
   return (body) => fetch(`${srv.base}${link.pathname}/feedback`, {
     method: 'POST', headers: { Cookie: cookie, 'X-Answer-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -123,4 +126,23 @@ test('a record from an older version has nothing unread until a new answer', () 
   assert.equal(meta.answers, undefined);
   tallyAnswers(meta, [...old, { createdAt: '2030-01-03T00:00:00.000Z', decision: 'looks-good' }], old);
   assert.deepEqual([meta.answers.unread, meta.answers.yes], [1, 1]);
+});
+
+test('a client is named only when everyone being reported typed the same name', () => {
+  const at = (n) => `2030-01-0${n}T00:00:00.000Z`;
+  const yes = (n, name) => ({ createdAt: at(n), decision: 'looks-good', ...(name && { name }) });
+  const meta = { answers: {} };
+  tallyAnswers(meta, [yes(1, 'Blue')]);
+  assert.equal(meta.answers.by, 'Blue');
+  tallyAnswers(meta, [yes(1, 'Blue'), yes(2, 'Amber')]);
+  assert.equal(meta.answers.by, undefined, 'one of the two would be named for both');
+});
+
+test('the newest unread answer decides whether a card says changes are needed', () => {
+  const at = (n) => `2030-01-0${n}T00:00:00.000Z`;
+  const meta = { answers: {} };
+  tallyAnswers(meta, [{ createdAt: at(1), decision: 'looks-good' }, { createdAt: at(2), decision: 'needs-changes' }]);
+  assert.equal(meta.answers.no, true);
+  tallyAnswers(meta, [{ createdAt: at(2), decision: 'needs-changes' }, { createdAt: at(3), decision: 'looks-good' }]);
+  assert.equal(meta.answers.no, undefined, 'a later yes clears it');
 });

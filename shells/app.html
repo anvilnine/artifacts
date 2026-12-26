@@ -236,6 +236,8 @@
     .details { padding: 8px 28px; }
   }
   @media (prefers-reduced-motion: reduce) { .btn { transition: none; } .btn:active { transform: none; } }
+  /* The forced colours of Windows take the fills away, and with them what makes a button a button. */
+  @media (forced-colors: active) { .btn, .copy, .notes button, .report summary, .share { border: 1px solid ButtonText; } }
 </style>
 </head>
 <body class="p-{{PLATFORM}} t-{{TYPE}} {{QR_CLASS}}" data-build="{{BUILD_SHA}}" data-version="{{BUILD_VERSION}}" data-files="{{BUILD_FILES}}" data-mark="{{BUILD_MARK}}">

@@ -204,7 +204,7 @@ function reportRow(item) {
   const next = item.unknown || item.hint === '' ? '' : item.retry ? 'You can try this one again.'
     : item.current ? 'Look at it before you change it again. <a href="#a/' + encodeURIComponent(item.a.slug) + '" data-close>Open file</a>'
       : item.state === 'In Trash' || item.state === 'Still in Trash' ? '<a href="#trash" data-close>Open Trash</a>' : '';
-  return `<li><b dir="auto">${esc(titleOf(a))}</b><code>${esc(fileName(a))}</code><p><span class="batch-state">${esc(item.state)}.</span> ${esc(item.why || '')}</p>${next ? `<p class="hint">${next}</p>` : ''}</li>`;
+  return `<li><b dir="auto">${esc(labelOf(a))}</b><code>${esc(fileName(a))}</code><p><span class="batch-state">${esc(item.state)}.</span> ${esc(item.why || '')}</p>${next ? `<p class="hint">${next}</p>` : ''}</li>`;
 }
 function reportChanges(left, changed, undoable, op) {
   const d = $('dBatch'), again = $('batchRetry'), undo = $('batchUndo');
@@ -284,7 +284,7 @@ function changeMany(list, op) {
 // What a pinned copy is called: its name, or the day of its version and when its link was made, so
 // that two never read the same.
 // ---------------------------------------------------------------------------------------------
-const PINNABLE = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf']);
+const PINNABLE = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'image']);
 const pinDayFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const pinTimeFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 const pinSecondFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', second: '2-digit' });
@@ -303,6 +303,13 @@ function pinCalled(pin, all, when) {
   if (!pin.name) return 'the link for the version of ' + pinDayFmt.format(new Date(pin.savedAt)) + ' made ' + pinTimeFmt.format(new Date(pin.createdAt));
   return '“' + pin.name + '”' + (when ? ' (made ' + pinTimeFmt.format(new Date(pin.createdAt)) + ')' : '');
 }
+// A link that takes answers is a review link, one that only shows is a saved copy.
+function copiesNoun(pins, n = pins.length) {
+  const reviews = pins.filter((p) => p.feedback).length;
+  if (reviews && reviews < pins.length) return 'review links and saved copies';
+  if (reviews) return n === 1 ? 'review link' : 'review links';
+  return n === 1 ? 'saved copy' : 'saved copies';
+}
 function pinsCalled(pins, all = pins) {
   // A copy without a name goes by when its link was made, to the second where the minute is not enough.
   const madeAt = (p) => (all.some((o) => o.id !== p.id && !o.name && pinTimeFmt.format(new Date(o.createdAt)) === pinTimeFmt.format(new Date(p.createdAt))) ? pinSecondFmt : pinTimeFmt).format(new Date(p.createdAt));
@@ -310,25 +317,34 @@ function pinsCalled(pins, all = pins) {
   const rest = pins.length - names.length;
   if (rest) names.push(rest + ' more');
   const last = names.pop();
-  return (pins.length === 1 ? 'the pinned copy ' : 'the pinned copies ') + (names.length ? names.join(', ') + ' and ' + last : last);
+  return 'the ' + copiesNoun(pins) + ' ' + (names.length ? names.join(', ') + ' and ' + last : last);
 }
 
 // ---------------------------------------------------------------------------------------------
-// Turning a file off or moving it to Trash ends its pinned copies, and an Undo within ten minutes
+// Turning a file off or moving it to Trash ends its review links and saved copies, and an Undo within ten minutes
 // brings them back. So that is asked about first, and only when there is a copy.
 // ---------------------------------------------------------------------------------------------
 async function withPins(list) {
   const asked = list.filter((a) => PINNABLE.has(a.type) && !a.disabled && !expired(a));
-  let next = 0, files = 0;
+  let next = 0, files = 0, missed = false;
   const pins = [];
   const worker = async () => {
     while (next < asked.length) {
       const r = await api('GET', '/api/artifacts/' + encodeURIComponent(asked[next++].slug) + '/pins');
-      if (r.ok && r.data.pins?.length) { files++; pins.push(...r.data.pins); }
+      if (!r.ok) missed = true;
+      else if (r.data.pins?.length) { files++; pins.push(...r.data.pins); }
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
-  return { files, pins };
+  return { files, pins, missed };
+}
+// A new password leaves review links and saved copies open. `pins` is what there is, or null while
+// that is not known. Nothing to say when there are none.
+function pinsSkipPassword(pins) {
+  if (pins === null) return 'Review links and saved copies open without the password.';
+  const n = pins.length;
+  if (!n) return '';
+  return 'Live links will ask for the password. Your ' + (n === 1 ? '' : n + ' ') + copiesNoun(pins) + ' will still open without it.';
 }
 async function pinsMayEnd(list, title, okText, after) {
   const { files, pins } = await withPins(list);
@@ -367,6 +383,7 @@ async function restoreFiles(list, keep) {
     message: (done) => restoredWords(done),
   });
   if (S.route.name === 'trash') await loadTrash();
+  else if (ok) focusCameBack(list);
   return ok;
 }
 // Says what came back. When private links are dead, a new one is one press away.
@@ -392,12 +409,16 @@ async function moveFiles(slugs, to, opts) {
   if (!list.length) return toast('Already in ' + pathLabel(to) + '.');
   if (!(opts && opts.told) && widens(list, to) && !(await confirmDlg('Move into a shared project?', widens(list, to), 'Move'))) return false;
   const before = new Map(list.map((a) => [a.slug, a.project || '']));
-  return changeMany(list, {
+  // A file that moves out of the view takes the focus with it, so the next one gets it.
+  const restorePlace = keepPlace(list.map((a) => a.slug));
+  const ok = await changeMany(list, {
     patch: () => ({ project: to }),
     doing: 'Moving ' + plural(list.length, 'file') + ' to ' + pathLabel(to),
     message: (done) => 'Moved ' + fileNames(done) + ' to ' + pathLabel(to) + '.',
     undo: (done) => changeMany(done, { patch: (a) => ({ project: before.get(a.slug) }), doing: 'Moving ' + plural(done.length, 'file') + ' back', message: 'Moved back.' }),
   });
+  restorePlace();
+  return ok;
 }
 
 function tagFiles(list, tag) {
@@ -458,7 +479,8 @@ async function askAccess(list) {
   if (!v) return false;
   let password;
   if (v === 'password') {
-    password = await ask({ title: 'Set one password for ' + fileNames(list), input: { label: 'Password', type: 'password', autocomplete: 'new-password' }, okText: 'Protect', validate: (x) => (x ? '' : 'Type a password first.') });
+    const { pins, missed } = await withPins(list);
+    password = await ask({ title: 'Set one password for ' + fileNames(list), body: pinsSkipPassword(missed ? null : pins) || undefined, input: { label: 'Password', type: 'password', autocomplete: 'new-password' }, okText: 'Protect', validate: (x) => (x ? '' : 'Type a password first.') });
     if (!password) return false;
   }
   if (v === 'public' && list.some(gated) && !(await confirmDlg('Make ' + fileNames(list) + ' public?', 'Anyone with the address can open ' + (list.length === 1 ? 'it' : 'them') + '.' + (hadPrivate(list) ? publicAgain(list) : ''), 'Make public'))) return false;
@@ -474,16 +496,26 @@ async function turnOff(list) {
   return changeMany(on, {
     patch: () => ({ disabled: true }),
     doing: 'Turning off ' + plural(on.length, 'file'),
-    message: (done) => (onPage ? 'Turned off.' : 'Turned off ' + fileNames(done) + '. ' + (done.length === 1 ? 'Its link shows' : 'Their links show') + ' nothing until you turn ' + (done.length === 1 ? 'it' : 'them') + ' on.')
-      + (done.some((a) => a.pinsHeld) ? ' Within 10 minutes the pinned copies come back too.' : ''),
+    message: (done) => {
+      const pins = done.some((a) => a.pinsHeld) ? 'Within 10 minutes your review links and saved copies come back too.' : '';
+      // On the file's page the warning there says it, with the Undo in it.
+      if (onPage) {
+        FILE.justOff = { slug: done[0].slug, pins };
+        repaint();
+        announce(['Turned off.', pins].filter(Boolean).join(' '));
+        return '';
+      }
+      return 'Turned off ' + fileNames(done) + '. ' + (done.length === 1 ? 'Its link shows' : 'Their links show') + ' nothing until you turn ' + (done.length === 1 ? 'it' : 'them') + ' on.' + (pins && ' ' + pins);
+    },
     undo: (done) => turnOn(done),
   });
 }
 function turnOn(list) {
+  FILE.justOff = null;
   return changeMany(list, {
     patch: () => ({ disabled: false }),
     doing: 'Turning on ' + plural(list.length, 'file'),
-    message: (done) => 'Turned on ' + fileNames(done) + '.' + (done.some((a) => a.pinsRestored) ? ' The pinned copies work again.' : ''),
+    message: (done) => 'Turned on ' + fileNames(done) + '.' + (done.some((a) => a.pinsRestored) ? ' The review links and saved copies work again.' : ''),
   });
 }
 
@@ -516,6 +548,7 @@ function deleteLater(list) {
     for (const a of batch.list) { S.pendingDeletes.delete(a.slug); if (!bySlug(a.slug)) S.items.push(a); }
     deriveProjects();
     renderAll();
+    focusCameBack(batch.list);
     toast('Kept ' + fileNames(batch.list) + '.');
   }, { onLapse: () => { if (delBatch === batch) delBatch = null; sendDeletes(batch.list); } });
   delBatch = batch;

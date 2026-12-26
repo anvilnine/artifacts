@@ -13,7 +13,7 @@ import {
   sweepOrphans,
 } from '../lib/artifact-files.js';
 
-const TYPES = ['html', 'jsx', 'tsx', 'md', 'redirect', 'pdf', 'bpmn'];
+const TYPES = ['html', 'jsx', 'tsx', 'md', 'redirect', 'pdf', 'bpmn', 'image'];
 
 // Minimal stand-in for storage/*.js: dropStaleObjects only calls delete, so recording the keys
 // it asks for is the whole contract. `fails` makes that delete throw, which is the branch that

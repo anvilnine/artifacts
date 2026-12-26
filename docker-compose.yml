@@ -14,6 +14,7 @@ services:
       ACCOUNT_URL: ${ACCOUNT_URL:-}
       HELP_URL: ${HELP_URL:-}
       FEEDBACK_URL: ${FEEDBACK_URL:-}
+      EVENTS_URL: ${EVENTS_URL:-}
       # A name without a value comes from .env or your shell, and stays unset when neither has it.
       # Left out on purpose: PORT, and the paths DATA_DIR, SQLITE_PATH and GIT_WORK_DIR. The container keeps
       # everything in the volume at /data, and another path would lose it with the next update.

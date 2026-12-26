@@ -166,7 +166,8 @@ test('at start the sweep takes only folders nothing needs', async (t) => {
   await fs.writeFile(at('broken', 'meta.json'), '{"slug":"bro');
   const old = new Date(Date.now() - 5 * 3_600_000);
   for (const file of await fs.readdir(root, { recursive: true })) await fs.utimes(at(file), old, old);
-  const kept = async () => (await fs.readdir(root, { recursive: true })).filter((file) => !/^(album|done)\/site(\/|$)/.test(file)).sort();
+  // start.json is the server's own note, which it may add as it starts.
+  const kept = async () => (await fs.readdir(root, { recursive: true })).filter((file) => !/^(album|done)\/site(\/|$)/.test(file) && file !== 'start.json').sort();
   const before = await kept();
 
   const server = await startServer({ DATA_DIR: first.dataDir });
