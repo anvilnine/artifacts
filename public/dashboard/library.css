@@ -100,7 +100,7 @@
 .shotwrap.whole { position: absolute; inset: 0; overflow: hidden; background: var(--well); }
 .pv .shotwrap.whole { box-shadow: none; }
 .shotwrap.whole > img.shot.whole { position: absolute; inset: 0; width: auto; height: auto; max-width: 100%; max-height: 100%; margin: auto; aspect-ratio: auto; border-radius: 0; box-shadow: none; background: none; object-fit: contain; object-position: center; }
-.shotwrap.whole > img.shot.whole.clear { background: #fff; }
+.shotwrap.whole > img.shot.whole.clear { background: var(--behind-clear); }
 .card.off .pv { filter: grayscale(1); opacity: .5; }
 /* The drawing of a type: what the file is, not what its page looks like. */
 .draw { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s1); padding: var(--s2); border-radius: var(--r-file); background: var(--well); box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font: var(--t-micro); text-align: center; }

@@ -16,6 +16,7 @@
 :root {
   color-scheme: light;
   --wall: #EDEEF9; --panel: #E3E5F6; --well: #F0F0F2; --paper: #FFFFFF; --raised: #FFFFFF;
+  --behind-clear: #FFFFFF; /* behind a picture with a clear background, in both themes */
   --hover: #F2F1F8; --wash: rgba(40, 34, 90, .07); --fold: #D7D5E7; --hair: #CFCDE3; --edge: #7C779F;
   --ink: #0C0B15; --muted: #4B4766; --faint: #5F5B7E; --hole: #0C0B15;
   --flame: #FF6A1A; --core: #FFD447; --flame-t: #B8430A;
