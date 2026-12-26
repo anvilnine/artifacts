@@ -1328,9 +1328,6 @@ async function storeZipArtifact(buffer, finalSlug, input, replace, { handsOut = 
     meta.password = await hashPassword(password);
   } else if (vis === 'private') {
     meta.visibility = 'private';
-  } else if (password !== undefined && meta.visibility === 'password') {
-    if (typeof password !== 'string' || !password) throw new ApiError(400, 'password must be a non-empty string');
-    meta.password = await hashPassword(password);
   }
   if (!existing) seedTokenEpoch(meta);
   wrote(meta, mark && { mark, at: now, ...(replace && { version: true, previous: existing.updatedAt }) });
@@ -1484,9 +1481,6 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
   } else if (effVisibility === 'public') {
     delete meta.visibility;
     delete meta.password;
-  } else if (password !== undefined && meta.visibility === 'password') {
-    if (typeof password !== 'string' || !password) throw new ApiError(400, 'password must be a non-empty string');
-    meta.password = await hashPassword(password);
   }
   seedTokenEpoch(meta, existing?.visibility);
   // Never "passed": devices, the signature and the OS version are not checked for any type.
@@ -1751,8 +1745,9 @@ const loops = (target, slug) => [ARTIFACT_URL, BASE_URL].some((base) => pointsAt
 
 const JSON_MAX_BYTES = BUILT_IN.jsonBytes;
 
+// null counts as left empty, as it always did.
 function requirePublishText(value, field) {
-  if (value !== undefined && typeof value !== 'string') {
+  if (value !== undefined && value !== null && typeof value !== 'string') {
     throw new ApiError(400, `${field} must be a string`);
   }
 }
@@ -2229,7 +2224,6 @@ const PUBLIC_META_FIELDS = [
 function publicMeta(meta, { feedback = false, owner = false } = {}) {
   const out = {};
   for (const f of PUBLIC_META_FIELDS) if (meta[f] !== undefined) out[f] = meta[f];
-  out.title = displayTitle(meta);
   if (meta.updatedAt) out.contentUpdatedAt = contentUpdatedAt(meta);
   const problem = contentProblem(meta);
   if (problem) Object.assign(out, { shows: false, problem });
@@ -2258,6 +2252,7 @@ async function listArtifactMetas({ trash = false, own = trash !== false } = {}, 
         if (trash !== null && trash !== (meta.trashedAt !== undefined)) return null;
         if (meta.renamingTo === slug && meta.slug !== slug) return null; // see settleRename
         if (own && (meta.slug !== slug || !SLUG_RE.test(slug))) return null;
+        if (meta.title !== undefined) meta.title = displayTitle(meta);
         return meta;
       } catch {
         return null; // skip a corrupt meta rather than failing the whole list
@@ -4322,9 +4317,10 @@ async function uploadZip(req, res, next) {
       throw new ApiError(400, `${name} is empty or unreadable. Send the ZIP file as the request body with Content-Type: application/zip.`);
     }
     const replace = req.method === 'PUT';
-    const password = uploadPassword(req);
-    const { ttl, filename } = req.query;
-    const input = replace ? { slug: req.params.slug, ttl, filename, password } : { ...req.query, password };
+    if (replace && req.get(PASSWORD_HEADER) !== undefined) {
+      throw new ApiError(400, 'new files do not change who can open a site. Change its password with PATCH.');
+    }
+    const input = replace ? { slug: req.params.slug, ttl: req.query.ttl, filename: req.query.filename } : { ...req.query, password: uploadPassword(req) };
     res.status(replace ? 200 : 201).json(await saveZipArtifact(req.body, input, replace, { handsOut: byKey(req), upload: uploadFrom(req) }));
   } catch (err) {
     next(err);

@@ -1106,12 +1106,12 @@ zip_upload="$BASE/api/artifacts/zip?slug=ci-zip-password&visibility=password"
 zip_replace="$BASE/api/artifacts/ci-zip-password/zip"
 expect_code 201 "$(curl -s -o /dev/null -w '%{http_code}' "$zip_upload" -H "$AUTH" -H 'Content-Type: application/zip' \
   -H 'X-Artifact-Password: first%20zip' --data-binary "@$ZIPDIR/site.zip")" "publish a ZIP with a password header"
-expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$zip_replace?password=old" -H "$AUTH" -H 'Content-Type: application/zip' \
-  -H 'X-Artifact-Password: new' --data-binary "@$ZIPDIR/site.zip")" "refuse both password sources on ZIP replace"
-expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$zip_replace" -H "$AUTH" -H 'Content-Type: application/zip' \
-  -H 'X-Artifact-Password: next%20zip' --data-binary "@$ZIPDIR/site.zip")" "replace a ZIP with a password header"
+expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' "${zip_upload/ci-zip-password/ci-zip-two}&password=old" -H "$AUTH" -H 'Content-Type: application/zip' \
+  -H 'X-Artifact-Password: new' --data-binary "@$ZIPDIR/site.zip")" "refuse a ZIP with two passwords"
+expect_code 400 "$(curl -s -o /dev/null -w '%{http_code}' -X PUT "$zip_replace" -H "$AUTH" -H 'Content-Type: application/zip' \
+  -H 'X-Artifact-Password: next%20zip' --data-binary "@$ZIPDIR/site.zip")" "refuse a new password with new files of a site"
 expect_code 200 "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/a/ci-zip-password/unlock" -H "$JSON" \
-  -d '{"password":"next zip"}')" "unlock a ZIP with its replacement password"
+  -d '{"password":"first zip"}')" "unlock a ZIP with the password from the header"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-zip-password" -H "$AUTH" > /dev/null
 
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts/zip?slug=ci-zip&tags=zipped,site&visibility=public" -H "$AUTH" -H "Content-Type: application/zip" --data-binary @"$ZIPDIR/site.zip")

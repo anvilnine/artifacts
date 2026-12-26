@@ -68,7 +68,7 @@ test('OpenAPI describes binary uploads and the password header read by the serve
   }
   for (const [method, path] of [
     ['post', '/api/artifacts'], ['put', '/api/artifacts/{slug}'],
-    ['post', '/api/artifacts/zip'], ['put', '/api/artifacts/{slug}/zip'],
+    ['post', '/api/artifacts/zip'],
     ['post', '/api/artifacts/app'], ['put', '/api/artifacts/{slug}/app'],
     ['post', '/api/artifacts/app/installable'], ['put', '/api/artifacts/{slug}/app/installable'],
   ]) {

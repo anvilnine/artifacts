@@ -128,4 +128,8 @@ test('a stored non-text title falls back to the slug on the page and in search',
   const list = await server.api('GET', '/api/artifacts?q=old-title');
   assert.equal(list.status, 200);
   assert.equal((await list.json()).find((item) => item.slug === slug)?.title, slug);
+  assert.equal((await server.api('GET', '/api/export')).status, 200);
+  // No title was always the same as an empty one.
+  const without = await server.api('POST', '/api/artifacts', { slug: 'no-title', content: '# Hello', type: 'md', title: null });
+  assert.equal(without.status, 201);
 });
