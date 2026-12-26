@@ -8,6 +8,7 @@
 - **A lighter headline font.** The font of the headings is half the size, 42 KB, so pages arrive sooner on a slow line. The letters look the same.
 - **Copy answers at once.** While a private link is being made, the button says "Copying…" and a second press does nothing. A link that does not come says "Not copied" there, and you can press again.
 - **A large picture on a slow line.** The page of a picture says "Opening the picture, 4.8 MB" over its lower edge while it comes down, and what has arrived stays in sight.
+- **Pictures and PDFs upload faster.** The dashboard sends the file as it is, not as text a third larger. The API takes it so too, on `POST /api/artifacts` and `PUT /api/artifacts/:slug`, and JSON works as before.
 - **An iPhone photo goes up from Safari.** A HEIC photo that you give the dashboard in Safari is saved as a JPEG, without its location. Other browsers say what to do, as before.
 - **Your first month.** On the first visit a month after the first file, the dashboard says once how many files and answers there were. A server that is already older than 60 days says nothing.
 - **A public picture shows itself in a chat.** A link to a public picture shows the picture in Slack, WhatsApp or iMessage, unless you set a preview address of your own. A large one needs the small copy the dashboard draws, when you publish it there or open its page. A private, password, turned off or ended file shows what it did before.

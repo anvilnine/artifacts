@@ -1160,7 +1160,7 @@ const versionKeyOf = (a) => a.slug + '|' + a.createdAt;
 async function newVersion(a, dropped, to, asked, compare, check) {
   if (a.type === 'redirect') return retarget(a, to);
   if (S.limits.mode && S.limits.mode !== 'active') return toast(publishBlock(), { error: true });
-  const app = APP_TYPES.has(a.type), zip = a.type === 'zip', text = !app && !zip && !sentAsBase64(a.type);
+  const app = APP_TYPES.has(a.type), zip = a.type === 'zip', text = !app && !zip && !isBinary(a.type);
   // The version the page shows now. A new one made elsewhere since is refused, not overwritten.
   // Asked from a card, there is no page to have read it: the server is asked.
   let revision = FILE.slug === a.slug ? currentRevision() : undefined;
@@ -1178,7 +1178,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     <p class="hint progress" role="status"></p>
     <div class="conflict unconfirmed" role="alert" hidden><p><b>${UNCONFIRMED}</b></p><button class="btn sm" type="button">Check this version</button></div>
     <div class="conflict changed" role="alert" hidden><p><b>This file was changed somewhere else.</b> Nothing was sent. What you chose is still here.</p><button class="btn sm" type="button">See the other version</button><div class="theirs"></div></div>`;
-  const wanted = asked ? askedHtml(revision, asked) : text || sentAsBase64(a.type) ? wantedChanges(a, revision) : '';
+  const wanted = asked ? askedHtml(revision, asked) : text || isBinary(a.type) ? wantedChanges(a, revision) : '';
   if (wanted) {
     const mine = document.createElement('div');
     mine.className = 'nv-mine';
@@ -1337,8 +1337,12 @@ async function newVersion(a, dropped, to, asked, compare, check) {
       r = await upload('PUT', fileApi(a, '/app' + (guard.on() ? '/installable' : '') + '?' + q), file, 'application/octet-stream', onProgress, headers);
     } else if (zip) {
       r = await upload('PUT', fileApi(a, '/zip' + (createdAt ? '?createdAt=' + encodeURIComponent(createdAt) : '')), file, 'application/zip', onProgress, headers);
+    } else if (file && isBinary(a.type)) {
+      // `null` says the stored file is missing and this repairs it. An address writes it as the word.
+      const q = new URLSearchParams({ type: a.type, ...(press.revision !== undefined && { expectedRevision: press.revision }) });
+      r = await upload('PUT', fileApi(a, '?' + q), file, 'application/octet-stream', onProgress, headers);
     } else {
-      const content = !file ? typed : sentAsBase64(a.type) ? await readDataUrl(file) : await file.text();
+      const content = !file ? typed : await file.text();
       const body = { content, type: file ? TYPE_BY_EXT[extOf(file.name)] : a.type };
       // `null` says the stored file is missing and this repairs it.
       if (press.revision !== undefined) body.expectedRevision = press.revision;
