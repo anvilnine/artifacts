@@ -13,8 +13,8 @@ import { tmpDir } from './helpers/tmp.js';
 const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 const sample = {
   baseUrl: 'https://files.example.com',
-  types: ['html', 'zip', 'apk'],
-  limits: { text: 1, pdf: 1, zip: 1, zipFiles: 1, zipUnpacked: 1, app: 1, preview: 1 },
+  types: ['html', 'image', 'pdf', 'zip', 'apk'],
+  limits: { text: 1, image: 1, pdf: 1, zip: 1, zipFiles: 1, zipUnpacked: 1, app: 1, preview: 1 },
 };
 const doc = openApi(sample);
 const between = (from, to) => {
@@ -55,6 +55,25 @@ test('the OpenAPI document names every field that publishing, changing and copyi
   const build = doc.paths['/api/artifacts/app'].post.parameters.filter((p) => p.in === 'query').map((p) => p.name);
   const legacyPassword = destructured(between('function uploadPassword(', '// Everything that can be refused'), 'req.query');
   assert.deepEqual(sorted(build), sorted([...destructured(between('function appQuery(', 'const newBuild'), 'query'), ...legacyPassword]));
+});
+
+test('OpenAPI describes binary uploads and the password header read by the server', () => {
+  const password = /const PASSWORD_HEADER = '([^']+)'/.exec(server)[1];
+  for (const [path, method, schema] of [['/api/artifacts', 'post', 'Publish'], ['/api/artifacts/{slug}', 'put', 'Update']]) {
+    const route = doc.paths[path][method];
+    assert.equal(route.requestBody.content['application/octet-stream']?.schema.format, 'binary');
+    const bodyFields = Object.keys(doc.components.schemas[schema].properties)
+      .filter((name) => !['content', 'password'].includes(name) && (method !== 'put' || name !== 'slug'));
+    assert.deepEqual(sorted(route.parameters.filter((p) => p.in === 'query').map((p) => p.name)), sorted(bodyFields));
+  }
+  for (const [method, path] of [
+    ['post', '/api/artifacts'], ['put', '/api/artifacts/{slug}'],
+    ['post', '/api/artifacts/zip'], ['put', '/api/artifacts/{slug}/zip'],
+    ['post', '/api/artifacts/app'], ['put', '/api/artifacts/{slug}/app'],
+    ['post', '/api/artifacts/app/installable'], ['put', '/api/artifacts/{slug}/app/installable'],
+  ]) {
+    assert.ok(doc.paths[path][method].parameters.some((p) => p.in === 'header' && p.name === password), `${method} ${path}`);
+  }
 });
 
 // `artifacts connect` refuses plain http off localhost, so an agent must not be told to run it there.
