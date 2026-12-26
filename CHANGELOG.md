@@ -10,6 +10,7 @@
 - **Signing in from another service says where.** The card shows the kiln, names the place your account is, and its one button goes there.
 - **A closed hosted copy says so in one name.** **Your Dropkiln is closed. Links you shared do not open.** Each card says how its file is set, and a file's page no longer says when links you copy today would end.
 - **Room left** says "30 GB of storage left", and counts files as 1,500. **About** shows the kiln and says **Dropkiln, version** also where your own name stands elsewhere.
+- **One blue in the dark.** The main button on a client's page, the password page and the other pages around a file is the dashboard's blue with white letters. An accent colour of your own looks as before.
 - **The library opens sooner.** The page asks for your files from its first lines, sends a third less before the first cards, and fetches Connect when you go there. At 400 kbit/s, 300 files show in 6 seconds instead of 9.5.
 - **Search from the first moment.** A press on "Search or run", or Cmd or Ctrl+K, opens the box before the page has finished loading, and keeps what you type. The library's search field keeps it too.
 - **Your file goes first.** Card previews are read two at a time and only for cards on the screen. Opening a file, searching or publishing goes before them, and they carry on when the line is quiet.
