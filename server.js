@@ -5336,15 +5336,16 @@ app.post('/api/feedback', requireSession, jsonFeedback, async (req, res, next) =
 
 // The line about the first month, see lib/getting-started.js. The server's age is judged once, the
 // first time it runs a version that has the line.
-async function settleMonth() {
+async function settleMonth(rows) {
   if ((await readStart()).month) return;
-  const records = await listArtifactMetas({ trash: null });
+  const records = await listArtifactMetas({ trash: null }, rows);
   await readStart({ month: { never: tooOld([...records, ...auth.keys].map((record) => record.createdAt)) } });
 }
 
-async function monthLine(state) {
+async function monthLine(state, rows) {
+  if (state.month.never || state.seen.includes('month')) return undefined;
   // What was deleted for good only holds its address, and is not counted.
-  const records = (await listArtifactMetas({ trash: null })).filter((meta) => !heldAddress(meta.trashedAt));
+  const records = (await listArtifactMetas({ trash: null }, rows)).filter((meta) => !heldAddress(meta.trashedAt));
   const days = monthDue(records, state);
   if (!days) return undefined;
   if (!state.month.visit) await readStart({ month: { visit: state.lastVisitAt } });
@@ -5366,10 +5367,12 @@ async function startStatus(req, res, next) {
         throw new ApiError(400, 'Send hidden as true or false.');
       }
     }
-    const metas = await listArtifactMetas({ own: true });
-    await settleMonth();
+    // The records are read once for both lists: in a store such as S3 each one is a request.
+    const rows = await limits.records();
+    const metas = await listArtifactMetas({ own: true }, rows);
+    await settleMonth(rows);
     const { month, ...state } = await readStart({ visit: req.method === 'GET', hidden, seen });
-    const line = req.method === 'GET' ? await monthLine({ ...state, month }) : undefined;
+    const line = req.method === 'GET' ? await monthLine({ ...state, month }, rows) : undefined;
     res.set('Cache-Control', 'no-store').json({
       ...state,
       ...(line && { month: line }),
