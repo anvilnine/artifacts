@@ -159,6 +159,21 @@ const sections = {
     await said('receiptState');
     await page.context().close();
   },
+
+  // Somebody who chose bigger letters in the browser gets them on the password page too.
+  async 'big-password'() {
+    await publish('locked-menu', 'Locked menu', { visibility: 'password', password: 'menu-password-1' });
+    const page = await open({ viewport: PHONE });
+    await page.goto(server.base + '/a/locked-menu');
+    await page.fill('input[type=password]', 'wrong');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.getElementById('error')?.textContent.trim());
+    const sizes = () => page.evaluate(() => ['.field-label', '#error', '.show', 'input[type=password]'].map((s) => parseFloat(getComputedStyle(document.querySelector(s)).fontSize)));
+    const usual = await sizes();
+    await page.addStyleTag({ content: ':root { font-size: 32px; }' });
+    assert.deepEqual(await sizes(), usual.map((n) => n * 2));
+    await page.context().close();
+  },
 };
 
 const wanted = process.argv.slice(2).filter((n) => !n.startsWith('-'));
