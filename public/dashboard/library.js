@@ -754,14 +754,25 @@ const noteCount = (a) => a.feedbackCount || 0;
 function notesLink(a) {
   const all = noteCount(a), unread = unreadOf(a);
   if (!all) return '';
+  if (a.yes) return yesLink(a);
   // The newest unread answer asks for work, so that is what the card says.
   const no = unread > 0 && !!a.answers.no;
-  const yes = !no && unread === 1 && a.answers.yes === 1;
-  const words = !unread ? plural(all, 'answer') : no ? 'Needs changes' : yes ? 'Looks good' : plural(unread, 'new answer');
+  const words = !unread ? plural(all, 'answer') : no ? 'Needs changes' : plural(unread, 'new answer');
   // Who answered, as they typed it. The Answers view shows it, and a screen reader hears it anywhere.
   const by = unread === 1 && a.answers.by ? '\u2068' + a.answers.by + '\u2069' : '';
   const who = by && S.route.name === 'answers' ? `<span class="by">${esc(by)}:</span>` : '';
-  return `<a tabindex="-1" class="notes${unread ? ' unread' : ''}${yes ? ' yes' : ''}" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${esc((no ? 'New answer: needs changes' : yes ? 'New answer: looks good' : words) + (by ? ', from ' + by : '') + ' on ' + nameOf(a))}">${ic(yes ? 'check' : 'note')}${unread ? '' : all}${who}<span class="word">${unread ? words : all === 1 ? 'answer' : 'answers'}</span></a>`;
+  return `<a tabindex="-1" class="notes${unread ? ' unread' : ''}" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${esc((no ? 'New answer: needs changes' : words) + (by ? ', from ' + by : '') + ' on ' + nameOf(a))}">${ic('note')}${unread ? '' : all}${who}<span class="word">${unread ? words : all === 1 ? 'answer' : 'answers'}</span></a>`;
+}
+// A yes that stands is said as a yes, however many answers there are. One about an earlier
+// version says which.
+function yesLink(a) {
+  const older = ts(a.yes.savedAt) < ts(a.contentUpdatedAt || a.updatedAt);
+  const at = new Date(a.yes.savedAt);
+  const words = !older ? 'Said yes' : 'Yes to ' + (dayOf(at) === dayOf(new Date()) ? clockFmt.format(at) : fmtDate(a.yes.savedAt)) + ' version';
+  const by = a.yes.by ? '\u2068' + a.yes.by + '\u2069' : '';
+  const who = by && S.route.name === 'answers' ? `<span class="by">${esc(by)}:</span>` : '';
+  const says = (by || 'Your client') + ' said yes to ' + (older ? versionFrom(a.yes.savedAt) + ' of ' : '') + nameOf(a);
+  return `<a tabindex="-1" class="notes yes${older ? ' older' : ''}${unreadOf(a) ? ' unread' : ''}" href="#a/${encodeURIComponent(a.slug)}" data-notes="${esc(a.slug)}" aria-label="${esc(says)}">${ic('check')}${who}<span class="word">${esc(words)}</span></a>`;
 }
 // The file page moves focus to its list of answers.
 addEventListener('click', (e) => { const link = e.target.closest?.('[data-notes]'); if (link) S.showFeedback = link.dataset.notes; });

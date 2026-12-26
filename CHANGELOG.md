@@ -3,6 +3,8 @@
 ## Unreleased
 
 - **Your client's yes is there when you arrive.** Coming from the email, the flame and the sentence stay on the page of the file. They closed before anybody could read them.
+- **A yes stands first.** The page of the file opens with who said yes, their words and which version it was about, and **Delete** moved to the corner of each answer. The card says **Said yes**, or **Yes to Mar 3 version** when you have published a newer one. A yes stands while it is the newest answer and no request for changes to that version is open.
+- The list of next steps names a file by its title, not also by its file name.
 - **The library opens sooner.** The page asks for your files from its first lines, sends a third less before the first cards, and fetches Connect when you go there. At 400 kbit/s, 300 files show in 6 seconds instead of 9.5.
 - **Search from the first moment.** A press on "Search or run", or Cmd or Ctrl+K, opens the box before the page has finished loading, and keeps what you type. The library's search field keeps it too.
 - **Your file goes first.** Card previews are read two at a time and only for cards on the screen. Opening a file, searching or publishing goes before them, and they carry on when the line is quiet.

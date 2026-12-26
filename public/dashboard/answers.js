@@ -63,7 +63,9 @@ function syncAnswers() {
 const CHEER = { said: new Set(), files: new Map() };
 function cheer() {
   if (document.hidden || document.body.dataset.state !== 'app') return;
-  const news = S.items.filter((a) => a.answers?.fresh && !CHEER.said.has(a.slug + ' ' + a.answers.at));
+  // A file that is just opening says its own yes, at the top of its page (file.js).
+  const opening = (a) => S.route.name === 'file' && S.route.slug === a.slug && !Array.isArray(FILE.notes);
+  const news = S.items.filter((a) => a.answers?.fresh && !CHEER.said.has(a.slug + ' ' + a.answers.at) && !opening(a));
   if (!news.length) return;
   for (const a of news) {
     CHEER.said.add(a.slug + ' ' + a.answers.at);
@@ -86,15 +88,9 @@ function cheer() {
   box.innerHTML = `${flameSvg}<p dir="auto">${esc(words)}<span class="hint">Get a signature if you need one.</span></p>
     <button class="btn btn-ghost sm ib" type="button" aria-label="Dismiss">${ic('x')}</button>
     <a class="btn sm" href="${one ? '#a/' + encodeURIComponent(one[0]) : '#answers'}">${one ? 'See the answer' : 'See the answers'}</a>`;
-  placeCheer();
+  // Arrived while its file is open: the answer is on this page already.
+  qs('a.btn', box).hidden = !!one && S.route.name === 'file' && S.route.slug === one[0];
   announce(words + ' Get a signature if you need one.');
-}
-// The file that opens is the one the news is about, opened to see the answer.
-const cheerIsFor = (slug) => S.showFeedback === slug && CHEER.files.size === 1 && CHEER.files.has(slug);
-// On the page of that file the answer is there to read, so the way to it is not offered.
-function placeCheer() {
-  const way = qs('.cheer a.btn');
-  if (way) way.hidden = S.route.name === 'file' && way.getAttribute('href') === '#a/' + encodeURIComponent(S.route.slug);
 }
 function endCheer() {
   const box = qs('.cheer');

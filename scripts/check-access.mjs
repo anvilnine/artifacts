@@ -126,10 +126,16 @@ const sections = {
     await signIn(page, '#answers');
     await page.waitForSelector('#vFile #notesHead');
     await page.waitForTimeout(500);
-    assert.ok(await page.isVisible('.cheer'), 'the good news left before it was seen');
-    assert.ok(!(await page.isVisible('.cheer a.btn')), 'the button leads to the page that is open');
+    const news = await page.evaluate(() => {
+      const el = document.querySelector('#vFile .yes-news');
+      const box = el?.getBoundingClientRect();
+      return { text: el?.textContent, seen: !!box && box.top >= 0 && box.bottom <= innerHeight, focused: document.activeElement?.id };
+    });
+    assert.match(news.text, /Robin Client/, 'the good news left before it was seen');
+    assert.deepEqual([news.seen, news.focused], [true, 'yesHead']);
+    // The card says a yes, not a count.
     await page.click('#vFile [data-part=crumbs] a');
-    await page.waitForSelector('.cheer', { state: 'detached' });
+    assert.equal(await page.locator('.card[data-s=said-yes] .notes.yes').count(), 1);
     await page.context().close();
     await api('POST', `/api/artifacts/${made.slug}/trash`, {});
   },

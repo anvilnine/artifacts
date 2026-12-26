@@ -79,8 +79,19 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
 .side .rows li + li { border-top: 1px solid var(--line); }
 .row-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s1) var(--s3); }
 .row-top span { color: var(--muted); font: var(--t-small); }
+/* A yes, first on the page of its file. It keeps clear of the folded corner. */
+.yes-news { display: flex; align-items: flex-start; gap: var(--s3); margin-right: var(--s5); padding: var(--s4); border-radius: var(--r-panel); background: var(--ok-bg); box-shadow: inset 0 0 0 2px var(--flame); }
+.yes-news > div { display: grid; gap: var(--s1); min-width: 0; overflow-wrap: anywhere; }
+.yes-news .flame { flex: none; width: var(--ctl-touch); height: var(--ctl-touch); filter: var(--glow-near); transform-origin: 50% 90%; }
+.yes-news.new-yes .flame { animation: flicker var(--moment-flare) var(--ease) 1; }
+.yes-head { font: var(--t-dialog); }
+.yes-news blockquote { margin: 0; font: var(--t-lead); white-space: pre-wrap; }
 /* A client's words first and large; the choice, the link's name and the time under them. */
 .ask-says { margin-top: var(--s2); }
+/* Delete waits in the corner of its answer, never under the client's words. */
+.answers li { position: relative; }
+.answers .answer-words { padding-right: var(--ctl); }
+.answers .note-del { position: absolute; top: var(--s2); right: calc(var(--s2) * -1); margin: 0; }
 .answer-words { font: var(--t-lead); white-space: pre-wrap; overflow-wrap: anywhere; }
 .answer-meta { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); margin-top: var(--s1); color: var(--muted); font: var(--t-small); overflow-wrap: anywhere; }
 .looks-good { color: var(--ok); }

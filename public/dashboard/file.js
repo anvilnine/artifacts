@@ -240,7 +240,7 @@ function rebuildText(live, hunks) {
 // what somebody has typed but not saved is carried over.
 // ---------------------------------------------------------------------------------------------
 const SOUGHT = { slug: '', at: 0, busy: false };
-const FILE = { slug: '', key: '', versions: null, pins: null, pinList: null, notes: null, fresh: '', again: '', after: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set() };
+const FILE = { slug: '', key: '', versions: null, pins: null, pinList: null, notes: null, yes: '', fresh: '', again: '', after: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set() };
 const fileApi = (a, tail = '') => '/api/artifacts/' + encodeURIComponent(a.slug) + tail;
 const current = () => bySlug(FILE.slug);
 const linkShut = (a) => a.disabled || expired(a) || S.limits.mode === 'closed';
@@ -359,6 +359,22 @@ const bytesText = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 
 const DECISIONS = { 'looks-good': 'Looks good', 'needs-changes': 'Needs changes' };
 
 // ---- the parts ----
+// A client's yes stands first on the page: who, their words, and which version it was about.
+function yesHtml(a) {
+  const n = Array.isArray(FILE.notes) && FILE.notes.find((x) => x.id === FILE.yes);
+  if (!n) return '';
+  const current = currentRevision();
+  const about = !current || !n.revision ? '' : n.revision === current ? 'About the version on this page.'
+    : 'About ' + versionFrom(n.savedAt) + '. You have published a newer one since.';
+  const meta = [n.pinName ? `<span dir="auto">${esc(n.pinName)}</span>` : '', `<span>${timeHtml(n.createdAt)}</span>`].filter(Boolean).join('');
+  return `<section class="yes-news${FILE.unseen.has(n.id) ? ' new-yes' : ''}" aria-labelledby="yesHead">${flameSvg}<div>
+    <p class="yes-head" id="yesHead" tabindex="-1">${n.name ? `<bdi>${esc(n.name)}</bdi>` : 'Your client'} said yes.</p>
+    ${n.note ? `<blockquote dir="auto">${esc(n.note)}</blockquote>` : ''}
+    ${about ? `<p>${esc(about)}</p>` : ''}
+    <p class="answer-meta">${meta}</p>
+    <p class="hint">Get a signature if you need one.</p>
+  </div></section>`;
+}
 function statusHtml(a) {
   const box = (kind, text, acts, live = true) => `<div class="file-status ${kind}"${live ? ' role="status"' : ''}><p>${esc(text)}</p><div class="acts-row">${acts}</div></div>`;
   const download = `<button class="btn sm" type="button" data-act="download">${ic('download')}Download</button>`;
@@ -534,8 +550,8 @@ function notesHtml() {
   if (!FILE.notes || !FILE.notes.length) return '';
   const a = current();
   const send = a && a.type !== 'redirect' && !linkShut(a) && (!S.limits.mode || S.limits.mode === 'active');
-  // A yes is not a signature, and the owner is told beside the newest one.
-  const yes = [...FILE.notes].reverse().find((n) => n.decision === 'looks-good');
+  // A yes is not a signature. The owner is told once: at the top of the page, or else beside the newest one.
+  const yes = !FILE.notes.some((n) => n.id === FILE.yes) && [...FILE.notes].reverse().find((n) => n.decision === 'looks-good');
   const rows = [...FILE.notes].reverse().map((n) => {
     const about = n.revision && n.revision === currentRevision() ? 'About the current version' : 'About the version from ' + fmtFull(n.savedAt);
     const meta = [FILE.unseen.has(n.id) ? '<span class="new">New</span>' : '', n.note && DECISIONS[n.decision] ? `<b class="${n.decision}">${DECISIONS[n.decision]}</b>` : '', n.pinName ? `<span dir="auto">${esc(n.pinName)}</span>` : '', n.name ? `<span>Signed <bdi>${esc(n.name)}</bdi></span>` : '', `<span>${timeHtml(n.createdAt)}</span>`].filter(Boolean).join('');
@@ -544,7 +560,8 @@ function notesHtml() {
     <p class="answer-meta">${meta}</p>
     <p class="hint"${n.revision ? ` title="Version ${esc(n.revision.slice(0, 6))}"` : ''}>${esc(about)}</p>
     ${n === yes ? '<p class="hint yes-says">Get a signature if you need one.</p>' : ''}
-    <div class="acts-row">${send && n.decision === 'needs-changes' ? `<button class="btn sm" type="button" data-act="revise" data-id="${esc(n.id)}" aria-label="Publish a revision for ${esc(roundOf(n.pinName, n.pinnedAt))}, answer of ${esc(fmtFull(n.createdAt))}">${ic('upload')}Publish a revision</button>` : ''}<button class="btn btn-ghost sm" type="button" data-act="note-del" data-id="${esc(n.id)}" aria-label="Delete the answer sent ${esc(fmtFull(n.createdAt))}">${ic('trash')}Delete</button></div></li>`;
+    ${send && n.decision === 'needs-changes' ? `<div class="acts-row"><button class="btn sm" type="button" data-act="revise" data-id="${esc(n.id)}" aria-label="Publish a revision for ${esc(roundOf(n.pinName, n.pinnedAt))}, answer of ${esc(fmtFull(n.createdAt))}">${ic('upload')}Publish a revision</button></div>` : ''}
+    <button class="btn btn-ghost sm ib note-del" type="button" data-act="note-del" data-id="${esc(n.id)}" aria-label="Delete the answer sent ${esc(fmtFull(n.createdAt))}" title="Delete this answer">${ic('trash')}</button></li>`;
   }).join('');
   return `<section class="panel" aria-labelledby="notesHead"><h2 id="notesHead" tabindex="-1">Answers</h2>
     <p class="answers-of" dir="auto">${esc(titleOf(a))}</p>
@@ -674,6 +691,7 @@ function rareHtml(a) {
 
 function paintFile(a) {
   qs('#vFile [data-part="crumbs"]').innerHTML = crumbsHtml(a.project);
+  put('yes', yesHtml(a));
   put('status', statusHtml(a));
   put('head', headHtml(a));
   syncTitle();
@@ -689,7 +707,13 @@ function paintFile(a) {
   syncSaves();
   // Buttons that a paused or closed server refuses look off and say why.
   if (typeof syncBlocked === 'function') syncBlocked();
-  if (S.showFeedback === a.slug && Array.isArray(FILE.notes)) { S.showFeedback = ''; focusPart('notesHead'); }
+  if (S.showFeedback === a.slug && Array.isArray(FILE.notes)) {
+    S.showFeedback = '';
+    // A yes is at the top of the page, where the person already is. Anything else is under Answers.
+    const yes = qs('#yesHead');
+    if (yes) yes.focus({ preventScroll: true });
+    else focusPart('notesHead');
+  }
   // Once everything above the field is in, or it would be pushed out of view. After the page's own
   // placing of the focus.
   if (S.showAlt === a.slug && FILE.versions && FILE.pins && FILE.notes) { S.showAlt = ''; setTimeout(focusAlt); }
@@ -754,12 +778,21 @@ async function loadFile(a) {
     const wasOpen = Array.isArray(FILE.notes);
     // With no answers on record there is nothing to say about a list that did not arrive.
     FILE.notes = r.ok ? r.data.responses : !a.feedbackCount ? [] : { error: errText(r, 'Could not read the answers') };
+    FILE.yes = (r.ok && r.data.yes) || '';
     if (r.ok) a.feedbackCount = r.data.responses.length;
+    if (r.ok) noteYes(a);
     FILE.key = fileKey(a);
     repaint();
     if (r.ok) openedAnswers(a, r.data, wasOpen);
   }));
   await Promise.all(jobs);
+}
+// The card says a yes that stands, so it hears of one as soon as this page does.
+function noteYes(a) {
+  const live = bySlug(a.slug), n = FILE.notes.find((x) => x.id === FILE.yes);
+  if (!live) return;
+  if (n) live.yes = { savedAt: n.savedAt, ...(n.name && { by: n.name }) };
+  else delete live.yes;
 }
 const fileKey = (a) => [a.createdAt, a.updatedAt, a.feedbackCount || 0].join(' ');
 // The answers are on the screen, so the owner has read them, on every device. A tab nobody is
@@ -858,10 +891,10 @@ function renderDetail(slug) {
     return;
   }
   if (FILE.slug !== slug || !qs('.detail', v)) {
-    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinList: null, notes: null, fresh: '', again: '', after: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set(), fullTitle: false, password: '', justOff: null });
+    Object.assign(FILE, { slug, key: '', versions: null, pins: null, pinList: null, notes: null, yes: '', fresh: '', again: '', after: '', revised: null, msg: {}, titling: false, pending: '', unseen: new Set(), fullTitle: false, password: '', justOff: null });
     S.detailDirty = false;
     const part = (...names) => names.map((n) => `<div data-part="${n}"></div>`).join('');
-    v.innerHTML = `${part('crumbs')}<div class="detail"><div class="lift"><div class="lift-in">${part('status', 'head', 'link', 'fresh', 'shot')}</div></div>
+    v.innerHTML = `${part('crumbs')}<div class="detail"><div class="lift"><div class="lift-in">${part('yes', 'status', 'head', 'link', 'fresh', 'shot')}</div></div>
       <div class="side">${part('access', 'notes', 'pins', 'versions', 'details', 'rare')}</div></div>`;
   }
   const key = fileKey(a);

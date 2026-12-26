@@ -969,7 +969,8 @@ function nextSteps() {
   const brand = (S.cfg && S.cfg.branding) || {};
   const done = [info.seen.includes('tried'), info.steps.versioned, info.steps.keyUsed, Boolean(brand.productName || brand.logoUrl)];
   if (!START.forced && (info.hidden || S.items.length >= 5 || done.every(Boolean))) return '';
-  const a = stepFile(), name = nameOf(a), app = APP_TYPES.has(a.type);
+  // By its title, and by more only when another file has the same one.
+  const a = stepFile(), name = '“\u2068' + labelOf(a) + '\u2069”', app = APP_TYPES.has(a.type);
   const url = canonicalLink(a);
   // Copying is not looking: the step is ticked only by the person who looked.
   const tried = START.copied === a.slug
