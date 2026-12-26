@@ -126,6 +126,7 @@ html[data-theme=dark] .live iframe { filter: brightness(.88); }
 .nv-drop { padding: var(--s4); gap: var(--s2); }
 .paste { margin-bottom: var(--s3); }
 .resume { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin: var(--s3) 0 var(--s2); }
+.resume-acts { display: flex; gap: var(--s2); }
 .kept { margin-bottom: var(--s2); }
 .progress:empty { display: none; }
 .conflict { margin: var(--s3) 0; padding: var(--s3) var(--s4); border-radius: var(--r-panel); background: var(--warn-bg); }

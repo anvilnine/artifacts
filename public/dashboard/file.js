@@ -1221,7 +1221,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     const words = [held.text ? 'Text you typed last time is still here.' : held.notes ? 'Release notes you typed last time are still here.' : '', held.fileName ? 'Choose ' + held.fileName + ' again.' : ''].filter(Boolean).join(' ');
     line = document.createElement('p');
     line.className = 'resume';
-    line.innerHTML = `<span>${esc(words)}</span>${held.text || held.notes ? '<button class="btn sm" type="button" data-resume>Resume</button>' : ''}<button class="btn sm btn-ghost" type="button" data-discard>Discard</button>`;
+    line.innerHTML = `<span>${esc(words)}</span><span class="resume-acts">${held.text || held.notes ? '<button class="btn sm" type="button" data-resume>Resume</button>' : ''}<button class="btn sm btn-ghost" type="button" data-discard>Discard</button></span>`;
     (qs('.paste', box) || qs('.kept', box)).before(line);
     resume = qs('[data-resume]', line) && (() => {
       const d = held;
