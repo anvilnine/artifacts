@@ -258,6 +258,33 @@ const sections = {
     assert.equal(await mouse.locator('#items .keys-say').count(), 0);
     await mouse.context().close();
   },
+
+  // At 300% and 400% zoom, and on a phone on its side, the sheet opens with the first choice in sight.
+  async 'small-sheet'() {
+    const made = await publish('small-sheet', 'Small sheet');
+    const link = (await pin(made)).url;
+    for (const [width, height] of [[320, 256], [427, 266], [667, 320], [844, 390], [390, 844]]) {
+      const page = await open({ viewport: { width, height } });
+      await page.goto(link);
+      await page.focus('#answerOpen');
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(300);
+      const seen = await page.evaluate(() => {
+        const panel = document.getElementById('answer').getBoundingClientRect();
+        const foot = document.querySelector('.send-row');
+        const floor = getComputedStyle(foot).position === 'sticky' ? foot.getBoundingClientRect().top : Math.min(panel.bottom, innerHeight);
+        const at = document.activeElement.getBoundingClientRect();
+        return { what: document.activeElement.textContent.trim(), over: Math.round(at.bottom - floor), above: Math.round(Math.max(panel.top, 0) - at.top) };
+      });
+      assert.deepEqual([seen.what, seen.over <= 0, seen.above <= 0], ['Looks good', true, true], `${width}x${height} ${JSON.stringify(seen)}`);
+      // Scrolling the sheet to its end leaves the page behind it where it was.
+      await page.mouse.move(width - 20, height - 20);
+      await page.mouse.wheel(0, 4000);
+      await page.waitForTimeout(150);
+      assert.deepEqual(await page.evaluate(() => [scrollY, document.body.scrollTop, document.documentElement.scrollHeight <= innerHeight]), [0, 0, true], `${width}x${height}: the page moved`);
+      await page.context().close();
+    }
+  },
 };
 
 const wanted = process.argv.slice(2).filter((n) => !n.startsWith('-'));

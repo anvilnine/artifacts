@@ -27,6 +27,7 @@
 - A page opened from **Search or run** takes the focus to its title.
 - After **Undo** the focus is on the file that came back, and after **Back** it is on the file that was open, at the same place in the list.
 - Tab goes from the chosen file in the library to its menu button, and the first time somebody arrives by keyboard a line says that arrows move between files.
+- At 300% and 400% zoom, and on a phone on its side, the answer sheet opens with the first choice in sight.
 
 ## 1.10.0
 
