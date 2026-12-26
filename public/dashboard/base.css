@@ -243,6 +243,8 @@ html.large-text { --bnav: calc(var(--s8) * 2); }
 
 /* ---- tooltips: give a control a title, base.js draws it ---- */
 .tip { position: fixed; inset: auto; margin: 0; max-width: 240px; padding: var(--s1) var(--s2); border: 0; border-radius: var(--r-ctl); background: var(--ink); color: var(--paper); font: var(--t-micro); text-align: center; overflow-wrap: anywhere; pointer-events: none; }
+/* Before Safari 17 it is no popover and gets no words, so there is nothing to show. */
+.tip:empty { display: none; }
 
 /* ---- toasts: a message slot and a stack of Undo rows that a later message never replaces. They
    move to the top when the bottom corner holds what they are about. ---- */
