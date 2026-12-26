@@ -449,11 +449,15 @@ const sections = {
     await page.waitForFunction(() => S.items.some((a) => a.alt === 'A violet dashboard with four cards'));
     assert.equal(await page.locator('#wordsNow').count(), 0);
     await page.evaluate(() => document.getElementById('dDone').close());
-    // Left empty, it goes when the owner goes on.
+    // Left empty, it stays below the links, so nothing moves under a finger, and goes with the sheet.
     await send([{ ...picture, name: 'second.png', buffer: Buffer.concat([PNG, Buffer.from(' ')]) }]);
+    const top = async () => (await page.locator('#dDone [data-tcopy]').boundingBox()).y;
+    const before = await top();
+    assert.ok((await page.locator('#wordsNow').boundingBox()).y > before);
     await page.click('#dDone [data-tcopy]');
-    assert.equal(await page.locator('#wordsNow').count(), 0);
+    assert.equal(await top(), before);
     await page.evaluate(() => document.getElementById('dDone').close());
+    await page.waitForFunction(() => !document.getElementById('wordsNow'));
     // Several at once are told where, in one line.
     await send([{ ...picture, name: 'third.png' }, { ...picture, name: 'fourth.png' }]);
     assert.equal(await page.locator('#wordsNow').count(), 0);

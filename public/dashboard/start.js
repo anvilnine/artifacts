@@ -836,16 +836,15 @@ function saySeveral() {
   if (box.innerHTML) $('tickets').append(box);
 }
 // A picture nobody has described is only a name to somebody who cannot see it. Its owner is offered the
-// words here, once: they are not asked for, and the field goes when the owner goes on.
+// words here, once: they are not asked for, and the field goes with the sheet.
 function offerWords(el, a) {
   const form = document.createElement('form');
   form.className = 'result-words';
   form.noValidate = true;
   form.innerHTML = `<label for="wordsNow">What does the picture show?</label><p class="hint" id="wordsNowSays">Read out to a client who cannot see it.</p>
     <div class="with-btn"><input type="text" id="wordsNow" maxlength="300" autocomplete="off" aria-describedby="wordsNowSays"><button class="btn" type="submit">Save</button></div><p class="err" role="alert"></p>`;
-  const name = qs('.result-name', el);
-  if (!name) return;
-  (name.nextElementSibling?.matches('.result-loads') ? name.nextElementSibling : name).after(form);
+  // Last, so nothing above it moves and the links stay the first thing to press.
+  el.append(form);
   const input = qs('input', form);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -861,10 +860,6 @@ function offerWords(el, a) {
     form.innerHTML = '<p class="hint">Saved. A client who cannot see the picture hears it.</p>';
     announce('Description saved.');
     if (held) qs('[data-tcopy]', el)?.focus({ preventScroll: true });
-  });
-  // Copying, sharing or opening is going on. What was typed and not saved stays.
-  el.addEventListener('click', (e) => {
-    if (e.target.closest('[data-tcopy], [data-tanswer], [data-tshare], [data-tboth], [data-tmessage], [data-topen]') && !input.value.trim()) form.remove();
   });
   $('dDone').addEventListener('closed', () => form.remove(), { once: true });
 }
