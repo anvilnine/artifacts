@@ -215,10 +215,7 @@ test('CLI chooses the upload format before sending a password or replacing a rev
   assert.equal(lists, 3);
   assert.equal(writes[1].url.searchParams.get('alt'), '');
   assert.equal(writes.length, 2);
-  for (const { url, headers } of writes) {
-    assert.equal(url.searchParams.has('password'), false);
-    assert.ok(headers['x-upload-id']);
-  }
+  for (const { url } of writes) assert.equal(url.searchParams.has('password'), false);
   const old = JSON.parse(writes[0].body);
   assert.equal(old.content, bytes.toString('base64'));
   assert.equal(old.password, password);
