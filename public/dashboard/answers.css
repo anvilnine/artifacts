@@ -20,6 +20,8 @@
 .card .can:has(.notes:is(.unread, .yes)) :is(.part.sep, .new) { display: none; }
 .card .can:has(.notes:is(.unread, .yes)) .part { flex: 0 1 auto; }
 .card .can:has(.notes:is(.unread, .yes)) .w { flex: 0 1 auto; min-width: 0; }
+/* Beside an answer the lock's icon and one word say who can open it, not half a sentence. */
+.card .can:has(.notes:is(.unread, .yes)) .rest { display: none; }
 
 .welcome a.answered { color: var(--flame-t); font: var(--t-strong); }
 .welcome p .btn { margin-left: var(--s1); vertical-align: middle; }
