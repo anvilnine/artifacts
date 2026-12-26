@@ -389,6 +389,9 @@ function keyEndsAt(a) {
 }
 const endsOn = (at) => fmtDate(at, true);
 const longDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+const dayMonth = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long' });
+// When a link ends: the year only when the day is far off, and the date never breaks over two lines.
+const linkDay = (at) => (at - Date.now() < 300 * DAY ? dayMonth : longDate).format(at).replace(/ /g, '\u00a0');
 
 // A capability link's key is a signed JSON payload; its exp is the honest "works until".
 function keyExpiry(url) {

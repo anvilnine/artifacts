@@ -1454,10 +1454,13 @@ const REVIEW_WORDS = 'Copy review link';
 const shareWords = (a) => (canAsk(a) ? 'Share live link' : 'Share link');
 const LIVE_SAYS = 'Latest version. Takes no answers.';
 // Each link says its own end. For the live link: the end inside it, else what one copied now gets.
-function liveSays(a, url = '') {
+function liveEnd(a, url = '') {
   const key = a.visibility === 'private' && keyExpiry(url);
-  const at = key ? Math.min(key, Date.parse(a.expiresAt) || Infinity) : linkEnd(a);
-  return LIVE_SAYS + (at ? ' Works until ' + longDate.format(at) + '.' : '');
+  return key ? Math.min(key, Date.parse(a.expiresAt) || Infinity) : linkEnd(a);
+}
+function liveSays(a, url) {
+  const at = liveEnd(a, url);
+  return LIVE_SAYS + (at ? ' Works until ' + linkDay(at) + '.' : '');
 }
 const OPENS_WITHOUT = 'Anyone with this review link can open this version without the password.';
 // When a review link copied now stops: the one this version already has, else a week from now, and
@@ -1469,7 +1472,7 @@ function reviewEnds(a, pins, revision) {
   const file = Date.parse(a.expiresAt);
   return file < at ? file : at;
 }
-const reviewSays = (at) => 'This version. Takes answers until ' + longDate.format(at) + '.';
+const reviewSays = (at) => 'This version. Takes answers until ' + linkDay(at) + '.';
 // Where the links of a file are not loaded: what was last seen, then what the server has now.
 const REVIEW_ENDS = new Map();
 const reviewLine = (a) => reviewSays(REVIEW_ENDS.get(a.slug) || reviewEnds(a));
@@ -1498,10 +1501,23 @@ function followReview(box, a) {
   const line = [...qsa('[data-review-says]', box)].pop();
   lookReviewEnds(a, (says) => { line.textContent = says; });
 }
-// Several files share one place for what the two kinds of link give, under the last of them.
-function sayLinks(box, a) {
-  box.insertAdjacentHTML('beforeend', `<dl class="two-links"><div><dt>Live link</dt><dd>${LIVE_SAYS}</dd></div><div><dt>Review link</dt><dd data-review-says>${esc(reviewLine(a))}</dd></div></dl>${hearsLine()}`);
-  followReview(box, a);
+// Several files: what is the same for all stands once under them, and a row says only what differs.
+// Each row is {who, two, live, review}: who can open it, and for two links the day each one ends.
+function severalSays(rows) {
+  const two = rows.filter((r) => r.two);
+  const same = (list, key) => new Set(list.map((r) => r[key])).size === 1;
+  const who = same(rows, 'who'), live = same(two, 'live'), review = same(two, 'review');
+  const all = two.length ? [
+    'Live link: latest version. Takes no answers.' + (live && two[0].live ? ' Works until ' + two[0].live + '.' : ''),
+    'Review link: this version. Takes answers' + (review ? ' until ' + two[0].review : '') + '.',
+  ] : [];
+  if (who) all.push(rows[0].who);
+  const each = rows.map((r) => [
+    who ? '' : r.who,
+    r.two && !live && r.live ? 'Live link works until ' + r.live + '.' : '',
+    r.two && !review ? 'Review link takes answers until ' + r.review + '.' : '',
+  ].filter(Boolean).join(' '));
+  return { all, each };
 }
 
 // ---- when a pinned link ends: the end of a day, said with the reader's own clock and zone ----

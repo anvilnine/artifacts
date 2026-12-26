@@ -242,10 +242,6 @@ html.large-text { --bnav: calc(var(--s8) * 2); }
 .mi-sub { color: var(--muted); font: var(--t-small); }
 
 /* The live link and the review link, each with what it gives, under the buttons that copy them. */
-.two-links { margin: var(--s2) 0 0; color: var(--muted); font: var(--t-small); text-align: left; }
-.two-links div { display: flex; flex-wrap: wrap; column-gap: var(--s2); }
-.two-links dt { color: var(--ink); font-weight: 600; }
-.two-links dd { margin: 0; }
 /* Each link with its own buttons, and under them what it gives. */
 .link-pairs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--s4) var(--s5); margin: 0 0 var(--s4); }
 .link-pair { min-width: 0; }
