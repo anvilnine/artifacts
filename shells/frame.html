@@ -146,6 +146,7 @@
       <div id="menu" popover>
         <p class="menu-head"><bdi>{{TITLE}}</bdi>{{FROM}}</p>
         {{MENU_DOWNLOAD}}{{COPY_BTN}}{{ABOUT_COPY}}{{PRIVATE}}
+        <p class="dk-said" id="copied" role="status"></p>
       </div>
     </div>
   </header>{{FIXED}}
@@ -263,8 +264,10 @@
       var url = location.origin + location.pathname; // canonical URL, no ?raw=1
       var label = this.querySelector('.label');
       function done(ok) {
+        var said = document.getElementById('copied');
         label.textContent = ok ? 'Copied' : 'Copy failed';
-        setTimeout(function () { label.textContent = 'Copy link'; }, 1600);
+        said.textContent = ok ? 'Copied.' : 'Copy failed.';
+        setTimeout(function () { label.textContent = 'Copy link'; said.textContent = ''; }, 1600);
       }
       // Plain HTTP has no clipboard object, where a hidden field still copies.
       function byField() {

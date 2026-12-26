@@ -22,6 +22,18 @@
 - The answer sheet asks "Add a note (optional)" after **Looks good** and "What should change?" after **Needs changes**. The sheet that drops into the fire after a yes has a tick on it.
 - On a phone the title of the file stands below **Answers**, and the hint about a signature is said once.
 - On a server that does not take pictures, a picture that is refused says what to do: save it as a PDF.
+- **Signing out leaves nothing behind.** The dashboard starts again from nothing, so the next person at the computer sees and hears no file name or client name. A session that ends by itself clears the messages and puts the focus on the way back in.
+- Opening Trash is no longer read out from top to bottom by a screen reader.
+- With several review links, a screen reader hears which link **Stop answers** and **End it** are for.
+- At 400% zoom, the bars at the top and bottom no longer cover what has the focus.
+- A screen reader hears "Copied." after **Copy link** and **Copy my answer** on a client's page.
+- The words on the password page grow with the letter size a reader has set in their browser.
+- A page opened from **Search or run** takes the focus to its title.
+- After **Undo** the focus is on the file that came back, and after **Back** it is on the file that was open, at the same place in the list.
+- Tab goes from the chosen file in the library to its menu button, and the first time somebody arrives by keyboard a line says that arrows move between files.
+- At 300% and 400% zoom, and on a phone on its side, the answer sheet opens with the first choice in sight.
+- In the forced colours of Windows, every button and field of the dashboard and of a visitor's pages has an edge, and what is chosen is filled with the system's highlight.
+- After publishing a picture, one field asks **What does the picture show?**, for a client who cannot see it. It is offered once and goes away when you go on. Until it is filled in, the client hears "Picture without a description" and the title, not the title alone. `alt` sent with a new picture through the API is kept, not dropped.
 
 ## 1.10.0
 

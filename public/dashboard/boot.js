@@ -6,11 +6,28 @@
 // ---------------------------------------------------------------------------------------------
 let SETUP = false;
 let ELSEWHERE = null; // { url } when another service signs people in
+// What was said or shown to one person is not left for the next: good news, messages, a new key.
+function forgetSaid() {
+  endCheer();
+  clearTimeout(announcing);
+  $('live').textContent = '';
+  for (const row of qsa('.toast:not(#toast), .sender-line', $('toasts'))) {
+    clearTimeout(row._timer);
+    row._finished = true;
+    row.remove();
+  }
+  // A delete that waited on its Undo was never sent, and cannot be now.
+  S.pendingDeletes.clear();
+  hideToast();
+  $('toastMsg').textContent = '';
+  forgetShownKeys();
+  hideTip();
+}
 function showLock(msg) {
   qsa('dialog[open]').forEach((d) => d.close());
   closeMenu(true);
-  hideToast();
   document.body.dataset.state = 'lock';
+  forgetSaid();
   $('lockRetry').hidden = true;
   $('lockForm').hidden = $('lockFoot').hidden = false;
   document.title = (SETUP ? 'Set up' : 'Sign in') + ' · ' + PRODUCT;
@@ -38,6 +55,7 @@ function showLock(msg) {
     $('lockLink').hidden = !ELSEWHERE.url;
     if (ELSEWHERE.url) $('lockLink').href = ELSEWHERE.url;
     $('lockSub').textContent = (msg ? 'Your session ended. ' : '') + 'Open this dashboard from your account page.';
+    setTimeout(() => (ELSEWHERE.url ? $('lockLink') : $('lockTitle')).focus(), 30);
     return;
   }
   setTimeout(() => ($('lockUser').value ? $('lockPass') : $('lockUser')).focus(), 30);
@@ -141,7 +159,9 @@ async function checkSession() {
   // out: signing in hands one back.
   if (s.authenticated && CSRF) return showApp();
   SETUP = !!s.needsSetup;
-  showLock();
+  let note = '';
+  try { note = sessionStorage.getItem('dk-lock-note') || ''; sessionStorage.removeItem('dk-lock-note'); } catch {}
+  showLock(note);
 }
 async function tryAgain() {
   const done = busy($('lockRetry'), 'Trying…');

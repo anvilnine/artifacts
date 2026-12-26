@@ -451,3 +451,17 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
 }
 html[data-theme=dark] img.shot { filter: brightness(.88); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ---- the forced colours of Windows take every shadow and fill away: the edges of buttons and
+   choices are drawn as borders here, and what is chosen gets the system's own highlight ---- */
+@media (forced-colors: active) {
+  /* :root, because the screens' own stylesheets come after this one. */
+  :root :is(.btn, .seg, summary, .who, .peek, .file-more, .presets button, .con-tools span) { border: 1px solid ButtonText; }
+  :root :is(.seg input:checked + span, .con-tools input:checked + span, [role=option][aria-selected=true], [role=tab][aria-selected=true],
+    [aria-pressed=true], nav [aria-current=page]) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  /* Its own words and pictures, which would keep their theme's colours on that fill. */
+  :root :is(.seg input:checked + span, .con-tools input:checked + span, [role=option][aria-selected=true], [role=tab][aria-selected=true],
+    [aria-pressed=true], nav [aria-current=page]) * { background: none; color: HighlightText; }
+  input[type=checkbox], input[type=radio] { appearance: auto; -webkit-appearance: auto; }
+  :root .bnav .up { border: 1px solid ButtonText; }
+}

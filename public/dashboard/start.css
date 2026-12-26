@@ -205,4 +205,9 @@ dialog.flare { animation: round-flare var(--moment-first) var(--ease); }
 }
 /* Published, but it cannot be shown yet: the error in the page's own words, and no celebration. */
 .result-problem { margin: var(--s3) 0; padding: var(--s3); border-radius: var(--r-ctl); background: var(--danger-bg); color: var(--ink); font: var(--t-code); line-height: 20px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.result-words { align-self: stretch; margin-top: var(--s4); text-align: center; }
+.result-words label { display: block; font: var(--t-label); }
+.result-words .with-btn { margin-top: var(--s2); }
+.result-words input { flex: 1; min-width: 0; }
+.result-words .hint { margin: var(--s1) 0 0; }
 .result-loads { margin: var(--s2) 0 0; color: var(--muted); font: var(--t-small); text-align: center; overflow-wrap: anywhere; }

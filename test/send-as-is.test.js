@@ -40,13 +40,16 @@ test('bytes and base64 make the same record, answer and stored file', async (t) 
   const password = 'pässword & 100% ?=#';
   const fields = { visibility: 'password', tags: 'one,two', project: 'work', description: 'Words', frame: false };
   for (const [kind, [type, file]] of Object.entries(KINDS)) {
-    const json = await c.json('POST', '/api/artifacts', { ...fields, password, type, slug: `json-${kind}`, content: file.toString('base64') });
-    const raw = await c.bytes('POST', '/api/artifacts', { ...fields, type, slug: `raw-${kind}` }, file, { 'X-Artifact-Password': encodeURIComponent(password) });
+    // What a picture shows travels in the JSON body and in the address alike.
+    const words = type === 'image' ? { alt: 'Two boats & a pier' } : {};
+    const json = await c.json('POST', '/api/artifacts', { ...fields, ...words, password, type, slug: `json-${kind}`, content: file.toString('base64') });
+    const raw = await c.bytes('POST', '/api/artifacts', { ...fields, ...words, type, slug: `raw-${kind}` }, file, { 'X-Artifact-Password': encodeURIComponent(password) });
     assert.equal(raw.status, 201, `${kind}: ${raw.data.error}`);
     assert.deepEqual(same(raw), same(json), kind);
     assert.deepEqual(await c.source(`raw-${kind}`), await c.source(`json-${kind}`), kind);
     const records = await c.list();
     assert.deepEqual(same(records.find((a) => a.slug === `raw-${kind}`)), same(records.find((a) => a.slug === `json-${kind}`)), kind);
+    assert.equal(records.find((a) => a.slug === `raw-${kind}`).alt, words.alt, kind);
     for (const way of ['json', 'raw']) {
       const opened = await fetch(`${srv.base}/a/${way}-${kind}/unlock`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
       assert.equal(opened.status, 200, `${way}-${kind} opens with its password`);
