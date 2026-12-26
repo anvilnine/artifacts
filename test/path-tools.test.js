@@ -208,7 +208,10 @@ test('the two tools give nobody access, and say so before they add to what other
   // A shared project lets whoever opened one of its files open the others.
   await call(client, 'publish_path', { path: 'page.html', slug: 'in-acme', project: 'Acme' });
   await srv.api('PUT', '/api/projects/access', { path: 'Acme', access: 'shared' });
-  for (const [tool, args] of [['publish_path', { project: 'Acme' }], ['update_from_path', { slug: 'in-acme' }]]) {
+  await call(client, 'publish_path', { path: 'page.html', slug: 'alone' });
+  // The server reads every one of these names as "Acme".
+  for (const [tool, args] of [['publish_path', { project: 'Acme' }], ['publish_path', { project: ' Acme  ' }],
+    ['update_from_path', { slug: 'alone', project: 'Acme ' }], ['update_from_path', { slug: 'in-acme' }]]) {
     assert.equal((await call(client, tool, { path: 'private.md', ...args })).structuredContent.code, 'others_can_open');
     assert.match((await call(client, tool, { path: 'private.md', ...args, others_can_open: true })).structuredContent.whoCanOpen, /shared project "Acme"/);
   }
@@ -308,7 +311,7 @@ test('the data volume of macOS, which holds the home folder, is no start folder'
 });
 
 test('a replace drops no setting without a word, and protects PDFs and pictures', async (t) => {
-  const { srv, project, agent } = await setUp(t);
+  const { srv, project, agent, list } = await setUp(t);
   await write(project, { 'doc.pdf': PDF, 'map.png': png(), 'Kiln.ipa': makeIpa(), 'notes.md': '# n' });
   const uploads = [];
   const client = await agent({ fetchImpl(url, init) {
@@ -328,10 +331,20 @@ test('a replace drops no setting without a word, and protects PDFs and pictures'
   assert.equal(picture.structuredContent.slug, 'set-map');
   assert.equal(await code({ slug: 'set-map', path: 'doc.pdf' }), 'wrong_type');
   const updated = await call(client, 'update_from_path', { slug: 'set-map', path: 'map.png', expectedRevision: picture.structuredContent.revision });
-  assert.match(updated.structuredContent.note, /A river/);
+  // Said in the server's words, without those of whoever described the picture.
+  assert.match(updated.structuredContent.note, /description of the picture stayed/);
+  assert.doesNotMatch(JSON.stringify(updated), /A river/);
   assert.equal(await code({ slug: 'set-map', path: 'map.png', alt: '🌳'.repeat(301) }), 'invalid_request');
   assert.deepEqual(uploads, [['POST', 'pdf', Buffer.from(PDF)], ['POST', 'image', png()], ['PUT', 'image', png()]]);
   assert.match(await source(srv, 'set-pdf'), /%PDF/);
+
+  // What is no picture or PDF inside stays here, and settings too long for an address still arrive.
+  await write(project, { 'note.png': 'a private note', 'note.pdf': 'a private note' });
+  for (const path of ['note.png', 'note.pdf']) assert.equal((await call(client, 'publish_path', { path })).structuredContent.code, 'unsupported_file');
+  assert.equal(uploads.length, 3);
+  const long = await call(client, 'publish_path', { path: 'doc.pdf', slug: 'long-pdf', title: 'é'.repeat(9000) });
+  assert.equal(long.isError, undefined);
+  assert.equal((await list()).find((item) => item.slug === 'long-pdf').title.length, 9000);
 });
 
 test('what the server says is marked as the server\'s, and a revision is only a revision', async (t) => {

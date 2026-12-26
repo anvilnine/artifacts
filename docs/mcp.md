@@ -212,6 +212,7 @@ A refusal is a tool result with `isError`, an `error` and a `code` such as `outs
 - Between the look at who can open an artifact and the upload, somebody else can change that. The answer then says so.
 - A password or another kind of token in an ordinary file such as `config.js` is not noticed. Neither is a key
   in another form (JWK, DER), or text inside a compressed PDF.
+- A picture can show or hold anything. Only plain text in it is searched for keys and tokens.
 - These rules limit what the tools read. They are not a sandbox. An agent that can run commands can copy a file
   into your project, and `publish_artifact` takes any text the agent sends.
 

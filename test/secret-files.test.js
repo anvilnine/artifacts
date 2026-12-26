@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { leftOutReason, secretInside } from '../lib/secret-files.js';
+import { png, pngChunk } from './helpers/pictures.js';
 
 const BODY = 'b3BlbnNzaC1rZXktdjEA'.repeat(3);
 // In pieces, so that no scan of this repository takes a made-up key for a real one.
@@ -78,4 +79,12 @@ test('no file can hold the process', () => {
   const started = performance.now();
   for (const text of made) secretInside(Buffer.from(text));
   assert.ok(performance.now() - started < 20_000);
+});
+
+test('a token in the text of a picture is noticed, whatever byte comes after it', () => {
+  const token = `ghp_${'A1b2C3d4E5f6'.repeat(3)}`;
+  for (const next of ['a', '-', '\0']) {
+    assert.equal(secretInside(png({ extra: [pngChunk('tEXt', Buffer.from(`Comment\0${token}`)).subarray(0, -4), Buffer.from(`${next}abc`)] })), 'a GitHub token');
+  }
+  assert.equal(secretInside(png()), null);
 });
