@@ -42,8 +42,8 @@ password.
 
 | Tool | Args | Returns |
 |---|---|---|
-| `publish_artifact` | `content`, `type?`, `slug?`, `title?`, `description?`, `ogImage?`, `expiresAt?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private) and `structuredContent.revision` |
-| `update_artifact` | `slug`, `content`, `type?`, `expectedRevision?`, `title?`, `description?`, `ogImage?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private) and `structuredContent.revision` |
+| `publish_artifact` | `content`, `type?`, `alt?`, `slug?`, `title?`, `description?`, `ogImage?`, `expiresAt?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private) and `structuredContent.revision` |
+| `update_artifact` | `slug`, `content`, `type?`, `alt?`, `expectedRevision?`, `title?`, `description?`, `ogImage?`, `frame?`, `tags?`, `project?`, `visibility?`, `password?` | share URL (tokened for private) and `structuredContent.revision` |
 | `rename_artifact` | `slug`, `newSlug` | new share link |
 | `set_artifact_expiry` | `slug`, `expiresAt` (ISO 8601, or `null` to clear) | share link and confirmation |
 | `set_artifact_tags` | `slug`, `tags` (full list; empty array clears) | confirmation |
@@ -60,7 +60,14 @@ password.
 | `get_artifact_source` | `slug` | JSON `{slug, type, title, revision}`, then the source |
 | `delete_artifact` | `slug` | confirmation |
 
-`type` is `html` (the default), `jsx`, `tsx`, `md`, `bpmn`, `pdf`, `image`, or `redirect`. **image** takes a PNG, JPEG, WebP or GIF in base64, which fills an agent's context, so the [CLI](cli.md) is the better way for one. See [Pictures](formats.md#pictures). **pdf** is accepted but is a poor fit here, for the reason zip sites have no tool at all: the payload is binary, and base64 for a multi-megabyte file fills a client's context with nothing an agent can read. Use [`publish_path`](#publish-from-disk), the [CLI](cli.md) (`artifacts publish q3.pdf`) or the [REST endpoint](api.md) to put the bytes up. The enum carries `pdf` so that a deliberate change of type is expressible in both directions, not as an invitation to paste megabytes. A pdf published elsewhere lists, renames, expires and deletes through these tools like any other artifact.
+`type` is `html` (the default), `jsx`, `tsx`, `md`, `bpmn`, `pdf`, `image`, or `redirect`. For a PDF or
+[picture](formats.md#pictures), `content` takes base64. Use [`publish_path`](#publish-from-disk)
+or the [CLI](cli.md) to keep large files out of the agent's context.
+
+For pictures only, `publish_artifact`, `update_artifact`, `publish_path` and `update_from_path` take
+`alt`, up to 300 characters describing what the picture shows. Omit it on update to keep the words
+or send `""` to clear them. The answer includes a note when the server removes location data or keeps
+the previous words.
 
 **bpmn** is the one to reach for when an agent is mapping a process. Write the process (pools,
 lanes, tasks, gateways, flows) and leave out the `<bpmndi:BPMNDiagram>` section: the server lays it
@@ -118,8 +125,8 @@ author's own HTML. Details in [Link previews](formats.md#link-previews).
 frame should check the server config before the artifact.
 
 `update_artifact` replaces the content and keeps everything you leave out, `type` included. Pass
-another type only to convert the artifact, which deletes the files the old type owned. A **pdf**
-needs `type` on every update, because its bytes cannot be rebuilt from a client's context.
+another type only to convert the artifact, which deletes the files the old type owned. Send `type` on
+every update of a picture or PDF.
 
 The server has no MCP tool for zip sites, because the payload is a binary archive. Use [`publish_path`](#publish-from-disk), the [CLI](cli.md) or the [zip endpoint](api.md#zip-sites-multi-file-static-projects). PDFs are better sent the same way, or through the [PDF publish call](formats.md#pdf), even though the type is in the enum.
 
@@ -135,14 +142,19 @@ computer, in the program the agent starts, and upload to your server with the sa
 
 | Tool | Args | Does |
 |---|---|---|
-| `publish_path` | `path`, `slug?`, `title?`, `description?`, `project?`, `tags?`, `expiresAt?`, `ogImage?`, `frame?`, `releaseNotes?`, `others_can_open?` | publishes the path as a new artifact and returns its link |
+| `publish_path` | `path`, `slug?`, `alt?`, `title?`, `description?`, `project?`, `tags?`, `expiresAt?`, `ogImage?`, `frame?`, `releaseNotes?`, `others_can_open?` | publishes the path as a new artifact and returns its link |
 | `update_from_path` | `slug`, `path`, `expectedRevision?`, the same settings | replaces the content of an artifact and keeps its link |
 
 | What the path is | What it becomes |
 |---|---|
 | `.html`, `.jsx`, `.tsx`, `.md`, `.bpmn` or `.pdf` file | a page or document |
+| `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` file | a picture (no SVG) |
 | a folder with `index.html`, or a `.zip` | a website |
 | `.apk`, `.aab`, `.ipa`, `.dmg`, `.pkg`, `.msix` or `.deb` file | an app build |
+
+The bridge sends pictures and PDFs as bytes when the server supports that type in `X-Takes-Bytes`.
+Otherwise it sends base64 in JSON. If you give `alt` and the server does not advertise picture uploads
+as bytes, the bridge stops before uploading to avoid losing the description.
 
 Both tools are labelled `openWorldHint`, and `update_from_path` also `destructiveHint`.
 
@@ -161,7 +173,7 @@ The other tools are not limited in this way. `publish_artifact` and `set_artifac
 public when the agent asks.
 
 A replace keeps every setting you leave out. A website keeps all its settings, so change them with their own tools.
-`expectedRevision` works for single files only. An app build is replaced with an app build, and a PDF with a PDF.
+`expectedRevision` works for single files only. Replace an app build with an app build, a PDF with a PDF and a picture with a picture.
 
 ### What these tools refuse
 

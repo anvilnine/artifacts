@@ -109,11 +109,11 @@ on a second line that starts with `next:`.
 ```
 artifacts connect <address> [--only agent] [--expires 30d] [--no-browser] [--dry-run]
 artifacts disconnect <address> [--local-only] [--dry-run]
-artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--type html|jsx|tsx|md|bpmn|pdf|image|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable] [--include-hidden]
+artifacts publish <file> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--alt words] [--type html|jsx|tsx|md|bpmn|pdf|image|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--frame on|off] [--visibility public|private|password] [--password pw] [--preview image] [--notes text] [--require-installable] [--include-hidden]
 artifacts deploy <dir|zip> [--slug s] [--ttl days|never] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--expires ISO] [--visibility public|private|password] [--password pw] [--include-hidden]
 artifacts deploy <dir|zip> --slug s --replace [--ttl days|never]
 artifacts deploy <dir|zip> --slug s --upsert [create options]
-artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--type html|jsx|tsx|md|bpmn|pdf|image|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--notes text] [--require-installable]
+artifacts update <slug> <file> [--expected-revision revision] [--title t] [--tags a,b] [--project p] [--description d] [--og-image url] [--alt words] [--type html|jsx|tsx|md|bpmn|pdf|image|redirect|apk|aab|ipa|dmg|pkg|msix|deb] [--notes text] [--require-installable]
 artifacts list [--tag t] [--project p [--descendants]] [--query text] [--limit n]
 artifacts rename <slug> <new-slug>
 artifacts disable <slug> | enable <slug>
@@ -139,7 +139,26 @@ artifacts keys revoke <id>
 artifacts sweep [--apply]        # host-side cleanup, see Sweep below
 ```
 
-Type is inferred from the file extension (`.html`, `.jsx`, `.tsx`, `.md`, `.bpmn`, `.pdf`, and `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` for a [picture](formats.md#pictures)); pass `--type` to override. `update` always sends a type, so the file you hand it decides what the artifact becomes: pointing it at a `.html` file rewrites an md artifact as an html page and deletes the markdown source. The type on the way in has to match the type you want on the way out, and `--type` says it when the extension does not. An extension the CLI cannot place is an error before anything is sent, so a `.txt` never converts an artifact by accident. A `.pdf` is read as bytes and sent base64-encoded, and `source` writes bytes too, so `artifacts source q3-report -o copy.pdf` gives back the file that went up. A redirect has no extension to infer from, so it needs `--type redirect` and a file holding the target URL: `artifacts publish target.txt --type redirect --slug pricing`. Repoint one the same way with `update`: `artifacts update pricing new-target.txt --type redirect`, which keeps the title and everything else. The target cannot carry a username or password, and cannot point back at the slug it is published under. `keys list` prints how many redirects each key has minted, on keys that have minted any. `deploy` zips a directory for you and posts it to the zip endpoint, [without hidden and secret files](#what-deploy-leaves-out). `tag` replaces an artifact's tags (`none` clears them); `list --tag` shows only artifacts carrying that tag.
+Type is inferred from the file extension (`.html`, `.jsx`, `.tsx`, `.md`, `.bpmn`, `.pdf`, and `.png`, `.jpg`, `.jpeg`, `.webp` or `.gif` for a [picture](formats.md#pictures)); pass `--type` to override. `update` always sends a type, so the file you hand it decides what the artifact becomes: pointing it at a `.html` file rewrites an md artifact as an html page and deletes the markdown source. The type on the way in has to match the type you want on the way out, and `--type` says it when the extension does not. An extension the CLI cannot place is an error before anything is sent, so a `.txt` never converts an artifact by accident. The `source` command writes bytes for pictures and PDFs, so `artifacts source q3-report -o copy.pdf` gives back the file that went up. A redirect has no extension to infer from, so it needs `--type redirect` and a file holding the target URL: `artifacts publish target.txt --type redirect --slug pricing`. Repoint one the same way with `update`: `artifacts update pricing new-target.txt --type redirect`, which keeps the title and everything else. The target cannot carry a username or password, and cannot point back at the slug it is published under. `keys list` prints how many redirects each key has minted, on keys that have minted any. `deploy` zips a directory for you and posts it to the zip endpoint, [without hidden and secret files](#what-deploy-leaves-out). `tag` replaces an artifact's tags (`none` clears them); `list --tag` shows only artifacts carrying that tag.
+
+### Pictures and PDFs
+
+```bash
+artifacts publish map.png --slug trail --alt "The trail crosses the river north of town"
+artifacts update trail map.jpg --alt "The bridge is closed. Follow the east bank."
+```
+
+Use `--alt` only for a [picture](formats.md#pictures). It takes up to 300 characters. Leave it out on
+update to keep the words, or pass `--alt ""` to clear them. The CLI prints a note on stderr when the
+server removes location data or keeps the old words. With `--json`, look for `note`.
+
+The CLI sends pictures and PDFs as bytes when the server lists that type in `X-Takes-Bytes`.
+Otherwise it sends base64 in JSON. If you give `--alt` and the server does not announce picture
+uploads as bytes, the CLI stops before uploading because it cannot tell whether the words will be saved.
+
+Picture and PDF passwords travel in a header or in the JSON body. For websites and app builds,
+the CLI uses a header when the server advertises `X-Password-Header`. Older servers require the
+password in the address, where a proxy may log it.
 
 ### What deploy leaves out
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.11.0, not released yet
+## Unreleased
 
 ### Before you upgrade
 
@@ -11,9 +11,8 @@
 - **Agents publish from disk.** An agent set up with `artifacts connect` has `publish_path` and `update_from_path`: a page or document, a folder or ZIP as a website, or an app build, without the command line. They read only the folder the agent was started in, leave secrets out and list them. A new file is private, and they add to what others can open only when the call says so. See [Publish from disk](docs/mcp.md#publish-from-disk).
 - `GET /api/config` names the largest upload of each kind in `limits.max`.
 - `artifacts publish` and `deploy` warn when a file looks like a secret.
-
-## Unreleased
-
+- The CLI and the two tools that read from disk send pictures and PDFs as bytes when supported. Older servers still get base64. Website and app passwords move out of the address when the server accepts a password header.
+- Describe a picture with `--alt` in the CLI or `alt` in the four MCP publish and update tools. The answer tells you when location data was removed or the previous description stayed.
 - **The library opens sooner.** The page asks for your files from its first lines, sends a third less before the first cards, and fetches Connect when you go there. At 400 kbit/s, 300 files show in 6 seconds instead of 9.5.
 - **Search from the first moment.** A press on "Search or run", or Cmd or Ctrl+K, opens the box before the page has finished loading, and keeps what you type. The library's search field keeps it too.
 - **Your file goes first.** Card previews are read two at a time and only for cards on the screen. Opening a file, searching or publishing goes before them, and they carry on when the line is quiet.
