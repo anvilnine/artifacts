@@ -105,6 +105,8 @@ function readPreviews() {
     const card = !!el.closest('#items');
     if (el.isConnected && card && (PREVIEWS.reading.size >= PREVIEWS_AT_ONCE || lineBusy || Date.now() < PREVIEWS.heldUntil)) continue;
     PREVIEWS.wanted.delete(el);
+    // A card the search left out is still watched: its picture is read when it comes back.
+    if (!el.isConnected && leftOut(el)) continue;
     pvObserver.unobserve(el);
     if (!el.isConnected) continue;
     const stop = card ? new AbortController() : null;
@@ -114,6 +116,8 @@ function readPreviews() {
   // The line has no bell of its own: look again while anything waits.
   if (PREVIEWS.wanted.size) PREVIEWS.timer = setTimeout(readPreviews, 200);
 }
+// A card the search left out is out of the page but still the one drawn for its file.
+const leftOut = (el) => { const row = el.closest('[data-s]'); return !!row && fileElements.get(row.dataset.s) === row; };
 // Gives the line up. The reads under way stop and are asked for again later, except the one of
 // `keep`, the file being opened, whose page takes it over. A preview that is there stays.
 function holdPreviews(keep) {
@@ -1243,7 +1247,9 @@ function applyFilter() {
     const on = here && (!filt || matches(a, found));
     if (on) shown.push(a.slug);
     const el = fileElements.get(a.slug);
-    if (el) el.hidden = !on;
+    // A card left out leaves the list. Hidden among thousands of hidden cards, every move below
+    // made the browser walk them all again: seconds for one letter in a big library.
+    if (el) { el.hidden = !on; if (!on) el.remove(); }
     else if (on) { html += listShown() ? rowHtml(a) : cardHtml(a); made.push(a.slug); }
   }
   const template = document.createElement('template');
@@ -1254,7 +1260,7 @@ function applyFilter() {
   let at = [...files.children].find((el) => el.dataset.s) || null;
   for (const a of order) {
     const el = fileElements.get(a.slug);
-    if (!el) continue;
+    if (!el || el.hidden) continue;
     if (el === at) at = el.nextElementSibling;
     else files.insertBefore(el, at);
   }
