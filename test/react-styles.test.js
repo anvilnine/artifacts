@@ -32,22 +32,27 @@ test('a stylesheet build that dies leaves the publish working and the page on th
   }
 });
 
-test('after a start, a stored stylesheet stays inside its style element and a page stored without one uses the browser build', async (t) => {
+test('after a start, a stored stylesheet stays inside its style element and pages that may need more use the browser build', async (t) => {
   const DATA_DIR = await mkdtemp(path.join(os.tmpdir(), 'artifacts-styles-'));
   t.after(() => rm(DATA_DIR, { recursive: true, force: true }));
   const first = await startServer({ DATA_DIR });
   const publish = (slug, content) => first.api('POST', '/api/artifacts', { slug, type: 'jsx', visibility: 'public', content });
   assert.equal((await publish('styled', `export default () => <p className="after:content-['</style><b>x</b>'] p-4">styled</p>`)).status, 201);
-  assert.equal((await publish('configured', 'tailwind.config = {};\nexport default () => <p className="p-4">configured</p>')).status, 201);
+  // Uses the Tailwind global, which only the browser build defines.
+  assert.equal((await publish('configured', "const tw = window['tailwind'];\nexport default () => <p className=\"p-4\">{tw.version}</p>")).status, 201);
+  // Puts a class name together while it runs.
+  assert.equal((await publish('assembled', 'export default ({ c = "red" }) => <p className={`bg-${c}-500`}>assembled</p>')).status, 201);
   await first.stop();
   const again = await startServer({ DATA_DIR });
   t.after(() => again.stop());
   const styled = await view(again, 'styled');
-  const css = styled.match(/<style id="__tw">([\s\S]*?)<\/style>/)?.[1];
-  assert.match(css, /\.p-4\{|\.p-4 \{/);
-  assert.match(css, /<\\\/style>/);
+  const head = styled.slice(styled.indexOf('<style id="__tw">'), styled.indexOf('<script type="importmap"'));
+  assert.match(head, /\.p-4/);
+  assert.equal(head.match(/<\/style/gi)?.length, 1);
   assert.doesNotMatch(styled, browserBuild);
-  const configured = await view(again, 'configured');
-  assert.match(configured, browserBuild);
-  assert.doesNotMatch(configured, /id="__tw"/);
+  for (const slug of ['configured', 'assembled']) {
+    const html = await view(again, slug);
+    assert.match(html, browserBuild);
+    assert.doesNotMatch(html, /id="__tw"/);
+  }
 });

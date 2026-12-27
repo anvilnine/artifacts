@@ -45,7 +45,8 @@ test('a publish recovers when an idle compiler dies before the host notices', as
 });
 
 test('deep JSX and deep parentheses stay over the publish limit after Babel warms up', async () => {
-  for (let i = 0; i < 80; i++) await getReactPage(`export default () => <p>{${'('.repeat(40)}${i}${')'.repeat(40)}}</p>`, `warm-${i}`);
+  // Views warm Babel in the same compiler without building a stylesheet for each page.
+  for (let i = 0; i < 80; i++) await getReactPage(`export default () => <p>{${'('.repeat(40)}${i}${')'.repeat(40)}}</p>`, `warm-${i}`, async () => undefined);
   const jsx = 'export default () => ' + '<div>'.repeat(800) + 'x' + '</div>'.repeat(800);
   const parens = 'export default () => <p>{' + '('.repeat(400) + '1' + ')'.repeat(400) + '}</p>';
   await assert.rejects(getReactPage(jsx, 'deep-jsx'), limit);
