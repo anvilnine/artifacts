@@ -4,7 +4,7 @@
 
 ### Changed
 
-- With local storage, the server starts answering requests before it scans for files left by interrupted writes. This shortens restarts for large libraries. A file left in the minute before a start is cleared at the next restart.
+- With local storage, the server starts answering requests before it scans for files left by interrupted writes. This shortens restarts for large libraries. A file left less than a minute before a start stays until a later start finds it older than that.
 
 ## 1.11.1
 

@@ -32,28 +32,55 @@ export function isScratchFile(name) {
   return SCRATCH_RE.test(name);
 }
 
-// The local backend sweeps after the port opens, so a write can start while the sweep runs. It
-// removes only scratch files whose mtime and ctime both predate this process's start by this
-// much. A write by this process creates its file after the start, and creating a file sets its
-// ctime, which no copy or touch can move back. The margin covers FAT and exFAT, which store
-// times in 2 s steps, a network disk whose clock runs behind this host's, and an NTP step or a
-// resumed VM. A larger value only leaves a fresh crash leftover until the next restart.
+// The local backend sweeps after the port opens, so a write can start while the sweep runs.
+// The sweep never removes a name in this set: the scratch files this process is writing now.
+// The names hold a random uuid, so they stay unique across stores, symlinked roots and renames.
+const writing = new Set();
+
+// Beyond that, the background sweep removes only scratch files whose mtime and ctime both
+// predate this process's start by this much. Creating a file sets its ctime, which no copy or
+// touch can move back. The margin covers FAT and exFAT, which store times in 2 s steps, and an
+// NTP step or a resumed VM. A larger value only keeps a fresh crash leftover for longer.
 const SWEEP_MARGIN_MS = 60_000;
+
+// File times come from the disk's clock, which on a network disk can run behind this host's.
+// A probe file reads that clock, and the earlier of the two starts wins. If the probe cannot be
+// written (a full or read-only disk), the sweep goes on with this host's clock.
+async function sweepCutoff(root) {
+  let start = performance.timeOrigin;
+  const probe = path.join(root, `.sweep.${randomUUID()}.tmp`);
+  let file;
+  try {
+    file = await fs.open(probe, 'wx', 0o600);
+    start = Math.min(start, (await file.stat()).ctimeMs);
+  } catch (err) {
+    console.warn(`storage: could not read the disk's clock (${err.code || err.message}); sweeping by this host's clock.`);
+  } finally {
+    if (file) {
+      await file.close().catch(() => {});
+      await fs.rm(probe, { force: true }).catch(() => {});
+    }
+  }
+  return start - SWEEP_MARGIN_MS;
+}
 
 // Scan the root, each slug and its pin directory for interrupted writes. Avoid a full
 // recursive walk: that would read every file of every zip site before the port opens, and it
 // would follow a symlinked directory out of the storage root. Dirent.isDirectory() is false for
 // a symlink, so this descends into real directories only.
-async function sweepScratch(root, before = Infinity) {
+async function sweepScratch(root, { background = false } = {}) {
   let swept = 0;
+  const before = background ? await sweepCutoff(root) : Infinity;
   const clear = async (dir, entries) => {
     for (const entry of entries) {
       if (!entry.isFile() || !isScratchFile(entry.name)) continue;
       const file = path.join(dir, entry.name);
-      if (before !== Infinity) {
+      if (background) {
         const st = await fs.lstat(file).catch(() => null);
         if (!st || st.mtimeMs >= before || st.ctimeMs >= before) continue;
       }
+      // Checked right before the removal, after the last await.
+      if (writing.has(entry.name)) continue;
       await fs.rm(file, { force: true }).catch(() => {});
       swept++;
     }
@@ -183,7 +210,7 @@ export async function createAt(root, { deferSweep = false } = {}) {
   return {
     kind: 'local',
     streams: true,
-    ...(deferSweep && { sweepScratch: () => sweepScratch(realRoot, performance.timeOrigin - SWEEP_MARGIN_MS) }),
+    ...(deferSweep && { sweepScratch: () => sweepScratch(realRoot, { background: true }) }),
 
     async getBuffer(key) {
       const abs = resolveKey(key);
@@ -241,7 +268,9 @@ export async function createAt(root, { deferSweep = false } = {}) {
       await assertInsideRoot(key, abs);
       const dir = path.dirname(abs);
       await fs.mkdir(dir, { recursive: true });
-      const tmp = path.join(dir, `.${path.basename(abs)}.${randomUUID()}.tmp`);
+      const name = `.${path.basename(abs)}.${randomUUID()}.tmp`;
+      const tmp = path.join(dir, name);
+      writing.add(name);
       try {
         // 'wx' refuses an existing path, so the write can never follow something planted at the
         // scratch name. 0600 while it is in flight, because it holds the whole record.
@@ -263,6 +292,8 @@ export async function createAt(root, { deferSweep = false } = {}) {
       } catch (err) {
         await fs.rm(tmp, { force: true }).catch(() => {});
         throw err;
+      } finally {
+        writing.delete(name);
       }
     },
 

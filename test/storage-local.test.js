@@ -102,10 +102,21 @@ test('a scratch file a crash left behind is swept at startup and never copied', 
   assert.deepEqual(await fs.readdir(path.join(root, 'race')), ['meta.json']);
 });
 
-test('a write that starts while the background sweep walks keeps its scratch file', async (t) => {
+test('the background sweep keeps a write in flight and removes old scratch files', async (t) => {
   const root = await tmpDir('artifacts-local-');
   const store = await createAt(root, { deferSweep: true });
   await store.put('race/meta.json', SHORT);
+  const stray = '.meta.json.0e4b1c2d-1111-4222-8333-444455556666.tmp';
+  await fs.writeFile(path.join(root, 'race', stray), SHORT);
+  // A start an hour ahead makes every file look old: only the in-flight set keeps the write.
+  Object.defineProperty(performance, 'timeOrigin', { value: Date.now() + 3_600_000, configurable: true });
+  t.after(() => delete performance.timeOrigin);
+  let probeFails = true;
+  const open = fs.open;
+  t.mock.method(fs, 'open', async (file, ...args) => {
+    if (probeFails && path.basename(file).startsWith('.sweep.')) throw Object.assign(new Error('read-only'), { code: 'EROFS' });
+    return open(file, ...args);
+  });
   let inFlight, sweepDone, write;
   const started = new Promise(resolve => { inFlight = resolve; });
   const swept = new Promise(resolve => { sweepDone = resolve; });
@@ -129,6 +140,11 @@ test('a write that starts while the background sweep walks keeps its scratch fil
   await write;
   assert.equal(String(await store.getBuffer('race/meta.json')), 'firstsecond');
   assert.deepEqual(await readdir(path.join(root, 'race')), ['meta.json']);
+  // With the probe working, the disk's own clock keeps a fresh file.
+  probeFails = false;
+  await fs.writeFile(path.join(root, 'race', stray), SHORT);
+  await store.sweepScratch();
+  assert.deepEqual((await readdir(path.join(root, 'race'))).sort(), [stray, 'meta.json']);
 });
 
 // A slug directory that is really a symlink to a directory outside the store. Reads already
