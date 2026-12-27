@@ -43,6 +43,7 @@
     "start": "node server.js",
     "dev": "node --env-file=.env server.js",
     "test": "node --test --test-timeout=30000 --test-concurrency=$(node -p 'Math.max(1, Math.min(8, os.availableParallelism() - 1))') 'test/*.test.js'",
+    "test:changed": "node scripts/affected-tests.mjs",
     "check": "bash scripts/check.sh",
     "clean": "bash scripts/clean.sh",
     "version": "node scripts/sync-version.js"

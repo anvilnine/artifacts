@@ -36,6 +36,7 @@ npm run check          # unit tests + smoke.sh on a throwaway server, ~50s. The 
 # Run CHECK_FORCE=1 npm run check after changing node_modules or linked dependencies by hand.
 # After a failure, read .tmp/check-last.log or the printed failure log instead of running again.
 npm run check -- unit  # unit only, ~20s, for the inner loop
+npm run test:changed   # inner loop for affected unit tests. npm run check is still the gate.
 node --test --test-name-pattern="<name>" test/<file>.test.js   # one test
 node scripts/preview.mjs               # throwaway server with made-up files, for design work
 node scripts/preview.mjs --shots .tmp/shots   # screenshots every screen and lists overflows and console errors. Add --only <text> to filter by name.
