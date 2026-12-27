@@ -6,6 +6,10 @@
 
 - **Large libraries open faster.** The library, Trash, folders and first steps read a file's record again only when it changed, also when another server or process changed it. A refresh with nothing new is answered before the list is built. On S3 this needs a store whose listing and reads send the same strong ETag for a record. A store that sends none, or weak ones, reads every record on each list, as before.
 
+### Fixed
+
+- Typing in the Library search box no longer freezes the page in a big library. With 10,000 files one letter could take about 6 seconds.
+
 ## 1.11.1
 
 A small one. Nothing to do before you upgrade from 1.11.0.
