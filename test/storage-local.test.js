@@ -96,13 +96,14 @@ test('a scratch file a crash left behind is swept at startup and never copied', 
   await store.put('race/meta.json', SHORT);
   const stray = path.join(root, 'race', '.meta.json.0e4b1c2d-1111-4222-8333-444455556666.tmp');
   await fs.writeFile(stray, SHORT);
+  await fs.writeFile(path.join(root, 'race', '.put.1.unknown.0e4b1c2d-1111-4222-8333-444455556666.tmp'), SHORT);
   await store.copySlug('race', 'copy');
   assert.deepEqual(await fs.readdir(path.join(root, 'copy')), []);
   await createAt(root); // a restart
   assert.deepEqual(await fs.readdir(path.join(root, 'race')), ['meta.json']);
 });
 
-test('a second store sweeping old files cannot interrupt a put', async () => {
+test('a second store clears an old file with the same PID without interrupting a put', async () => {
   const { root, store } = await tmpStore();
   const other = await createAt(root, { deferSweep: true });
   async function* bytes() {
@@ -111,7 +112,11 @@ test('a second store sweeping old files cannot interrupt a put', async () => {
     const [scratch] = await fs.readdir(dir);
     assert.deepEqual(await other.listKeys('race'), []);
     await fs.utimes(path.join(dir, scratch), 1, 1);
+    // A restart can reuse PID 1 while a scratch file from the previous run remains.
+    const old = scratch.replace(/[a-f0-9-]{36}\.tmp$/, '0e4b1c2d-1111-4222-8333-444455556666.tmp');
+    await fs.writeFile(path.join(dir, old), SHORT, { flag: 'wx' });
     await other.sweepScratch();
+    assert.deepEqual(await fs.readdir(dir), [scratch]);
     yield 'second';
   }
   await store.put('race/meta.json', bytes());

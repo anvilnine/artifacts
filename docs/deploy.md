@@ -491,8 +491,9 @@ backed up everything. This works great when the disk is durable (a mounted Docke
 persistent PaaS disk).
 
 With local storage, the server starts taking requests before it checks for temporary files
-left by interrupted writes. It skips a file if the writer might still be running, including
-when a different container hides the writer's process ID. Stop the old server before upgrading.
+left by interrupted writes. It skips files held by a running process on the same host.
+If a container hides the writer's process ID, cleanup waits for a restart at least an hour
+after the file last changed. Stop the old server before upgrading or switching containers.
 Older releases left no process ID in their temporary file names.
 
 On hosts where a restart reprovisions a **fresh container or VM with no attached volume**

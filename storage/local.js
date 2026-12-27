@@ -21,47 +21,48 @@ function isMissing(err) {
 // meta.json lives in one of those.
 const DEFAULT_FILE_MODE = 0o666 & ~process.umask();
 
-// Older servers used .<target>.<uuid>.tmp. Keep both formats out of copies, listings
-// and git commits because a scratch file can hold a whole record, including a password hash.
-const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const LEGACY_SCRATCH = new RegExp(`^\\..+\\.${UUID}\\.tmp$`);
-const SCRATCH = new RegExp(`^\\.put\\.${UUID}\\.([1-9]\\d*)\\.(host|unknown|\\d+)\\.tmp$`);
+// Leave the UUID last so older servers also exclude scratch files from copies,
+// listings and git commits. A scratch file can contain a whole password record.
+const SCRATCH_RE = /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
+const OWNER = /^\.put\.([1-9]\d*)\.(host|unknown|\d+)\./;
+// Unique names work across stores, symlinked roots and a slug renamed during a write.
+const inFlight = new Set();
 
 export function isScratchFile(name) {
-  return SCRATCH.test(name) || LEGACY_SCRATCH.test(name);
+  return SCRATCH_RE.test(name);
 }
 
-// A second server may still be writing, even if the file looks old. Signal 0 checks
-// for a process without sending it a signal. A reused PID or an uncertain answer
-// leaves the file for another restart.
-function writerExited(pid, namespace, localNamespace) {
-  if (namespace === 'unknown' || namespace !== localNamespace || pid === process.pid) return false;
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (err) {
-    return err.code === 'ESRCH';
+async function abandoned(file, name, namespace) {
+  const owner = OWNER.exec(name);
+  if (owner && namespace !== 'unknown' && owner[2] === namespace) {
+    const pid = Number(owner[1]);
+    // We've ruled out our own live writes. A previous run can have the same PID.
+    if (pid === process.pid) return true;
+    try {
+      process.kill(pid, 0); // Check for a writer without sending it a signal.
+      return false;
+    } catch (err) {
+      return err.code === 'ESRCH';
+    }
   }
+
+  // Another container can hide the writer. Give it an hour before this boot,
+  // even if the scan itself takes hours. Older releases recorded no owner.
+  // Check ctime too because copies can keep an old mtime. Allow for rounding.
+  const cutoff = performance.timeOrigin - (owner ? 60 * 60 * 1000 : 2000);
+  const st = await fs.lstat(file).catch(() => null);
+  return st?.isFile() && Math.max(st.ctimeMs, st.mtimeMs) < cutoff;
 }
 
 // Visit only the root, slug folders and pin folders. Dirent skips symlinks and
 // avoids walking the contents of zip sites.
 async function sweepScratch(root, localNamespace, background) {
-  // Allow two seconds for filesystems that round timestamps down.
-  const legacyCutoff = background ? performance.timeOrigin - 2000 : Infinity;
   let swept = 0;
   const clear = async (dir, entries) => {
     for (const entry of entries) {
-      if (!entry.isFile() || !isScratchFile(entry.name)) continue;
-      const owner = SCRATCH.exec(entry.name);
+      if (!entry.isFile() || !isScratchFile(entry.name) || inFlight.has(entry.name)) continue;
       const file = path.join(dir, entry.name);
-      if (owner) {
-        if (!writerExited(Number(owner[1]), owner[2], localNamespace)) continue;
-      } else {
-        // Only older releases write these. A copy can preserve an old mtime.
-        const st = await fs.lstat(file).catch(() => null);
-        if (!st?.isFile() || Math.max(st.ctimeMs, st.mtimeMs) >= legacyCutoff) continue;
-      }
+      if (background && !(await abandoned(file, entry.name, localNamespace))) continue;
       const real = await fs.realpath(file).catch(() => null);
       if (real !== file) continue;
       try {
@@ -260,7 +261,9 @@ export async function createAt(root, { deferSweep = false } = {}) {
       await assertInsideRoot(key, abs);
       const dir = path.dirname(abs);
       await fs.mkdir(dir, { recursive: true });
-      const tmp = path.join(dir, `.put.${randomUUID()}.${process.pid}.${namespace}.tmp`);
+      const name = `.put.${process.pid}.${namespace}.${randomUUID()}.tmp`;
+      const tmp = path.join(dir, name);
+      inFlight.add(name);
       try {
         // 'wx' refuses an existing path, so the write can never follow something planted at the
         // scratch name. 0600 while it is in flight, because it holds the whole record.
@@ -282,6 +285,8 @@ export async function createAt(root, { deferSweep = false } = {}) {
       } catch (err) {
         await fs.rm(tmp, { force: true }).catch(() => {});
         throw err;
+      } finally {
+        inFlight.delete(name);
       }
     },
 
