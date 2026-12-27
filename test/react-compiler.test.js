@@ -73,3 +73,13 @@ test('a publish checks depth even when a view cached the stored program of the s
   assert.ok(view.value.code);
   assert.equal(publish.reason?.code, 'react_compiler_limit');
 });
+
+test('publishes after a view of a stored program share one measuring compile', async () => {
+  const flat = 'export default () => <div>flat</div>';
+  const program = JSON.parse(JSON.stringify(await getReactPage(flat, 'measure-flat', async () => undefined)));
+  assert.ok((await getReactPage(flat, 'shared', async () => program)).code);
+  // Five at once used to start four compiles and answer the fifth with 429.
+  const results = await Promise.allSettled(Array.from({ length: 5 }, () => getReactPage(flat, 'shared')));
+  assert.deepEqual(results.map((r) => r.status), Array(5).fill('fulfilled'));
+  assert.ok((await getReactPage(flat, 'shared')).code);
+});

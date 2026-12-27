@@ -182,9 +182,10 @@ including literal dynamic imports. A reader who cannot reach a required library 
 **Try again** button. Syntax and runtime errors show the source line when available.
 
 A new publish can nest at most 256 levels deep in its syntax tree. Elements, expressions, calls
-and parentheses each add levels, so the limit depends on the shape:
+and parentheses each add levels, so the limit depends on the shape. The numbers move by one or
+two with the code around them:
 
-| Nested shape | Deepest publish |
+| Nested shape | Deepest publish, about |
 | --- | ---: |
 | `<div>` elements | 251 |
 | `{c && <div>...</div>}` | 83 |
