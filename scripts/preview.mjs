@@ -637,9 +637,13 @@ async function unfinished() {
   const images = [...document.images];
   const img = images.find((i) => shown(i) && !(i.getAttribute('src') && i.complete));
   if (img) return `picture ${img.getAttribute('src') || img.dataset.pv || img.alt}`;
-  if ([...document.querySelectorAll('.live iframe')].some((f) => shown(f) && !f.parentElement.classList.contains('lit'))) return 'a page in its frame';
+  // A frame stays see-through until it has loaded: `.lit` on a file's box, `.in` on a result's.
+  const frames = [...document.querySelectorAll('.live:not(.lit) > iframe, .stage .page iframe:not(.in)')];
+  if (frames.some(shown)) return 'a page in its frame';
   const decoded = Promise.all(images.filter((i) => i.complete && i.naturalWidth).map((i) => i.decode().catch(() => {})));
-  return Promise.race([decoded.then(() => ''), new Promise((resolve) => setTimeout(resolve, 1000, 'decoding pictures'))]);
+  let timer;
+  const slow = new Promise((resolve) => { timer = setTimeout(resolve, 1000, 'decoding pictures'); });
+  return Promise.race([decoded.then(() => ''), slow]).finally(() => clearTimeout(timer));
 }
 
 // A stalled page must not hang the run: `p.evaluate` has no time limit of its own.
@@ -687,14 +691,14 @@ async function settle(p, name, open, shot) {
     // With a menu or dialog open, don't scroll: it would move the menu.
     fullPage = await p.evaluate(() => !document.querySelector('dialog[open], #menu:not([hidden])'));
   });
-  // Cards ask for their picture as they come near the screen, so a long list is walked down.
-  if (fullPage && await p.evaluate(() => !!document.querySelector('#items :is(img[data-pv], [data-live])'))) {
+  // Previews ask for their picture as they come near the screen, so a long page is walked down.
+  if (fullPage && await p.evaluate(() => [...document.querySelectorAll('img[data-pv], [data-live]')].some((el) => el.getClientRects().length))) {
     const { height } = p.viewportSize();
     for (let y = height; await p.evaluate((y) => y < document.documentElement.scrollHeight, y); y += height) {
       await drawn(p, open, shot, () => p.evaluate((y) => window.scrollTo(0, y), y));
     }
   }
-  await drawn(p, open, shot, fullPage ? () => p.evaluate(() => window.scrollTo(0, 0)) : undefined);
+  if (fullPage) await drawn(p, open, shot, () => p.evaluate(() => window.scrollTo(0, 0)));
   return { fullPage };
 }
 
@@ -811,13 +815,14 @@ export async function shoot({
         await ready(p);
         const shot = { waiting: '' };
         const late = () => `settling and the overflow check took over ${SETTLE_MS / 1000} s${shot.waiting ? `, last waiting for ${shot.waiting}` : ''}`;
-        const [frame, over] = await within(SETTLE_MS, late, (async () => [
-          await settle(p, name, requests, shot),
-          await p.evaluate((width) => {
+        const [frame, over] = await within(SETTLE_MS, late, (async () => {
+          const settled = await settle(p, name, requests, shot);
+          shot.waiting = 'the overflow check';
+          return [settled, await p.evaluate((width) => {
             const boxes = [['page', document.documentElement], ...[...document.querySelectorAll('dialog[open] .dlg')].map((d) => ['dialog', d])];
             return boxes.map(([what, el]) => [what, el.scrollWidth - (what === 'page' ? width : el.clientWidth)]).filter(([, by]) => by > 1);
-          }, viewport.width),
-        ])());
+          }, viewport.width)];
+        })());
         for (const [what, by] of over) problems.push(`${label}: ${what} overflows sideways by ${by}px`);
         // Off any card, so the last click leaves no hover behind.
         await p.mouse.move(0, 0);
