@@ -119,7 +119,11 @@ export async function create() {
   let readAllMs;
   let walkMs;
   let sinceWalk = 0;
-  const WALK_AGAIN = 20;
+  // Lists between two tries of the walk while it is the dearer way: 20, then 40 and 80 while it stays so.
+  let walkAgain = 20;
+  // False once a listing showed a record without a strong ETag. Then no list can tell an unchanged
+  // record from a changed one, so ordinary lists read every record and reuse nothing.
+  let listTags;
   // `response` is missing when no answer came, and then the write can still land. A 412 or a 501 wrote
   // nothing.
   function noteWrite(key, method, response) {
@@ -460,10 +464,10 @@ export async function create() {
       };
       // Keep the original one-round list without limits. For an asset-heavy
       // store, a normal list can also skip walking every site directory.
-      if (!previous || (!strict && (!previous.size || manyAssets))) return readAll();
+      if (!previous || (!strict && (!previous.size || manyAssets || listTags === false))) return readAll();
       // An ordinary list walks only while that was the cheaper way, and tries it again now and then.
       // A count always walks: it needs every object's size.
-      if (!strict && walkMs > readAllMs && ++sinceWalk < WALK_AGAIN) return readAll();
+      if (!strict && walkMs > readAllMs && ++sinceWalk < walkAgain) return readAll();
       const began = performance.now();
       // A walk that takes longer than reading every record did stops there and reads them instead.
       const deadline = strict || readAllMs === undefined ? Infinity : began + readAllMs;
@@ -472,6 +476,7 @@ export async function create() {
         if (strict) return;
         walkMs = stopped ? Infinity : performance.now() - began;
         sinceWalk = 0;
+        walkAgain = walkMs > readAllMs ? Math.min(walkAgain * 2, 80) : 20;
       };
       // One paged LIST supplies both record validators and content lengths.
       // Keep only the keys needed for counting, even on a site with many assets.
@@ -509,10 +514,15 @@ export async function create() {
           row.sizes.set(relative, size);
           if (relative !== `${slug}/meta.json`) continue;
           row.size = size;
-          // Decoded, so it reads as the ETag header of a GET: AWS sends the quotes as &quot;.
+          // Decoded, so it reads as the ETag header of a GET: AWS sends the quotes as &quot;. A weak
+          // tag names no bytes, so it is no validator.
           const tag = block.match(/<ETag>(.+?)<\/ETag>/s)?.[1];
-          row.stamp = tag && decodeXml(tag);
-          if (!row.stamp && hosted && !uncertain.has(slug)) {
+          const decoded = tag && decodeXml(tag);
+          row.stamp = decoded && !decoded.startsWith('W/') ? decoded : undefined;
+          if (!row.stamp) listTags = false;
+          // Older hosted stores send no ETag. A count there trusts a stamp only this server's writes
+          // replace (see noteWrite). An ordinary list never does: another server's write would not.
+          if (!tag && strict && hosted && !uncertain.has(slug)) {
             if (!stamps.has(slug)) stamps.set(slug, {});
             row.stamp = stamps.get(slug);
           }
@@ -525,9 +535,10 @@ export async function create() {
         if (cached.buffer) return cached;
         const read = await this.readRecord(`${row.slug}/meta.json`);
         row.buffer = read?.buffer ?? null;
-        // The record can change between the listing and this read. Bytes under another ETag than the
-        // listing showed are used once and not reused, or a change back would hide them.
-        if (typeof row.stamp === 'string' && read?.stamp && read.stamp !== row.stamp) row.stamp = undefined;
+        // The record can change between the listing and this read. Only bytes the read names with the
+        // same strong ETag as the listing keep it, so a later list may reuse them. Other bytes are
+        // used once: a change back would hide them.
+        if (typeof row.stamp === 'string' && read?.stamp !== row.stamp) row.stamp = undefined;
         const fresh = checkRecord(row, row.size);
         return fresh.changing ? fresh : reuseRecord(fresh, previous.get(row.slug));
       }, strict, width ?? 128, unreadable);

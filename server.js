@@ -211,7 +211,7 @@ try {
 // Optional limits and paused modes. Nothing set means none. See lib/limits.js.
 let limits;
 try {
-  limits = createLimits({ env: process.env, storage, listMetas: listForLimits, retired: zipSites.retired, listed: library.known });
+  limits = createLimits({ env: process.env, storage, listMetas: listForLimits, retired: zipSites.retired });
 } catch (err) {
   console.error(err.message);
   process.exit(1);

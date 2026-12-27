@@ -119,7 +119,7 @@ test('a record edited between LIST and GET cannot stop unrelated uploads', { ski
       + entry('stable/meta.json', stable.length, 'fixed') + entry('stable/source.md', 50));
     if (req.url.endsWith('/stable/meta.json')) {
       stableReads++;
-      return new Response(stable);
+      return new Response(stable, { headers: { ETag: '"fixed"' } });
     }
     changes++;
     return new Response(body());
@@ -192,26 +192,40 @@ test('a count looks once more when a file is on no page of the listing', { skip 
   assert.equal(lists, 2);
 });
 
-test('a first count reuses what a list read, and counts a source that changed since', { skip }, async t => {
+test('a record is reused only under one strong ETag from the listing and the read', { skip }, async t => {
   const { createLibraryReader } = await import('../storage/library.js');
-  const record = JSON.stringify({ slug: 'one', type: 'md' });
-  let source = 100, gets = 0;
-  const store = await bucket(t, async req => {
-    const query = new URL(req.url).searchParams;
-    if (query.has('delimiter')) return page('<CommonPrefixes><Prefix>one/</Prefix></CommonPrefixes>');
-    if (query.has('list-type')) return page(entry('one/meta.json', record.length, 'r1') + entry('one/source.md', source));
-    if (req.method === 'GET') gets++;
-    return new Response(record, { headers: { ETag: '"r1"' } });
+  // The ETag the listing sends, the one a read sends, and whether the store is hosted.
+  const cases = [[undefined, '"r"', true], ['W/"r"', 'W/"r"', false], ['"r"', undefined, false], ['"r"', 'W/"r"', false], ['"r"', '"r"', false]];
+  for (const [listed, sent, hosted] of cases) await t.test(`${listed} ${sent} ${hosted}`, async t => {
+    let title = 'aaaa', gets = 0;
+    const record = () => JSON.stringify({ slug: 'one', title });
+    const tag = value => value?.replace('r', title);
+    const store = await bucket(t, async req => {
+      const query = new URL(req.url).searchParams;
+      if (query.has('delimiter')) return page('<CommonPrefixes><Prefix>one/</Prefix></CommonPrefixes>');
+      const etag = listed ? `<ETag>${tag(listed).replaceAll('"', '&quot;')}</ETag>` : '';
+      if (query.has('list-type')) return page(`<Contents><Key>one/meta.json</Key><Size>${record().length}</Size>${etag}</Contents>`);
+      gets++;
+      return new Response(record(), { headers: sent ? { ETag: tag(sent) } : {} });
+    }, hosted);
+    const reuse = listed === '"r"' && sent === '"r"';
+    const library = createLibraryReader(store);
+    const list = async () => {
+      gets = 0;
+      const [row] = await library.records();
+      return { gets, title: JSON.parse(row.buffer).title };
+    };
+    await list();
+    assert.equal((await list()).gets, reuse ? 0 : 1);
+    // Another writer changes the record and keeps its size.
+    title = 'bbbb';
+    assert.deepEqual(await list(), { gets: 1, title: 'bbbb' });
+    // A count reuses as well, except a hosted store's own stamps (see noteWrite).
+    const first = await store.listMetas({ strict: true, previous: new Map() });
+    gets = 0;
+    await store.listMetas({ strict: true, previous: new Map(first.map(row => [row.slug, row])) });
+    assert.equal(gets, reuse || (hosted && !listed) ? 0 : 1);
   });
-  const library = createLibraryReader(store);
-  await library.records();
-  source = 5000;
-  const count = listed => createLimits({ storage: store, env: { STORAGE_LIMIT_MB: '10' }, listed,
-    listMetas: rows => rows.map(row => JSON.parse(row.buffer)) }).usage();
-  const reused = await count(library.known);
-  assert.equal(gets, 1);
-  assert.deepEqual(reused, await count());
-  assert.ok(reused.bytes >= 5000);
 });
 
 test('a record read under another ETag than the listing showed is read again', { skip }, async t => {

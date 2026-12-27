@@ -35,7 +35,7 @@ test('a list shows a record edited on disk by another process, and a write of th
   await library.records();
   const stamped = await library.records();
   const reused = await library.records();
-  assert.equal(reused.find((row) => row.slug === 'one-file'), stamped.find((row) => row.slug === 'one-file'));
+  assert.equal(reused.find((row) => row.slug === 'one-file').buffer, stamped.find((row) => row.slug === 'one-file').buffer);
 
   // Same length, same inode: only the file's own times tell.
   const file = path.join(root, 'one-file/meta.json');
@@ -65,6 +65,33 @@ test('a list shows a record edited on disk by another process, and a write of th
   second.go.resolve();
   assert.equal(titles(await after)['two-file'], 'dddd');
   await before;
+});
+
+test('a record read while its folder was swapped is not kept under the real one\'s fingerprint', async (t) => {
+  const root = await tmpDir('artifacts-library-');
+  const store = await createAt(root, { settleMs: 0 });
+  // Same length, so only the fingerprint tells the live record from the trashed one.
+  await store.put('one-file/meta.json', JSON.stringify({ slug: 'one-file', title: 'live' }));
+  await store.put('spare-file/meta.json', JSON.stringify({ slug: 'one-file', title: 'gone' }));
+  const library = createLibraryReader(store);
+  await library.records();
+  const move = async (from, to) => fs.rename(path.join(root, from), path.join(root, to));
+  // Swap the folders after the list looked at the record, before it reads it.
+  const realpath = fs.realpath;
+  let armed = true;
+  t.mock.method(fs, 'realpath', async (file, ...rest) => {
+    if (armed && file.endsWith(path.join('one-file', 'meta.json'))) {
+      armed = false;
+      await move('one-file', 'held-file');
+      await move('spare-file', 'one-file');
+    }
+    return realpath(file, ...rest);
+  });
+  await library.records();
+  assert.equal(armed, false);
+  await move('one-file', 'spare-file');
+  await move('held-file', 'one-file');
+  assert.equal(titles(await library.records())['one-file'], 'live');
 });
 
 test('the list is not answered 304 after an edit on disk, or with the tag of another view', async (t) => {
