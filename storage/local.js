@@ -24,8 +24,9 @@ const DEFAULT_FILE_MODE = 0o666 & ~process.umask();
 // The scratch file put() renames into place: a dot, the target's name, a uuid, `.tmp`.
 // Matched rather than guessed at, so a published file that happens to end in `.tmp` is never
 // mistaken for one. A killed process leaves one behind holding the whole record it was writing,
-// which for meta.json includes the view-password hash, so sweepScratch clears them at boot and
-// copySlug and the git backend refuse to carry them anywhere.
+// which for meta.json includes the view-password hash, so sweepScratch clears them (git: before
+// the first write; local: after listen, once they are over an hour old) and copySlug and the git
+// backend refuse to carry them anywhere.
 const SCRATCH_RE = /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
 
 export function isScratchFile(name) {

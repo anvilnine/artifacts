@@ -154,6 +154,11 @@ test('the background sweep keeps a write in flight and removes old scratch files
   await fs.writeFile(path.join(root, 'race', stray), SHORT);
   await store.sweepScratch();
   assert.deepEqual((await readdir(path.join(root, 'race'))).sort(), [stray, 'meta.json']);
+  // A copy with an old mtime keeps its new ctime, and that alone keeps it.
+  const old = new Date(Date.now() - 2 * 86_400_000);
+  await fs.utimes(path.join(root, 'race', stray), old, old);
+  await store.sweepScratch();
+  assert.deepEqual((await readdir(path.join(root, 'race'))).sort(), [stray, 'meta.json']);
 });
 
 // A slug directory that is really a symlink to a directory outside the store. Reads already
