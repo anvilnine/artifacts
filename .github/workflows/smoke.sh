@@ -3372,4 +3372,26 @@ expect_code 201 "$code" "an ordinary publish after the flood"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-flood" -H "$AUTH" > /dev/null
 rm "$bigbody" "$floodcodes" "$floodheaders" "$floodbody"
 
+# The dashboard's miniature asks with preview=1 and gets an empty 204 for an HTML source it cannot
+# draw (over 1.5 MiB). At the limit, without the flag, and for a visitor the source comes whole.
+bigpage=$(mktemp)
+for n in 1572864 1572865; do
+  node -e 'const n = +process.argv[1]; process.stdout.write(JSON.stringify({ slug: "ci-bigpage-" + n, type: "html", visibility: "public", content: "<p>" + "a".repeat(n - 3) }))' "$n" > "$bigpage"
+  curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" --data-binary @"$bigpage" > /dev/null || fail "could not publish a $n byte page"
+  got=$(curl -sf -o /dev/null -w '%{http_code} %{size_download}' "$BASE/api/artifacts/ci-bigpage-$n/source" -H "$AUTH")
+  expect_code "200 $n" "$got" "owner download of a $n byte page"
+  got=$(curl -sf -o /dev/null -w '%{http_code} %{size_download}' "$BASE/a/ci-bigpage-$n/source?preview=1")
+  expect_code "200 $n" "$got" "visitor download of a $n byte page with preview=1"
+done
+got=$(curl -sf -o /dev/null -w '%{http_code} %{size_download}' "$BASE/api/artifacts/ci-bigpage-1572864/source?preview=1" -H "$AUTH")
+expect_code "200 1572864" "$got" "dashboard preview of a page at the limit"
+got=$(curl -sf -o /dev/null -w '%{http_code} %{size_download}' "$BASE/api/artifacts/ci-bigpage-1572865/source?preview=1" -H "$AUTH")
+expect_code "204 0" "$got" "dashboard preview of a page over the limit"
+curl -sf -X POST "$BASE/api/artifacts/ci-bigpage-1572865/trash" -H "$AUTH" > /dev/null
+got=$(curl -sf -o /dev/null -w '%{http_code} %{size_download}' "$BASE/api/trash/ci-bigpage-1572865/source?preview=1" -H "$AUTH")
+expect_code "200 1572865" "$got" "Trash download of a page over the limit with preview=1"
+curl -sf -X POST "$BASE/api/trash/ci-bigpage-1572865/restore" -H "$AUTH" > /dev/null
+for n in 1572864 1572865; do curl -sf -X DELETE "$BASE/api/artifacts/ci-bigpage-$n" -H "$AUTH" > /dev/null; done
+rm "$bigpage"
+
 done_ok
