@@ -155,3 +155,15 @@ test('the newest unread answer decides whether a card says changes are needed', 
   tallyAnswers(meta, [{ createdAt: at(2), decision: 'needs-changes' }, { createdAt: at(3), decision: 'looks-good' }]);
   assert.equal(meta.answers.no, undefined, 'a later yes clears it');
 });
+
+test('counting unread answers avoids a full scan per answer and keeps the first tie', () => {
+  let reads = 0;
+  const list = Array.from({ length: 128 }, (_, i) => ({
+    get createdAt() { reads++; return String(Math.min(i, 126)).padStart(3, '0'); },
+    decision: i === 126 ? 'needs-changes' : 'looks-good',
+  }));
+  const meta = { answers: {} };
+  tallyAnswers(meta, list);
+  assert.equal(meta.answers.no, true);
+  assert.ok(reads < list.length * 32, `read timestamps ${reads} times`);
+});

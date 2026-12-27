@@ -5,6 +5,7 @@
 ### Changed
 
 - **React pages open faster, mostly on phones.** A JSX or TSX publish now builds the page's Tailwind stylesheet once, and the viewer sends it with the page. Readers' browsers no longer download and run Tailwind for classes written in the file, and React's files load at the same time. On a phone-speed processor the page is styled 2 to 3 times sooner. A class built while the page runs still works: Tailwind then loads in the browser. Pages that set `tailwind.config`, and pages published before this release, use Tailwind in the browser as before. A publish takes about 35 ms longer. See [JSX/TSX artifacts](docs/formats.md#jsxtsx-artifacts).
+- Sending an answer is faster when the owner has many unread answers on the same file.
 - **Large libraries open faster.** The library, Trash, folders and first steps read a file's record again only when it changed, also when another server or process changed it. A refresh with nothing new is answered before the list is built. On S3 this needs a store whose listing and reads send the same strong ETag for a record. A store that sends none, or weak ones, reads every record on each list, as before.
 - Repeat visits to large HTML pages in the viewer load faster on local, git and S3 storage. The server can confirm that the browser has the current page without reading the whole file again.
 - Publishing several JSX or TSX revisions in a row is faster. The server reuses the React compiler for up to 200 pages and stops it after 30 seconds of inactivity. A new JSX or TSX publish whose syntax tree is nested more than 256 levels deep, parentheses included, returns a `react_compiler_limit` error, whatever pages the compiler handled before. Real pages stay far below that. Pages already stored, and their pins, open as before.
@@ -13,6 +14,7 @@
 
 - Opening a large S3 library or checking Trash uses less memory. Each list now limits how many records it reads at once.
 - Typing in the Library search box no longer freezes the page in a big library. With 10,000 files one letter could take about 6 seconds.
+- A big library opens, refreshes and searches without freezing the page. The Library draws the first 240 files and more as you scroll, so with 30,000 files the page no longer stops for about 9 seconds every 30 seconds. Your browser's find in page sees only the files drawn so far: use the Library search box for the rest.
 
 ## 1.11.1
 
