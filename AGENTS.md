@@ -32,7 +32,7 @@ npm run check          # unit tests + smoke.sh on a throwaway server, ~20s. The 
 npm run check -- unit  # unit only, ~5s, for the inner loop
 node --test --test-name-pattern="<name>" test/<file>.test.js   # one test
 node scripts/preview.mjs               # throwaway server with made-up files, for design work
-node scripts/preview.mjs --shots .tmp/shots   # screenshots of every screen; lists overflows and console errors
+node scripts/preview.mjs --shots .tmp/shots   # add --only <text> to filter screenshots by name
 node scripts/design-check.mjs   # dashboard values outside the system at the top of base.css
 npm run clean          # stop this checkout's servers and delete its .tmp/
 npm run clean -- -n    # dry run
