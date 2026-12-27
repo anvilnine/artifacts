@@ -206,17 +206,38 @@ test('a record edited between LIST and GET cannot stop unrelated uploads', { ski
   assert.equal((await limits.usage()).files, 2);
 });
 
-test('a usage report sees a changed or missing source under the same record', { skip }, async t => {
-  const record = JSON.stringify({ slug: 'one', type: 'md', updatedAt: 'a' });
-  let size = 5, tag = 'a';
+// Change the source as its record is read, as a replacement that stops before writing meta.json can.
+async function reportBucket(t) {
+  const state = { size: 8192, onRead: null, tag: 'a', weak: false, assets: 0, heads: 0, folders: 0 };
+  const slugs = Array.from({ length: 10 }, (_, i) => 'file-' + i);
+  const record = slug => JSON.stringify({ slug, type: 'md', updatedAt: 'a' });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
   const storage = await bucket(t, async req => {
-    if (req.url.endsWith('/usage.json')) return new Response(null, { status: 404 });
-    if (req.url.includes('list-type')) {
-      const source = size === null ? '' : entry('one/source.md', size);
-      return page(entry('one/meta.json', record.length, tag) + source);
+    const url = new URL(req.url);
+    if (url.pathname.endsWith('/usage.json')) return new Response(null, { status: 404 });
+    if (url.searchParams.has('delimiter')) {
+      state.folders++;
+      return page(slugs.map(s => `<CommonPrefixes><Prefix>${s}/</Prefix></CommonPrefixes>`).join(''));
     }
-    if (req.method === 'HEAD') return size === null ? new Response(null, { status: 404 }) : new Response(null, { headers: { 'content-length': '12' } });
-    return new Response(record, { headers: { ETag: '"a"' } });
+    if (url.searchParams.has('list-type')) {
+      const objects = slugs.map(slug => {
+        const size = slug === 'file-0' ? state.size : 1;
+        const meta = entry(slug + '/meta.json', record(slug).length, slug === 'file-0' ? state.tag : 'a');
+        return (state.weak && slug === 'file-0' ? meta.replace('<ETag>', '<ETag>W/') : meta)
+          + (size === null ? '' : entry(slug + '/source.md', size));
+      });
+      return page(objects.join('') + Array.from({ length: state.assets }, (_, i) => entry('old/site/' + i, 2)).join(''));
+    }
+    const slug = url.pathname.split('/').at(-2);
+    if (req.method === 'HEAD') {
+      state.heads++;
+      const size = slug === 'file-0' ? state.size : 1;
+      return size === null ? new Response(null, { status: 404 }) : new Response(null, { headers: { 'content-length': String(size) } });
+    }
+    now++;
+    if (slug === 'file-0') state.onRead?.();
+    return new Response(record(slug), { headers: { ETag: '"a"' } });
   });
   const usage = createUsage({
     storage, version: '1.0.0', backend: 's3',
@@ -227,16 +248,44 @@ test('a usage report sees a changed or missing source under the same record', { 
     const { report } = await usage.status();
     return [report.bytes, report.unmeasured];
   };
-  assert.deepEqual(await count(), [5, 0]);
-  size = 0;
-  assert.deepEqual(await count(), [0, 0]);
-  size = null;
-  assert.deepEqual(await count(), [0, 1]);
-  // The record changed between LIST and GET, so the size in LIST may already be old.
-  size = 7;
-  tag = 'b';
-  assert.deepEqual(await count(), [12, 0]);
+  return { state, count };
+}
+
+test('a usage report sees a changed or missing source under the same record', { skip }, async t => {
+  const { state, count } = await reportBucket(t);
+  state.onRead = () => { state.size = 150000; };
+  assert.deepEqual(await count(), [150009, 0]);
+  state.onRead = null;
+  state.size = 0;
+  assert.deepEqual(await count(), [9, 0]);
+  state.size = null;
+  assert.deepEqual(await count(), [9, 1]);
+  // The listed record has a different ETag from the one read.
+  state.size = 7;
+  state.tag = 'b';
+  state.onRead = () => { state.size = 12; };
+  assert.deepEqual(await count(), [21, 0]);
 });
+
+test('a source deleted during the record GET is unmeasured on the first report', { skip }, async t => {
+  const { state, count } = await reportBucket(t);
+  state.onRead = () => { state.size = null; };
+  assert.deepEqual(await count(), [9, 1]);
+});
+
+for (const reason of ['weak ETag', 'many site assets']) {
+  test(`a report reuses listed sizes after falling back because of ${reason}`, { skip }, async t => {
+    const { state, count } = await reportBucket(t);
+    assert.deepEqual(await count(), [8201, 0]);
+    if (reason === 'weak ETag') state.weak = true;
+    else state.assets = 1001;
+    await count();
+    state.folders = 0;
+    assert.deepEqual(await count(), [8201, 0]);
+    assert.equal(state.folders, 1);
+    assert.equal(state.heads, 0);
+  });
+}
 
 test('a bucket full of old site assets needs no HEADs and a plain list can skip them', { skip }, async t => {
   const { createLimits } = await import('../lib/limits.js');

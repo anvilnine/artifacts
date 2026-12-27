@@ -297,7 +297,7 @@ export async function createAt(root, { settleMs = 2000 } = {}) {
       }
     },
 
-    async listMetas({ strict = false, previous, final, unreadable, signal } = {}) {
+    async listMetas({ strict = false, previous, final, unreadable, signal, withSizes = false } = {}) {
       let entries;
       try {
         entries = await fs.readdir(root, { withFileTypes: true });
@@ -306,11 +306,24 @@ export async function createAt(root, { settleMs = 2000 } = {}) {
         throw err;
       }
       const slugs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+      function fromRead(slug, read) {
+        // Some file systems keep time in steps of milliseconds or a whole second, so an edit in
+        // place of the same size, soon after this read, could keep this fingerprint. An ordinary
+        // list reads a record changed that recently again next time. A count keeps its own rule.
+        const settled = strict || Date.now() - Number(read.st.ctimeNs / 1_000_000n) >= settleMs;
+        return checkRecord({ slug, buffer: read.buffer, stamp: settled ? fingerprint(read.st) : undefined, sizes: new Map() }, Number(read.st.size));
+      }
       return readRecords(slugs, async slug => {
         const key = `${slug}/meta.json`;
         if (!previous) {
           const buffer = await this.getBuffer(key, { signal });
           return buffer && { slug, buffer };
+        }
+        // With no old fingerprint to check, a report needs only the stat of the open file.
+        // readInside checks containment, refuses links on open and reads only regular files.
+        if (withSizes && !strict && !previous.has(slug) && constants.O_NOFOLLOW && constants.O_NONBLOCK) {
+          const read = await readInside(resolveKey(key));
+          return read && fromRead(slug, read);
         }
         // A folder without a record is an unfinished upload. Once we see the record,
         // losing it before we can read it makes this count uncertain.
@@ -347,11 +360,7 @@ export async function createAt(root, { settleMs = 2000 } = {}) {
         // A record gone by then is a change under way: checkRecord marks it so.
         const read = await readInside(resolveKey(key));
         if (!read) return checkRecord({ slug, buffer: null, sizes: new Map() }, Number(st.size));
-        // Some file systems keep time in steps of milliseconds or a whole second, so an edit in
-        // place of the same size, soon after this read, could keep this fingerprint. An ordinary
-        // list reads a record changed that recently again next time. A count keeps its own rule.
-        const settled = strict || Date.now() - Number(read.st.ctimeNs / 1_000_000n) >= settleMs;
-        return checkRecord({ slug, buffer: read.buffer, stamp: settled ? fingerprint(read.st) : undefined, sizes: new Map() }, Number(read.st.size));
+        return fromRead(slug, read);
       }, strict, undefined, unreadable, signal);
     },
 

@@ -115,6 +115,7 @@ export async function create() {
   const stamps = new Map();
   const uncertain = new Set();
   let manyAssets = false;
+  let fastSizeList = false;
   // What an ordinary list took the last time it read every record, and the last time it walked every
   // object instead. Walking skips the record reads but pages through every version and preview, so
   // with many of those, or a slow store, it costs more. See listMetas.
@@ -457,6 +458,33 @@ export async function create() {
       if (onlyIf && guards) return res.headers.get('etag') || true;
     },
 
+    // Read lengths after the record GETs. A replacement can change a source without changing
+    // its record. Keep only the requested keys, even when the bucket holds years of versions.
+    async listSourceSizes(keys) {
+      const began = performance.now();
+      fastSizeList = false;
+      const sizes = new Map();
+      let assets = 0;
+      for await (const xml of listPages(prefix, undefined, true)) {
+        for (const [, block] of xml.matchAll(/<Contents>(.*?)<\/Contents>/gs)) {
+          const key = decodeXml(block.match(/<Key>(.*?)<\/Key>/s)?.[1] ?? '');
+          if (!key.startsWith(prefix)) continue;
+          const relative = key.slice(prefix.length);
+          if (!keys.has(relative)) {
+            if (/^[^/]+\/site(?:-|\/)/.test(relative) && ++assets > 1000) return sizes;
+            continue;
+          }
+          const size = Number(block.match(/<Size>(\d+)<\/Size>/)?.[1]);
+          if (Number.isSafeInteger(size)) sizes.set(own(relative), size);
+        }
+        if (sizes.size === keys.size) break;
+      }
+      // A warm report can use the record validators in LIST, but only when that costs less
+      // than reading the records. Many versions can make the listing itself much slower.
+      fastSizeList = performance.now() - began < readAllMs;
+      return sizes;
+    },
+
     async listMetas({ strict = false, previous, width, unreadable, signal, withSizes = false } = {}) {
       // The dashboard passes Infinity when limits are off. Starting a signed GET for every
       // record at once can exhaust memory and sockets before the first one finishes.
@@ -471,21 +499,21 @@ export async function create() {
         if (!strict) [readAllMs, readAllRows] = [performance.now() - began, slugs.length];
         return records;
       };
-      // Reports need sizes even on the first list, unless the store has many assets or no validators.
-      const ordinary = !strict && !withSizes;
-      if (!previous || (ordinary && !previous.size) || (!strict && (manyAssets || listTags === false))) return readAll();
+      if (withSizes && !fastSizeList) return readAll();
+      // A first list or a list in an asset-heavy store can skip walking every site directory.
+      if (!previous || (!strict && (!previous.size || manyAssets || listTags === false))) return readAll();
       // An ordinary list walks only while that was the cheaper way, and tries it again now and then.
       // A count always walks: it needs every object's size.
       // What reading every record would take now: the last full read, scaled up to this many records.
       // One of an empty store says nothing: its time would stop the first walk at once.
       const fullMs = readAllRows ? readAllMs * Math.max(1, previous.size / readAllRows) : undefined;
-      if (ordinary && walkMs > fullMs && ++sinceWalk < walkAgain) return readAll();
+      if (!strict && walkMs > fullMs && ++sinceWalk < walkAgain) return readAll();
       const began = performance.now();
       // A walk that takes longer than reading every record did stops there and reads them instead.
-      const deadline = !ordinary || fullMs === undefined ? Infinity : began + fullMs;
+      const deadline = strict || fullMs === undefined ? Infinity : began + fullMs;
       // A walk that had to stop counts as the dearer way until it is tried again.
       const walked = (stopped = false) => {
-        if (!ordinary) return;
+        if (strict) return;
         walkMs = stopped ? Infinity : performance.now() - began;
         sinceWalk = 0;
         walkMisses = walkMs > fullMs ? walkMisses + 1 : 0;
@@ -517,11 +545,6 @@ export async function create() {
           // Keep a total per site, not a key for every asset.
           if (file === 'site' || file.startsWith('site-')) {
             assets++;
-            // A usage report can ask for individual sizes instead of paging through a large site.
-            if (!strict && withSizes && assets > 1000) {
-              manyAssets = true;
-              return readAll();
-            }
             const folder = `${slug}/${file}`;
             if (!row.sites.has(folder)) row.sites.set(folder, { size: 0, files: 0 });
             const site = row.sites.get(folder);
@@ -529,6 +552,7 @@ export async function create() {
             site.files++;
             continue;
           }
+          if (withSizes && file !== 'meta.json' && !file.startsWith('source.') && file !== 'builds') continue;
           row.sizes.set(relative, size);
           if (relative !== `${slug}/meta.json`) continue;
           row.size = size;
@@ -558,6 +582,8 @@ export async function create() {
         // used once: a change back would hide them.
         if (typeof row.stamp === 'string' && read?.stamp !== row.stamp) row.stamp = undefined;
         const fresh = checkRecord(row, row.size);
+        // A report must check the source after this GET. Only reused records can use the earlier LIST.
+        if (withSizes) return { slug: fresh.slug, buffer: fresh.buffer, stamp: fresh.stamp, changing: fresh.changing };
         return fresh.changing ? fresh : reuseRecord(fresh, previous.get(row.slug));
       }, strict, readers, unreadable);
       walked();

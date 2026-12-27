@@ -13,6 +13,7 @@
 //     get(key, { range, ifMatch, buffered }) -> { stream or bytes, size, fingerprint } | { changed: true } | null
 //     head(key, { fingerprint })  -> { size, mtime?, fingerprint? } | null
 //     put(key, data, { contentType, onlyIf })                    // MUST await a durable, whole-object write
+//     listSourceSizes?(keys)    -> Map of requested source keys found in the object listing to sizes
 //     statSizes?(keys)          -> Map of source key to size or null on disk
 //     listMetas({strict, previous, unreadable, withSizes}) -> [{ slug, buffer }] // every artifact's meta.json
 //     move?(oldSlug, newSlug, record?) -> true | undefined       // rename a whole namespace in one step. true: record is stored as its meta.json too
