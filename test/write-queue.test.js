@@ -67,7 +67,8 @@ test('a write that timed out cannot revert a write that landed after it', async 
 });
 
 test('two slugs do not wait on each other', async () => {
-  const queue = createWriteQueue({ ceilingMs: 1000 });
+  // A short ceiling: the hung write's timer would otherwise keep this file open for a second.
+  const queue = createWriteQueue({ ceilingMs: 50 });
   let other = false;
   const hung = queue.withMetaChain('a', never);
   await queue.withMetaChain('b', async () => {

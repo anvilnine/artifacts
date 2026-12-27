@@ -42,8 +42,11 @@ export async function startServer(env = {}, tries = 3) {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  // Both streams for the error messages, stdout alone for the listening line: a warning on stderr
+  // can arrive between two chunks of it.
   let output = '';
-  child.stdout.on('data', (d) => { output += d; });
+  let stdout = '';
+  child.stdout.on('data', (d) => { output += d; stdout += d; });
   child.stderr.on('data', (d) => { output += d; });
 
   const deadline = Date.now() + 15_000;
@@ -53,17 +56,22 @@ export async function startServer(env = {}, tries = 3) {
       if (tries > 1 && output.includes('EADDRINUSE')) return startServer(env, tries - 1);
       throw new Error(`server exited early:\n${output}`);
     }
-    try {
-      const res = await fetch(`${base}/healthz`);
-      if (res.ok) break;
-    } catch {
-      // not listening yet
+    // Another process can answer on the port while this one dies of EADDRINUSE, so ask only once
+    // this child has said that it listens there, and never wait long on whoever answers.
+    if (stdout.includes(`listening on :${port} `)) {
+      try {
+        const res = await fetch(`${base}/healthz`, { signal: AbortSignal.timeout(1000) });
+        if (res.ok && child.exitCode === null) break;
+      } catch {
+        // not answering yet
+      }
     }
     if (Date.now() > deadline) {
       child.kill();
       throw new Error(`server did not start:\n${output}`);
     }
-    await new Promise((r) => setTimeout(r, 100));
+    // A start takes about 150 ms, so a coarse poll would add most of a step to each one.
+    await new Promise((r) => setTimeout(r, 10));
   }
 
   const api = (method, route, body, headers = {}) =>

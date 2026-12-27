@@ -6584,10 +6584,16 @@ async function scanTrashAndPins() {
   }
 }
 
+// Only for tests, so that a check of the first sweep does not wait two seconds. A value that is
+// not a whole number of milliseconds a timer can hold (1 to 2^31 - 1) means the usual 2000.
+const sweepSetting = Number(process.env.FIRST_SWEEP_MS);
+const FIRST_SWEEP_MS = Number.isInteger(sweepSetting) && sweepSetting >= 1 && sweepSetting <= 2_147_483_647 ? sweepSetting : 2000;
+
 app.listen(PORT, () => {
   // It reads every record, so it lets whoever woke the server be answered first.
-  setTimeout(cleanTrashAndPins, 2000).unref();
+  setTimeout(cleanTrashAndPins, FIRST_SWEEP_MS).unref();
   usage.start();
+  // test/helpers/server.js waits for this exact text before it trusts /healthz.
   console.log(`artifacts-host listening on :${PORT} (base url ${BASE_URL})`);
   if (!auth.admin && !ticketKey) console.log(`Open ${BASE_URL} to create your account.`);
   if (TRUST_PROXY === 'none') {
