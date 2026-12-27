@@ -603,25 +603,46 @@ async function ready(p) {
   }
 }
 
-async function settle(p) {
-  await p.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
-  // Preview pictures load as they come near the screen. Scrolling would move an open menu.
-  const over = await p.evaluate(() => !!document.querySelector('dialog[open], #menu:not([hidden])'));
-  await p.evaluate(async (still) => {
-    if (!still) for (let y = 0; y < document.documentElement.scrollHeight; y += innerHeight / 2) {
-      window.scrollTo(0, y);
-      await new Promise((r) => setTimeout(r, 60));
-    }
-    if (!still) window.scrollTo(0, 0);
+async function settle(p, name) {
+  const dashboard = new URL(p.url()).pathname === '/';
+  if (dashboard) {
+    // Draw cards below the fold and wait for debounced searches before measuring the page.
+    await p.addStyleTag({ content: '.desk .sheet { content-visibility: visible !important; }' });
+    await p.waitForFunction(() => document.body.dataset.state === 'lock' ||
+      (!lineBusy && S.q === document.querySelector('#search').value));
+  } else if (['page-jsx', 'page-tsx', 'page-bpmn', 'page-pdf'].includes(name)) {
+    // These viewers render after load. The answer and connect scenes already wait for their result.
+    await p.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
+  }
+  return p.evaluate(async (dashboard) => {
+    const fullPage = !document.querySelector('dialog[open], #menu:not([hidden])');
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    await frame();
     await document.fonts.ready;
-  }, over);
-  await p.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
-  await p.waitForFunction(() => [...document.querySelectorAll('img[data-pv]')].filter((i) => i.getClientRects().length)
-    .every((i) => i.getAttribute('src') && i.complete), null, { timeout: 3_000 }).catch(() => {});
-  // The dashboard skips drawing cards below the fold, which a full-page picture would show as blank.
-  if (new URL(p.url()).pathname === '/') await p.addStyleTag({ content: '.desk .sheet { content-visibility: visible !important; }' });
-  await p.waitForTimeout(250);
-  return { fullPage: !over };
+    // Let the intersection observer queue nearby cards. With a menu or dialog open,
+    // don't scroll or wait for cards outside the screenshot.
+    if (dashboard && document.body.dataset.state === 'app') {
+      const deadline = performance.now() + 3000;
+      const previews = async () => {
+        await frame();
+        await frame();
+        while ((PREVIEWS.wanted.size || PREVIEWS.reading.size || lineBusy) && performance.now() < deadline) await frame();
+      };
+      await previews();
+      if (fullPage && document.querySelector('#items :is(img[data-pv], [data-live])')) {
+        for (let y = innerHeight; y < document.documentElement.scrollHeight; y += innerHeight) {
+          window.scrollTo(0, y);
+          await previews();
+        }
+      }
+      const pictures = document.querySelectorAll('img[data-pv][src]');
+      await Promise.all([...pictures].map((img) => img.decode().catch(() => {})));
+    }
+    if (fullPage) window.scrollTo(0, 0);
+    await frame();
+    await document.fonts.ready;
+    return { fullPage };
+  }, dashboard);
 }
 
 const shotLabel = (name, viewport, theme) => `${name}.${viewport.name}.${theme}`;
@@ -730,7 +751,7 @@ export async function shoot({
       try {
         await go(p);
         await ready(p);
-        const frame = await settle(p);
+        const frame = await settle(p, name);
         const over = await p.evaluate((width) => {
           const boxes = [['page', document.documentElement], ...[...document.querySelectorAll('dialog[open] .dlg')].map((d) => ['dialog', d])];
           return boxes.map(([what, el]) => [what, el.scrollWidth - (what === 'page' ? width : el.clientWidth)]).filter(([, by]) => by > 1);
