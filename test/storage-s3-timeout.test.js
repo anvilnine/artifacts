@@ -78,11 +78,11 @@ test('an unlimited list starts all record reads in one round', { skip }, async t
   const slugs = Array.from({ length: 40 }, (_, i) => 'row-' + i);
   let pending = 0, peak = 0;
   const store = await bucket(t, async () => page(slugs.map(s => `<CommonPrefixes><Prefix>${s}/</Prefix></CommonPrefixes>`).join('')));
-  store.getBuffer = async () => {
+  store.readRecord = async () => {
     peak = Math.max(peak, ++pending);
     await Promise.resolve();
     pending--;
-    return Buffer.from('{}');
+    return { buffer: Buffer.from('{}') };
   };
   assert.equal((await store.listMetas()).length, slugs.length);
   assert.equal(peak, slugs.length);
@@ -190,4 +190,26 @@ test('a count looks once more when a file is on no page of the listing', { skip 
   [home, hidden, lists] = ['new', true, 0];
   assert.equal((await limits.snapshot()).room.files, 2);
   assert.equal(lists, 2);
+});
+
+test('a first count reuses what a list read, and counts a source that changed since', { skip }, async t => {
+  const { createLibraryReader } = await import('../storage/library.js');
+  const record = JSON.stringify({ slug: 'one', type: 'md' });
+  let source = 100, gets = 0;
+  const store = await bucket(t, async req => {
+    const query = new URL(req.url).searchParams;
+    if (query.has('delimiter')) return page('<CommonPrefixes><Prefix>one/</Prefix></CommonPrefixes>');
+    if (query.has('list-type')) return page(entry('one/meta.json', record.length, 'r1') + entry('one/source.md', source));
+    if (req.method === 'GET') gets++;
+    return new Response(record, { headers: { ETag: '"r1"' } });
+  });
+  const library = createLibraryReader(store);
+  await library.records();
+  source = 5000;
+  const count = listed => createLimits({ storage: store, env: { STORAGE_LIMIT_MB: '10' }, listed,
+    listMetas: rows => rows.map(row => JSON.parse(row.buffer)) }).usage();
+  const reused = await count(library.known);
+  assert.equal(gets, 1);
+  assert.deepEqual(reused, await count());
+  assert.ok(reused.bytes >= 5000);
 });

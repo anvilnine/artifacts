@@ -25,9 +25,10 @@
 // A strict listing must throw if it cannot read every record. With `unreadable`, it calls that with
 // the slug of a record it cannot read, and throws only when the list of slugs itself is incomplete.
 // A store that reads all records in one query throws either way. `paged` on the result says that the
-// listing took several calls, so a rename meanwhile can hide a file. With limits enabled,
-// previous maps slugs to the last complete listing. Reusing a row also reuses its
-// measured bytes. Only do that after checking the record and object sizes.
+// listing took several calls, so a rename meanwhile can hide a file. `previous` maps slugs to the
+// rows of an earlier listing: the last complete count with limits enabled, or the last ordinary list
+// (storage/library.js). Return a row of it only while the store shows the same validator. Reusing a
+// row also reuses its measured bytes. Only do that after checking the record and object sizes.
 //
 // A fingerprint identifies the whole object's bytes, even on a ranged read. If ifMatch is
 // supplied, get returns { changed: true } instead of sending bytes from a different object.

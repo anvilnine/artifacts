@@ -12,6 +12,7 @@ import express from 'express';
 import { customAlphabet } from 'nanoid';
 
 import { assertSafeKey, createStorage, UnsafeKeyError } from './storage/index.js';
+import { createLibraryReader } from './storage/library.js';
 import { createRateLimiter } from './ratelimit.js';
 import {
   createAuthStore,
@@ -191,6 +192,9 @@ if (!API_KEY) {
 // The pluggable storage backend (default `local`). Instantiated once at boot; every
 // artifact read/write flows through it. Fail-fast here, like the API-key check above.
 const storage = await createStorage();
+// Records for read-only lists, checked against the store on every list. See storage/library.js.
+// As wide as any other list: all records at once, or 128 with limits, as in projectGrant.
+const library = createLibraryReader(storage, { width: () => (limits?.limited ? 128 : Infinity) });
 const zipSites = createZipSites(storage);
 const readStart = createStartStore(storage);
 
@@ -207,7 +211,7 @@ try {
 // Optional limits and paused modes. Nothing set means none. See lib/limits.js.
 let limits;
 try {
-  limits = createLimits({ env: process.env, storage, listMetas: listForLimits, retired: zipSites.retired });
+  limits = createLimits({ env: process.env, storage, listMetas: listForLimits, retired: zipSites.retired, listed: library.known });
 } catch (err) {
   console.error(err.message);
   process.exit(1);
@@ -2271,8 +2275,8 @@ async function listForLimits(stored) {
   return [...own, ...others];
 }
 
-async function listArtifacts({ tag, project, descendants = false, feedback = false, owner = false, query, limit }) {
-  let items = (await listArtifactMetas()).map((m) => ({ ...publicMeta(m, { feedback, owner }), tags: m.tags || [] }));
+async function listArtifacts({ tag, project, descendants = false, feedback = false, owner = false, query, limit }, rows) {
+  let items = (await listArtifactMetas({}, rows ?? await library.records())).map((m) => ({ ...publicMeta(m, { feedback, owner }), tags: m.tags || [] }));
   if (tag !== undefined) {
     const wanted = String(tag).trim().toLowerCase();
     items = items.filter((a) => a.tags.includes(wanted));
@@ -3015,7 +3019,7 @@ async function checkSettled(slug, meta, { original = false } = {}) {
   }
 }
 
-const listTrash = async () => (await listArtifactMetas({ trash: true })).filter((meta) => !heldAddress(meta.trashedAt));
+const listTrash = async () => (await listArtifactMetas({ trash: true }, await library.records())).filter((meta) => !heldAddress(meta.trashedAt));
 
 // Deleted for good, or past its last day in Trash, with the folder still to be removed. Nothing may
 // hand it out any more. See endForGood.
@@ -3421,10 +3425,13 @@ function setArtifactCache(res, meta, authenticated) {
   else res.set('Cache-Control', 'no-cache');
 }
 
-function sendCachedBody(req, res, type, body, parts) {
+// `seen` hears the tag, so a caller can answer the same request again without building the body.
+function sendCachedBody(req, res, type, body, parts, seen) {
   const bytes = Buffer.from(body);
   const encoding = responseEncoding(req, res, type, bytes.length);
-  if (notModified(req, res, entityTag([type, encoding, parts], bytes))) return;
+  const tag = entityTag([type, encoding, parts], bytes);
+  seen?.({ size: bytes.length, encoding, tag });
+  if (notModified(req, res, tag)) return;
   res.set('Content-Type', type);
   if (encoding) {
     res.set('Content-Encoding', 'gzip');
@@ -5221,6 +5228,12 @@ app.post('/api/artifacts/:slug/duplicate', requireAuth('publish'), async (req, r
   }
 });
 
+// The last tag of each view of the list, with the version of the records it was built from. The
+// view holds everything the answer depends on, the caller's scope and owner fields included, so a
+// tag is only ever compared with one for the same view. See storage/library.js for the version.
+const listTags = new Map();
+const LIST_TAGS = 64;
+
 app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
   try {
     const bytes = Object.keys(BYTE_KINDS).filter((type) => limits.settings.types?.includes(type) ?? true);
@@ -5241,11 +5254,28 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
       }
       opts.limit = Number(limit);
     }
-    const { items, more } = await listArtifacts(opts);
+    const type = 'application/json; charset=utf-8';
+    const rows = await library.records();
+    // The dashboard asks again every 30 seconds. Unchanged records give the same body, so its tag
+    // can be checked before every record is parsed, sorted and hashed again.
+    const version = req.get('If-None-Match') ? library.version(rows) : undefined;
+    const view = JSON.stringify(opts);
+    const known = listTags.get(view);
+    if (version !== undefined && known?.version === version) {
+      if (opts.query || opts.limit) res.set('X-More-Matches', String(known.more));
+      cacheAuthenticatedResponse(res);
+      if (responseEncoding(req, res, type, known.size) === known.encoding && notModified(req, res, known.tag)) return;
+    }
+    const { items, more } = await listArtifacts(opts, rows);
     // Sent as false too, so a client can tell a full answer from a server that cannot search.
     if (opts.query || opts.limit) res.set('X-More-Matches', String(more));
     cacheAuthenticatedResponse(res);
-    sendCachedBody(req, res, 'application/json; charset=utf-8', JSON.stringify(items), ['artifact-list', more]);
+    sendCachedBody(req, res, type, JSON.stringify(items), ['artifact-list', more], (seen) => {
+      if (version === undefined) return;
+      listTags.delete(view);
+      listTags.set(view, { version, more, ...seen });
+      if (listTags.size > LIST_TAGS) listTags.delete(listTags.keys().next().value);
+    });
   } catch (err) {
     next(err);
   }
@@ -5260,6 +5290,7 @@ const registry = createProjectRegistry(storage);
 const projects = createProjects({
   registry,
   artifacts: listArtifactMetas,
+  listed: async () => listArtifactMetas({}, await library.records()),
   // One artifact's project, moved inside its own write chain and re-read there, so a PATCH that
   // landed since the listing is kept. updatedAt is left alone: the content did not change, and a
   // folder rename should not reshuffle a list sorted by it.
@@ -5370,7 +5401,7 @@ app.post('/api/feedback', requireSession, jsonFeedback, async (req, res, next) =
 // first time it runs a version that has the line.
 async function settleMonth(rows) {
   if ((await readStart()).month) return;
-  const records = await listArtifactMetas({ trash: null }, rows);
+  const records = await listArtifactMetas({ trash: null }, rows ?? await library.records());
   await readStart({ month: { never: tooOld([...records, ...auth.keys].map((record) => record.createdAt)) } });
 }
 
@@ -5400,7 +5431,7 @@ async function startStatus(req, res, next) {
       }
     }
     // The records are read once for both lists: in a store such as S3 each one is a request.
-    const rows = await limits.records();
+    const rows = await library.records();
     const metas = await listArtifactMetas({ own: true }, rows);
     await settleMonth(rows);
     const { month, ...state } = await readStart({ visit: req.method === 'GET', hidden, seen });
@@ -5693,7 +5724,7 @@ app.get('/api/keys', requireAdmin, async (req, res, next) => {
     // the knob a self-hoster asked for. Counted on read rather than kept as a running total on
     // the record: a delete would leave a stored counter high forever, and this is an admin
     // route that already costs a full read of the artifact list one screen over.
-    const redirects = countRedirectsByKey(await listArtifactMetas());
+    const redirects = countRedirectsByKey(await listArtifactMetas({}, await library.records()));
     res.json(rows.map((k) => ({ ...publicKey(k), redirects: redirects.get(k.id) || 0 })));
   } catch (err) {
     next(err);

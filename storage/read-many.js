@@ -49,8 +49,9 @@ export function reuseRecord(row, known) {
   if (!known || known.changing) return row;
   if (row.buffer ? !row.buffer.equals(known.buffer) : !row.stamp || known.stamp !== row.stamp) return row;
   if (known.buffer.length !== row.sizes.get(`${row.slug}/meta.json`)) return row;
-  const sameSites = !row.sites || (row.sites.size === known.sites.size && [...row.sites].every(([key, site]) =>
+  // A row from a plain list has the record and no sizes. Its bytes can be kept, its count cannot.
+  const sameSites = !row.sites || (row.sites.size === known.sites?.size && [...row.sites].every(([key, site]) =>
     known.sites.get(key)?.size === site.size && known.sites.get(key).files === site.files));
-  if (sameSites && known.sizes.size === row.sizes.size && [...row.sizes].every(([key, size]) => known.sizes.get(key) === size)) return known;
+  if (sameSites && known.sizes?.size === row.sizes.size && [...row.sizes].every(([key, size]) => known.sizes.get(key) === size)) return known;
   return { ...row, buffer: known.buffer };
 }

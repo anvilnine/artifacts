@@ -274,6 +274,22 @@ export async function create() {
     } while (token);
   }
 
+  // An object and the ETag that came with it. A listing shows the same ETag for the same object, so a
+  // record read here can be reused by the next list without another GET. A weak tag names no bytes.
+  async function readStamped(key) {
+    const res = await send(objectUrl(key));
+    if (res.status === 404) {
+      await drain(res);
+      return null;
+    }
+    if (!res.ok) {
+      await drain(res);
+      throw new Error(`s3 get ${key}: ${res.status}`);
+    }
+    const tag = res.headers.get('etag');
+    return { buffer: Buffer.from(await res.arrayBuffer()), stamp: tag && !tag.startsWith('W/') ? tag : undefined };
+  }
+
   // Top-level artifact namespaces (slugs), via delimiter grouping.
   async function listSlugs(strict = false) {
     const slugs = [];
@@ -354,17 +370,11 @@ export async function create() {
     streams: true,
 
     async getBuffer(key) {
-      const res = await send(objectUrl(key));
-      if (res.status === 404) {
-        await drain(res);
-        return null;
-      }
-      if (!res.ok) {
-        await drain(res);
-        throw new Error(`s3 get ${key}: ${res.status}`);
-      }
-      return Buffer.from(await res.arrayBuffer());
+      return (await readStamped(key))?.buffer ?? null;
     },
+
+    // A record with the ETag of the bytes read: { buffer, stamp } or null.
+    readRecord: readStamped,
 
     async head(key) {
       const res = await send(objectUrl(key), { method: 'HEAD' });
@@ -436,8 +446,8 @@ export async function create() {
       if (!previous || (!strict && (!previous.size || manyAssets))) {
         const slugs = await listSlugs(strict);
         return readRecords(slugs, async slug => {
-          const buffer = await this.getBuffer(`${slug}/meta.json`);
-          return buffer && { slug, buffer };
+          const read = await this.readRecord(`${slug}/meta.json`);
+          return read && { slug, ...read };
         }, strict, width ?? (previous ? 128 : slugs.length), unreadable);
       }
       // One paged LIST supplies both record validators and content lengths.
@@ -472,7 +482,9 @@ export async function create() {
           row.sizes.set(relative, size);
           if (relative !== `${slug}/meta.json`) continue;
           row.size = size;
-          row.stamp = block.match(/<ETag>(.+?)<\/ETag>/s)?.[1];
+          // Decoded, so it reads as the ETag header of a GET: AWS sends the quotes as &quot;.
+          const tag = block.match(/<ETag>(.+?)<\/ETag>/s)?.[1];
+          row.stamp = tag && decodeXml(tag);
           if (!row.stamp && hosted && !uncertain.has(slug)) {
             if (!stamps.has(slug)) stamps.set(slug, {});
             row.stamp = stamps.get(slug);

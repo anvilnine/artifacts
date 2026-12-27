@@ -129,6 +129,20 @@ export async function createAt(root) {
     return st;
   }
 
+  // How long a changed record is read again on every list. See listMetas.
+  const SETTLE_MS = 2000;
+
+  // Read a file whose lstat said it is a plain file: what statFile checks after that.
+  async function readInside(abs) {
+    try {
+      if (!contained(await fs.realpath(abs))) return null;
+      return await fs.readFile(abs);
+    } catch (err) {
+      if (isMissing(err)) return null;
+      throw err;
+    }
+  }
+
   // App writes replace the inode. The timestamps also catch changes made in place.
   function fingerprint(st) {
     return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
@@ -295,8 +309,14 @@ export async function createAt(root) {
           }
           return known;
         }
-        const buffer = await this.getBuffer(key);
-        return checkRecord({ slug, buffer, stamp, sizes: new Map() }, Number(st.size));
+        // The lstat above already refused a link or a folder, so only the real path is left to
+        // check. A second lstat here made a first list half again as slow at 50,000 files.
+        const buffer = await readInside(resolveKey(key));
+        // Some file systems keep time in steps of milliseconds or a whole second, so an edit in
+        // place of the same size, soon after this read, could keep this fingerprint. An ordinary
+        // list reads a record changed that recently again next time. A count keeps its own rule.
+        const settled = strict || Date.now() - Number(st.ctimeNs / 1_000_000n) > SETTLE_MS;
+        return checkRecord({ slug, buffer, stamp: settled ? stamp : undefined, sizes: new Map() }, Number(st.size));
       }, strict, undefined, unreadable);
     },
 
