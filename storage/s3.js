@@ -43,6 +43,10 @@ function decodeXml(s) {
     .replace(/&amp;/g, '&');
 }
 
+// A string cut from a listing page can keep the whole page in memory. This makes a copy of its own,
+// for one kept after the list: a slug or an ETag.
+const own = (text) => Buffer.from(text).toString();
+
 function requireEnv(name) {
   const v = process.env[name];
   if (!v) throw new Error(`storage backend "s3" requires ${name}`);
@@ -117,10 +121,12 @@ export async function create() {
   // object instead. Walking skips the record reads but pages through every version and preview, so
   // with many of those, or a slow store, it costs more. See listMetas.
   let readAllMs;
+  let readAllRows = 0;
   let walkMs;
   let sinceWalk = 0;
   // Lists between two tries of the walk while it is the dearer way: 20, then 40 and 80 while it stays so.
   let walkAgain = 20;
+  let walkMisses = 0;
   // False once a listing showed a record without a strong ETag. Then no list can tell an unchanged
   // record from a changed one, so ordinary lists read every record and reuse nothing.
   let listTags;
@@ -309,7 +315,7 @@ export async function create() {
         const p = block[1].match(/<Prefix>(.*?)<\/Prefix>/s)?.[1];
         if (p == null) continue;
         const slug = decodeXml(p).slice(prefix.length).replace(/\/$/, '');
-        if (SLUG_LIKE.test(slug)) slugs.push(slug); // skip probe/junk objects
+        if (SLUG_LIKE.test(slug)) slugs.push(own(slug)); // skip probe/junk objects
       }
     }
     return slugs;
@@ -459,7 +465,7 @@ export async function create() {
           const read = await this.readRecord(`${slug}/meta.json`);
           return read && { slug, ...read };
         }, strict, width ?? (previous ? 128 : slugs.length), unreadable);
-        if (!strict) readAllMs = performance.now() - began;
+        if (!strict) [readAllMs, readAllRows] = [performance.now() - began, slugs.length];
         return records;
       };
       // Keep the original one-round list without limits. For an asset-heavy
@@ -467,16 +473,20 @@ export async function create() {
       if (!previous || (!strict && (!previous.size || manyAssets || listTags === false))) return readAll();
       // An ordinary list walks only while that was the cheaper way, and tries it again now and then.
       // A count always walks: it needs every object's size.
-      if (!strict && walkMs > readAllMs && ++sinceWalk < walkAgain) return readAll();
+      // What reading every record would take now: the last full read, scaled up to this many records.
+      // One of an empty store says nothing: its time would stop the first walk at once.
+      const fullMs = readAllRows ? readAllMs * Math.max(1, previous.size / readAllRows) : undefined;
+      if (!strict && walkMs > fullMs && ++sinceWalk < walkAgain) return readAll();
       const began = performance.now();
       // A walk that takes longer than reading every record did stops there and reads them instead.
-      const deadline = strict || readAllMs === undefined ? Infinity : began + readAllMs;
+      const deadline = strict || fullMs === undefined ? Infinity : began + fullMs;
       // A walk that had to stop counts as the dearer way until it is tried again.
       const walked = (stopped = false) => {
         if (strict) return;
         walkMs = stopped ? Infinity : performance.now() - began;
         sinceWalk = 0;
-        walkAgain = walkMs > readAllMs ? Math.min(walkAgain * 2, 80) : 20;
+        walkMisses = walkMs > fullMs ? walkMisses + 1 : 0;
+        walkAgain = walkMisses > 1 ? Math.min(walkAgain * 2, 80) : 20;
       };
       // One paged LIST supplies both record validators and content lengths.
       // Keep only the keys needed for counting, even on a site with many assets.
@@ -497,7 +507,7 @@ export async function create() {
           if (!SLUG_LIKE.test(slug) || !file) continue;
           const size = Number(block.match(/<Size>(\d+)<\/Size>/)?.[1]);
           if (!Number.isSafeInteger(size)) throw new Error('Missing storage size');
-          if (!rows.has(slug)) rows.set(slug, { slug, sizes: new Map(), sites: new Map(), total: 0, objects: 0 });
+          if (!rows.has(slug)) rows.set(slug, { slug: own(slug), sizes: new Map(), sites: new Map(), total: 0, objects: 0 });
           const row = rows.get(slug);
           row.total += size;
           row.objects++;
@@ -518,7 +528,7 @@ export async function create() {
           // tag names no bytes, so it is no validator.
           const tag = block.match(/<ETag>(.+?)<\/ETag>/s)?.[1];
           const decoded = tag && decodeXml(tag);
-          row.stamp = decoded && !decoded.startsWith('W/') ? decoded : undefined;
+          row.stamp = decoded && !decoded.startsWith('W/') ? own(decoded) : undefined;
           if (!row.stamp) listTags = false;
           // Older hosted stores send no ETag. A count there trusts a stamp only this server's writes
           // replace (see noteWrite). An ordinary list never does: another server's write would not.

@@ -8,7 +8,8 @@
 // Writes, the limits count and the hourly cleanup keep their own reads (limits.records and
 // limits.forCleanup in lib/limits.js), so nothing here decides what is deleted or whether a file
 // fits. The only part of the cleanup that reads through here is the note of the month this server
-// started (settleMonth in server.js).
+// started (settleMonth in server.js). On S3 the reader also keeps what a count read, for the next
+// list; the count itself is unchanged.
 //
 // Memory: the last list's record bytes stay held for the life of the process, about the size of
 // every meta.json together (50 to 60 MB at 50,000 files of 1 KB each).
@@ -41,13 +42,30 @@ export function createLibraryReader(storage, { width = () => undefined } = {}) {
     };
   }
 
+  // The limits count reads every changed record after each write. On S3 its rows with a strong ETag
+  // are kept for the next list too, which still checks each against the listing: at worst one more
+  // read, never an old record. Not on local disk: a count does not wait out the 2 second window.
+  if (validated && storage.kind === 's3') {
+    const list = storage.listMetas;
+    storage.listMetas = async function (options = {}) {
+      const rows = await list.call(this, options);
+      if (options.strict) {
+        const kept = new Map(last);
+        for (const row of rows) if (!row.changing && typeof row.stamp === 'string') kept.set(row.slug, { slug: row.slug, buffer: row.buffer, stamp: row.stamp });
+        last = kept;
+      }
+      return rows;
+    };
+  }
+
   async function read() {
     const seq = ++started;
     const base = last;
-    // A first list reads as before, so a start is no slower. Local disk has no width. Later lists ask
-    // the store to check, even when nothing could be kept: that list is what gives the validators.
+    // A first list reads as before, so a start is no slower, unless a count already gave validators.
+    // Local disk has no width. Later lists ask the store to check, even when nothing could be kept:
+    // that list is what gives the validators.
     const wide = width();
-    const rows = validated && lastStarted
+    const rows = validated && (lastStarted || last.size)
       ? await storage.listMetas({ previous: base, width: wide }).catch(() => storage.listMetas({ width: wide }))
       : await storage.listMetas({ width: wide });
     // Two lists can finish out of order. Keep what the later one saw. A row the store could not pin

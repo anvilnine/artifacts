@@ -209,6 +209,8 @@ test('a record is reused only under one strong ETag from the listing and the rea
       return new Response(record(), { headers: sent ? { ETag: tag(sent) } : {} });
     }, hosted);
     const reuse = listed === '"r"' && sent === '"r"';
+    // A held clock: a slow machine must not make the walk lose to reading every record.
+    t.mock.method(performance, 'now', () => 0);
     const library = createLibraryReader(store);
     const list = async () => {
       gets = 0;

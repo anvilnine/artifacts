@@ -135,7 +135,7 @@ export async function createAt(root, { settleMs = 2000 } = {}) {
 
   // Read a file whose lstat said it is a plain file: what statFile checks after that. The stat comes
   // from the open descriptor, as in get, so it always describes the bytes read: { buffer, st } or
-  // null. A plain descriptor, one read: a FileHandle and readFile made a list's reads half again as slow.
+  // null. A plain descriptor: a FileHandle and readFile made a list's reads half again as slow.
   async function readInside(abs) {
     let fd;
     try {
@@ -143,10 +143,17 @@ export async function createAt(root, { settleMs = 2000 } = {}) {
       fd = await openFd(abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const st = await fstatFd(fd, { bigint: true });
       if (!st.isFile()) return null;
-      // One byte more than the stat says, so a file that grew meanwhile reads as changed.
-      const buffer = Buffer.allocUnsafe(Number(st.size) + 1);
-      const { bytesRead } = await readFd(fd, buffer, 0, buffer.length, 0);
-      return { buffer: buffer.subarray(0, bytesRead), st };
+      // One byte more than the stat says, so a file that grew meanwhile reads as changed. Its own
+      // memory, not a slice of Node's shared 8 KB pool: the reader keeps it, and a slice keeps the
+      // whole block. A read may return less than asked, so read on to the end of the file.
+      const buffer = Buffer.allocUnsafeSlow(Number(st.size) + 1);
+      let length = 0;
+      for (;;) {
+        const { bytesRead } = await readFd(fd, buffer, length, buffer.length - length, length);
+        length += bytesRead;
+        if (bytesRead === 0 || length === buffer.length) break;
+      }
+      return { buffer: buffer.subarray(0, length), st };
     } catch (err) {
       if (isMissing(err) || err.code === 'ELOOP') return null;
       throw err;
