@@ -114,3 +114,38 @@ test('a file that goes while the download runs is named', async () => {
   assert.deepEqual(files.map((file) => file.slug), ['kept']);
   assert.deepEqual(JSON.parse(entries.get('files.json')).notIncluded.map((file) => file.slug).sort(), ['renamed', 'reused']);
 });
+
+test('a later source that finishes first cannot take the earlier name or manifest position', async () => {
+  const second = Promise.withResolvers();
+  const storage = {
+    async getBuffer(key) {
+      if (key === 'a/source.md') {
+        await second.promise;
+        return Buffer.from('first');
+      }
+      if (key === 'b/source.md') {
+        second.resolve();
+        return Buffer.from('second');
+      }
+      return null;
+    },
+  };
+  const { entries, files } = await exported([record('b'), record('a')], {}, { storage });
+  assert.deepEqual([...entries].slice(0, 2), [['plan.md', 'first'], ['plan (2).md', 'second']]);
+  assert.deepEqual(files.map(({ slug, path }) => [slug, path]), [['a', 'plan.md'], ['b', 'plan (2).md']]);
+});
+
+test('leaving during the first empty answer file stops the remaining reads', async () => {
+  const controller = new AbortController();
+  const reads = [];
+  const storage = {
+    async getBuffer(key) {
+      if (key.endsWith('/source.md')) return Buffer.from('text');
+      reads.push(key);
+      controller.abort();
+      return null;
+    },
+  };
+  await assert.rejects(exported([record('a'), record('b')], {}, { storage, signal: controller.signal }), { name: 'AbortError' });
+  assert.deepEqual(reads, ['a/versions/pins/feedback.json']);
+});

@@ -19,11 +19,13 @@ export async function readMany(items, read, width = 16) {
 
 // An ordinary list can still show the other files. A limit needs every record. A caller that passes
 // `unreadable` is told the name of each record that could not be read.
-export async function readRecords(items, read, strict, width, unreadable) {
+export async function readRecords(items, read, strict, width, unreadable, signal) {
   const rows = await readMany(items, async item => {
+    signal?.throwIfAborted();
     try {
       return await read(item);
     } catch (err) {
+      signal?.throwIfAborted();
       if (unreadable) unreadable(item);
       else if (strict) throw err;
       return null;

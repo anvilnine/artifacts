@@ -70,7 +70,7 @@ It runs as one container with a single admin account and, by default, no databas
 - **Quick preview.** Press the eye on a card, choose Preview in the file menu, or press Space on a file title. Use the arrow keys to browse filtered files and Escape to close. The inspector shows a preview image, source excerpt or file summary without running the file. Choose Small in the View control to fit more cards.
 - **Open a file.** In Cards or List, select the Open icon next to the copy button to open the published file in a new tab. On a phone, Open is in the file menu. Select the title for details.
 - **Lifecycle controls.** Custom slugs, rename, tags, disable without deleting, auto-expire, delete.
-- **Take your files with you.** `GET /api/export` sends one zip with the original of every file, turned off, expired and trashed ones included. See [docs/api.md](docs/api.md#getting-your-files-back).
+- **Take your files with you.** `GET /api/export` sends one zip with the original of every file, turned off, expired and trashed ones included. The server reads a few files ahead as it sends the zip. If you cancel, it stops requesting files. See [docs/api.md](docs/api.md#getting-your-files-back).
 - **Abuse-resistant.** Login and unlock endpoints are rate-limited per client IP (failures only), and password hashing runs off the event loop, so a burst of guesses slows those two routes instead of stalling the server. Set `TRUST_PROXY` for the real client IP behind Cloudflare or a reverse proxy. See [deploying](docs/deploy.md#rate-limiting-and-the-edge).
 
 ## Ways to publish

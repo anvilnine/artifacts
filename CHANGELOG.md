@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Download everything reads several files at once, so large libraries download faster on S3. If you cancel, the server stops asking storage for files.
 - Sending an answer is faster when the owner has many unread answers on the same file.
 - **Large libraries open faster.** The library, Trash, folders and first steps read a file's record again only when it changed, also when another server or process changed it. A refresh with nothing new is answered before the list is built. On S3 this needs a store whose listing and reads send the same strong ETag for a record. A store that sends none, or weak ones, reads every record on each list, as before.
 - Repeat visits to large HTML pages in the viewer load faster on local, git and S3 storage. The server can confirm that the browser has the current page without reading the whole file again.
