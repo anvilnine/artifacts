@@ -110,9 +110,10 @@ function safeFrame(html) {
   frame.srcdoc = doctype + '<meta http-equiv="Content-Security-Policy" content="' + FRAME_RULES + '">' + html.slice(doctype.length);
   return frame;
 }
-// The text of an answer, or null when there is none or it is too big to draw.
+// The text of an answer, or null when there is none or it is too big to draw. A 204 can still
+// carry an empty body stream, so it is checked by status.
 async function readSome(res) {
-  if (!res.ok || !res.body) return null;
+  if (!res.ok || res.status === 204 || !res.body) return null;
   const reader = res.body.getReader(), parts = [];
   let size = 0;
   for (;;) {
@@ -124,8 +125,9 @@ async function readSome(res) {
   }
   return new Blob(parts).text();
 }
-// An HTML file is its own page. A Markdown file's page is made by the server.
-const pageDocument = (slug, type, signal) => fetch('/api/artifacts/' + encodeURIComponent(slug) + (type === 'md' ? '/page' : '/source'), { headers: csrfHeader(), credentials: 'same-origin', signal })
+// An HTML file is its own page. A Markdown file's page is made by the server. `preview=1` asks the
+// server for an empty 204 instead of an HTML source too big to draw.
+const pageDocument = (slug, type, signal) => fetch('/api/artifacts/' + encodeURIComponent(slug) + (type === 'md' ? '/page' : '/source?preview=1'), { headers: csrfHeader(), credentials: 'same-origin', signal })
   .then(readSome).then((html) => (html === null ? null : quietPage(html)));
 const liveDocs = new Map(); // slug + version -> promise of the document, or null
 function fitFrame(box) { if (box.clientWidth) box.style.setProperty('--fit', box.clientWidth / 1000); }
@@ -1909,7 +1911,12 @@ async function seeVersion(a, id, button) {
     // The server hands out the first 4 KB. A longer version is put back together from what changed.
     if (version.size <= 4096) text = r.data.excerpt;
     else if (version.type === a.type) {
-      const [c, live] = await Promise.all([api('GET', fileApi(a, '/versions/' + encodeURIComponent(id) + '/compare')), liveSource(a)]);
+      // A version over the drawing limit can only be rebuilt from a live file under it. Ask the
+      // comparison first so a live file that is too big, or a cut comparison, is never downloaded.
+      const comparison = api('GET', fileApi(a, '/versions/' + encodeURIComponent(id) + '/compare'));
+      const source = version.size <= LIVE_BYTES ? liveSource(a) : comparison.then((c) =>
+        (!c.ok || c.data.cut || !c.data.hunks || c.data.live?.size > LIVE_BYTES ? null : liveSource(a)));
+      const [c, live] = await Promise.all([comparison, source]);
       if (c.ok && live !== null && c.data.hunks && !c.data.cut) {
         const built = rebuildText(live, c.data.hunks);
         if (new TextEncoder().encode(built).length === version.size) text = built;

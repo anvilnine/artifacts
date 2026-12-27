@@ -4057,6 +4057,10 @@ async function sendOriginal(req, res, meta, authenticated) {
   }
   if (!bytes && authenticated && !wantsHtmlPage(req.headers.accept)) throw new ApiError(404, `slug "${slug}" has no readable source`, 'source_missing');
   if (!bytes) return missing(req, res);
+  // The dashboard's miniature opts in with preview=1: an HTML source it cannot draw gets an empty answer.
+  if (authenticated && meta.type === 'html' && req.query.preview === '1' && bytes.length > PAGE_MAX_BYTES) {
+    return res.set('Cache-Control', 'private, no-store').status(204).end();
+  }
   // Everything but a PDF and a picture is text/plain, so an HTML or JSX source is never executed. A PDF
   // and a picture are attachments, which keeps a plugin from rendering them on the artifact origin.
   let type = 'text/plain; charset=utf-8';
