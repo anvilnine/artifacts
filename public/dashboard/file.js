@@ -1390,6 +1390,8 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     }
     const press = sent || { id: newUploadId(), key, slug: a.slug, revision, replacing: { was, createdAt } };
     keep();
+    // The returned row is current only if the library has not changed since this point.
+    const libraryVersion = FRESH.version;
     changeDraft(draftId, { sent: true });
     press.after = app ? (r) => sendNotes(r, r.data.slug, releaseNotes) : undefined;
     const headers = { 'X-Upload-Id': press.id };
@@ -1419,7 +1421,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     // Only an upload that got no answer may have arrived.
     if (!heard(r).unsure && r.data.code !== 'upload_running') changeDraft(draftId, { sent: false });
     if (r.ok && r.data.newer) return changed();
-    if (r.ok) { hold(null); dropDraft(draftId); result = r; if (app) await sendNotes(r, a.slug, releaseNotes); return ''; }
+    if (r.ok) { hold(null); dropDraft(draftId); result = r; r.libraryVersion = libraryVersion; if (app) await sendNotes(r, a.slug, releaseNotes); return ''; }
     if (heard(r).unsure || r.data.code === 'upload_running') {
       hold(press);
       setTimeout(() => { $('dAskErr').textContent = ''; qs('button', unconfirmed).focus(); });
@@ -1458,14 +1460,14 @@ async function newVersion(a, dropped, to, asked, compare, check) {
   if (asked) opener.delete($('dAsk'));
   const said = result.found ? 'Your version is live.' : app ? 'New build' + (result.data.app && result.data.app.version ? ' ' + result.data.app.version : '') + ' is live at the same link.' : 'New version is live at the same link.';
   const note = [file?.said, result.data.note, blank && BLANK_SAYS].filter(Boolean).join(' ');
-  await published(result.data.slug || a.slug, said, result.warn, { ...result.data, note }, asked, result.found);
+  await published(result.data.slug || a.slug, said, result.warn, { ...result.data, note, libraryVersion: result.libraryVersion }, asked, result.found);
   return true;
 }
 // After the content changed: say so where it happened, and offer what comes next. A page that cannot
 // be shown is not "live": the box at the top of its page says why.
 async function published(slug, message, warn, answer, asked, found) {
   if (answer && answer.shows === false) { message = ''; warn = 'Published, but it cannot be shown yet.' + (warn ? ' ' + warn : ''); }
-  await loadData(false, { published: [{ slug, row: answer?.row, libraryVersion: FRESH.version }] });
+  await loadData(false, { published: [{ slug, row: answer?.row, libraryVersion: answer?.libraryVersion }] });
   const live = bySlug(slug);
   if (live && S.previewsAuto) pollPreviews([slug], 0);
   // A pinned link never moves, so what those links show is said instead of "same link".

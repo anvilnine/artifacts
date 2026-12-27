@@ -311,13 +311,28 @@ async function readFiles({ slug, published } = {}) {
   return api('GET', '/api/artifacts');
 }
 
+// A publish never touches Trash. A file that stays in its project, or lands in one the sidebar
+// already lists, leaves the projects as they are. The next refresh reads them anyway.
+function keepsSidebar(rows) {
+  return S.projectsApi === true && rows.every((row) => {
+    const was = bySlug(row.slug);
+    return was ? (was.project || '') === (row.project || '') : !row.project || S.registry.has(row.project);
+  });
+}
+const readSidebar = () => Promise.all([S.projectsApi === false ? null : api('GET', '/api/projects'), api('GET', '/api/trash')]);
+
 // `quiet` leaves a failed read to the caller, which has its own words for it.
 async function loadData(quiet, files) {
-  const [list, projs, trash] = await Promise.all([
-    readFiles(files),
-    S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
-    api('GET', '/api/trash'),
-  ]);
+  let list, projs = null, trash = null;
+  if (S.loaded && files?.published?.length && files.published.every(currentPublish) && keepsSidebar(files.published.map((p) => p.row))) {
+    list = await readFiles(files);
+  } else if (S.loaded && files?.slug) {
+    // Only a file that is not found as it was needs the sidebar read again.
+    list = await readFiles(files);
+    if (list.ok && !(list.changes && keepsSidebar(list.changes))) [projs, trash] = await readSidebar();
+  } else {
+    [list, [projs, trash]] = await Promise.all([readFiles(files), readSidebar()]);
+  }
   if (!list.ok) {
     if (list.status === 401) return sessionLost();
     const why = list.status === 0 ? NO_CONNECTION : 'The server answered with an error. Nothing was changed.';
@@ -328,7 +343,7 @@ async function loadData(quiet, files) {
   // The sidebar requests may have been in flight during another change.
   if (list.changes && files.published && !files.published.every(currentPublish)) return loadData(quiet);
   // Only the sidebar asks: without an answer, Trash stays in view rather than hiding files.
-  S.trashCount = trash.ok && Array.isArray(trash.data) ? trash.data.length : 1;
+  if (trash) S.trashCount = trash.ok && Array.isArray(trash.data) ? trash.data.length : 1;
   if (projs) {
     if (projs.ok && Array.isArray(projs.data)) { S.projectsApi = true; takeRegistry(projs.data); }
     else if (projs.status === 404) { S.projectsApi = false; takeRegistry([]); }

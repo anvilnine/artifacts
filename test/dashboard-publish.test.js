@@ -71,3 +71,30 @@ test('finishing a batch keeps newer library changes', async () => {
   await loadData(false, { published: [update, published(second)] });
   assert.deepEqual(S.items, [second]);
 });
+
+// An answer that arrives after a refresh and a move to Trash must not put the file back.
+test('a late publish answer leaves a file moved to Trash meanwhile', async () => {
+  const source = (name) => readFile(new URL(`../public/dashboard/${name}`, import.meta.url), 'utf8');
+  const [library, publish, start] = await Promise.all(['library.js', 'publish.js', 'start.js'].map(source));
+  const code = /function currentPublish\([^]*?function takeFiles\([^]*?\n\}\n/.exec(library)[0]
+    + /function sending\([^]*?\n\}\n/.exec(publish)[0] + /function arrived\([^]*?\n\}\n/.exec(start)[0];
+  const S = { loaded: true, projectsApi: false, pendingDeletes: new Map(), rank: new Map(), rankSeq: 0, sel: new Set() };
+  const fresh = { version: 0, waiting: new Map() };
+  const late = { slug: 'late', updatedAt: '1' };
+  const other = { slug: 'other', updatedAt: '1' };
+  let files = [other];
+  const api = async (_, url) => ({ ok: true, data: url === '/api/artifacts' ? files : [] });
+  const { takeFiles, loadData, sending, arrived } = new Function('S', 'FRESH', 'api', 'deriveProjects', 'latestStamp', 'newUploadId', 'PUBLISHED_NOW', 'looksBlank', 'settleDraft',
+    code + 'return { takeFiles, loadData, sending, arrived };')(S, fresh, api, () => {}, (row) => row.updatedAt, () => 'id', new Set(), () => false, () => {});
+
+  takeFiles([other]);
+  const job = { spec: { type: 'html', fields: {} } };
+  sending(job.spec, 'late');
+  // The server saved it; a refresh shows it, then it goes to Trash before the answer arrives.
+  takeFiles([late, other]);
+  files = [other];
+  takeFiles([other]);
+  arrived(job, { data: { slug: 'late', row: late } });
+  await loadData(false, { published: [job] });
+  assert.deepEqual(S.items, [other]);
+});

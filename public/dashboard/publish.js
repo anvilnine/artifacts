@@ -668,6 +668,8 @@ const sendJson = (method, url, body, onProgress, headers) => upload(method, url,
 const newUploadId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 function sending(spec, slug, rest) {
   spec.sent = { id: spec.sent?.id || newUploadId(), slug, ...rest };
+  // The returned row is current only if the library has not changed since this point.
+  spec.libraryVersion = FRESH.version;
   return { 'X-Upload-Id': spec.sent.id };
 }
 const LIVE_CHANGED = 'The live file changed. We couldn’t confirm your version.';
