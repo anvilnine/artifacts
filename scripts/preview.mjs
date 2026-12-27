@@ -603,7 +603,53 @@ async function ready(p) {
   }
 }
 
-async function settle(p, name) {
+// How long one screenful may take to draw, and the whole wait for one shot.
+const SCREEN_MS = 5_000;
+const SETTLE_MS = 30_000;
+
+// The GET requests the page has open: a picture or a source counts, whichever part of the page asked.
+// A sent form is not one: a scene waits for its result, and an unread reply never counts as finished.
+function openRequests(p) {
+  const open = new Set();
+  p.on('request', (r) => { if (r.method() === 'GET' && !['eventsource', 'websocket'].includes(r.resourceType())) open.add(r); });
+  p.on('requestfinished', (r) => open.delete(r));
+  p.on('requestfailed', (r) => open.delete(r));
+  return open;
+}
+
+// Runs in the page: what on screen is still being drawn, or '' when nothing is.
+async function unfinished() {
+  const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  await frame();
+  await frame();
+  if (document.fonts.status !== 'loaded') return 'fonts';
+  // Cards waiting their turn to be read have asked for nothing yet.
+  if (document.body.dataset.state === 'app' && (PREVIEWS.wanted.size || PREVIEWS.reading.size || lineBusy)) return 'previews in the line';
+  const shown = (el) => {
+    const r = el.getBoundingClientRect();
+    return el.getClientRects().length && r.bottom >= 0 && r.right >= 0 && r.top < innerHeight && r.left < innerWidth
+      && el.checkVisibility({ visibilityProperty: true });
+  };
+  const images = [...document.images];
+  const img = images.find((i) => shown(i) && !(i.getAttribute('src') && i.complete));
+  if (img) return `picture ${img.getAttribute('src') || img.dataset.pv || img.alt}`;
+  if ([...document.querySelectorAll('.live iframe')].some((f) => shown(f) && !f.parentElement.classList.contains('lit'))) return 'a page in its frame';
+  const decoded = Promise.all(images.filter((i) => i.complete && i.naturalWidth).map((i) => i.decode().catch(() => {})));
+  return Promise.race([decoded.then(() => ''), new Promise((resolve) => setTimeout(resolve, 1000, 'decoding pictures'))]);
+}
+
+// Waits until nothing is on its way, seen twice in a row: an answer takes a frame to reach the page.
+async function drawn(p, open) {
+  const until = Date.now() + SCREEN_MS;
+  for (let quiet = 0; quiet < 2;) {
+    let waiting = await p.evaluate(unfinished);
+    if (!waiting && open.size) waiting = `${open.size} open requests, first ${[...open][0].url()}`;
+    quiet = waiting ? 0 : quiet + 1;
+    if (waiting && Date.now() > until) throw new Error(`not drawn after ${SCREEN_MS / 1000} s: ${waiting}`);
+  }
+}
+
+async function settle(p, name, open) {
   const dashboard = new URL(p.url()).pathname === '/';
   if (dashboard) {
     // Draw cards below the fold and wait for debounced searches before measuring the page.
@@ -614,35 +660,27 @@ async function settle(p, name) {
     // These viewers render after load. The answer and connect scenes already wait for their result.
     await p.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
   }
-  return p.evaluate(async (dashboard) => {
-    const fullPage = !document.querySelector('dialog[open], #menu:not([hidden])');
-    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
-    await frame();
-    await document.fonts.ready;
-    // Let the intersection observer queue nearby cards. With a menu or dialog open,
-    // don't scroll or wait for cards outside the screenshot.
-    if (dashboard && document.body.dataset.state === 'app') {
-      const deadline = performance.now() + 3000;
-      const previews = async () => {
-        await frame();
-        await frame();
-        while ((PREVIEWS.wanted.size || PREVIEWS.reading.size || lineBusy) && performance.now() < deadline) await frame();
-      };
-      await previews();
-      if (fullPage && document.querySelector('#items :is(img[data-pv], [data-live])')) {
-        for (let y = innerHeight; y < document.documentElement.scrollHeight; y += innerHeight) {
-          window.scrollTo(0, y);
-          await previews();
-        }
-      }
-      const pictures = document.querySelectorAll('img[data-pv][src]');
-      await Promise.all([...pictures].map((img) => img.decode().catch(() => {})));
+  // With a menu or dialog open, don't scroll: it would move the menu.
+  const fullPage = await p.evaluate(() => !document.querySelector('dialog[open], #menu:not([hidden])'));
+  await drawn(p, open);
+  // Cards ask for their picture as they come near the screen, so a long list is walked down.
+  if (fullPage && await p.evaluate(() => !!document.querySelector('#items :is(img[data-pv], [data-live])'))) {
+    const { height } = p.viewportSize();
+    for (let y = height; await p.evaluate((y) => y < document.documentElement.scrollHeight, y); y += height) {
+      await p.evaluate((y) => window.scrollTo(0, y), y);
+      await drawn(p, open);
     }
-    if (fullPage) window.scrollTo(0, 0);
-    await frame();
-    await document.fonts.ready;
-    return { fullPage };
-  }, dashboard);
+  }
+  if (fullPage) await p.evaluate(() => window.scrollTo(0, 0));
+  await drawn(p, open);
+  return { fullPage };
+}
+
+// A stalled page must not hang the run: `p.evaluate` has no time limit of its own.
+function within(ms, promise) {
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(reject, ms, new Error(`did not settle in ${ms / 1000} s`)); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
 const shotLabel = (name, viewport, theme) => `${name}.${viewport.name}.${theme}`;
@@ -736,6 +774,7 @@ export async function shoot({
       p.base = origin;
       p.phone = viewport.phone;
       p.setDefaultTimeout(10_000);
+      const requests = openRequests(p);
       if (now) await p.clock.setFixedTime(now);
       const errors = new Set();
       p.on('pageerror', (err) => errors.add(err.message));
@@ -751,7 +790,7 @@ export async function shoot({
       try {
         await go(p);
         await ready(p);
-        const frame = await settle(p, name);
+        const frame = await within(SETTLE_MS, settle(p, name, requests));
         const over = await p.evaluate((width) => {
           const boxes = [['page', document.documentElement], ...[...document.querySelectorAll('dialog[open] .dlg')].map((d) => ['dialog', d])];
           return boxes.map(([what, el]) => [what, el.scrollWidth - (what === 'page' ? width : el.clientWidth)]).filter(([, by]) => by > 1);
