@@ -603,7 +603,8 @@ async function ready(p) {
   }
 }
 
-// How long one screenful may take to draw, and the whole wait for one shot.
+// How long one screenful may take to draw, and how long settling and the overflow check of one shot
+// may take together. Navigation, the scene's waits and the screenshot keep Playwright's 10 s default.
 const SCREEN_MS = 5_000;
 const SETTLE_MS = 30_000;
 
@@ -641,52 +642,60 @@ async function unfinished() {
   return Promise.race([decoded.then(() => ''), new Promise((resolve) => setTimeout(resolve, 1000, 'decoding pictures'))]);
 }
 
-// Waits until nothing is on its way, seen twice in a row: an answer takes a frame to reach the page.
-async function drawn(p, open, shot) {
-  const until = Date.now() + SCREEN_MS;
-  for (let quiet = 0; quiet < 2;) {
-    let waiting = await p.evaluate(unfinished);
-    if (!waiting && open.size) waiting = `${open.size} open requests, first ${[...open][0].url()}`;
-    quiet = waiting ? 0 : quiet + 1;
-    if (waiting) shot.waiting = waiting;
-    if (waiting && Date.now() > until) throw new Error(`not drawn after ${SCREEN_MS / 1000} s: ${waiting}`);
-  }
+// A stalled page must not hang the run: `p.evaluate` has no time limit of its own.
+function within(ms, message, promise) {
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message())), ms); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+// One screenful: `first`, then the wait until nothing is on its way, seen twice in a row (an answer
+// takes a frame to reach the page). One timer covers all of it. A wait it cuts off ends with the page.
+function drawn(p, open, shot, first) {
+  shot.waiting = 'the page to draw a frame';
+  const wait = async () => {
+    await first?.();
+    shot.waiting = 'the page to draw a frame';
+    for (let quiet = 0; quiet < 2;) {
+      let waiting = await p.evaluate(unfinished);
+      if (!waiting && open.size) waiting = `${open.size} open requests`;
+      quiet = waiting ? 0 : quiet + 1;
+      if (waiting) shot.waiting = waiting;
+    }
+  };
+  return within(SCREEN_MS, () => {
+    const url = [...open][0]?.url();
+    return `not drawn after ${SCREEN_MS / 1000} s: ${shot.waiting}${url ? `, open ${url}` : ''}`;
+  }, wait());
 }
 
 async function settle(p, name, open, shot) {
   const dashboard = new URL(p.url()).pathname === '/';
-  if (dashboard) {
-    // Draw cards below the fold and wait for debounced searches before measuring the page.
-    await p.addStyleTag({ content: '.desk .sheet { content-visibility: visible !important; }' });
-    await p.waitForFunction(() => document.body.dataset.state === 'lock' ||
-      (!lineBusy && S.q === document.querySelector('#search').value));
-  } else if (['page-jsx', 'page-tsx', 'page-bpmn', 'page-pdf'].includes(name)) {
+  if (!dashboard && ['page-jsx', 'page-tsx', 'page-bpmn', 'page-pdf'].includes(name)) {
     // These viewers render after load. The answer and connect scenes already wait for their result.
     await p.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
   }
-  // With a menu or dialog open, don't scroll: it would move the menu.
-  const fullPage = await p.evaluate(() => !document.querySelector('dialog[open], #menu:not([hidden])'));
-  await drawn(p, open, shot);
+  let fullPage;
+  await drawn(p, open, shot, async () => {
+    if (dashboard) {
+      shot.waiting = 'the dashboard to finish loading';
+      // Draw cards below the fold and wait for debounced searches before measuring the page.
+      await p.addStyleTag({ content: '.desk .sheet { content-visibility: visible !important; }' });
+      await p.waitForFunction(() => document.body.dataset.state === 'lock' ||
+        (!lineBusy && S.q === document.querySelector('#search').value));
+    }
+    // With a menu or dialog open, don't scroll: it would move the menu.
+    fullPage = await p.evaluate(() => !document.querySelector('dialog[open], #menu:not([hidden])'));
+  });
   // Cards ask for their picture as they come near the screen, so a long list is walked down.
   if (fullPage && await p.evaluate(() => !!document.querySelector('#items :is(img[data-pv], [data-live])'))) {
     const { height } = p.viewportSize();
     for (let y = height; await p.evaluate((y) => y < document.documentElement.scrollHeight, y); y += height) {
-      await p.evaluate((y) => window.scrollTo(0, y), y);
-      await drawn(p, open, shot);
+      await drawn(p, open, shot, () => p.evaluate((y) => window.scrollTo(0, y), y));
     }
   }
-  if (fullPage) await p.evaluate(() => window.scrollTo(0, 0));
-  await drawn(p, open, shot);
+  await drawn(p, open, shot, fullPage ? () => p.evaluate(() => window.scrollTo(0, 0)) : undefined);
   return { fullPage };
-}
-
-// A stalled page must not hang the run: `p.evaluate` has no time limit of its own.
-function within(ms, shot, promise) {
-  let timer;
-  const late = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`did not settle in ${ms / 1000} s${shot.waiting ? `, last waiting for ${shot.waiting}` : ''}`)), ms);
-  });
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
 const shotLabel = (name, viewport, theme) => `${name}.${viewport.name}.${theme}`;
@@ -798,7 +807,8 @@ export async function shoot({
         await go(p);
         await ready(p);
         const shot = { waiting: '' };
-        const [frame, over] = await within(SETTLE_MS, shot, (async () => [
+        const late = () => `settling and the overflow check took over ${SETTLE_MS / 1000} s${shot.waiting ? `, last waiting for ${shot.waiting}` : ''}`;
+        const [frame, over] = await within(SETTLE_MS, late, (async () => [
           await settle(p, name, requests, shot),
           await p.evaluate((width) => {
             const boxes = [['page', document.documentElement], ...[...document.querySelectorAll('dialog[open] .dlg')].map((d) => ['dialog', d])];
