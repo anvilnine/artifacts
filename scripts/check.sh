@@ -117,7 +117,9 @@ set +e
 (
   set -e
   if [ ! -d node_modules ]; then npm ci --no-audit --no-fund; fi
-  if [ "$cache" = no ]; then
+  if [ "${CI:-0}" != 0 ]; then
+    echo "check: cache is off in CI."
+  elif [ "$cache" = no ]; then
     echo "check: another check is running. Running without cache."
   elif ! snapshot >"$run/start" 2>/dev/null; then
     rm -f "$run/start"
@@ -172,7 +174,7 @@ if [ "$status" -ne 0 ]; then
     echo "$MODE $(date +%s) $run" >"$run/stamp"
     mv "$run/stamp" ".tmp/check-failed-$mode"
   done
-  clear_passes
+  if [ "${CI:-0}" = 0 ]; then clear_passes; fi
   failure=.tmp/check-failure-${run##*check-run-}.log
   echo "check failed. Full log: $failure" | tee -a "$run/log"
   save_log "$failure"
