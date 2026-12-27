@@ -96,39 +96,39 @@ test('a scratch file a crash left behind is swept at startup and never copied', 
   await store.put('race/meta.json', SHORT);
   const stray = path.join(root, 'race', '.meta.json.0e4b1c2d-1111-4222-8333-444455556666.tmp');
   await fs.writeFile(stray, SHORT);
-  await fs.writeFile(path.join(root, 'race', '.put.1.unknown.0e4b1c2d-1111-4222-8333-444455556666.tmp'), SHORT);
   await store.copySlug('race', 'copy');
   assert.deepEqual(await fs.readdir(path.join(root, 'copy')), []);
   await createAt(root); // a restart
   assert.deepEqual(await fs.readdir(path.join(root, 'race')), ['meta.json']);
 });
 
-test('a second store leaves a stalled write alone until its hidden writer stops renewing', async (t) => {
+test('a write that starts while the background sweep walks keeps its scratch file', async (t) => {
   const root = await tmpDir('artifacts-local-');
-  const stat = fs.stat;
-  t.mock.method(fs, 'stat', async (file, ...args) => {
-    if (file === '/proc/self/ns/pid') throw Object.assign(new Error('denied'), { code: 'EACCES' });
-    return stat(file, ...args);
-  });
-  const writer = await createAt(root, { deferSweep: true });
-  const other = await createAt(root, { deferSweep: true });
-  const dir = path.join(root, 'race');
-  const hidden = '.put.1.unknown.0e4b1c2d-1111-4222-8333-444455556666.tmp';
+  const store = await createAt(root, { deferSweep: true });
+  await store.put('race/meta.json', SHORT);
+  let inFlight, sweepDone, write;
+  const started = new Promise(resolve => { inFlight = resolve; });
+  const swept = new Promise(resolve => { sweepDone = resolve; });
   async function* bytes() {
     yield 'first';
-    // Model another process's file, which cannot be in this process's in-flight set.
-    await fs.writeFile(path.join(dir, hidden), SHORT);
-    assert.deepEqual(await other.listKeys('race'), []);
-    await other.sweepScratch();
-    assert.equal(await fs.readFile(path.join(dir, hidden), 'utf8'), SHORT);
+    inFlight();
+    await swept;
     yield 'second';
   }
-  await writer.put('race/meta.json', bytes());
-  const lease = (await fs.readdir(root)).find(name => name.endsWith('.lease'));
-  await fs.utimes(path.join(root, lease), 1, 1);
-  await other.sweepScratch();
-  assert.deepEqual(await fs.readdir(dir), ['meta.json']);
-  assert.equal(String(await writer.getBuffer('race/meta.json')), 'firstsecond');
+  const readdir = fs.readdir;
+  t.mock.method(fs, 'readdir', async (dir, ...args) => {
+    // List the slug only once the new write's scratch file is on disk.
+    if (path.basename(dir) === 'race' && !write) {
+      write = store.put('race/meta.json', bytes());
+      await started;
+    }
+    return readdir(dir, ...args);
+  });
+  await store.sweepScratch();
+  sweepDone();
+  await write;
+  assert.equal(String(await store.getBuffer('race/meta.json')), 'firstsecond');
+  assert.deepEqual(await readdir(path.join(root, 'race')), ['meta.json']);
 });
 
 // A slug directory that is really a symlink to a directory outside the store. Reads already

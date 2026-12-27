@@ -490,18 +490,6 @@ By default artifacts are plain files under `DATA_DIR` — back up that directory
 backed up everything. This works great when the disk is durable (a mounted Docker volume, a
 persistent PaaS disk).
 
-With local storage, the server takes requests before it checks for temporary files
-left by interrupted writes. Before its first write it creates a hidden lease file in
-`DATA_DIR` and renews it every minute. Mount the whole data folder, including the lease
-files, when sharing storage between containers. Cleanup skips temporary files if another
-writer has a current or unreadable lease. After a crash, a lease can delay cleanup
-until a restart at least ten minutes after its last renewal.
-
-Stop the old server before upgrading or switching containers. Older releases wrote
-no leases. A suspended container or a disk failure can also prevent lease renewal.
-If the new container cannot see the old process and the lease has expired, it may
-remove a file that the old process still needs.
-
 On hosts where a restart reprovisions a **fresh container or VM with no attached volume**
 (Fly Machines without a volume, Cloud Run, Heroku dynos, some free PaaS tiers), local disk is
 wiped and artifacts are lost. Set `STORAGE_BACKEND=s3` to store them in a durable, external
