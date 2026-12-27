@@ -174,7 +174,7 @@ if [ "$status" -ne 0 ]; then
     echo "$MODE $(date +%s) $run" >"$run/stamp"
     mv "$run/stamp" ".tmp/check-failed-$mode"
   done
-  if [ "${CI:-0}" = 0 ]; then clear_passes; fi
+  clear_passes
   failure=.tmp/check-failure-${run##*check-run-}.log
   echo "check failed. Full log: $failure" | tee -a "$run/log"
   save_log "$failure"

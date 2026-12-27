@@ -80,8 +80,8 @@ package-lock.json and server.json land in one commit.
 identity checks at the end of `smoke.sh` compare package.json, the version and image tag in
 `server.json`, and what the server reports. They do not read package-lock.json.
 
-After bumping the version, run the full check before pushing the release. Require a fresh pass
-even if the same files passed earlier.
+After bumping the version, run the full check before pushing the release.
+`CHECK_FORCE=1` runs it even if the same files passed earlier.
 
 ```bash
 CHECK_FORCE=1 npm run check
