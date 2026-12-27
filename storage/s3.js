@@ -395,7 +395,9 @@ export async function create() {
         await res.body?.cancel();
         return { changed: true };
       }
-      if (res.status !== (range ? 206 : 200) || !fingerprint || fingerprint.startsWith('W/')) {
+      // A buffered reader can hash the bytes itself when the store has no strong ETag.
+      const missingTag = !fingerprint || fingerprint.startsWith('W/');
+      if (res.status !== (range ? 206 : 200) || (!buffered && missingTag)) {
         await drain(res);
         throw new Error(`s3 get ${key}: ${res.status}`);
       }

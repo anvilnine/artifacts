@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createLimits } from '../lib/limits.js';
 import { createHtmlCache } from '../lib/html-cache.js';
+import { contentRevision } from '../lib/revision.js';
 
 // aws4fetch is an optional dependency, and storage/s3.js imports it at the top.
 const s3 = await import('../storage/s3.js').catch(() => null);
@@ -71,8 +72,31 @@ async function bucket(t, fetch, hosted = false) {
   return s3.create();
 }
 
-test('a stalled HTML body releases all readers and the next request can retry', { skip, timeout: 2000 }, async t => {
-  const headers = { etag: '"report"', 'content-length': '2' };
+test('an HTML read without a usable S3 marker uses one GET and keeps no revision', { skip }, async t => {
+  const headers = [
+    { etag: 'W/"report"', 'content-length': '2' },
+    { 'content-length': '2' },
+    { etag: '"report"' },
+  ];
+  const calls = [];
+  const store = await bucket(t, async req => {
+    calls.push(req.method);
+    return new Response('ab', { headers: headers[calls.length - 1] });
+  });
+  const lookup = createHtmlCache(store);
+  for (let i = 0; i < headers.length; i++) {
+    const page = await lookup('report');
+    assert.equal((await page.read()).toString(), 'ab');
+    assert.equal(page.revision, contentRevision('html', 'ab'));
+    assert.equal(page.size, 2);
+    assert.equal((await lookup('report')).revision, undefined);
+    assert.equal(calls.length, i + 1);
+    assert.equal(calls[i], 'GET');
+  }
+});
+
+async function stalledHtml(t, etag) {
+  const headers = { etag, 'content-length': '2' };
   let reads = 0;
   const closed = Promise.withResolvers();
   const upstream = await serve((req, res) => {
@@ -98,10 +122,17 @@ test('a stalled HTML body releases all readers and the next request can retry', 
   const second = page.read();
   await Promise.all([first, second].map(read => assert.rejects(read, { name: /^(Timeout|Abort)Error$/ })));
   await closed.promise;
+  assert.equal(reads, 1);
   clock.mock.restore();
   assert.equal((await page.read()).toString(), 'ab');
   assert.equal(reads, 2);
-});
+}
+
+test('a stalled HTML body releases all readers and the next request can retry',
+  { skip, timeout: 2000 }, t => stalledHtml(t, '"report"'));
+
+test('a stalled HTML body with a weak ETag fails at the first deadline',
+  { skip, timeout: 2000 }, t => stalledHtml(t, 'W/"report"'));
 
 const page = body => new Response(`<ListBucketResult><IsTruncated>false</IsTruncated>${body}</ListBucketResult>`);
 const entry = (key, size, tag = '') =>
