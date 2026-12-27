@@ -14,6 +14,7 @@
 //     head(key, { fingerprint })  -> { size, mtime?, fingerprint? } | null
 //     put(key, data, { contentType, onlyIf })                    // MUST await a durable, whole-object write
 //     listMetas({strict, previous, unreadable}) -> [{ slug, buffer }] // every artifact's meta.json
+//     listVersion?()            -> string                        // changes on writes from any connection
 //     move?(oldSlug, newSlug, record?) -> true | undefined       // rename a whole namespace in one step. true: record is stored as its meta.json too
 //     copySlug(srcSlug, dstSlug)                                 // copy a namespace's content objects (skip meta.json and versions/)
 //     listKeys(folder)          -> [key]                         // every object under a slug or a folder in it
