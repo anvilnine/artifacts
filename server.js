@@ -4752,9 +4752,8 @@ async function exportRecords(signal) {
   return { metas, skipped };
 }
 
-// One at a time: it reads the whole library. The place is given back when the response closes and not
-// when the reading ends, which can be long after or never: a read of storage cannot be taken back. A
-// reader that stops taking bytes is cut off, or it would hold the only place for good.
+// One at a time: it reads the whole library. Release the place when the response closes, even if
+// the store cannot cancel a pending read. Cut off a stalled reader so it cannot hold the place forever.
 let exporting = false;
 const EXPORT_IDLE_MS = 5 * 60 * 1000;
 

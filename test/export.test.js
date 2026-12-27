@@ -149,3 +149,24 @@ test('leaving during the first empty answer file stops the remaining reads', asy
   await assert.rejects(exported([record('a'), record('b')], {}, { storage, signal: controller.signal }), { name: 'AbortError' });
   assert.deepEqual(reads, ['a/versions/pins/feedback.json']);
 });
+
+test('a rename and reuse of a queued address cannot put new bytes under the old name', async () => {
+  const metas = Array.from({ length: 21 }, (_, i) => record(`f${String(i).padStart(3, '0')}`));
+  const last = metas.at(-1);
+  const records = new Map(metas.map((meta) => [meta.slug, meta]));
+  const readMeta = async (slug) => records.get(slug);
+  const storage = {
+    async getBuffer(key) {
+      if (key === 'f000/source.md') {
+        records.set('moved', { ...last, slug: 'moved' });
+        records.set(last.slug, record(last.slug, { createdAt: '2026-02-01T00:00:00.000Z' }));
+      }
+      if (key === `${last.slug}/source.md`) return Buffer.from('replacement');
+      return key.endsWith('/source.md') ? Buffer.from(key) : null;
+    },
+  };
+  const { entries, files } = await exported(metas, {}, { storage, readMeta });
+  assert.ok(![...entries.values()].includes('replacement'));
+  assert.ok(!files.some((file) => file.slug === last.slug));
+  assert.deepEqual(JSON.parse(entries.get('files.json')).notIncluded.map((file) => file.slug), [last.slug]);
+});
