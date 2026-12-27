@@ -221,10 +221,13 @@ test('nothing of a file in Trash or turned off opens, also after a restart and o
 
   // ---- a 1970 date only holds an address: it is no Trash, so nothing lists, restores or empties it ----
   await json('POST', '/api/artifacts/last/trash');
+  // Stop both servers so pin cleanup cannot overwrite the date we write by hand.
+  await Promise.all(running.splice(0).map((srv) => srv.stop()));
   const record = path.join(DATA_DIR, 'artifacts', 'last', 'meta.json');
   const stored = JSON.parse(await readFile(record, 'utf8'));
   const held = '1970-01-01T00:00:00.000Z';
   await writeFile(record, JSON.stringify({ ...stored, trashedAt: held }));
+  one = await boot();
   assert.ok(!(await json('GET', '/api/trash')).some((row) => row.slug === 'last'));
   assert.equal((await undo('last', held)).status, 404);
   assert.equal((await one.api('DELETE', `/api/trash/last?trashedAt=${held}`)).status, 404);
