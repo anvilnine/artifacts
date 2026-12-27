@@ -145,7 +145,7 @@ function showLive(box, signal, stopped) {
     if (html === undefined) { liveDocs.delete(key); return stopped?.(); }
     // A failed load keeps the drawing and is asked again the next time the file is drawn.
     if (html === null) { liveDocs.delete(key); return; }
-    if (!box.isConnected || qs('iframe', box)) return;
+    if (!stillDrawn(box) || qs('iframe', box)) return;
     const frame = safeFrame(html);
     frame.addEventListener('load', () => box.classList.add('lit'));
     fitFrame(box);
