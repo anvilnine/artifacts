@@ -382,7 +382,7 @@ const S = {
   sel: new Set(), rank: new Map(), rankSeq: 0, landed: new Set(),
   route: { name: 'library' },
   expanded: (() => { try { const v = JSON.parse(store.get('dk-tree', '[]')); return new Set(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []); } catch { return new Set(); } })(),
-  pendingDeletes: new Map(), trashCount: 0,
+  pendingDeletes: new Map(), trashCount: 0, trashUnsure: false,
   shown: [], tabs: new Map(), lastDesk: '', hash: '', forceNav: false, detailDirty: false,
 };
 if (!['updated', 'created', 'title', 'type'].includes(S.sort)) S.sort = 'updated';

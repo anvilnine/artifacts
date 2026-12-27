@@ -305,8 +305,7 @@ async function loadData(quiet) {
     else if (quiet !== true) toast('Could not refresh your files. ' + why, { error: true });
     return false;
   }
-  // Only the sidebar asks: without an answer, Trash stays in view rather than hiding files.
-  S.trashCount = trash.ok && Array.isArray(trash.data) ? trash.data.length : 1;
+  takeTrash(trash);
   if (projs) {
     if (projs.ok && Array.isArray(projs.data)) { S.projectsApi = true; takeRegistry(projs.data); }
     else if (projs.status === 404) { S.projectsApi = false; takeRegistry([]); }
@@ -322,6 +321,18 @@ async function loadData(quiet) {
   FRESH.at = Date.now();
   FRESH.waiting.clear();
   return true;
+}
+// Only the sidebar asks: without an answer, Trash stays in view rather than hiding files, and is
+// asked again when the tab comes back.
+function takeTrash(r) {
+  const ok = r.ok && Array.isArray(r.data);
+  S.trashUnsure = !ok;
+  S.trashCount = ok ? r.data.length : 1;
+}
+async function countTrash() {
+  const was = S.trashCount;
+  takeTrash(await api('GET', '/api/trash'));
+  if (S.trashCount !== was) syncViews();
 }
 // A list from the server replaces what the page holds. Order stays; new files land first.
 function takeFiles(rows) {
@@ -1512,7 +1523,7 @@ $('projMenuBtn').addEventListener('click', () => projectMenu($('projMenuBtn'), S
 // at. What changed is redrawn where it is. A new file waits behind a button, and nothing moves
 // under the pointer.
 // ---------------------------------------------------------------------------------------------
-const FRESH = { at: 0, busy: false, waiting: new Map(), arrived: new Set() };
+const FRESH = { at: 0, started: 0, busy: null, waiting: new Map(), arrived: new Set() };
 const EVERY = 30000;
 const held = () => $('items').matches(':hover') || ($('items').contains(document.activeElement) && document.activeElement.matches(':focus-visible'));
 function offline(text) {
@@ -1532,9 +1543,14 @@ for (const event of ['pointermove', 'pointerdown', 'keydown', 'scroll']) {
     if (back) lookAgain();
   }, { passive: true, capture: true });
 }
-// True when the server answered with the list. A call while a read is on its way waits for that read.
-async function lookAgain(asked) {
-  if (FRESH.busy) return FRESH.busy;
+// True when the server answered with the list. A call while a read is on its way shares that read,
+// unless the read began before `after` (a performance.now() time): its answer may be older than what
+// the caller needs, so it is waited for and the list is asked again.
+async function lookAgain(asked, after) {
+  while (FRESH.busy) {
+    if (!(FRESH.started < after)) return FRESH.busy;
+    await FRESH.busy;
+  }
   if (document.body.dataset.state !== 'app' || !S.loaded) return false;
   if (!asked && unattended()) return false;
   // A hidden tab looks too, less often: its title is where an answer shows.
@@ -1542,19 +1558,26 @@ async function lookAgain(asked) {
   // Settings that did not arrive are asked for again: links are built from them.
   if (!S.cfg) loadConfig().then(() => { if (S.cfg) renderAll(); });
   if (!asked && (Date.now() - FRESH.at < 5000 || changeQueue || qs('dialog[open]') || !$('menu').hidden || qs('.inline-title'))) return false;
+  FRESH.started = performance.now();
   FRESH.busy = readAgain();
   try { return await FRESH.busy; } finally { FRESH.busy = null; }
 }
 async function readAgain() {
   let res = null, rows = null, registry = null;
-  // 'no-cache' asks every time; an unchanged list costs a 304. Both are asked at once.
-  const ask = (url) => fetch(url, { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache' });
-  const projects = S.projectsApi ? ask('/api/projects').then((p) => (p.ok ? p.json() : null)).catch(() => null) : null;
+  // 'no-cache' asks every time; an unchanged list costs a 304. Both are asked at once, and a read
+  // that never answers gives up like any other.
+  const ask = (url) => fetch(url, { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache', signal: AbortSignal.timeout(READ_WAIT) });
+  // Asked again until it answers: a project shared since, or missed at load, warns before a move.
+  const projects = S.projectsApi === false ? null : ask('/api/projects').then((p) => (p.ok ? p.json() : { status: p.status })).catch(() => null);
   try {
     res = await ask('/api/artifacts');
     if (res.ok) rows = await res.json();
   } catch {}
-  if (rows) registry = await projects;
+  if (rows) {
+    const p = await projects;
+    if (Array.isArray(p)) { S.projectsApi = true; registry = p; }
+    else if (p?.status === 404) { S.projectsApi = false; registry = []; }
+  }
   if (res && res.status === 401) { sessionLost(); return false; }
   if (!Array.isArray(rows)) {
     offline((res ? 'The server did not answer.' : 'No connection.') + ' These are the files as of ' + new Date(FRESH.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.');
@@ -1574,8 +1597,13 @@ function mergeRows(rows) {
   let gone = 0, answered = false, onPage = false;
   for (const a of S.items) {
     const next = incoming.get(a.slug);
-    // The open file deleted, trashed or renamed elsewhere: its page says so at once.
-    if (!next) { gone++; if (S.route.name === 'file' && S.route.slug === a.slug) onPage = true; continue; }
+    // The open file deleted, trashed or renamed elsewhere: its page says so at once. This list is
+    // the answer the page would ask the server for, so it does not ask again.
+    if (!next) {
+      gone++;
+      if (S.route.name === 'file' && S.route.slug === a.slug) { onPage = true; Object.assign(SOUGHT, { slug: a.slug, busy: false, at: Date.now() }); }
+      continue;
+    }
     incoming.delete(a.slug);
     if (JSON.stringify(a) === JSON.stringify(next)) continue;
     if (unreadOf(a) !== unreadOf(next)) answered = true;
@@ -1602,11 +1630,19 @@ function mergeRows(rows) {
     deskFiles = deskFiles.filter((a) => here.has(a.slug));
     // The next matches take the places of the cards that left.
     growWindow(S.cap);
-    // One may be in the Trash now, and the sidebar shows Trash only while it holds something.
-    if (!S.trashCount) api('GET', '/api/trash').then((r) => { if (r.ok && Array.isArray(r.data) && r.data.length) { S.trashCount = r.data.length; syncViews(); } });
   }
   // An empty library has nothing to keep still: its first files show at once.
   if (!S.items.length && incoming.size) return firstArrivals([...incoming.values()]);
+  // Away from the Library nothing moves under the pointer, so new files join at once: the sidebar,
+  // search and the palette know them. A file brought back while its page is open shows again.
+  if (!isDesk(S.route)) {
+    for (const a of incoming.values()) {
+      S.items.push(a);
+      S.rank.set(a.slug, -(++S.rankSeq));
+      if (S.route.name === 'file' && S.route.slug === a.slug) onPage = true;
+    }
+    incoming.clear();
+  }
   FRESH.waiting = incoming;
   if (desk) syncWhich();
   deriveProjects();

@@ -3458,12 +3458,17 @@ function sendCachedBody(req, res, type, body, parts, seen) {
 }
 
 // A JSON answer gzipped like the list, for a file's versions, links and answers. 200 answers are
-// about 86 KB as text and under 10 KB gzipped.
+// about 86 KB as text and under 10 KB gzipped. As with res.json(), the tag is Express's weak one
+// over the plain JSON, and a request that holds it gets a 304. A HEAD answer stays plain.
 const JSON_TYPE = 'application/json; charset=utf-8';
 function sendJson(req, res, data, status = 200) {
   const bytes = Buffer.from(JSON.stringify(data));
   res.status(status);
-  return sendBody(req, res, JSON_TYPE, bytes, responseEncoding(req, res, JSON_TYPE, bytes.length));
+  const tag = app.settings['etag fn'];
+  if (tag && !res.get('ETag')) res.set('ETag', tag(bytes));
+  if (req.fresh) return res.status(304).end();
+  const encoding = req.method === 'HEAD' ? undefined : responseEncoding(req, res, JSON_TYPE, bytes.length);
+  return sendBody(req, res, JSON_TYPE, bytes, encoding);
 }
 
 function sendBody(req, res, type, bytes, encoding, size = bytes.length) {
