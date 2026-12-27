@@ -17,7 +17,8 @@ npm run check               # unit + smoke on a throwaway server
 
 An unchanged tree skips a repeat check. Use `CHECK_FORCE=1 npm run check` to force a full run.
 
-If the check fails, read `.tmp/check-last.log` before running it again. Fix the cause and run
+If the check fails, read the log at the path it printed. `.tmp/check-last.log` holds only the
+most recent run, so another check can replace it. Fix the cause and run
 `npm run check`. Do not skip, loosen or delete a test to get green unless the test is wrong.
 If you change a faulty test, say so in the report.
 
