@@ -108,8 +108,8 @@ test('the background sweep keeps a write in flight and removes old scratch files
   await store.put('race/meta.json', SHORT);
   const stray = '.meta.json.0e4b1c2d-1111-4222-8333-444455556666.tmp';
   await fs.writeFile(path.join(root, 'race', stray), SHORT);
-  // A start an hour ahead makes every file look old: only the in-flight set keeps the write.
-  Object.defineProperty(performance, 'timeOrigin', { value: Date.now() + 3_600_000, configurable: true });
+  // A start a day ahead, far past the sweep's margin, makes every file look old: only the in-flight set keeps the write.
+  Object.defineProperty(performance, 'timeOrigin', { value: Date.now() + 86_400_000, configurable: true });
   t.after(() => delete performance.timeOrigin);
   let probeFails = true;
   const open = fs.open;
@@ -117,7 +117,7 @@ test('the background sweep keeps a write in flight and removes old scratch files
     if (probeFails && path.basename(file).startsWith('.sweep.')) throw Object.assign(new Error('read-only'), { code: 'EROFS' });
     return open(file, ...args);
   });
-  let inFlight, sweepDone, write;
+  let inFlight, sweepDone, write, sweptAtChmod = false;
   const started = new Promise(resolve => { inFlight = resolve; });
   const swept = new Promise(resolve => { sweepDone = resolve; });
   async function* bytes() {
@@ -126,6 +126,15 @@ test('the background sweep keeps a write in flight and removes old scratch files
     await swept;
     yield 'second';
   }
+  const chmod = fs.chmod;
+  t.mock.method(fs, 'chmod', async (file, ...args) => {
+    // Sweep again between writeFile and rename.
+    if (write && !sweptAtChmod) {
+      sweptAtChmod = true;
+      await store.sweepScratch();
+    }
+    return chmod(file, ...args);
+  });
   const readdir = fs.readdir;
   t.mock.method(fs, 'readdir', async (dir, ...args) => {
     // List the slug only once the new write's scratch file is on disk.

@@ -38,10 +38,12 @@ export function isScratchFile(name) {
 const writing = new Set();
 
 // Beyond that, the background sweep removes only scratch files whose mtime and ctime both
-// predate this process's start by this much. Creating a file sets its ctime, which no copy or
-// touch can move back. The margin covers FAT and exFAT, which store times in 2 s steps, and an
-// NTP step or a resumed VM. A larger value only keeps a fresh crash leftover for longer.
-const SWEEP_MARGIN_MS = 60_000;
+// predate this process's start by an hour. Creating a file sets its ctime, which no copy or
+// touch can move back. The set cannot see another process writing to this folder (an
+// overlapping restart), so the hour covers clock problems: a disk or a nested mount whose clock
+// runs behind, a clock stepped back, a resumed VM. The cost is that a crash leftover from the
+// last hour waits for a later start. Listings, copies and git skip it meanwhile.
+const SWEEP_MARGIN_MS = 3_600_000;
 
 // File times come from the disk's clock, which on a network disk can run behind this host's.
 // A probe file reads that clock, and the earlier of the two starts wins. If the probe cannot be
