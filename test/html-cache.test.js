@@ -6,22 +6,24 @@ import { contentRevision } from '../lib/revision.js';
 import { createAt } from '../storage/local.js';
 import { tmpDir } from './helpers/tmp.js';
 
-test('a same-size edit outside the store invalidates the HTML revision and gzip body', async () => {
+test('a same-size edit outside the store invalidates the HTML revision and ETag', async () => {
   const root = await tmpDir();
   const store = await createAt(root);
   const lookup = createHtmlCache(store);
   const key = 'report/source.html';
-  const first = Buffer.alloc(65536, 65);
-  const next = Buffer.alloc(first.length, 66);
+  const first = Buffer.from('old');
+  const next = Buffer.from('new');
   await store.put(key, first);
   await utimes(root + '/' + key, 1, 1);
   const page = await lookup('report');
-  await page.gzip(await page.read());
-  assert.ok(await (await lookup('report')).compressed);
+  assert.deepEqual(await page.read(), first);
+  page.gzipTag = { key: 'gzip', tag: '"old"' };
+  assert.equal((await lookup('report')).revision, contentRevision('html', first));
 
   await writeFile(root + '/' + key, next);
   const current = await lookup('report');
-  assert.equal(current.compressed, undefined);
+  assert.equal(current.gzipTag, undefined);
+  assert.equal(current.revision, undefined);
   assert.deepEqual(await current.read(), next);
   assert.equal(current.revision, contentRevision('html', next));
   await unlink(root + '/' + key);
@@ -40,4 +42,22 @@ test('a replacement between the file check and read cannot fill the old cache en
   const reads = await Promise.all([current.read(), current.read()]);
   assert.equal(reads[0], reads[1]);
   assert.equal(reads[0].toString(), 'new');
+});
+
+test('a full S3 read takes the revision and tags only from the matching object', async () => {
+  let value = 'old';
+  const lookup = createHtmlCache({
+    kind: 's3', streams: true,
+    async get() {
+      return { fingerprint: value, size: value.length, bytes: Buffer.from(value) };
+    },
+  });
+  const first = await lookup('report');
+  await first.read();
+  first.identityTag = { key: 'identity', tag: '"old"' };
+  value = 'new';
+  const current = await lookup('report', first.revision);
+  assert.equal((await current.read()).toString(), value);
+  assert.equal(current.revision, contentRevision('html', value));
+  assert.equal(current.identityTag, undefined);
 });

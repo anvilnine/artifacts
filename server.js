@@ -3493,17 +3493,11 @@ async function sendLabelledHtml(req, res, meta, page, wanted) {
   }
   setArtifactCache(res, meta);
   if (notModified(req, res, page[variant].tag)) return true;
-  let compressed;
   if (req.method !== 'HEAD') {
-    compressed = encoding && await page.compressed;
-    if (!compressed) {
-      bytes ??= await read();
-      if (!bytes) return res.headersSent;
-      if (encoding) compressed = await page.gzip(bytes);
-    }
+    bytes ??= await read();
+    if (!bytes) return res.headersSent;
   }
-  if (compressed) res.set('Content-Type', PAGE_TYPE).set('Content-Encoding', 'gzip').end(compressed);
-  else sendBody(req, res, PAGE_TYPE, bytes, encoding, page.size);
+  sendBody(req, res, PAGE_TYPE, bytes, encoding, page.size);
   return true;
 }
 

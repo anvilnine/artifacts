@@ -400,11 +400,9 @@ export async function create() {
         throw new Error(`s3 get ${key}: ${res.status}`);
       }
       const len = res.headers.get('content-length');
-      return {
-        stream: Readable.fromWeb(res.body),
-        size: len == null ? undefined : Number(len),
-        fingerprint,
-      };
+      const size = len == null ? undefined : Number(len);
+      if (buffered) return { bytes: Buffer.from(await res.arrayBuffer()), size, fingerprint };
+      return { stream: Readable.fromWeb(res.body), size, fingerprint };
     },
 
     async put(key, data, { contentType, onlyIf } = {}) {

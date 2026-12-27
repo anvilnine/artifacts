@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Repeat visits to large HTML pages in the viewer load faster on local, git and S3 storage. The server can reuse the compressed page after checking access and confirming the file is unchanged.
+- Repeat visits to large HTML pages in the viewer load faster on local, git and S3 storage. The server can confirm that the browser has the current page without reading the whole file again.
 
 ### Fixed
 
