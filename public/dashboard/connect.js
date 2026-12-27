@@ -1,10 +1,10 @@
-// Connect: pick the tool, then run one command or make a key and paste one finished thing, and
+// Connect: pick the tool, then run one command, sign in or make a key, and
 // watch the first page arrive.
 'use strict';
 
 // ---------------------------------------------------------------------------------------------
-// What each tool is given. Every command and file here has the real address and the real key in
-// it: no prompt sign, no comment lines, nothing to fill in. Each entry links the page its steps
+// What each tool is given. Every command and file here has the real address and the key, where it
+// needs one: no prompt sign, no comment lines, nothing to fill in. Each entry links the page its steps
 // were taken from. Check that page before changing one.
 // ---------------------------------------------------------------------------------------------
 // The name the tool will list this server under: the product name where it can be one.
@@ -39,10 +39,11 @@ const TOOLS = {
   // https://learn.chatgpt.com/docs/extend/mcp
   codex: {
     name: 'Codex', from: 'Codex', then: 'Start Codex again, then ask', head: 'Paste this in your terminal',
-    // `codex mcp add` cannot take a header, but it replaces the whole entry, so running this twice is safe.
+    // `codex mcp add` cannot take a header, and it opens a sign-in by itself where the server has one. So the
+    // entry is written into the file. It is taken out first, so that running this twice is safe.
     parts: (c) => [
       { kind: 'code', label: 'Terminal', copy: 'Copy command', main: true,
-        text: `codex mcp add ${c.server} --url ${c.mcp} && printf '\\n[mcp_servers.${c.server}.http_headers]\\nAuthorization = "Bearer ${c.key}"\\n' >> ~/.codex/config.toml` },
+        text: `codex mcp remove ${c.server}; mkdir -p ~/.codex && printf '\\n[mcp_servers.${c.server}]\\nurl = "${c.mcp}"\\nhttp_headers = { Authorization = "Bearer ${c.key}" }\\n' >> ~/.codex/config.toml` },
       { kind: 'more', label: 'On Windows, or to edit the file yourself', parts: [
         { kind: 'code', label: 'Add to .codex/config.toml', copy: 'Copy lines',
           text: `[mcp_servers.${c.server}]\nurl = "${c.mcp}"\nhttp_headers = { Authorization = "Bearer ${c.key}" }` },
@@ -178,6 +179,32 @@ const TOOLS = {
   },
 };
 
+const SIGN_INS = {
+  // https://code.claude.com/docs/en/mcp#authenticate-from-the-command-line
+  'claude-code': {
+    command: (c) => `claude mcp add --transport http --scope user ${c.server} ${c.mcp} && claude mcp login ${c.server}`,
+    browser: () => 'Open the link printed in your terminal.',
+  },
+  // https://learn.chatgpt.com/docs/extend/mcp. `add` finds the sign-in and opens it by itself: a `login` after it
+  // would ask the owner a second time.
+  codex: {
+    command: (c) => `codex mcp add ${c.server} --url ${c.mcp}`,
+    browser: (c) => `Run <code>codex mcp login ${esc(c.server)} --no-browser</code> and open the link it prints. After you allow it, paste the full address your browser goes to back into the terminal.`,
+  },
+  // https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md
+  t3: {
+    browser: () => 'Go back to Settings, then Tools, and choose Sign in for this server.',
+  },
+  // https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp
+  hermes: {
+    command: (c) => `hermes mcp add ${c.server} --url ${c.mcp} --auth oauth`,
+    browser: () => 'Open the link printed in your terminal.',
+  },
+};
+// Hermes needs sign-in here. The key recipes in the command menu still use TOOLS.
+const HERMES = { name: 'Hermes Agent', from: 'Hermes Agent' };
+const canSignIn = () => S.cfg?.agentSignIn === true && !!SIGN_INS[CON.tool];
+
 // ---------------------------------------------------------------------------------------------
 // State. A new key lives here and nowhere else: it is gone on leaving this screen, signing out or
 // reload, as the server only keeps a hash of it.
@@ -192,12 +219,13 @@ const CON = {
   keys: null, keysError: '', listSig: '',
   removing: new Set(),  // key ids on their way out, with an Undo still open
   wait: null,
-  useSig: '', runSig: '',
+  useSig: '', runSig: '', signInSig: '',
   byHand: false,        // the owner asked for the key steps where one command would do
+  way: '',              // the owner's choice where the tool can sign in
   typed: false,         // the name field holds the owner's own words
   stepsOnPhone: false,
 };
-const curTool = () => TOOLS[CON.tool];
+const curTool = () => CON.tool === 'hermes' ? HERMES : TOOLS[CON.tool];
 const trySentence = () => 'Publish a page that says hello with ' + PRODUCT + '.';
 
 const SCOPE_WORDS = {
@@ -248,6 +276,11 @@ function noCommandWhy() {
 // A server that takes nothing new refuses to connect, and says why in the key steps.
 const commandFits = () => CONNECTS.has(CON.tool) && !noCommandWhy() && (S.limits.mode || 'active') === 'active';
 const oneCommand = () => commandFits() && !CON.byHand;
+function connectWay() {
+  if (!canSignIn()) return oneCommand() ? 'command' : 'key';
+  if (CON.way === 'key' || CON.way === 'sign-in') return CON.way;
+  return commandFits() ? 'command' : 'sign-in';
+}
 
 // ---------------------------------------------------------------------------------------------
 // Copy. The button answers in place; a clipboard that refuses leaves the text to copy by hand.
@@ -279,8 +312,8 @@ const el = (tag, cls, text) => {
 // ---------------------------------------------------------------------------------------------
 // Step 3: what to paste.
 // ---------------------------------------------------------------------------------------------
-function drawPart(part, tool) {
-  const waits = () => startWait(tool);
+function drawPart(part, tool, way = 'key') {
+  const waits = () => startWait(tool, way);
   if (part.kind === 'note') {
     const p = el('p', 'con-note');
     if (part.html) p.innerHTML = part.html; else p.textContent = part.text;
@@ -308,9 +341,12 @@ function drawPart(part, tool) {
       const line = el('div', 'val');
       const dd = el('dd');
       dd.append(el('code', '', row.value));
-      const act = el('dd', 'val-act');
-      act.append(copyButton('Copy', row.value, { main: row.main, onCopy: waits, aria: 'Copy ' + row.label.toLowerCase() }));
-      line.append(el('dt', '', row.label), dd, act);
+      line.append(el('dt', '', row.label), dd);
+      if (row.copy !== false) {
+        const act = el('dd', 'val-act');
+        act.append(copyButton('Copy', row.value, { main: row.main, onCopy: waits, aria: 'Copy ' + row.label.toLowerCase() }));
+        line.append(act);
+      }
       list.append(line);
     }
     return list;
@@ -319,7 +355,7 @@ function drawPart(part, tool) {
   const sum = el('summary');
   sum.innerHTML = ic('chev') + '<span></span>';
   sum.lastChild.textContent = part.label;
-  more.append(sum, ...part.parts.map((p) => drawPart(p, tool)));
+  more.append(sum, ...part.parts.map((p) => drawPart(p, tool, way)));
   return more;
 }
 
@@ -350,26 +386,33 @@ function renderUse() {
 }
 
 // The command, what happens next and what it needs. Search shows the same (palette.js).
-function commandNodes(tool) {
+function commandNodes(tool, signInOffered = false) {
   const block = drawPart({ kind: 'code', label: 'Terminal, on macOS or Linux', copy: 'Copy command', main: true,
-    text: `npm i -g github:anvilnine/artifacts && artifacts connect ${new URL(S.baseUrl).origin}` }, tool);
+    text: `npm i -g github:anvilnine/artifacts && artifacts connect ${new URL(S.baseUrl).origin}` }, tool, 'command');
   const next = el('ol', 'con-next');
   next.setAttribute('role', 'list'); // Safari drops the list without its bullets otherwise.
   next.append(el('li', '', 'A short code appears, and your browser opens.'), el('li', '', 'Check the code matches, then press “Allow publishing”.'));
   const last = el('li');
   const words = el('span', '', `Start a new ${tool.name} session and ask: `);
   words.append(el('b', '', trySentence()));
-  last.append(words, copyButton('Copy', trySentence(), { aria: 'Copy the sentence' }));
+  last.append(words);
+  if (!signInOffered) last.append(copyButton('Copy', trySentence(), { aria: 'Copy the sentence' }));
   next.append(last);
-  return [block, next, el('p', 'con-note', 'Needs Node 22 or newer and Git. You never see or copy a key.')];
+  const note = signInOffered
+    ? 'Needs Node 22 or newer and Git. Your agent can also publish files from your computer.'
+    : 'Needs Node 22 or newer and Git. You never see or copy a key.';
+  return [block, next, el('p', 'con-note', note)];
 }
 function renderRun() {
   const tool = curTool();
   const address = new URL(S.baseUrl).origin;
-  const sig = [CON.tool, address].join('|');
+  const offered = canSignIn();
+  const sig = [CON.tool, address, offered].join('|');
   if (sig === CON.runSig) return;
   CON.runSig = sig;
-  $('conRun').replaceChildren(...commandNodes(tool));
+  $('conRun').replaceChildren(...commandNodes(tool, offered));
+  if (offered) $('runHelp').before($('runWays'));
+  else $('runHelp').after($('runWays'));
   $('runHelpList').innerHTML = [
     ['npm says “permission denied”', 'It may not write its global folder. Install Node with a version manager, or connect by hand.'],
     ['The terminal says the code ran out', 'A code works for five minutes. Run the command again.'],
@@ -379,41 +422,73 @@ function renderRun() {
   ].map(([what, fix]) => `<div><dt>${what}</dt><dd>${fix}</dd></div>`).join('');
 }
 
+function renderSignIn() {
+  const tool = curTool();
+  const recipe = SIGN_INS[CON.tool];
+  const c = { mcp: S.baseUrl + '/mcp', server: mcpName() };
+  const sig = [CON.tool, c.mcp, c.server].join('|');
+  if (sig === CON.signInSig) return;
+  CON.signInSig = sig;
+  $('signInTitle').textContent = 'Sign in from ' + tool.name;
+  const terminal = CON.tool === 'hermes'
+    ? 'Nothing to install, no key. Run this in your terminal and choose the tools to enable when asked.'
+    : 'Nothing to install, no key. Run this in your terminal.';
+  const parts = recipe.command ? [
+    { kind: 'note', text: terminal },
+    { kind: 'code', label: 'Terminal', copy: 'Copy command', main: true, text: recipe.command(c) },
+  ] : [
+    { kind: 'note', text: 'Open Settings, then Tools, and add an HTTP MCP server. Leave the client secret blank.' },
+    { kind: 'values', rows: [
+      { label: 'Name', value: c.server, copy: false },
+      { label: 'URL', value: c.mcp, main: true },
+      { label: 'OAuth client ID', value: 't3-code', copy: false },
+    ] },
+    { kind: 'note', text: 'Save it, start a new thread, then choose Sign in when asked.' },
+  ];
+  parts.push({ kind: 'note', text: 'Your browser asks you to allow it. Then ask your agent to publish.' });
+  $('conSignIn').replaceChildren(...parts.map((part) => drawPart(part, tool, 'sign-in')));
+  $('signInHelpList').innerHTML = [
+    ['It was refused', 'Start sign-in again. Allow it only if you just started it yourself.'],
+    ['It asks you to sign in again after 90 days', 'Sign in again to keep publishing. It can also ask sooner if your tool went 30 days without renewing.'],
+    ['Your browser did not open', recipe.browser(c)],
+  ].map(([what, fix]) => `<div><dt>${what}</dt><dd>${fix}</dd></div>`).join('');
+}
+
 // ---------------------------------------------------------------------------------------------
 // Waiting for the first page. Asks at most every 3 seconds, stops after 10 minutes, and asks
 // nothing while the tab is hidden or another screen is open, so a sleeping server can sleep.
 // ---------------------------------------------------------------------------------------------
 const fileTime = (a) => Math.max(ts(a.createdAt), ts(a.updatedAt));
 const usedKeys = () => CON.keys && new Map(CON.keys.map((k) => [k.id, k.lastUsedAt]));
-function startWait(tool) {
-  if (TOOLS[CON.tool] !== tool) return;
-  const cmd = oneCommand();
+function startWait(tool, way = 'key') {
+  if (curTool() !== tool) return;
+  const external = way !== 'key';
   const made = CON.made.get(CON.tool);
-  if (!cmd && !made) return;
+  if (!external && !made) return;
   const w = CON.wait;
-  if (w && w.toolId === CON.tool && w.cmd === cmd && w.phase !== 'stopped' && (cmd || w.keyId === made.id)) return;
+  if (w && w.toolId === CON.tool && w.way === way && w.phase !== 'stopped' && (external || w.keyId === made.id)) return;
   if (w) clearTimeout(w.timer);
-  // With the command the key is made by the terminal, so the wait watches for it: one that is new,
-  // or a connected one that is used again. A page counts when it is newer than all there are now.
+  // If the tool makes its own connection, watch for its row before looking for a new page.
   CON.wait = {
-    toolId: CON.tool, cmd, keyId: cmd ? null : made.id, known: cmd ? usedKeys() : null, computer: '',
-    since: cmd ? Math.max(0, ...S.items.map(fileTime)) + 1 : Date.parse(made.createdAt) || 0,
+    toolId: CON.tool, way, keyId: external ? null : made.id, known: external ? usedKeys() : null, computer: '',
+    since: external ? Math.max(0, ...S.items.map(fileTime)) + 1 : Date.parse(made.createdAt) || 0,
     until: Date.now() + WAIT_FOR, phase: 'waiting', file: null, failed: false, busy: false, last: Date.now(), timer: 0,
   };
   renderWait();
   nextCheck(CON.wait);
 }
 const waitOver = (w) => !w || w.phase === 'arrived' || w.phase === 'stopped';
-const waitPaused = () => document.hidden || S.route.name !== 'connect' || document.body.dataset.state !== 'app';
+const waitPaused = (w) => document.hidden || S.route.name !== 'connect' || document.body.dataset.state !== 'app'
+  || (w.way === 'sign-in' && (w.toolId !== CON.tool || connectWay() !== 'sign-in' || $('conSteps').hidden));
 function nextCheck(w) {
   clearTimeout(w.timer);
-  if (CON.wait !== w || waitOver(w) || w.busy || waitPaused()) return;
+  if (CON.wait !== w || waitOver(w) || w.busy || waitPaused(w)) return;
   // After two minutes, half as often.
   const every = w.until - Date.now() > WAIT_FOR - 120000 ? WAIT_EVERY : WAIT_SLOW;
   w.timer = setTimeout(() => check(w), Math.max(0, w.last + every - Date.now()));
 }
 async function check(w) {
-  if (CON.wait !== w || waitOver(w) || waitPaused()) return;
+  if (CON.wait !== w || waitOver(w) || waitPaused(w)) return;
   if (Date.now() >= w.until) { w.phase = 'stopped'; return renderWait(); }
   w.busy = true;
   w.last = Date.now();
@@ -423,18 +498,22 @@ async function check(w) {
     w.failed = !r.ok;
     if (r.ok) {
       takeKeys(r.data);
-      if (w.cmd && !w.keyId) {
+      if (w.way !== 'key' && !w.keyId) {
         if (!w.known) w.known = usedKeys();
-        const key = CON.keys.find((k) => k.connectedFrom !== undefined && (!w.known.has(k.id) || k.lastUsedAt !== w.known.get(k.id)));
+        const key = w.way === 'sign-in'
+          ? CON.keys.find((k) => k.signedInApp === (TOOLS[w.toolId] || HERMES).name && !k.disabled && !k.broken && !w.known.has(k.id))
+          : CON.keys.find((k) => k.connectedFrom !== undefined && (!w.known.has(k.id) || k.lastUsedAt !== w.known.get(k.id)));
         if (key) Object.assign(w, { keyId: key.id, computer: key.connectedFrom, phase: 'connected' });
       } else {
         const key = CON.keys.find((k) => k.id === w.keyId);
         // Removed somewhere else: what was to be pasted no longer works.
-        if (!key) { CON.made.delete(w.toolId); dropWait(); return renderConnect(); }
-        if (key.lastUsedAt && w.phase === 'waiting') w.phase = 'connected';
+        if (!key || (w.way === 'sign-in' && (key.disabled || key.broken))) {
+          if (w.way !== 'sign-in') { CON.made.delete(w.toolId); dropWait(); return renderConnect(); }
+          Object.assign(w, { keyId: null, phase: 'waiting', broken: null });
+        } else if ((w.way === 'sign-in' || key.lastUsedAt) && w.phase === 'waiting') w.phase = 'connected';
       }
     }
-    if (w.phase === 'connected') {
+    if (w.phase === 'connected' && !waitPaused(w)) {
       const list = await api('GET', '/api/artifacts');
       if (CON.wait !== w) return;
       w.failed = !list.ok;
@@ -463,19 +542,22 @@ document.addEventListener('visibilitychange', () => {
 
 function renderWait() {
   const box = $('conWait');
-  const cmd = oneCommand();
-  const w = CON.wait && CON.wait.toolId === CON.tool && CON.wait.cmd === cmd ? CON.wait : null;
+  const way = connectWay();
+  const cmd = way === 'command';
+  const signIn = way === 'sign-in';
+  const w = CON.wait && CON.wait.toolId === CON.tool && CON.wait.way === way ? CON.wait : null;
   const tool = curTool();
   // One line that lives in the step on screen.
-  const home = cmd ? $('runWait') : $('conUse');
-  if (cmd && box.parentNode !== home) home.append(box);
-  if (!cmd && box.previousElementSibling !== home) home.after(box);
+  const home = cmd ? $('runWait') : signIn ? $('signInWait') : $('conUse');
+  if (way !== 'key' && box.parentNode !== home) home.append(box);
+  if (way === 'key' && box.previousElementSibling !== home) home.after(box);
   const blocked = !!w && !!publishBlock();
   const broken = !!w && w.phase === 'connected' && w.broken;
-  const sig = w ? [w.phase, w.failed, w.keyId, w.cmd, blocked, broken && broken.slug + broken.updatedAt].join('|') : '';
+  const sig = w ? [w.phase, w.failed, w.keyId, w.way, blocked, broken && broken.slug + broken.updatedAt].join('|') : '';
   const arrived = !!w && w.phase === 'arrived';
   $('stepUse').classList.toggle('done', arrived);
   $('stepRun').classList.toggle('done', arrived);
+  $('stepSignIn').classList.toggle('done', arrived && signIn);
   // One filled button on a screen: "Open it" takes it over from the copy button.
   if (arrived) qsa('.con-copy.btn-blue', $('conSteps')).forEach((n) => n.classList.remove('btn-blue'));
   if (box.dataset.sig === sig) {
@@ -486,7 +568,7 @@ function renderWait() {
   }
   box.dataset.sig = sig;
   box.replaceChildren();
-  if (!w) return;
+  if (!w || (signIn && w.phase === 'waiting' && !w.failed)) return;
   const row = el('div', 'wait ' + w.phase);
   const words = el('div', 'wait-words');
   row.append(w.phase === 'arrived' ? svgIcon('check') : el('span', 'wait-dot'), words);
@@ -503,7 +585,7 @@ function renderWait() {
   } else if (w.phase === 'waiting') say('Waiting for the first page from ' + tool.from, sub('This line changes by itself. Keep this page open.'));
   else if (w.phase === 'connected') say(w.cmd ? '“' + w.computer + '” is connected' : tool.from.replace(/^./, (ch) => ch.toUpperCase()) + ' is connected', sub(w.cmd ? 'Waiting for its first page. Ask ' + tool.from + ' for one.' : 'Waiting for its first page.'));
   else if (w.phase === 'stopped') {
-    say('Stopped checking after 10 minutes', w.cmd ? 'Nothing is lost. Check again when you have run it.' : 'Your key still works.');
+    say('Stopped checking after 10 minutes', cmd ? 'Nothing is lost. Check again when you have run it.' : signIn ? 'You can still sign in and publish.' : 'Your key still works.');
     const b = el('button', 'btn sm', 'Check again');
     b.type = 'button';
     b.addEventListener('click', () => { Object.assign(w, { phase: 'waiting', until: Date.now() + WAIT_FOR, last: 0 }); renderWait(); nextCheck(w); });
@@ -684,7 +766,7 @@ function takeKeys(data) {
     const key = CON.keys.find((k) => k.id === made.id);
     if (key && (key.disabled || key.broken || keyEnded(key))) dropped = CON.made.delete(tool);
   }
-  if (dropped && S.route.name === 'connect') { renderStepKey(); renderUse(); }
+  if (dropped && S.route.name === 'connect' && CON.tool !== 'hermes') { renderStepKey(); renderUse(); }
   renderKeys();
 }
 async function loadKeys() {
@@ -783,6 +865,7 @@ $('keyList').addEventListener('click', async (e) => {
   if (e.target.closest('[data-kretry]')) return loadKeys();
   if (e.target.closest('[data-kfirst]')) {
     CON.stepsOnPhone = true;
+    if (canSignIn() && CON.tool !== 'hermes') CON.way = 'key';
     renderConnect();
     const target = $('keyForm').hidden ? $('toolTitle') : $('keyName');
     target.scrollIntoView({ block: 'center' });
@@ -816,25 +899,44 @@ function renderConnect() {
     // A new sign-in: nothing from the last one stays.
     CON.made.clear();
     CON.removing.clear();
-    Object.assign(CON, { keys: null, listSig: '', useSig: '', runSig: '', byHand: false, typed: false });
+    Object.assign(CON, { keys: null, listSig: '', useSig: '', runSig: '', signInSig: '', byHand: false, way: '', typed: false });
     dropWait();
     resetConnectKey();
     loadKeys();
   }
+  const enabled = S.cfg?.agentSignIn === true;
+  $('conHermes').hidden = !enabled;
+  if (enabled && store.get('dk-tool', '') === 'hermes') CON.tool = 'hermes';
+  else if (!enabled && CON.tool === 'hermes') CON.tool = 'claude-code';
   qs(`input[name=conTool][value="${CON.tool}"]`).checked = true;
   const away = onPhone.matches && !CON.stepsOnPhone;
   $('conPhone').hidden = !away;
   $('conSteps').hidden = away;
-  const cmd = oneCommand();
+  const way = connectWay();
+  const cmd = way === 'command', signIn = way === 'sign-in';
+  const offered = canSignIn(), fits = commandFits();
   const why = noCommandWhy();
-  $('conWhy').hidden = !why;
+  $('conWhy').hidden = !why || signIn;
   $('conWhy').textContent = why;
   $('stepRun').hidden = !cmd;
-  $('stepKey').hidden = $('stepUse').hidden = cmd;
-  $('conOneCommand').hidden = !(commandFits() && CON.byHand);
+  $('stepSignIn').hidden = !signIn;
+  $('stepKey').hidden = $('stepUse').hidden = way !== 'key';
+  $('conSignInFromRun').hidden = $('conSignInFromKey').hidden = !offered;
+  $('conRunFromKey').hidden = $('conRunFromSignIn').hidden = !fits;
+  $('signInWays').hidden = CON.tool === 'hermes';
+  $('conOneCommand').hidden = way !== 'key' || !(fits || offered);
+  $('conByHand').textContent = offered ? 'Use a key by hand' : 'Do it by hand';
   if (cmd) renderRun();
-  renderStepKey();
-  renderUse();
+  if (signIn) {
+    renderSignIn();
+    // A person can type the steps as well as copy them.
+    if (!away && S.route.name === 'connect' && S.loaded && CON.keys
+      && (CON.wait?.way !== way || CON.wait.toolId !== CON.tool)) startWait(curTool(), way);
+  }
+  if (CON.tool !== 'hermes') {
+    renderStepKey();
+    renderUse();
+  }
   renderWait();
   if (CON.wait) nextCheck(CON.wait);
 }
@@ -842,11 +944,19 @@ $('conTools').addEventListener('change', (e) => {
   CON.tool = e.target.value;
   store.set('dk-tool', CON.tool);
   CON.typed = false;
+  CON.way = '';
   renderConnect();
 });
 // The button that was pressed goes away with its step, so the focus moves to what took its place.
-$('conByHand').addEventListener('click', () => { CON.byHand = true; renderConnect(); $('keyTitle').focus(); });
-$('conOneCommand').addEventListener('click', () => { CON.byHand = false; renderConnect(); $('runTitle').focus(); });
+$('conSteps').addEventListener('click', (e) => {
+  const choice = e.target.closest('[data-con-way]');
+  if (!choice) return;
+  const way = choice.dataset.conWay;
+  if (canSignIn()) CON.way = way;
+  else CON.byHand = way === 'key';
+  renderConnect();
+  $({ command: 'runTitle', 'sign-in': 'signInTitle', key: 'keyTitle' }[way]).focus();
+});
 onPhone.addEventListener('change', () => { if (S.route.name === 'connect') renderConnect(); });
 
 // Leaving the screen, signing out or leaving the page: a key that was shown is gone, from the

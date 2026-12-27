@@ -386,6 +386,7 @@ html[data-theme=dark] #broken button { background: #6450F7; }
                   <label><input type="radio" name="conTool" value="codex"><span>Codex</span></label>
                   <label><input type="radio" name="conTool" value="opencode"><span>OpenCode</span></label>
                   <label><input type="radio" name="conTool" value="t3"><span>T3 Code</span></label>
+                  <label id="conHermes" hidden><input type="radio" name="conTool" value="hermes"><span>Hermes Agent</span></label>
                   <label><input type="radio" name="conTool" value="claude"><span>Claude.ai</span></label>
                   <label><input type="radio" name="conTool" value="cursor"><span>Cursor</span></label>
                   <label><input type="radio" name="conTool" value="terminal"><span>Terminal</span></label>
@@ -400,13 +401,21 @@ html[data-theme=dark] #broken button { background: #6450F7; }
                 <div class="step-body">
                   <div class="con-use" id="conRun"></div>
                   <div id="runWait"></div>
-                  <details class="con-help"><summary><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>Not working?</summary><dl id="runHelpList"></dl></details>
-                  <div class="con-acts"><button class="btn btn-ghost sm" type="button" id="conByHand">Do it by hand</button></div>
+                  <details class="con-help" id="runHelp"><summary><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>Not working?</summary><dl id="runHelpList"></dl></details>
+                  <div class="con-acts" id="runWays"><button class="btn btn-ghost sm" type="button" id="conSignInFromRun" data-con-way="sign-in" hidden>Sign in without a key</button><button class="btn btn-ghost sm" type="button" id="conByHand" data-con-way="key">Do it by hand</button></div>
+                </div>
+              </li>
+              <li class="step" id="stepSignIn" hidden><span class="step-n" aria-hidden="true">2</span><h2 id="signInTitle" tabindex="-1"></h2>
+                <div class="step-body">
+                  <div class="con-use" id="conSignIn"></div>
+                  <div id="signInWait"></div>
+                  <div class="con-acts" id="signInWays"><button class="btn btn-ghost sm" type="button" id="conRunFromSignIn" data-con-way="command">Use artifacts connect</button><button class="btn btn-ghost sm" type="button" data-con-way="key">Use a key by hand</button></div>
+                  <details class="con-help"><summary><svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>Not working?</summary><dl id="signInHelpList"></dl></details>
                 </div>
               </li>
               <li class="step" id="stepKey"><span class="step-n" aria-hidden="true">2</span><h2 id="keyTitle">Make a key</h2>
                 <div class="step-body">
-                  <div class="con-acts" id="conOneCommand" hidden><button class="btn btn-ghost sm" type="button">Use one command instead</button></div>
+                  <div class="con-acts" id="conOneCommand" hidden><button class="btn btn-ghost sm" type="button" id="conRunFromKey" data-con-way="command">Use one command instead</button><button class="btn btn-ghost sm" type="button" id="conSignInFromKey" data-con-way="sign-in" hidden>Sign in without a key</button></div>
                   <p class="con-paused" id="conPaused" hidden></p>
                   <p class="hint" id="keyNeedless" hidden></p>
                   <form id="keyForm" class="kform" novalidate>
