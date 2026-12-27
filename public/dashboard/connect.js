@@ -516,8 +516,8 @@ async function check(w) {
     }
     if (w.phase === 'connected' && !waitPaused(w)) {
       // The newest few are enough: the list comes newest updatedAt first, and every write sets
-      // updatedAt at or after createdAt. The whole library, checked every few seconds, kept a slow
-      // line full for the whole wait.
+      // updatedAt at or after createdAt, unless the server clock steps back between the two. The
+      // whole library, checked every few seconds, kept a slow line full for the whole wait.
       const list = await api('GET', '/api/artifacts?limit=' + WAIT_ROWS);
       if (CON.wait !== w) return;
       w.failed = !list.ok;
