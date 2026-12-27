@@ -171,7 +171,8 @@ or `['bg', color, 600].join('-')`, a file over 256 KB, and pages published befor
 Values put together for `key`, `id`, `href`, `style` and other attributes that hold no classes, and
 dates, times and links, do not count. A class that appears some other way, such as one a library
 adds, loads Tailwind in the browser when it first appears. Until Tailwind has styled it, the element
-stays hidden, for at most 3 seconds.
+stays hidden, for at most 3 seconds. If Tailwind has not loaded by then, the page drops its stored
+stylesheet and shows unstyled until Tailwind arrives, as a page without one would.
 
 ```jsx
 import { useState } from 'react';
