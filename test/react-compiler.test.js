@@ -62,3 +62,14 @@ test('a view of a stored page skips the publish depth limit, whichever comes fir
   await assert.rejects(publish(2), limit);
   assert.ok((await view(2)).code);
 });
+
+test('a publish checks depth even when a view cached the stored program of the same source', async () => {
+  const deep = `export default () => ${'<div>'.repeat(300)}x${'</div>'.repeat(300)}`;
+  // A stored program is parsed from the page's HTML, so it is a new object the compiler never measured.
+  const program = JSON.parse(JSON.stringify(await getReactPage(deep, 'measure', async () => undefined)));
+  assert.ok((await getReactPage(deep, 'stored', async () => program)).code);
+  await assert.rejects(getReactPage(deep, 'stored'), limit);
+  const [view, publish] = await Promise.allSettled([getReactPage(deep, 'pending', async () => program), getReactPage(deep, 'pending')]);
+  assert.ok(view.value.code);
+  assert.equal(publish.reason?.code, 'react_compiler_limit');
+});
