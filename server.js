@@ -1076,8 +1076,8 @@ function parseRecord(buf) {
   return null;
 }
 
-async function readStoredMeta(slug, { strict = false } = {}) {
-  const buf = await storage.getBuffer(`${slug}/meta.json`);
+async function readStoredMeta(slug, { strict = false, signal } = {}) {
+  const buf = await storage.getBuffer(`${slug}/meta.json`, { signal });
   if (!buf) return null;
   const meta = parseRecord(buf);
   if (strict && meta?.slug !== slug) throw stoppedRename(meta, slug) ? unfinished(slug) : damaged(slug);
@@ -4720,11 +4720,12 @@ app.get('/api/trash/:slug/source', downloadAuth('full'), async (req, res, next) 
 
 // Every record for a download of everything, and the ones that cannot be read, so none goes missing
 // without a word.
-async function exportRecords() {
+async function exportRecords(signal) {
   // Strict: an incomplete list ends the download. A record that cannot be read is named below.
   const read = async () => {
+    signal?.throwIfAborted();
     const unread = new Set();
-    const records = (await storage.listMetas({ strict: true, unreadable: (slug) => unread.add(slug) })).map(({ slug, buffer }) => {
+    const records = (await storage.listMetas({ strict: true, signal, unreadable: (slug) => unread.add(slug) })).map(({ slug, buffer }) => {
       let meta = null;
       try {
         meta = JSON.parse(buffer.toString('utf8'));
@@ -4764,9 +4765,8 @@ async function exportRecords() {
   return { metas, skipped };
 }
 
-// One at a time: it reads the whole library. The place is given back when the response closes and not
-// when the reading ends, which can be long after or never: a read of storage cannot be taken back. A
-// reader that stops taking bytes is cut off, or it would hold the only place for good.
+// One at a time: it reads the whole library. Release the place when the response closes, even if
+// the store cannot cancel a pending read. Cut off a stalled reader so it cannot hold the place forever.
 let exporting = false;
 const EXPORT_IDLE_MS = 5 * 60 * 1000;
 
@@ -4785,12 +4785,18 @@ app.get('/api/export', downloadAuth('full'), async (req, res, next) => {
       throw new ApiError(429, ALREADY_PACKING, 'export_running');
     }
     exporting = true;
-    finished(res, () => { exporting = false; });
+    const controller = new AbortController();
+    const { signal } = controller;
+    finished(res, () => {
+      exporting = false;
+      if (!res.writableFinished) controller.abort();
+    });
     res.setTimeout(EXPORT_IDLE_MS, () => res.destroy());
     let records;
     try {
-      records = await exportRecords();
+      records = await exportRecords(signal);
     } catch (err) {
+      if (signal.aborted) return;
       res.removeHeader('Content-Disposition');
       throw err;
     }
@@ -4799,16 +4805,19 @@ app.get('/api/export', downloadAuth('full'), async (req, res, next) => {
     const entries = libraryEntries({
       storage,
       ...records,
+      signal,
       // Trash included, and never a site halfway through a replace.
       readMeta: async (slug) => {
-        const meta = await readStoredMeta(slug);
+        const meta = await readStoredMeta(slug, { signal });
         return goneForGood(meta) ? null : zipSites.visible(slug, meta);
       },
     });
     // pipeline and not pipe: it stops the reading when the caller goes away, and it cuts the
     // connection on an error, so half a download never looks complete.
     pipeline(Readable.from(zipOut(entries, { date: date.getTime() })), res, (err) => {
-      if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('Could not finish a download of everything', err);
+      if (!err || err.code === 'ERR_STREAM_PREMATURE_CLOSE') return;
+      if (signal.aborted && (err === signal.reason || err.cause === signal.reason)) return;
+      console.error('Could not finish a download of everything', err);
     });
   } catch (err) {
     next(err);

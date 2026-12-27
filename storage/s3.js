@@ -141,6 +141,7 @@ export async function create() {
   // Asks again as client.fetch does, but not a store that says it is full: that took half a minute.
   async function ask(url, init) {
     for (let i = 0; ; i++) {
+      init.signal.throwIfAborted();
       const res = await fetch(await client.sign(url, init));
       if ((res.status < 500 && res.status !== 429) || res.status === 507 || i === 10) return res;
       await drain(res);
@@ -151,7 +152,8 @@ export async function create() {
   async function send(url, init = {}, changedKey) {
     let response;
     try {
-      response = await ask(url, { ...init, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) });
+      const timeout = AbortSignal.timeout(STORAGE_TIMEOUT_MS);
+      response = await ask(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
       return response;
     } catch (err) {
       err.unanswered = true; // the store may still carry it out
@@ -259,7 +261,7 @@ export async function create() {
 
   // Paginated ListObjectsV2. `delimiter` groups by "folder" (returns CommonPrefixes);
   // without it, returns every Key under the prefix. Handles >1000 keys via continuation.
-  async function* listPages(fullPrefix, delimiter, strict = false) {
+  async function* listPages(fullPrefix, delimiter, strict = false, signal) {
     let token;
     do {
       const u = new URL(`${endpoint}/${bucket}`);
@@ -267,7 +269,7 @@ export async function create() {
       u.searchParams.set('prefix', fullPrefix);
       if (delimiter) u.searchParams.set('delimiter', delimiter);
       if (token) u.searchParams.set('continuation-token', token);
-      const res = await send(u.toString());
+      const res = await send(u.toString(), { signal });
       if (!res.ok) {
         await drain(res);
         throw new Error(`s3 list failed: ${res.status}`);
@@ -291,8 +293,8 @@ export async function create() {
 
   // An object and the ETag that came with it. A listing shows the same ETag for the same object, so a
   // record read here can be reused by the next list without another GET. A weak tag names no bytes.
-  async function readStamped(key) {
-    const res = await send(objectUrl(key));
+  async function readStamped(key, { signal } = {}) {
+    const res = await send(objectUrl(key), { signal });
     if (res.status === 404) {
       await drain(res);
       return null;
@@ -306,9 +308,9 @@ export async function create() {
   }
 
   // Top-level artifact namespaces (slugs), via delimiter grouping.
-  async function listSlugs(strict = false) {
+  async function listSlugs(strict = false, signal) {
     const slugs = [];
-    for await (const xml of listPages(prefix, '/', strict)) {
+    for await (const xml of listPages(prefix, '/', strict, signal)) {
       for (const block of xml.matchAll(/<CommonPrefixes>(.*?)<\/CommonPrefixes>/gs)) {
         const p = block[1].match(/<Prefix>(.*?)<\/Prefix>/s)?.[1];
         if (p == null) continue;
@@ -320,9 +322,9 @@ export async function create() {
   }
 
   // Every storage key (slug/relpath) under one slug namespace.
-  async function listKeys(slug, { strict = false } = {}) {
+  async function listKeys(slug, { strict = false, signal } = {}) {
     const keys = [];
-    for await (const xml of listPages(`${prefix}${slug}/`, undefined, strict)) {
+    for await (const xml of listPages(`${prefix}${slug}/`, undefined, strict, signal)) {
       for (const block of xml.matchAll(/<Contents>(.*?)<\/Contents>/gs)) {
         const k = block[1].match(/<Key>(.*?)<\/Key>/s)?.[1];
         if (strict && !k) throw new Error('Missing storage key');
@@ -384,8 +386,8 @@ export async function create() {
     kind: 's3',
     streams: true,
 
-    async getBuffer(key) {
-      return (await readStamped(key))?.buffer ?? null;
+    async getBuffer(key, options) {
+      return (await readStamped(key, options))?.buffer ?? null;
     },
 
     // A record with the ETag of the bytes read: { buffer, stamp } or null.
@@ -455,17 +457,17 @@ export async function create() {
       if (onlyIf && guards) return res.headers.get('etag') || true;
     },
 
-    async listMetas({ strict = false, previous, width, unreadable } = {}) {
+    async listMetas({ strict = false, previous, width, unreadable, signal } = {}) {
       // The dashboard passes Infinity when limits are off. Starting a signed GET for every
       // record at once can exhaust memory and sockets before the first one finishes.
       const readers = Math.min(width ?? (previous ? 128 : Infinity), 256);
       const readAll = async () => {
         const began = performance.now();
-        const slugs = await listSlugs(strict);
+        const slugs = await listSlugs(strict, signal);
         const records = await readRecords(slugs, async slug => {
-          const read = await this.readRecord(`${slug}/meta.json`);
+          const read = await this.readRecord(`${slug}/meta.json`, { signal });
           return read && { slug, ...read };
-        }, strict, readers, unreadable);
+        }, strict, readers, unreadable, signal);
         if (!strict) [readAllMs, readAllRows] = [performance.now() - began, slugs.length];
         return records;
       };
