@@ -10,7 +10,7 @@
 // page is never reset under someone typing.
 function pollPreviews(slugs, tries) {
   setTimeout(async () => {
-    const r = await api('GET', '/api/artifacts');
+    const r = await previewRows(slugs);
     if (!r.ok || !Array.isArray(r.data)) return;
     let changed = false;
     for (const fresh of r.data) {
@@ -22,6 +22,15 @@ function pollPreviews(slugs, tries) {
     const missing = slugs.filter((x) => { const a = bySlug(x); return a && !a.preview; });
     if (missing.length && tries < 4) pollPreviews(missing, tries + 1);
   }, 5000 + tries * 4000);
+}
+// Files just published are the newest, and the list comes newest first, so a short read holds them.
+// The whole list is read only when it does not: a failed read, or newer files that pushed one out.
+async function previewRows(slugs) {
+  const want = slugs.length + 10;
+  const r = await api('GET', '/api/artifacts?limit=' + want);
+  const rows = r.ok && Array.isArray(r.data) ? r.data : null;
+  if (rows && (rows.length < want || slugs.every((x) => rows.some((a) => a && a.slug === x)))) return r;
+  return api('GET', '/api/artifacts');
 }
 const PREVIEW_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 function pickPreview(a, after) {
