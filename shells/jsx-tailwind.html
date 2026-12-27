@@ -1,42 +1,78 @@
+<style>[data-dk-hold] { visibility: hidden !important; }</style>
 <script type="application/json" id="__tw_known">{{KNOWN}}</script>
 <script>
 // The stylesheet above was built at publish from the class names in the source. A class the source
 // does not spell out (built at run time, or added by a library) still gets Tailwind: the browser
-// compiler loads the first time one appears.
+// compiler loads the first time one appears. Until it has styled the page, elements with such a class
+// stay hidden, so none shows unstyled (white text on no background, say).
 (function () {
   var known = new Set(JSON.parse(document.getElementById('__tw_known').textContent));
   // The viewer's own classes and those of libraries pages often use: no Tailwind utility matches them.
   var ignored = /^(?:lucide|recharts)(?:-|$)|^[xy]Axis$|^legend-item-\d+$|^dk-(?:wait|tw)$/;
   var own = document.getElementById('__artifact_error');
+  var held = [];
+  var loading = false;
+  var done = false;
+  var timer, styled;
   var observer = new MutationObserver(function (records) {
     for (var i = 0; i < records.length; i++) {
       var record = records[i];
       if (record.type === 'attributes') {
-        if (unknown(record.target)) return load();
+        check(record.target);
         continue;
       }
       for (var j = 0; j < record.addedNodes.length; j++) {
         var node = record.addedNodes[j];
         if (node.nodeType !== 1) continue;
-        if (unknown(node)) return load();
+        check(node);
         var inside = node.querySelectorAll('[class]');
-        for (var k = 0; k < inside.length; k++) if (unknown(inside[k])) return load();
+        for (var k = 0; k < inside.length; k++) check(inside[k]);
       }
     }
   });
+  function check(el) {
+    if (done || own.contains(el) || !unknown(el)) return;
+    if (!el.hasAttribute('data-dk-hold')) {
+      el.setAttribute('data-dk-hold', '');
+      held.push(el);
+    }
+    if (!loading) load();
+  }
   function unknown(el) {
-    if (own.contains(el)) return false;
     var names = el.classList;
     for (var i = 0; names && i < names.length; i++) if (!known.has(names[i]) && !ignored.test(names[i])) return true;
     return false;
   }
-  function load() {
+  // From here the browser compiler styles new classes itself, as on pages without a stored stylesheet.
+  function show() {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
     observer.disconnect();
+    if (styled) styled.disconnect();
+    for (var i = 0; i < held.length; i++) held[i].removeAttribute('data-dk-hold');
+    held = [];
+  }
+  function load() {
+    loading = true;
+    // A compiler that is slow or never arrives must not keep content hidden. 3 s covers its arrival on
+    // a Fast 3G line (124 KB gzip at 180 KB/s after a 560 ms round trip); on slower lines the element
+    // then shows unstyled until the compiler arrives, as it would on a page without a stored stylesheet.
+    timer = setTimeout(show, 3000);
+    // The compiler writes its stylesheet into a <style> it adds to <head>: once that has text, the
+    // held elements have their styles.
+    var before = Array.prototype.slice.call(document.head.getElementsByTagName('style'));
+    styled = new MutationObserver(function () {
+      var styles = document.head.getElementsByTagName('style');
+      for (var i = 0; i < styles.length; i++) if (before.indexOf(styles[i]) < 0 && styles[i].textContent) return show();
+    });
+    styled.observe(document.head, { childList: true, subtree: true, characterData: true });
     var script = document.createElement('script');
     script.src = '{{TAILWIND}}';
     script.crossOrigin = 'anonymous';
     // The compiler builds at the next change to the document.
     script.onload = function () { document.documentElement.classList.add('dk-tw'); };
+    script.onerror = show;
     document.head.append(script);
   }
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
