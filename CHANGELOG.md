@@ -2,7 +2,14 @@
 
 ## Unreleased
 
-- Connect shows how to sign in without a key from Claude Code, Codex, T3 Code and Hermes Agent when sign-in is enabled.
+### Added
+
+- With `MCP_OAUTH=1`, **Connect** shows how to sign in without a key from Claude Code, Codex, T3 Code and Hermes Agent.
+
+### Fixed
+
+- Pressing **New version** as soon as you open a file no longer warns that someone else changed it when nobody did.
+- With `MCP_OAUTH=1`, setting up Codex with a key by hand no longer opens a sign-in first.
 
 ## 1.11.0
 

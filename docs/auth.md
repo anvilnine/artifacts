@@ -170,7 +170,7 @@ In **Connect**, pick your tool and choose **Sign in without a key** if the termi
 | Client | What to do |
 |---|---|
 | Claude Code | `claude mcp add --transport http --scope user dropkiln https://artifacts.example.com/mcp`, then `claude mcp login dropkiln` |
-| Codex | `codex mcp add dropkiln --url https://artifacts.example.com/mcp`, then `codex mcp login dropkiln` |
+| Codex | `codex mcp add dropkiln --url https://artifacts.example.com/mcp`. The sign-in opens by itself |
 | Hermes Agent | `hermes mcp add dropkiln --url https://artifacts.example.com/mcp --auth oauth` |
 | T3 Code | Add the HTTP server in **Settings**, **Tools**, with `t3-code` as the ID of the **OAuth client** and no secret. Start a new thread and choose **Sign in** when asked |
 

@@ -3,8 +3,8 @@
 'use strict';
 
 // ---------------------------------------------------------------------------------------------
-// What each tool is given. Every command and file here has the real address and any key it needs
-// it: no prompt sign, no comment lines, nothing to fill in. Each entry links the page its steps
+// What each tool is given. Every command and file here has the real address and the key, where it
+// needs one: no prompt sign, no comment lines, nothing to fill in. Each entry links the page its steps
 // were taken from. Check that page before changing one.
 // ---------------------------------------------------------------------------------------------
 // The name the tool will list this server under: the product name where it can be one.
@@ -39,10 +39,11 @@ const TOOLS = {
   // https://learn.chatgpt.com/docs/extend/mcp
   codex: {
     name: 'Codex', from: 'Codex', then: 'Start Codex again, then ask', head: 'Paste this in your terminal',
-    // `codex mcp add` cannot take a header, but it replaces the whole entry, so running this twice is safe.
+    // `codex mcp add` cannot take a header, and it opens a sign-in by itself where the server has one. So the
+    // entry is written into the file. It is taken out first, so that running this twice is safe.
     parts: (c) => [
       { kind: 'code', label: 'Terminal', copy: 'Copy command', main: true,
-        text: `codex mcp add ${c.server} --url ${c.mcp} && printf '\\n[mcp_servers.${c.server}.http_headers]\\nAuthorization = "Bearer ${c.key}"\\n' >> ~/.codex/config.toml` },
+        text: `codex mcp remove ${c.server}; mkdir -p ~/.codex && printf '\\n[mcp_servers.${c.server}]\\nurl = "${c.mcp}"\\nhttp_headers = { Authorization = "Bearer ${c.key}" }\\n' >> ~/.codex/config.toml` },
       { kind: 'more', label: 'On Windows, or to edit the file yourself', parts: [
         { kind: 'code', label: 'Add to .codex/config.toml', copy: 'Copy lines',
           text: `[mcp_servers.${c.server}]\nurl = "${c.mcp}"\nhttp_headers = { Authorization = "Bearer ${c.key}" }` },
@@ -184,9 +185,10 @@ const SIGN_INS = {
     command: (c) => `claude mcp add --transport http --scope user ${c.server} ${c.mcp} && claude mcp login ${c.server}`,
     browser: () => 'Open the link printed in your terminal.',
   },
-  // https://learn.chatgpt.com/docs/extend/mcp
+  // https://learn.chatgpt.com/docs/extend/mcp. `add` finds the sign-in and opens it by itself: a `login` after it
+  // would ask the owner a second time.
   codex: {
-    command: (c) => `codex mcp add ${c.server} --url ${c.mcp} && codex mcp login ${c.server}`,
+    command: (c) => `codex mcp add ${c.server} --url ${c.mcp}`,
     browser: (c) => `Run <code>codex mcp login ${esc(c.server)} --no-browser</code> and open the link it prints. After you allow it, paste the full address your browser goes to back into the terminal.`,
   },
   // https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md
