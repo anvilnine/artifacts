@@ -52,15 +52,24 @@ export const freePort = () => new Promise((resolve, reject) => {
 });
 
 // `watch` restarts the server when a page or stylesheet changes, so a reload shows the edit.
-export async function startServer({ dataDir, port, admin = true, watch = false, onRequest }) {
+export async function startServer({ dataDir, port, admin = true, watch = false, onBusy }) {
   const base = `http://localhost:${port}`;
   const flags = watch ? ['--watch-path=public', '--watch-path=shells', '--watch-preserve-output'] : [];
-  const requestLine = 'preview:http-request';
-  if (onRequest) {
-    // Preload the Node HTTP hook in each watched child, including after a restart.
+  const requestStatus = 'preview:http:';
+  if (onBusy) {
+    // Each worker starts idle, even if a restart interrupted its predecessor's requests.
     const hook = `
       import { channel } from 'node:diagnostics_channel';
-      channel('http.server.request.start').subscribe(() => process.stdout.write('${requestLine}\\n'));
+      let active = 0;
+      const report = (state) => process.stdout.write('\\n${requestStatus}' + state + '\\n');
+      report('idle');
+      channel('http.server.request.start').subscribe(({ response }) => {
+        if (++active === 1) report('busy');
+        // Node closes the response after sending it or when the client disconnects.
+        response.once('close', () => {
+          if (--active === 0) report('idle');
+        });
+      });
     `;
     flags.push(`--import=data:text/javascript,${encodeURIComponent(hook)}`);
   }
@@ -79,10 +88,15 @@ export async function startServer({ dataDir, port, admin = true, watch = false, 
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
-  if (onRequest) {
+  if (onBusy) {
     createInterface({ input: child.stdout }).on('line', (line) => {
-      if (line === requestLine) onRequest();
-      else output += `${line}\n`;
+      if (line === `${requestStatus}busy`) onBusy(true);
+      else if (line === `${requestStatus}idle`) onBusy(false);
+      else {
+        output += `${line}\n`;
+        // A worker can exit while the watcher stays open for edits.
+        if (watch && line.endsWith('Waiting for file changes before restarting...')) onBusy(false);
+      }
     });
   } else {
     child.stdout.on('data', (d) => { output += d; });
@@ -95,7 +109,7 @@ export async function startServer({ dataDir, port, admin = true, watch = false, 
   });
   const deadline = Date.now() + 15_000;
   for (;;) {
-    if (child.exitCode !== null) throw new Error(`server exited early:\n${output}`);
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`server exited early:\n${output}`);
     try {
       if ((await fetch(`${base}/healthz`)).ok) break;
     } catch {}
@@ -645,6 +659,7 @@ const shotLabel = (name, viewport, theme) => `${name}.${viewport.name}.${theme}`
 function planShots({ state, setup, allWidths, only }) {
   const filters = [].concat(only ?? []).flatMap((text) => text.split(','))
     .map((text) => text.trim().toLowerCase()).filter(Boolean);
+  if (only && !filters.length) throw new Error('--only filter is empty. Supply at least one name fragment.');
   const inState = (states) => !states || states.includes(state);
   const guests = [
     ['sign-in', hash('')],
@@ -830,13 +845,21 @@ async function main() {
   await mkdir(path.join(ROOT, '.tmp'), { recursive: true });
   const dataDir = await mkdtemp(path.join(ROOT, '.tmp', 'preview-'));
   const servers = [];
+  let busy = false;
+  let onIdle;
   let idleTimer;
-  const cleanUp = async () => {
+  const onBusy = (value) => {
+    busy = value;
     clearTimeout(idleTimer);
-    idleTimer = undefined;
+    if (!busy && onIdle) idleTimer = setTimeout(onIdle, idleMs);
+  };
+  let cleaningUp;
+  const cleanUp = () => cleaningUp ??= (async () => {
+    onIdle = undefined;
+    clearTimeout(idleTimer);
     await Promise.all(servers.map((s) => s.stop()));
     await rm(dataDir, { recursive: true, force: true });
-  };
+  })();
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => cleanUp().then(() => process.exit(0)));
   try {
     let server;
@@ -845,7 +868,7 @@ async function main() {
         dataDir: path.join(dataDir, 'data'),
         port: await freePort(),
         watch: !plan,
-        onRequest: !plan && idleMs ? () => idleTimer?.refresh() : undefined,
+        onBusy: !plan && idleMs ? onBusy : undefined,
       });
       servers.push(server);
       await seed(server.base, values.state);
@@ -853,14 +876,21 @@ async function main() {
     if (!plan) {
       console.log(`Dashboard  ${server.base}\nSign in    ${USER} / ${PASSWORD}\nAPI key    ${KEY}\n`);
       console.log(`Password-protected files use the password ${PASSWORD}.\nEdits under public/ and shells/ restart the server: reload the browser. Ctrl+C stops and deletes the data.`);
-      if (idleMs) {
-        console.log(`Stops after ${idleMinutes} minutes without HTTP requests.`);
-        await new Promise((resolve) => { idleTimer = setTimeout(resolve, idleMs); });
-        console.log('Idle limit reached. Stopping the preview.');
-        await cleanUp();
-      } else {
-        console.log('Idle shutdown is off.');
-      }
+      console.log(idleMs ? `Stops after ${idleMinutes} minutes without active HTTP requests.` : 'Idle shutdown is off.');
+      const expired = await new Promise((resolve) => {
+        const exited = () => resolve(false);
+        if (server.child.exitCode !== null || server.child.signalCode !== null) return exited();
+        server.child.once('exit', exited);
+        if (idleMs) {
+          onIdle = () => {
+            server.child.off('exit', exited);
+            resolve(true);
+          };
+          onBusy(busy);
+        }
+      });
+      if (expired) console.log('Idle limit reached. Stopping the preview.');
+      await cleanUp();
       return;
     }
     let setup;
