@@ -1532,36 +1532,41 @@ for (const event of ['pointermove', 'pointerdown', 'keydown', 'scroll']) {
     if (back) lookAgain();
   }, { passive: true, capture: true });
 }
+// True when the server answered with the list. A call while a read is on its way waits for that read.
 async function lookAgain(asked) {
-  if (FRESH.busy || document.body.dataset.state !== 'app' || !S.loaded) return;
-  if (!asked && unattended()) return;
+  if (FRESH.busy) return FRESH.busy;
+  if (document.body.dataset.state !== 'app' || !S.loaded) return false;
+  if (!asked && unattended()) return false;
   // A hidden tab looks too, less often: its title is where an answer shows.
-  if (document.hidden && Date.now() - FRESH.at < 55000) return;
+  if (document.hidden && Date.now() - FRESH.at < 55000) return false;
   // Settings that did not arrive are asked for again: links are built from them.
   if (!S.cfg) loadConfig().then(() => { if (S.cfg) renderAll(); });
-  if (!asked && (Date.now() - FRESH.at < 5000 || changeQueue || qs('dialog[open]') || !$('menu').hidden || qs('.inline-title'))) return;
-  FRESH.busy = true;
+  if (!asked && (Date.now() - FRESH.at < 5000 || changeQueue || qs('dialog[open]') || !$('menu').hidden || qs('.inline-title'))) return false;
+  FRESH.busy = readAgain();
+  try { return await FRESH.busy; } finally { FRESH.busy = null; }
+}
+async function readAgain() {
   let res = null, rows = null, registry = null;
+  // 'no-cache' asks every time; an unchanged list costs a 304. Both are asked at once.
+  const ask = (url) => fetch(url, { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache' });
+  const projects = S.projectsApi ? ask('/api/projects').then((p) => (p.ok ? p.json() : null)).catch(() => null) : null;
   try {
-    // 'no-cache' asks every time; an unchanged list costs a 304.
-    res = await fetch('/api/artifacts', { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache' });
+    res = await ask('/api/artifacts');
     if (res.ok) rows = await res.json();
-    if (rows && S.projectsApi) {
-      const p = await fetch('/api/projects', { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache' });
-      if (p.ok) registry = await p.json();
-    }
   } catch {}
-  FRESH.busy = false;
-  if (res && res.status === 401) return sessionLost();
+  if (rows) registry = await projects;
+  if (res && res.status === 401) { sessionLost(); return false; }
   if (!Array.isArray(rows)) {
-    return offline((res ? 'The server did not answer.' : 'No connection.') + ' These are the files as of ' + new Date(FRESH.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.');
+    offline((res ? 'The server did not answer.' : 'No connection.') + ' These are the files as of ' + new Date(FRESH.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.');
+    return false;
   }
   FRESH.at = Date.now();
   offline('');
   // Something the person did meanwhile is newer than this answer.
-  if (changeQueue) return;
+  if (changeQueue) return true;
   if (Array.isArray(registry)) takeRegistry(registry);
   mergeRows(rows);
+  return true;
 }
 function mergeRows(rows) {
   const incoming = new Map(rows.filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug)).map((a) => [a.slug, a]));
@@ -1569,7 +1574,8 @@ function mergeRows(rows) {
   let gone = 0, answered = false, onPage = false;
   for (const a of S.items) {
     const next = incoming.get(a.slug);
-    if (!next) { gone++; continue; }
+    // The open file deleted, trashed or renamed elsewhere: its page says so at once.
+    if (!next) { gone++; if (S.route.name === 'file' && S.route.slug === a.slug) onPage = true; continue; }
     incoming.delete(a.slug);
     if (JSON.stringify(a) === JSON.stringify(next)) continue;
     if (unreadOf(a) !== unreadOf(next)) answered = true;
@@ -1596,6 +1602,8 @@ function mergeRows(rows) {
     deskFiles = deskFiles.filter((a) => here.has(a.slug));
     // The next matches take the places of the cards that left.
     growWindow(S.cap);
+    // One may be in the Trash now, and the sidebar shows Trash only while it holds something.
+    if (!S.trashCount) api('GET', '/api/trash').then((r) => { if (r.ok && Array.isArray(r.data) && r.data.length) { S.trashCount = r.data.length; syncViews(); } });
   }
   // An empty library has nothing to keep still: its first files show at once.
   if (!S.items.length && incoming.size) return firstArrivals([...incoming.values()]);

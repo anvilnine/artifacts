@@ -3457,6 +3457,15 @@ function sendCachedBody(req, res, type, body, parts, seen) {
   return sendBody(req, res, type, bytes, encoding);
 }
 
+// A JSON answer gzipped like the list, for a file's versions, links and answers. 200 answers are
+// about 86 KB as text and under 10 KB gzipped.
+const JSON_TYPE = 'application/json; charset=utf-8';
+function sendJson(req, res, data, status = 200) {
+  const bytes = Buffer.from(JSON.stringify(data));
+  res.status(status);
+  return sendBody(req, res, JSON_TYPE, bytes, responseEncoding(req, res, JSON_TYPE, bytes.length));
+}
+
 function sendBody(req, res, type, bytes, encoding, size = bytes.length) {
   res.set('Content-Type', type);
   if (encoding) {
@@ -4534,7 +4543,7 @@ function pinAction(action) {
         throw new ApiError(403, 'Pinning history requires full scope', 'scope_missing');
       }
       const data = await managePins(action, req.params.slug, req.params.id, req.body);
-      res.set('Cache-Control', 'no-store').status(action === 'create' ? 201 : 200).json(data);
+      sendJson(req, res.set('Cache-Control', 'no-store'), data, action === 'create' ? 201 : 200);
     } catch (err) { next(err); }
   };
 }
@@ -4608,7 +4617,7 @@ async function manageFeedback(slug, { remove, seen, owner } = {}) {
 // also get what reviewers wrote.
 app.get('/api/artifacts/:slug/feedback', requireAuth('publish'), async (req, res, next) => {
   try {
-    res.set('Cache-Control', 'no-store').json(await manageFeedback(req.params.slug, { owner: Boolean(req.principal.session) }));
+    sendJson(req, res.set('Cache-Control', 'no-store'), await manageFeedback(req.params.slug, { owner: Boolean(req.principal.session) }));
   } catch (err) { next(err); }
 });
 // The owner opened the answers in the dashboard, or was told about the good ones.
@@ -4620,12 +4629,12 @@ app.post('/api/artifacts/:slug/feedback/seen', requireSession, jsonCredential, a
         throw new ApiError(400, 'read and cheered must be dates');
       }
     }
-    res.json(await manageFeedback(req.params.slug, { seen: { read, cheered } }));
+    sendJson(req, res, await manageFeedback(req.params.slug, { seen: { read, cheered } }));
   } catch (err) { next(err); }
 });
 app.delete('/api/artifacts/:slug/feedback', requireAuth('full'), async (req, res, next) => {
   try {
-    res.json(await manageFeedback(req.params.slug, { remove: req.body || {} }));
+    sendJson(req, res, await manageFeedback(req.params.slug, { remove: req.body || {} }));
   } catch (err) { next(err); }
 });
 
@@ -4674,7 +4683,7 @@ function versionAction(action) {
         return { slug, type };
       };
       const data = action === 'preview' ? await run() : await withMetaChain(slug, run);
-      res.set('Cache-Control', 'no-store').json(data);
+      sendJson(req, res.set('Cache-Control', 'no-store'), data);
     } catch (err) {
       next(err);
     }
