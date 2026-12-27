@@ -230,7 +230,7 @@ export async function create() {
     streams: true,
 
     get: (key, opts) => files.get(key, opts),
-    getBuffer: (key) => files.getBuffer(key),
+    getBuffer: (key, options) => files.getBuffer(key, options),
     head: (key, opts) => files.head(key, opts),
     listMetas: (options) => files.listMetas(options),
     listKeys: (folder, options) => files.listKeys(folder, options),

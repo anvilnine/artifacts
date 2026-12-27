@@ -204,11 +204,11 @@ export async function createAt(root, { settleMs = 2000 } = {}) {
     kind: 'local',
     streams: true,
 
-    async getBuffer(key) {
+    async getBuffer(key, { signal } = {}) {
       const abs = resolveKey(key);
       if (!(await statFile(abs))) return null;
       try {
-        return await fs.readFile(abs);
+        return await fs.readFile(abs, { signal });
       } catch (err) {
         if (isMissing(err)) return null;
         throw err;
@@ -285,7 +285,7 @@ export async function createAt(root, { settleMs = 2000 } = {}) {
       }
     },
 
-    async listMetas({ strict = false, previous, final, unreadable } = {}) {
+    async listMetas({ strict = false, previous, final, unreadable, signal } = {}) {
       let entries;
       try {
         entries = await fs.readdir(root, { withFileTypes: true });
@@ -297,7 +297,7 @@ export async function createAt(root, { settleMs = 2000 } = {}) {
       return readRecords(slugs, async slug => {
         const key = `${slug}/meta.json`;
         if (!previous) {
-          const buffer = await this.getBuffer(key);
+          const buffer = await this.getBuffer(key, { signal });
           return buffer && { slug, buffer };
         }
         // A folder without a record is an unfinished upload. Once we see the record,
@@ -340,12 +340,13 @@ export async function createAt(root, { settleMs = 2000 } = {}) {
         // list reads a record changed that recently again next time. A count keeps its own rule.
         const settled = strict || Date.now() - Number(read.st.ctimeNs / 1_000_000n) >= settleMs;
         return checkRecord({ slug, buffer: read.buffer, stamp: settled ? fingerprint(read.st) : undefined, sizes: new Map() }, Number(read.st.size));
-      }, strict, undefined, unreadable);
+      }, strict, undefined, unreadable, signal);
     },
 
-    async listKeys(folder, { strict = false } = {}) {
+    async listKeys(folder, { strict = false, signal } = {}) {
       const keys = [];
       async function walk(key) {
+        signal?.throwIfAborted();
         let entries;
         try {
           entries = await fs.readdir(resolveKey(key), { withFileTypes: true });
