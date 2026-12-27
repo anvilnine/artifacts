@@ -5327,6 +5327,7 @@ app.get('/api/config', requireAuth('read'), (req, res) => {
     helpUrl: HELP_URL,
     feedback: FEEDBACK_URL ? 'send' : 'github',
     events: Boolean(EVENTS_URL),
+    agentSignIn: Boolean(oauth),
     version: VERSION,
     localOnly: LOCAL_ONLY,
     // How long a copied private link works, for the words around Copy. Not a file's expiry.
