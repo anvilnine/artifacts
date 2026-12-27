@@ -244,7 +244,8 @@ const FILE = { slug: '', key: '', versions: null, pins: null, pinList: null, not
 const fileApi = (a, tail = '') => '/api/artifacts/' + encodeURIComponent(a.slug) + tail;
 const current = () => bySlug(FILE.slug);
 const linkShut = (a) => a.disabled || expired(a) || S.limits.mode === 'closed';
-const currentRevision = () => (FILE.versions && FILE.versions.revision);
+// Only a reply can say the source is missing (null). Until then the revision is unknown.
+const currentRevision = () => FILE.versions?.revision;
 
 function crumbsHtml(project) {
   let html = `<a href="#library">${ic('back')}Library</a>`;
@@ -762,7 +763,8 @@ async function loadFile(a) {
   const key = FILE.key;
   const still = () => FILE.key === key && FILE.slug === a.slug;
   const jobs = [];
-  if (a.type !== 'zip') jobs.push(api('GET', fileApi(a, '/versions')).then((r) => {
+  FILE.readingVersions = a.type === 'zip' ? null : api('GET', fileApi(a, '/versions'));
+  if (FILE.readingVersions) jobs.push(FILE.readingVersions.then((r) => {
     if (!still()) return;
     FILE.versions = r.ok ? r.data : { error: errText(r, 'Could not read the versions') };
     repaint();
@@ -1200,7 +1202,12 @@ async function newVersion(a, dropped, to, asked, compare, check) {
   // Asked from a card, there is no page to have read it: the server is asked.
   let revision = FILE.slug === a.slug ? currentRevision() : undefined;
   if (!app && !zip && revision === undefined) {
-    const r = await api('GET', fileApi(a, '/versions'));
+    // A second read could pick up an edit made after the owner pressed New version.
+    const pending = FILE.slug === a.slug && !FILE.versions && FILE.readingVersions;
+    // On a slow line this takes a while. The button says so, and takes no second press.
+    const free = dropped ? () => {} : busy(pressed, 'Opening…');
+    const r = await (pending || api('GET', fileApi(a, '/versions')));
+    free();
     if (!r.ok) return toast(errText(r, 'Could not read the file. Try again'), { error: true });
     revision = r.data.revision;
   }
