@@ -6,6 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createLimits } from '../lib/limits.js';
+import { createHtmlCache } from '../lib/html-cache.js';
+import { contentRevision } from '../lib/revision.js';
 
 // aws4fetch is an optional dependency, and storage/s3.js imports it at the top.
 const s3 = await import('../storage/s3.js').catch(() => null);
@@ -69,6 +71,68 @@ async function bucket(t, fetch, hosted = false) {
   t.mock.method(globalThis, 'fetch', fetch);
   return s3.create();
 }
+
+test('an HTML read without a usable S3 marker uses one GET and keeps no revision', { skip }, async t => {
+  const headers = [
+    { etag: 'W/"report"', 'content-length': '2' },
+    { 'content-length': '2' },
+    { etag: '"report"' },
+  ];
+  const calls = [];
+  const store = await bucket(t, async req => {
+    calls.push(req.method);
+    return new Response('ab', { headers: headers[calls.length - 1] });
+  });
+  const lookup = createHtmlCache(store);
+  for (let i = 0; i < headers.length; i++) {
+    const page = await lookup('report');
+    assert.equal((await page.read()).toString(), 'ab');
+    assert.equal(page.revision, contentRevision('html', 'ab'));
+    assert.equal(page.size, 2);
+    assert.equal((await lookup('report')).revision, undefined);
+    assert.equal(calls.length, i + 1);
+    assert.equal(calls[i], 'GET');
+  }
+});
+
+async function stalledHtml(t, etag) {
+  const headers = { etag, 'content-length': '2' };
+  let reads = 0;
+  const closed = Promise.withResolvers();
+  const upstream = await serve((req, res) => {
+    res.writeHead(200, headers);
+    if (req.method === 'HEAD') return res.end();
+    if (++reads === 1) {
+      res.once('close', closed.resolve);
+      res.write('a');
+    } else res.end('ab');
+  });
+  t.after(() => upstream.close());
+  const request = globalThis.fetch;
+  const deadline = new AbortController();
+  const store = await bucket(t, async req => {
+    const response = await request(upstream.url, { method: req.method, signal: req.signal });
+    // Expire the injected deadline only after the first byte has arrived.
+    if (reads === 1) setImmediate(() => deadline.abort(new DOMException('Timed out', 'TimeoutError')));
+    return response;
+  });
+  const page = await createHtmlCache(store)('report');
+  const clock = t.mock.method(AbortSignal, 'timeout', () => deadline.signal);
+  const first = page.read();
+  const second = page.read();
+  await Promise.all([first, second].map(read => assert.rejects(read, { name: /^(Timeout|Abort)Error$/ })));
+  await closed.promise;
+  assert.equal(reads, 1);
+  clock.mock.restore();
+  assert.equal((await page.read()).toString(), 'ab');
+  assert.equal(reads, 2);
+}
+
+test('a stalled HTML body releases all readers and the next request can retry',
+  { skip, timeout: 2000 }, t => stalledHtml(t, '"report"'));
+
+test('a stalled HTML body with a weak ETag fails at the first deadline',
+  { skip, timeout: 2000 }, t => stalledHtml(t, 'W/"report"'));
 
 const page = body => new Response(`<ListBucketResult><IsTruncated>false</IsTruncated>${body}</ListBucketResult>`);
 const entry = (key, size, tag = '') =>

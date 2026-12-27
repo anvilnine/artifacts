@@ -10,7 +10,7 @@
 //
 //   interface Storage {
 //     getBuffer(key)            -> Buffer | null                 // small reads (meta.json)
-//     get(key, { range, ifMatch }) -> { stream, size, fingerprint } | { changed: true } | null
+//     get(key, { range, ifMatch, buffered }) -> { stream or bytes, size, fingerprint } | { changed: true } | null
 //     head(key, { fingerprint })  -> { size, mtime?, fingerprint? } | null
 //     put(key, data, { contentType, onlyIf })                    // MUST await a durable, whole-object write
 //     listMetas({strict, previous, unreadable}) -> [{ slug, buffer }] // every artifact's meta.json
@@ -32,6 +32,8 @@
 //
 // A fingerprint identifies the whole object's bytes, even on a ranged read. If ifMatch is
 // supplied, get returns { changed: true } instead of sending bytes from a different object.
+// A buffered read can return bytes instead of a stream and time out while receiving the body.
+// A streamed download waits for the viewer.
 // When the store provides mtime, the sweep reads it as milliseconds since the epoch.
 //
 // A store that cannot rename a folder in one step (s3) has no move. The app then copies, and copySlug

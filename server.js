@@ -33,6 +33,7 @@ import {
   parseKeyInput,
 } from './lib/auth.js';
 import { SOURCE_EXT, appBuildFiles, dropOrphanObjects, dropStaleObjects, isBinary, sourceKey } from './lib/artifact-files.js';
+import { createHtmlCache } from './lib/html-cache.js';
 import { artifactGzip, entityTag, notModified, responseEncoding } from './lib/artifact-response.js';
 import {
   APP_MIME,
@@ -195,6 +196,7 @@ const storage = await createStorage();
 // Records for read-only lists, checked against the store on every list. See storage/library.js.
 // As wide as any other list: all records at once, or 128 with limits, as in projectGrant.
 const library = createLibraryReader(storage, { width: () => (limits?.limited ? 128 : Infinity) });
+const htmlCache = createHtmlCache(storage);
 const zipSites = createZipSites(storage);
 const readStart = createStartStore(storage);
 
@@ -3439,19 +3441,78 @@ function sendCachedBody(req, res, type, body, parts, seen) {
   const tag = entityTag([type, encoding, parts], bytes);
   seen?.({ size: bytes.length, encoding, tag });
   if (notModified(req, res, tag)) return;
+  return sendBody(req, res, type, bytes, encoding);
+}
+
+function sendBody(req, res, type, bytes, encoding, size = bytes.length) {
   res.set('Content-Type', type);
   if (encoding) {
     res.set('Content-Encoding', 'gzip');
+    if (req.method === 'HEAD') return res.end();
     return pipeStream(req, res, Readable.from(bytes), encoding);
   }
-  res.set('Content-Length', String(bytes.length)).end(req.method === 'HEAD' ? undefined : bytes);
+  res.set('Content-Length', String(size)).end(req.method === 'HEAD' ? undefined : bytes);
+}
+
+const PAGE_TYPE = 'text/html; charset=utf-8';
+function pageParts(meta) {
+  const { branding, frame, md } = config.current;
+  return [VERSION, artifactRevision(meta), branding, frame, meta.frame, meta.pdf, meta.type === 'md' ? md : null];
 }
 
 function sendArtifactPage(req, res, meta, html) {
   setArtifactCache(res, meta);
-  const { branding, frame, md } = config.current;
-  sendCachedBody(req, res, 'text/html; charset=utf-8', html,
-    [VERSION, artifactRevision(meta), branding, frame, meta.frame, meta.pdf, meta.type === 'md' ? md : null]);
+  sendCachedBody(req, res, PAGE_TYPE, html, pageParts(meta));
+}
+
+async function frameRevision(meta) {
+  const page = meta.type === 'html' && await htmlCache(meta.slug);
+  if (page && !page.revision) await page.read();
+  if (page?.revision) return page.revision;
+  const source = await readSource(storage, meta);
+  return source && contentRevision(meta.type, source);
+}
+
+// A changed object falls through to a fresh read. A timed out read has already
+// spent its deadline, so drop the label as for any unavailable source.
+async function sendLabelledHtml(req, res, meta, page, wanted) {
+  async function read() {
+    try {
+      const bytes = await page.read();
+      if (!bytes) res.removeHeader('ETag');
+      return bytes;
+    } catch {
+      res.removeHeader('ETag');
+      res.set('Cache-Control', 'no-store').redirect(302, `/a/${meta.slug}?raw=1`);
+      return null;
+    }
+  }
+  let bytes;
+  if (!page.revision) {
+    bytes = await read();
+    if (!bytes) return res.headersSent;
+  }
+  if (page.revision !== wanted) {
+    res.set('Cache-Control', 'no-store').redirect(302, labelUrl(req, page.revision));
+    return true;
+  }
+  const encoding = responseEncoding(req, res, PAGE_TYPE, page.size);
+  const parts = [PAGE_TYPE, encoding, pageParts(meta)];
+  const variant = encoding ? 'gzipTag' : 'identityTag';
+  const key = entityTag(parts);
+  if (page[variant]?.key !== key) {
+    bytes ??= await read();
+    if (!bytes) return res.headersSent;
+    if (page[variant]?.key !== key) page[variant] = { key, tag: entityTag(parts, bytes) };
+  }
+  setArtifactCache(res, meta);
+  if (notModified(req, res, page[variant].tag)) return true;
+  if (req.method !== 'HEAD') {
+    bytes ??= await read();
+    if (!bytes) return res.headersSent;
+  }
+  sendBody(req, res, PAGE_TYPE, bytes, encoding, page.size);
+  return true;
 }
 
 // A picture is served as what its bytes are, whatever a record says, and as nothing that can run.
@@ -3832,8 +3893,7 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
     if (meta.type === 'zip' && !req.path.endsWith('/')) {
       return res.set('Cache-Control', 'no-store').redirect(301, `/a/${slug}/`);
     }
-    const source = await readSource(storage, meta).catch(() => null);
-    const revision = source && contentRevision(meta.type, source);
+    const revision = await frameRevision(meta).catch(() => null);
     const rawUrl = meta.type === 'zip' ? `/a/${slug}/?raw=1` : `/a/${slug}?raw=1${revision ? `&${REVISION_PARAM}=${revision}` : ''}`;
     res.set({
       'Content-Security-Policy': FRAME_CSP,
@@ -3859,6 +3919,11 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
   const wanted = askedRevision(req);
   const inFrame = frameActive(meta) && req.get('sec-fetch-dest') === 'iframe' && req.get('sec-fetch-site') === 'same-origin';
   const isReact = meta.type === 'jsx' || meta.type === 'tsx';
+  if (wanted && meta.type === 'html') {
+    const bodyRevision = req.method === 'GET' && !req.get('If-None-Match') ? wanted : undefined;
+    const page = await htmlCache(slug, bodyRevision);
+    if (page && await sendLabelledHtml(req, res, meta, page, wanted)) return;
+  }
   const buf = wanted || inFrame || isReact || ['md', 'bpmn', 'pdf', 'image'].includes(meta.type)
     ? await readSource(storage, meta).catch(() => null)
     : null;
