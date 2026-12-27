@@ -959,7 +959,8 @@ const markHere = (row) => {
 $('items').addEventListener('focusin', (e) => {
   const row = e.target.closest('[data-s]');
   // Tab reached the first file standing in for a stop the list has not drawn yet: on to the stop.
-  if (tabNow && row && row.dataset.s !== stopSlug && e.target.tabIndex === 0 && !$('items').contains(e.relatedTarget) && !fileElements.get(stopSlug)?.isConnected && (S.shown || []).includes(stopSlug)) {
+  // It may come from inside the list's box but not from a file: Select all, a sub-project.
+  if (tabNow && row && row.dataset.s !== stopSlug && e.target.tabIndex === 0 && !e.relatedTarget?.closest?.('#items [data-s]') && !fileElements.get(stopSlug)?.isConnected && (S.shown || []).includes(stopSlug)) {
     const stop = reach(stopSlug);
     const to = stop && (e.target.matches('[data-stop]') ? titleLink(stop) : qs('[data-file-menu]', stop));
     if (to) return to.focus();
