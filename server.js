@@ -6590,6 +6590,11 @@ const sweepSetting = Number(process.env.FIRST_SWEEP_MS);
 const FIRST_SWEEP_MS = Number.isInteger(sweepSetting) && sweepSetting >= 1 && sweepSetting <= 2_147_483_647 ? sweepSetting : 2000;
 
 app.listen(PORT, () => {
+  if (storage.sweepScratch) {
+    setTimeout(() => {
+      storage.sweepScratch().catch(err => console.error('storage: could not sweep scratch files', err));
+    }, 500).unref();
+  }
   // It reads every record, so it lets whoever woke the server be answered first.
   setTimeout(cleanTrashAndPins, FIRST_SWEEP_MS).unref();
   usage.start();

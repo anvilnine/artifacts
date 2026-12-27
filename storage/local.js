@@ -21,28 +21,54 @@ function isMissing(err) {
 // meta.json lives in one of those.
 const DEFAULT_FILE_MODE = 0o666 & ~process.umask();
 
-// The scratch file put() renames into place: a dot, the target's name, a uuid, `.tmp`.
-// Matched rather than guessed at, so a published file that happens to end in `.tmp` is never
-// mistaken for one. A killed process leaves one behind holding the whole record it was writing,
-// which for meta.json includes the view-password hash, so sweepScratch clears them at boot and
-// copySlug and the git backend refuse to carry them anywhere.
-const SCRATCH_RE = /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
+// Older servers used .<target>.<uuid>.tmp. Keep both formats out of copies, listings
+// and git commits because a scratch file can hold a whole record, including a password hash.
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const LEGACY_SCRATCH = new RegExp(`^\\..+\\.${UUID}\\.tmp$`);
+const SCRATCH = new RegExp(`^\\.put\\.${UUID}\\.([1-9]\\d*)\\.(host|unknown|\\d+)\\.tmp$`);
 
 export function isScratchFile(name) {
-  return SCRATCH_RE.test(name);
+  return SCRATCH.test(name) || LEGACY_SCRATCH.test(name);
 }
 
-// Scan the root, each slug and its pin directory for interrupted writes. Avoid a full
-// recursive walk: that would read every file of every zip site before the port opens, and it
-// would follow a symlinked directory out of the storage root. Dirent.isDirectory() is false for
-// a symlink, so this descends into real directories only.
-async function sweepScratch(root) {
+// A second server may still be writing, even if the file looks old. Signal 0 checks
+// for a process without sending it a signal. A reused PID or an uncertain answer
+// leaves the file for another restart.
+function writerExited(pid, namespace, localNamespace) {
+  if (namespace === 'unknown' || namespace !== localNamespace || pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (err) {
+    return err.code === 'ESRCH';
+  }
+}
+
+// Visit only the root, slug folders and pin folders. Dirent skips symlinks and
+// avoids walking the contents of zip sites.
+async function sweepScratch(root, localNamespace, background) {
+  // Allow two seconds for filesystems that round timestamps down.
+  const legacyCutoff = background ? performance.timeOrigin - 2000 : Infinity;
   let swept = 0;
   const clear = async (dir, entries) => {
     for (const entry of entries) {
-      if (entry.isFile() && isScratchFile(entry.name)) {
-        await fs.rm(path.join(dir, entry.name), { force: true }).catch(() => {});
+      if (!entry.isFile() || !isScratchFile(entry.name)) continue;
+      const owner = SCRATCH.exec(entry.name);
+      const file = path.join(dir, entry.name);
+      if (owner) {
+        if (!writerExited(Number(owner[1]), owner[2], localNamespace)) continue;
+      } else {
+        // Only older releases write these. A copy can preserve an old mtime.
+        const st = await fs.lstat(file).catch(() => null);
+        if (!st?.isFile() || Math.max(st.ctimeMs, st.mtimeMs) >= legacyCutoff) continue;
+      }
+      const real = await fs.realpath(file).catch(() => null);
+      if (real !== file) continue;
+      try {
+        await fs.unlink(file);
         swept++;
+      } catch (err) {
+        if (!isMissing(err)) console.error('storage: could not remove scratch file', err);
       }
     }
   };
@@ -54,9 +80,9 @@ async function sweepScratch(root) {
     throw err;
   }
   await clear(root, top);
-  // Several folders at a time: the start waits for this.
   const folders = top.filter((entry) => entry.isDirectory()).map((entry) => path.join(root, entry.name)).values();
-  await Promise.all(Array.from({ length: 16 }, async () => {
+  // Leave room in the filesystem thread pool for requests during the scan.
+  await Promise.all(Array.from({ length: background ? 2 : 16 }, async () => {
     for (const dir of folders) {
       const inner = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
       await clear(dir, inner);
@@ -75,19 +101,25 @@ async function sweepScratch(root) {
 
 export async function create() {
   const dataDir = path.resolve(process.env.DATA_DIR || '/data');
-  return createAt(path.join(dataDir, 'artifacts'));
+  return createAt(path.join(dataDir, 'artifacts'), { deferSweep: true });
 }
 
 // Build a filesystem-backed store rooted at an arbitrary directory. Exported so other
 // backends (e.g. git, whose working copy is a local tree) can reuse the hardened read/
 // write/serve logic — streaming range reads, symlink refusal, realpath containment — and
 // layer their own durability on top.
-export async function createAt(root) {
+export async function createAt(root, { deferSweep = false } = {}) {
   await fs.mkdir(root, { recursive: true });
   // Resolve the root through any symlinks once (e.g. /tmp -> /private/tmp) so containment
   // checks compare real paths against a real base.
   const realRoot = await fs.realpath(root);
-  await sweepScratch(realRoot);
+  // Containers sharing a volume can have different views of the same PID.
+  const namespace = process.platform === 'linux'
+    ? await fs.stat('/proc/self/ns/pid').then(st => String(st.ino), () => 'unknown')
+    : 'host';
+  // The single-writer git checkout still cleans up before it accepts any writes.
+  const sweep = () => sweepScratch(realRoot, namespace, deferSweep);
+  if (!deferSweep) await sweep();
 
   // Map a validated key to an absolute path and confirm it stays within `root`. The guard
   // already rejects `..`/absolute/backslash segments; this is belt-and-suspenders against
@@ -169,6 +201,7 @@ export async function createAt(root) {
 
   return {
     kind: 'local',
+    ...(deferSweep && { sweepScratch: sweep }),
     streams: true,
 
     async getBuffer(key) {
@@ -227,7 +260,7 @@ export async function createAt(root) {
       await assertInsideRoot(key, abs);
       const dir = path.dirname(abs);
       await fs.mkdir(dir, { recursive: true });
-      const tmp = path.join(dir, `.${path.basename(abs)}.${randomUUID()}.tmp`);
+      const tmp = path.join(dir, `.put.${randomUUID()}.${process.pid}.${namespace}.tmp`);
       try {
         // 'wx' refuses an existing path, so the write can never follow something planted at the
         // scratch name. 0600 while it is in flight, because it holds the whole record.

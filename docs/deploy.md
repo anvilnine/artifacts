@@ -490,6 +490,11 @@ By default artifacts are plain files under `DATA_DIR` — back up that directory
 backed up everything. This works great when the disk is durable (a mounted Docker volume, a
 persistent PaaS disk).
 
+With local storage, the server starts taking requests before it checks for temporary files
+left by interrupted writes. It skips a file if the writer might still be running, including
+when a different container hides the writer's process ID. Stop the old server before upgrading.
+Older releases left no process ID in their temporary file names.
+
 On hosts where a restart reprovisions a **fresh container or VM with no attached volume**
 (Fly Machines without a volume, Cloud Run, Heroku dynos, some free PaaS tiers), local disk is
 wiped and artifacts are lost. Set `STORAGE_BACKEND=s3` to store them in a durable, external

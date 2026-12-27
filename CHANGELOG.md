@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- With local storage, the server starts answering requests before it scans for files left by interrupted writes. This shortens restarts for large libraries.
+
 ## 1.11.1
 
 A small one. Nothing to do before you upgrade from 1.11.0.

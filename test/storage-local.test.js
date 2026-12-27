@@ -102,6 +102,22 @@ test('a scratch file a crash left behind is swept at startup and never copied', 
   assert.deepEqual(await fs.readdir(path.join(root, 'race')), ['meta.json']);
 });
 
+test('a second store sweeping old files cannot interrupt a put', async () => {
+  const { root, store } = await tmpStore();
+  const other = await createAt(root, { deferSweep: true });
+  async function* bytes() {
+    yield 'first';
+    const dir = path.join(root, 'race');
+    const [scratch] = await fs.readdir(dir);
+    assert.deepEqual(await other.listKeys('race'), []);
+    await fs.utimes(path.join(dir, scratch), 1, 1);
+    await other.sweepScratch();
+    yield 'second';
+  }
+  await store.put('race/meta.json', bytes());
+  assert.equal(String(await store.getBuffer('race/meta.json')), 'firstsecond');
+});
+
 // A slug directory that is really a symlink to a directory outside the store. Reads already
 // refuse to follow it. A write and a delete used to walk straight through it: the delete
 // removed the outside file and the write planted a new one out there.
