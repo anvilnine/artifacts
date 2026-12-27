@@ -624,7 +624,10 @@ async function unfinished() {
   await frame();
   if (document.fonts.status !== 'loaded') return 'fonts';
   // Cards waiting their turn to be read have asked for nothing yet.
-  if (document.body.dataset.state === 'app' && (PREVIEWS.wanted.size || PREVIEWS.reading.size || lineBusy)) return 'previews in the line';
+  if (document.body.dataset.state === 'app' && (PREVIEWS.wanted.size || PREVIEWS.reading.size || lineBusy)) {
+    const names = [...PREVIEWS.reading.values(), ...[...PREVIEWS.wanted].map((el) => el.dataset.pv || el.dataset.live)];
+    return `previews in the line: ${names.join(', ') || 'the line is busy'}`;
+  }
   const shown = (el) => {
     const r = el.getBoundingClientRect();
     return el.getClientRects().length && r.bottom >= 0 && r.right >= 0 && r.top < innerHeight && r.left < innerWidth
@@ -639,17 +642,18 @@ async function unfinished() {
 }
 
 // Waits until nothing is on its way, seen twice in a row: an answer takes a frame to reach the page.
-async function drawn(p, open) {
+async function drawn(p, open, shot) {
   const until = Date.now() + SCREEN_MS;
   for (let quiet = 0; quiet < 2;) {
     let waiting = await p.evaluate(unfinished);
     if (!waiting && open.size) waiting = `${open.size} open requests, first ${[...open][0].url()}`;
     quiet = waiting ? 0 : quiet + 1;
+    if (waiting) shot.waiting = waiting;
     if (waiting && Date.now() > until) throw new Error(`not drawn after ${SCREEN_MS / 1000} s: ${waiting}`);
   }
 }
 
-async function settle(p, name, open) {
+async function settle(p, name, open, shot) {
   const dashboard = new URL(p.url()).pathname === '/';
   if (dashboard) {
     // Draw cards below the fold and wait for debounced searches before measuring the page.
@@ -662,24 +666,26 @@ async function settle(p, name, open) {
   }
   // With a menu or dialog open, don't scroll: it would move the menu.
   const fullPage = await p.evaluate(() => !document.querySelector('dialog[open], #menu:not([hidden])'));
-  await drawn(p, open);
+  await drawn(p, open, shot);
   // Cards ask for their picture as they come near the screen, so a long list is walked down.
   if (fullPage && await p.evaluate(() => !!document.querySelector('#items :is(img[data-pv], [data-live])'))) {
     const { height } = p.viewportSize();
     for (let y = height; await p.evaluate((y) => y < document.documentElement.scrollHeight, y); y += height) {
       await p.evaluate((y) => window.scrollTo(0, y), y);
-      await drawn(p, open);
+      await drawn(p, open, shot);
     }
   }
   if (fullPage) await p.evaluate(() => window.scrollTo(0, 0));
-  await drawn(p, open);
+  await drawn(p, open, shot);
   return { fullPage };
 }
 
 // A stalled page must not hang the run: `p.evaluate` has no time limit of its own.
-function within(ms, promise) {
+function within(ms, shot, promise) {
   let timer;
-  const late = new Promise((_, reject) => { timer = setTimeout(reject, ms, new Error(`did not settle in ${ms / 1000} s`)); });
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`did not settle in ${ms / 1000} s${shot.waiting ? `, last waiting for ${shot.waiting}` : ''}`)), ms);
+  });
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
@@ -726,7 +732,7 @@ function planShots({ state, setup, allWidths, only }) {
 }
 
 // Takes the selected shots into `out`, and returns the sideways overflows and console errors it saw.
-// `now` pins the clock the pages read, so two runs over the same data give the same pictures.
+// `now` starts the clock the pages read, so two runs over the same data give the same dates.
 export async function shoot({
   base, out, state, setupBase, now, only, allWidths,
   pairs = planShots({ state, setup: Boolean(setupBase), allWidths, only }).pairs,
@@ -775,7 +781,8 @@ export async function shoot({
       p.phone = viewport.phone;
       p.setDefaultTimeout(10_000);
       const requests = openRequests(p);
-      if (now) await p.clock.setFixedTime(now);
+      // The clock runs on from `now`: the dashboard holds its previews for a while, by this clock.
+      if (now) await p.clock.setSystemTime(now);
       const errors = new Set();
       p.on('pageerror', (err) => errors.add(err.message));
       p.on('console', (message) => {
@@ -790,11 +797,14 @@ export async function shoot({
       try {
         await go(p);
         await ready(p);
-        const frame = await within(SETTLE_MS, settle(p, name, requests));
-        const over = await p.evaluate((width) => {
-          const boxes = [['page', document.documentElement], ...[...document.querySelectorAll('dialog[open] .dlg')].map((d) => ['dialog', d])];
-          return boxes.map(([what, el]) => [what, el.scrollWidth - (what === 'page' ? width : el.clientWidth)]).filter(([, by]) => by > 1);
-        }, viewport.width);
+        const shot = { waiting: '' };
+        const [frame, over] = await within(SETTLE_MS, shot, (async () => [
+          await settle(p, name, requests, shot),
+          await p.evaluate((width) => {
+            const boxes = [['page', document.documentElement], ...[...document.querySelectorAll('dialog[open] .dlg')].map((d) => ['dialog', d])];
+            return boxes.map(([what, el]) => [what, el.scrollWidth - (what === 'page' ? width : el.clientWidth)]).filter(([, by]) => by > 1);
+          }, viewport.width),
+        ])());
         for (const [what, by] of over) problems.push(`${label}: ${what} overflows sideways by ${by}px`);
         // Off any card, so the last click leaves no hover behind.
         await p.mouse.move(0, 0);
