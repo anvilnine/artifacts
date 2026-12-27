@@ -56,13 +56,15 @@ export async function startServer(env = {}, tries = 3) {
       if (tries > 1 && output.includes('EADDRINUSE')) return startServer(env, tries - 1);
       throw new Error(`server exited early:\n${output}`);
     }
-    // Another process can answer on the port while this one dies of EADDRINUSE, so the answer
-    // counts only once this child has said that it listens there.
-    try {
-      const res = await fetch(`${base}/healthz`);
-      if (res.ok && stdout.includes(`listening on :${port} `) && child.exitCode === null) break;
-    } catch {
-      // not listening yet
+    // Another process can answer on the port while this one dies of EADDRINUSE, so ask only once
+    // this child has said that it listens there, and never wait long on whoever answers.
+    if (stdout.includes(`listening on :${port} `)) {
+      try {
+        const res = await fetch(`${base}/healthz`, { signal: AbortSignal.timeout(1000) });
+        if (res.ok && child.exitCode === null) break;
+      } catch {
+        // not answering yet
+      }
     }
     if (Date.now() > deadline) {
       child.kill();

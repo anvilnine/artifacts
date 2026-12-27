@@ -149,7 +149,8 @@ describe('replacing a site', { concurrency: 4 }, () => {
   });
 
   test('at start the sweep takes only folders nothing needs', async (t) => {
-    const first = await startServer();
+    // Only the second server may sweep: an early sweep by this one would pass the test for it.
+    const first = await startServer({ FIRST_SWEEP_MS: '60000' });
     t.after(() => first.stop());
     const root = path.join(first.dataDir, 'artifacts');
     const at = (...parts) => path.join(root, ...parts);
