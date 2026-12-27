@@ -185,3 +185,29 @@ test('an edit while the source is read packs the new bytes under the new name an
   assert.equal(entries.get('Replacement.md'), 'new');
   assert.deepEqual(files.map(({ path, updatedAt }) => [path, updatedAt]), [['Replacement.md', '2026-01-02T00:00:00.000Z']]);
 });
+
+test('a queued text file that becomes a binary is read at the writer turn, not ahead of it', async () => {
+  const records = new Map([['a', record('a')], ['b', record('b', { type: 'html', title: 'build', createdAt: '2026-01-02T00:00:00.000Z' })]]);
+  const first = Promise.withResolvers();
+  const reads = [];
+  const storage = {
+    async getBuffer(key) {
+      reads.push(key);
+      if (key === 'a/source.md') {
+        await first.promise;
+        return Buffer.from('first');
+      }
+      if (key === 'b/source.html') {
+        records.set('b', { ...records.get('b'), type: 'ipa', updatedAt: '2026-01-03T00:00:00.000Z' });
+        setTimeout(() => first.resolve(reads.includes('b/source.ipa')));
+        return Buffer.from('<p>old</p>');
+      }
+      return key === 'b/source.ipa' ? Buffer.from('build') : null;
+    },
+  };
+  const { entries, files } = await exported([...records.values()], {}, { storage, readMeta: async (slug) => records.get(slug) });
+  assert.equal(await first.promise, false); // no binary bytes queued while the writer waits
+  assert.equal(reads.filter((key) => key === 'b/source.ipa').length, 1);
+  assert.deepEqual(files.map(({ slug, type }) => [slug, type]), [['a', 'md'], ['b', 'ipa']]);
+  assert.equal(entries.get('build.ipa'), 'build');
+});
