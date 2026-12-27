@@ -4,11 +4,14 @@
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { close, constants, fstat, open, read } from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 import { checkRecord, readRecords, RecordChanged } from './read-many.js';
 import { assertSafeKey, UnsafeKeyError } from './index.js';
+
+const [openFd, fstatFd, readFd, closeFd] = [open, fstat, read, close].map((call) => promisify(call));
 
 function isMissing(err) {
   return err && (err.code === 'ENOENT' || err.code === 'ENOTDIR');
@@ -131,20 +134,24 @@ export async function createAt(root, { settleMs = 2000 } = {}) {
   }
 
   // Read a file whose lstat said it is a plain file: what statFile checks after that. The stat comes
-  // from the open handle, as in get, so it always describes the bytes read: { buffer, st } or null.
+  // from the open descriptor, as in get, so it always describes the bytes read: { buffer, st } or
+  // null. A plain descriptor, one read: a FileHandle and readFile made a list's reads half again as slow.
   async function readInside(abs) {
-    let file;
+    let fd;
     try {
       if (!contained(await fs.realpath(abs))) return null;
-      file = await fs.open(abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      const st = await file.stat({ bigint: true });
+      fd = await openFd(abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const st = await fstatFd(fd, { bigint: true });
       if (!st.isFile()) return null;
-      return { buffer: await file.readFile(), st };
+      // One byte more than the stat says, so a file that grew meanwhile reads as changed.
+      const buffer = Buffer.allocUnsafe(Number(st.size) + 1);
+      const { bytesRead } = await readFd(fd, buffer, 0, buffer.length, 0);
+      return { buffer: buffer.subarray(0, bytesRead), st };
     } catch (err) {
       if (isMissing(err) || err.code === 'ELOOP') return null;
       throw err;
     } finally {
-      await file?.close();
+      if (fd !== undefined) await closeFd(fd).catch(() => {});
     }
   }
 
