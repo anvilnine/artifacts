@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Publishing several JSX or TSX revisions in a row is faster. The server reuses the React compiler for up to 200 pages and stops it after 30 seconds of inactivity.
+- Publishing several JSX or TSX revisions in a row is faster. The server reuses the React compiler for up to 200 pages and stops it after 30 seconds of inactivity. Pages with a syntax tree deeper than 256 levels now consistently return a compiler limit error.
 
 ### Fixed
 
