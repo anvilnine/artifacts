@@ -123,10 +123,20 @@ export async function create() {
     if (!known) uncertain.add(slug);
   }
 
+  // Asks again as client.fetch does, but not a store that says it is full: that took half a minute.
+  async function ask(url, init) {
+    for (let i = 0; ; i++) {
+      const res = await fetch(await client.sign(url, init));
+      if ((res.status < 500 && res.status !== 429) || res.status === 507 || i === 10) return res;
+      await drain(res);
+      await sleep(Math.random() * 50 * 2 ** i);
+    }
+  }
+
   async function send(url, init = {}, changedKey) {
     let response;
     try {
-      response = await client.fetch(url, { ...init, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) });
+      response = await ask(url, { ...init, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) });
       return response;
     } catch (err) {
       err.unanswered = true; // the store may still carry it out
@@ -208,7 +218,7 @@ export async function create() {
           await drain(res);
           break;
         }
-        if ((res.status < 500 && res.status !== 429) || res.status === 501 || i === 10) return res;
+        if ((res.status < 500 && res.status !== 429) || [501, 507].includes(res.status) || i === 10) return res;
         await drain(res);
         await sleep(Math.random() * 50 * 2 ** i);
       }
@@ -291,6 +301,9 @@ export async function create() {
     return keys;
   }
 
+  // The code says to storage/index.js which answers are a refusal.
+  const failed = (message, res) => Object.assign(new Error(message), { code: `S3_${res.status}` });
+
   async function copyObject(srcKey, destKey) {
     const res = await send(objectUrl(destKey), {
       method: 'PUT',
@@ -298,7 +311,7 @@ export async function create() {
     }, destKey);
     if (!res.ok) {
       await drain(res);
-      throw new Error(`s3 copy ${srcKey} -> ${destKey}: ${res.status}`);
+      throw failed(`s3 copy ${srcKey} -> ${destKey}: ${res.status}`, res);
     }
     // S3 can send 200 first and the failure in the body.
     const answer = await res.text().catch((err) => { err.unanswered = true; throw err; });
@@ -330,7 +343,7 @@ export async function create() {
       const res = await send(objectUrl(key), { method: 'DELETE' }, key);
       if (!res.ok && res.status !== 404) {
         await drain(res);
-        throw new Error(`s3 delete ${key}: ${res.status}`);
+        throw failed(`s3 delete ${key}: ${res.status}`, res);
       }
       await drain(res);
     });
@@ -409,8 +422,8 @@ export async function create() {
       }
       if (!res.ok) {
         const detail = await res.text().catch(() => '');
-        const err = new Error(`s3 put ${key}: ${res.status} ${detail}`.trim());
-        if (onlyIf && res.status >= 500) err.unanswered = true;
+        const err = failed(`s3 put ${key}: ${res.status} ${detail}`.trim(), res);
+        if (onlyIf && res.status >= 500 && res.status !== 507) err.unanswered = true;
         throw err;
       }
       await drain(res);

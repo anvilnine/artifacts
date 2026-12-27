@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 
-import { noteLinkEnd, tallyAnswers } from '../lib/owner-signals.js';
+import { noteLinkEnd, standingYes, tallyAnswers } from '../lib/owner-signals.js';
 import { startServer } from './helpers/server.js';
 
 const ADMIN = { username: 'owner', password: 'owner-password-1234' };
@@ -29,11 +29,23 @@ async function reader(srv, slug, revision) {
   const exchange = await fetch(`${srv.base}${link.pathname}${link.search}`, { redirect: 'manual' });
   const cookie = exchange.headers.get('set-cookie').split(';')[0];
   const page = await (await fetch(`${srv.base}${link.pathname}`, { headers: { Cookie: cookie } })).text();
+  // The receipt reads the version by this id, which moved into the menu: once, and behind the three dots.
+  assert.deepEqual(page.match(/id="pin(Date|End|Day)"/g).sort(), ['id="pinDate"', 'id="pinDay"', 'id="pinEnd"']);
+  assert.ok(page.indexOf('id="menu"') < page.indexOf('id="pinDate"') && page.indexOf('id="pinDate"') < page.indexOf('</header>'));
   const token = /data-token="([^"]+)"/.exec(page)[1];
   return (body) => fetch(`${srv.base}${link.pathname}/feedback`, {
     method: 'POST', headers: { Cookie: cookie, 'X-Answer-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
 }
+
+test('a yes does not stand over an open request for changes to the same version', () => {
+  const said = (at, decision, more) => ({ createdAt: at, decision, revision: 'r2', pinId: 'a', ...more });
+  const stands = (list) => standingYes(list)?.createdAt ?? null;
+  assert.equal(stands([said('2', 'looks-good'), said('1', 'needs-changes')]), '2', 'the same link said yes later');
+  assert.equal(stands([said('1', 'needs-changes', { pinId: 'b', name: 'Tom' }), said('2', 'looks-good', { name: 'Priya' })]), null, 'somebody else still wants changes');
+  assert.equal(stands([said('1', 'needs-changes', { pinId: 'b', revision: 'r1' }), said('2', 'looks-good')]), '2', 'that was about an earlier version');
+  assert.equal(stands([said('1', 'looks-good'), said('2', undefined, { note: 'one more thing' })]), null, 'something was said after the yes');
+});
 
 test('answers and link ends reach the owner only, and move nothing else', async (t) => {
   const srv = await startServer({ ARTIFACTS_ADMIN_USERNAME: ADMIN.username, ARTIFACTS_ADMIN_PASSWORD: ADMIN.password, MAX_LIVE_FILES: '1' });

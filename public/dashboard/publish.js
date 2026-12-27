@@ -7,6 +7,8 @@
 // touched: the choices the person made in the form (access, project, title), as against the
 // defaults it opened with. Updating a file that already exists applies only those.
 const NEW = { files: [], typeTouched: false, touched: new Set(), tags: makeTagInput($('tags'), [], 'tagsLbl') };
+// id: the record this form is kept under (drafts.js). names: files chosen before a reload, to be chosen again.
+Object.assign(NEW, { id: '', names: [] });
 const VIS_HELP = {
   private: () => 'Anyone with the link can open it, including people it gets forwarded to. ' + linkLength() + ' To limit who opens it, use a password.',
   password: () => 'Anyone with the address and the password. Send the password separately.',
@@ -69,8 +71,8 @@ function setSrc(v) {
     const want = v === 'link' ? 'public' : 'private';
     qsa('input[name=vis]').forEach((r) => { r.checked = r.value === want; });
   }
-  // Back on Paste after the type select jumped elsewhere (Redirect, PDF): show what fits.
-  if (v === 'paste' && ['redirect', 'pdf', ...APP_TYPES].includes($('type').value)) {
+  // Back on Paste after the type select jumped elsewhere (Redirect, PDF, picture): show what fits.
+  if (v === 'paste' && ['redirect', 'pdf', 'image', ...APP_TYPES].includes($('type').value)) {
     NEW.typeTouched = false;
     $('type').value = detectType($('content').value) || 'html';
     if ($('type').value === 'redirect') $('type').value = 'html';
@@ -109,15 +111,15 @@ function syncNewFields() {
   $('slug').disabled = multi;
   $('title').disabled = multi;
   $('slugHint').hidden = !multi;
-  $('slugHint').textContent = multi ? 'Each file gets its own address and title from its name.' : '';
+  $('slugHint').textContent = multi ? 'Each file gets its own link and title from its name.' : '';
 }
 qsa('input[name=src]').forEach((r) => r.addEventListener('change', () => setSrc(r.value)));
 qsa('input[name=vis]').forEach((r) => r.addEventListener('change', () => { NEW.touched.add('vis'); syncVis(); }));
 const extOf = (name) => (String(name).split('.').pop() || '').toLowerCase();
 // A server can accept fewer formats and smaller files. The form offers only what will be taken.
 const offers = (type) => !S.limits.types || S.limits.types.includes(type);
-const acceptList = () => ['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'zip', ...APP_TYPES].filter(offers)
-  .flatMap((t) => (t === 'html' ? ['.html', '.htm'] : t === 'md' ? ['.md', '.markdown'] : ['.' + t])).join(',');
+const acceptList = () => ['html', 'jsx', 'tsx', 'md', 'bpmn', 'pdf', 'image', 'zip', ...APP_TYPES].filter(offers)
+  .flatMap((t) => (t === 'html' ? ['.html', '.htm'] : t === 'md' ? ['.md', '.markdown'] : t === 'image' ? PICTURE_ACCEPT : ['.' + t])).join(',');
 function offerTypes() {
   const { types, uploadBytes } = S.limits;
   $('fileIn').accept = acceptList();
@@ -125,21 +127,105 @@ function offerTypes() {
   for (const o of qsa('#type option')) if (!offers(o.value)) o.remove();
   if (!offers('redirect')) qs('input[name=src][value=link]').closest('label').remove();
   const mb = (uploadBytes || 0) / 1048576;
-  $('typeHint').textContent = [...new Set(types.map((t) => (t === 'tsx' ? TYPES.jsx : TYPES[t] || t)))].join(', ') + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (offers('pdf') && mb > 7 ? ', 7 MB for a PDF.' : '.') : '');
+  // A picture is what most people try first, so it is said near the front.
+  const names = [...new Set(types.filter((t) => t !== 'image').map((t) => (t === 'tsx' ? TYPES.jsx : TYPES[t] || t)))];
+  if (offers('image')) names.splice(1, 0, 'a picture (PNG, JPG, WebP, GIF)');
+  const said = names.join(', ');
+  $('typeHint').textContent = said.charAt(0).toUpperCase() + said.slice(1) + '.' + (mb ? ' Up to ' + mb + ' MB a file' + (mb <= 7 ? '.' : offers('image') ? ', 7 MB for a PDF or a picture.' : offers('pdf') ? ', 7 MB for a PDF.' : '.') : '');
+}
+// ---- HEIC ----
+// A HEIC photo goes up as a JPEG where the browser can draw it, as Safari can. Elsewhere it stays as it
+// is, and is told what to do.
+const isHeic = (file) => /\.hei[cf]$/i.test(file.name) || /^image\/hei[cf]$/.test(file.type);
+const needsJpeg = (file) => isHeic(file) && !file.tried && offers('image');
+const CANVAS_PIXELS_MAX = 16_000_000; // a phone cannot draw on a larger one
+
+// Whether a HEIC says where it was taken. Its EXIF is a TIFF block after "Exif", which points to a
+// GPS directory with a latitude. The conversion leaves all of it behind, so the owner hears of it.
+function heicHasPlace(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let at = 0, tries = 0; at + 16 < bytes.length && tries < 8; at++) {
+    if (bytes[at] !== 0x45 || bytes[at + 1] !== 0x78 || bytes[at + 2] !== 0x69 || bytes[at + 3] !== 0x66 || bytes[at + 4] || bytes[at + 5]) continue;
+    tries++;
+    try {
+      const tiff = at + 6, little = bytes[tiff] === 0x49;
+      const u16 = (p) => view.getUint16(tiff + p, little), u32 = (p) => view.getUint32(tiff + p, little);
+      // The entry of a directory with this tag, or -1.
+      const entry = (ifd, tag) => { for (let i = 0, n = Math.min(u16(ifd), 200); i < n; i++) if (u16(ifd + 2 + i * 12) === tag) return ifd + 2 + i * 12; return -1; };
+      const pointer = entry(u32(4), 0x8825);
+      if (pointer >= 0 && entry(u32(pointer + 8), 2) >= 0) return true;
+    } catch {} // a block that ends early
+  }
+  return false;
+}
+
+// The photo as a JPEG, turned right and no larger than the server takes, or null.
+async function asJpeg(file) {
+  const picture = new Image();
+  picture.src = await readDataUrl(new Blob([file], { type: 'image/heic' }));
+  await picture.decode();
+  const max = Math.min(IMAGE_MAX_BYTES, S.limits.uploadBytes || Infinity);
+  let scale = Math.min(1, Math.sqrt(CANVAS_PIXELS_MAX / (picture.naturalWidth * picture.naturalHeight)));
+  for (let tries = 0; tries < 6; tries++, scale *= 0.8) {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.floor(picture.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.floor(picture.naturalHeight * scale));
+    canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.9));
+    if (blob && blob.type === 'image/jpeg' && blob.size <= max) return new File([blob], file.name.replace(/\.hei[cf]$/i, '') + '.jpg', { type: 'image/jpeg' });
+  }
+  return null;
+}
+
+// Files on their way in, each HEIC made a JPEG where that works. `said` is what the result says of it.
+async function readyPictures(files) {
+  const ready = [];
+  for (const file of files) {
+    if (!needsJpeg(file)) { ready.push(file); continue; }
+    let made = null;
+    try {
+      made = await asJpeg(file);
+      if (made) made.said = heicHasPlace(new Uint8Array(await file.arrayBuffer())) ? 'Saved as a JPEG. We removed where this photo was taken.' : 'Saved as a JPEG.';
+    } catch {} // this browser cannot draw it
+    if (!made) file.tried = true;
+    ready.push(made || file);
+  }
+  return ready;
+}
+
+// What a picture that cannot go up as it is gets told, or ''. A server without pictures says so for
+// every kind of them, and one with pictures says what to do with the two kinds it does not take.
+function pictureRefusal(file) {
+  const ext = extOf(file.name);
+  if (!offers('image')) return /^(png|jpe?g|gif|webp|svg|heic|heif|avif|bmp|tiff?)$/.test(ext) && offers('pdf') ? 'Dropkiln can’t publish a picture on its own yet. Save it as a PDF and choose that.' : '';
+  if (ext === 'svg') return 'An SVG can carry scripts, so it is not taken on its own. Put it in a page.';
+  if (ext === 'heic' || ext === 'heif') return 'Save this photo as a JPEG and choose that.';
+  return '';
 }
 // Why a chosen file cannot go up, in a line that fits beside its name, or ''.
 function whyLeftOut(file) {
   const type = TYPE_BY_EXT[extOf(file.name)];
+  const picture = pictureRefusal(file);
+  if (picture) return picture;
   if (!type || !offers(type)) return 'Not a format that can be published. The formats are below.';
   if (!file.size) return 'This file is empty.';
-  const max = Math.min(type === 'pdf' ? PDF_MAX_BYTES : Infinity, S.limits.uploadBytes || Infinity);
+  const max = Math.min(typeMax(type), S.limits.uploadBytes || Infinity);
   return file.size > max ? mbText(file.size) + ', over the ' + mbText(max) + ' limit.' : '';
 }
 const goodFiles = () => NEW.files.filter((f) => !whyLeftOut(f));
 // One line for each file: what goes up, and what stays behind and why.
 function setPicked(files) {
+  const pick = NEW.pick = (NEW.pick || 0) + 1; // a later choice wins over a photo still being read
+  if ([...files].some(needsJpeg)) {
+    // Nothing is chosen until the photo is read, so a press now publishes nothing half done.
+    NEW.files = [];
+    $('picked').hidden = true;
+    $('pickHint').textContent = 'Reading the photo…';
+    return void readyPictures([...files]).then((ready) => { if (pick === NEW.pick) setPicked(ready); });
+  }
   NEW.files = [...files];
   fieldError('fileErr', '');
+  $('roomWay').hidden = true;
   const p = $('picked');
   p.hidden = !NEW.files.length;
   p.innerHTML = NEW.files.map((f, i) => {
@@ -148,7 +234,9 @@ function setPicked(files) {
     return `<li${why ? ' class="out"' : ''}><span class="nm">${esc(f.name)}</span><span class="sz">${size}</span><button class="btn btn-ghost sm ib" type="button" data-drop-file="${i}" aria-label="Remove ${esc(f.name)}">${ic('x')}</button>${why ? `<span class="why">${esc(why)}</span>` : ''}</li>`;
   }).join('');
   $('pickHint').textContent = TOUCH ? (NEW.files.length ? 'Choose again to change.' : 'One file or several.') : NEW.files.length ? 'Drop or choose again to change.' : 'Drag files here, or';
+  if (NEW.files.length) NEW.names = [];
   syncNewFields();
+  if ($('dNew').open) keepNew();
 }
 $('picked').addEventListener('click', (e) => {
   const b = e.target.closest('[data-drop-file]');
@@ -170,9 +258,9 @@ const CHECKS = {
   target: () => ($('target').value.trim() ? badTarget($('target').value.trim()) : ''),
   slug: () => {
     const v = $('slug').value.trim();
-    if (v && !$('slug').disabled && bySlug(v)) return 'Another file has that address.';
+    if (v && !$('slug').disabled && bySlug(v)) return 'Another file’s link already ends like that.';
     if (!v || $('slug').disabled || SLUG_RE.test(v)) return '';
-    return 'Use 3 to 64 lowercase letters, digits and dashes, for example “' + slugify(v) + '”.';
+    return 'Use 3 to 64 lowercase letters, numbers and dashes, for example “' + slugify(v) + '”.';
   },
   projectNew: () => ($('project').value === '__new__' && $('projectNew').value.trim() ? pathError(normPath($('projectNew').value)) || '' : ''),
   expires: () => ($('expires').value && Date.parse(endOfDay($('expires').value, $('expiresTime').value)) <= Date.now() ? 'That has already passed. Pick a later day or time.'
@@ -209,7 +297,7 @@ $('slugVersion').addEventListener('click', async () => {
   if (!next) return;
   $('dNew').close();
   // Kept as a draft until it went: cancelling the next dialog loses nothing.
-  if (await newVersion(next.a, next.file, next.to)) NEW.draft = false;
+  if (await newVersion(next.a, next.file, next.to)) { NEW.draft = false; dropDraft(NEW.id); }
 });
 for (const id of Object.keys(CHECKS)) {
   $(id).addEventListener('blur', () => checkField(id));
@@ -258,7 +346,7 @@ $('type').addEventListener('change', () => {
     setSrc('link');
     $('target').focus();
   }
-  else if (t === 'pdf' || APP_TYPES.has(t)) { setSrc('file'); $('fileIn').accept = '.' + t; $('pickHint').textContent = 'Choose the .' + t + ' file' + (TOUCH ? '.' : ', or drag it here.'); }
+  else if (isBinary(t) || APP_TYPES.has(t)) { setSrc('file'); $('fileIn').accept = t === 'image' ? PICTURE_ACCEPT.join(',') : '.' + t; $('pickHint').textContent = 'Choose the ' + (t === 'image' ? 'picture' : '.' + t + ' file') + (TOUCH ? '.' : ', or drag it here.'); }
 });
 qsa('[data-preset-for]').forEach((box) => box.addEventListener('click', (e) => {
   const b = e.target.closest('[data-d]');
@@ -280,6 +368,7 @@ function resetNew(project) {
   NEW.tags.set([]);
   $('fileIn').accept = acceptList();
   $('newErr').textContent = '';
+  $('roomWay').hidden = true;
   $('detected').textContent = '';
   $('moreOpts').open = false;
   for (const id of ['fileErr', 'contentErr', 'targetErr', 'slugErr', 'passwordErr', 'projectErr', 'expiresErr', 'ogImageErr']) fieldError(id, '');
@@ -290,6 +379,9 @@ function resetNew(project) {
   setPicked([]);
   setSrc('file');
   $('newClear').hidden = true;
+  NEW.id = newDraftId();
+  NEW.names = [];
+  $('contentUnkept').hidden = true;
 }
 // Whether the person has put anything into the form that closing it should not throw away.
 const typedSomething = () => NEW.files.length > 0 || NEW.tags.get().length > 0
@@ -300,6 +392,9 @@ function openNew(opts) {
   opts = opts || {};
   // Something new beside an unfinished file: the person says which one, and nothing is lost until then.
   if (NEW.draft && (opts.files || opts.text)) return void offerDraft(opts);
+  // One kept from before is asked about, never put back by itself.
+  const waiting = !NEW.draft && !opts.fresh && waitingDraft();
+  if (waiting) return void offerDraft(opts, waiting);
   // What was typed and not published is still there.
   if (!NEW.draft) {
     resetNew(opts.project);
@@ -310,14 +405,72 @@ function openNew(opts) {
   syncVis();
   $('newClear').hidden = !NEW.draft;
   openDlg($('dNew'), opts.text ? $('content') : null);
+  keepNew();
 }
-$('dNew').addEventListener('closed', () => { NEW.draft = !NEW.sending && typedSomething(); });
-async function offerDraft(opts) {
-  const way = await askTwo({ title: 'You have an unfinished file', body: 'What you typed last time is still here.', first: 'Resume draft', second: opts.text ? 'Start from clipboard' : 'Start with the new file' });
-  if (way === 'first') return openNew({});
+$('dNew').addEventListener('closed', () => { NEW.draft = !NEW.sending && (typedSomething() || NEW.names.length > 0); });
+async function offerDraft(opts, kept) {
+  const second = opts.text ? 'Start from clipboard' : opts.files ? 'Start with the new file' : 'Discard it and start new';
+  const way = await askTwo({ title: 'You have an unfinished file', body: 'What you typed last time is still here.', first: 'Resume draft', second });
+  if (way === 'first') return kept ? resumeNew(kept) : openNew({});
   if (way !== 'second') return;
+  dropDraft(kept || NEW.id);
   NEW.draft = false;
-  openNew(opts);
+  openNew({ ...opts, fresh: true });
+}
+
+// ---- kept while it is typed (drafts.js) ----
+// Never the password: it is typed again.
+const KEPT_FIELDS = ['type', 'content', 'target', 'title', 'slug', 'project', 'projectNew', 'expires', 'expiresTime', 'frame', 'description', 'ogImage', 'releaseNotes'];
+function keepNew() {
+  // While it goes up, the record says that it was sent.
+  // A closed form writes nothing: what it still shows may be published, or discarded.
+  if (!$('dNew').open || NEW.sending || document.body.dataset.state !== 'app') return;
+  const typed = NEW.files.length || NEW.names.length || NEW.tags.get().length
+    || ['content', 'target', 'title', 'slug', 'description', 'ogImage', 'releaseNotes', 'expires'].some((id) => $(id).value.trim());
+  if (typed) {
+    keepDraft(NEW.id, {
+      kind: 'new', src: srcNow(), vis: (qs('input[name=vis]:checked') || {}).value, typeTouched: NEW.typeTouched,
+      touched: [...NEW.touched], tags: NEW.tags.get(), files: NEW.files.length ? NEW.files.map((f) => f.name) : NEW.names,
+      ...Object.fromEntries(KEPT_FIELDS.map((id) => [id, $(id).value])),
+    });
+  } else dropDraft(NEW.id);
+  const unkept = UNKEPT.get(NEW.id);
+  $('contentUnkept').hidden = !unkept;
+  if (unkept) $('contentUnkeptSays').textContent = unkeptSays(unkept);
+}
+for (const event of ['input', 'change', 'keyup', 'focusout']) $('newForm').addEventListener(event, keepNew);
+$('contentCopy').addEventListener('click', () => copyInto($('contentCopy'), $('content').value, 'Copy text'));
+// The newest one that no publish on the screen holds.
+function waitingDraft() {
+  return draftIds().map((id) => [id, readDraft(id)]).filter(([id, d]) => d?.kind === 'new' && !inRun(id))
+    .sort((a, b) => b[1].at - a[1].at)[0]?.[0];
+}
+// Back into the form as it was. A chosen file cannot be kept, so it is named.
+function resumeNew(id) {
+  const blocked = publishBlock();
+  if (blocked) return toast(blocked, { error: true });
+  if (NEW.draft && NEW.id === id) return openNew({});
+  const d = readDraft(id);
+  if (!d) return;
+  resetNew(d.project);
+  NEW.id = id;
+  NEW.draft = true;
+  NEW.touched = new Set(d.touched || []);
+  setSrc(d.src || 'file');
+  for (const field of KEPT_FIELDS) if (d[field] !== undefined) $(field).value = d[field];
+  if (d.content) $('content').dispatchEvent(new Event('input'));
+  if (d.type) $('type').value = d.type;
+  NEW.typeTouched = !!d.typeTouched;
+  for (const radio of qsa('input[name=vis]')) if (d.vis) radio.checked = radio.value === d.vis;
+  NEW.tags.set(d.tags || []);
+  NEW.names = d.files || [];
+  syncNewProject();
+  syncVis();
+  syncNewFields();
+  $('moreOpts').open = !!(d.project || d.tags?.length || d.expires || d.description || d.ogImage);
+  if (NEW.names.length) $('pickHint').textContent = 'Choose ' + (NEW.names.length > 1 ? 'them' : 'it') + ' again: ' + NEW.names.join(', ');
+  $('newClear').hidden = false;
+  openDlg($('dNew'), d.src === 'paste' ? $('content') : null);
 }
 // Two plain buttons and neither one preselected: nothing happens until one is pressed.
 function askTwo({ title, body, node, first, second }) {
@@ -336,7 +489,9 @@ function askTwo({ title, body, node, first, second }) {
   });
   return ask({ title, body, node: box, noOk: true, focus: $('dAskCancel') }).then(() => way);
 }
-$('newClear').addEventListener('click', () => { resetNew(); $('fileIn').focus(); });
+// What was typed stays: the form is as it was on the next press of New file.
+$('roomWay').addEventListener('click', () => { $('dNew').close(); go('#settings/room'); });
+$('newClear').addEventListener('click', () => { dropDraft(NEW.id); resetNew(); $('fileIn').focus(); });
 document.addEventListener('click', (e) => { if (e.target.closest('[data-new]')) openNew({}); });
 
 function commonFields() {
@@ -358,6 +513,7 @@ $('newForm').addEventListener('submit', async (e) => {
   const src = srcNow();
   const fields = commonFields();
   $('newErr').textContent = '';
+  $('roomWay').hidden = true;
   // Every field says its own mistake, and the first one takes the focus.
   const wrong = [];
   const mark = (el, id, why) => { fieldError(id, why); if (why) wrong.push(el); };
@@ -367,7 +523,7 @@ $('newForm').addEventListener('submit', async (e) => {
   else if (src === 'paste') {
     const type = $('type').value;
     mark($('content'), 'contentErr', !$('content').value.trim() ? 'Paste some HTML, Markdown or a component first.'
-      : type === 'pdf' || APP_TYPES.has(type) || type === 'redirect' ? 'That type is not pasted. Switch to ' + (type === 'redirect' ? 'Short link' : 'Upload') + '.' : '');
+      : isBinary(type) || APP_TYPES.has(type) || type === 'redirect' ? 'That type is not pasted. Switch to ' + (type === 'redirect' ? 'Short link' : 'Upload') + '.' : '');
   } else mark($('target'), 'targetErr', badTarget($('target').value.trim()));
   if (fields.visibility === 'password') mark($('password'), 'passwordErr', fields.password ? '' : 'Set a password, or pick Private.');
   for (const id of ['slug', 'projectNew', 'expires', 'ogImage']) if (CHECKS[id]()) { checkField(id); wrong.push($(id)); }
@@ -400,6 +556,10 @@ $('newForm').addEventListener('submit', async (e) => {
     // A titled short link gets an address from its title, like a paste does.
     specs.push({ name: title || 'short link', kind: 'inline', type: 'redirect', content: $('target').value.trim(), fields: { ...fields, ...(title ? { title } : {}) }, slug: slug || (title ? slugify(title) : undefined), autoSlug: !slug && !!title, explicit });
   }
+  const draft = NEW.id;
+  keepNew();
+  changeDraft(draft, { sent: true });
+  for (const spec of specs) spec.draft = draft;
   NEW.sending = true;
   $('dNew').close();
   let failure;
@@ -407,17 +567,41 @@ $('newForm').addEventListener('submit', async (e) => {
   if (!failure) { NEW.draft = false; return; }
   // Nothing was published: the form comes back as it was.
   NEW.draft = true;
+  changeDraft(draft, { sent: false });
   if (!$('dDone').open || document.body.dataset.state !== 'app') return;
   $('dDone').close();
   const code = failure.data.code;
-  const taken = { name_taken: 'Another file has that address. Choose another.', artifact_in_trash: 'A file in Trash holds that address. Choose another, or restore it.', rename_unfinished: 'A change of this address has not finished. Try again in a minute.', record_damaged: 'The record at this address is damaged and has to be repaired in storage.' }[code];
+  const taken = { name_taken: 'Another file’s link already ends like that. Choose another.', artifact_in_trash: 'A file in Trash holds that address. Choose another, or restore it.', rename_unfinished: 'A change of this address has not finished. Try again in a minute.', record_damaged: 'The record at this address is damaged and has to be repaired in storage.' }[code];
   // A refusal of the file itself is said under the file, not at the foot of the form.
   const aboutFile = !taken && src === 'file' && specs.length === 1 && [400, 413, 415, 422].includes(failure.status);
+  const room = code === 'no_room_storage' && noRoomSays(failure, specs[0]);
   if (taken && !$('slug').disabled) { fieldError('slugErr', taken); offerVersion(); }
-  else if (aboutFile) fieldError('fileErr', sentence(publishWhy(failure)));
-  else $('newErr').textContent = publishWhy(failure);
+  else if (aboutFile) fieldError('fileErr', room ? room.text : sentence(publishWhy(failure)));
+  else $('newErr').textContent = room ? room.text : publishWhy(failure);
+  if (room?.way) {
+    // Right under the words that offer it.
+    $(aboutFile ? 'fileErr' : 'newErr').after($('roomWay'));
+    $('roomWay').hidden = false;
+  }
   openDlg($('dNew'), taken && !$('slug').disabled ? $('slug') : aboutFile ? $('fileIn') : $('newErr'));
 });
+
+// ---- a page that shows nothing ----
+// Said after publishing, and only of a page that surely shows nothing: no words, no script, style,
+// picture, drawing, frame or form, nothing but empty boxes. Any doubt says nothing.
+const BLANK_SAYS = 'This page looks empty. Open it before you share it.';
+const BLANK_BOXES = new Set(['div', 'span', 'p', 'main', 'section', 'article', 'header', 'footer', 'nav', 'aside', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'b', 'i', 'em', 'strong', 'small', 'br', 'wbr', 'template']);
+// Attributes that paint nothing without a style or a script.
+const BLANK_ATTRS = /^(id|class|lang|dir|role|title|aria-.*|data-.*)$/;
+function looksBlank(html) {
+  // A script or a style can draw anything, and is not looked into.
+  if (typeof html !== 'string' || html.length > 200000 || /<(script|style)\b|\sstyle\s*=|stylesheet/i.test(html)) return false;
+  const page = new DOMParser().parseFromString(html, 'text/html');
+  const plain = (el) => [...el.attributes].every((a) => BLANK_ATTRS.test(a.name));
+  if (page.querySelector('meta[http-equiv=refresh i]') || [...page.head.children].some((el) => !['TITLE', 'META', 'LINK', 'BASE'].includes(el.tagName))) return false;
+  return page.body.tagName === 'BODY' && !page.body.textContent.trim() && [page.documentElement, page.body].every(plain)
+    && [...page.body.querySelectorAll('*')].every((el) => BLANK_BOXES.has(el.localName) && plain(el));
+}
 
 function guessTitle(type, text) {
   let m = null;
@@ -429,10 +613,12 @@ function guessTitle(type, text) {
 function fileSpec(file, fields) {
   const ext = extOf(file.name);
   const type = TYPE_BY_EXT[ext];
+  if (pictureRefusal(file)) return { error: pictureRefusal(file) };
   // The dialog lists the formats right above, so they are not said twice.
   if (!type) return { error: '“' + file.name + '” cannot be published. Choose one of the formats above.' };
-  if (type === 'pdf' && file.size > PDF_MAX_BYTES) return { error: '“' + file.name + '” is ' + (file.size / 1048576).toFixed(1) + ' MB, over the 7 MB PDF limit.' };
+  if (file.size > typeMax(type)) return { error: '“' + file.name + '” is ' + (file.size / 1048576).toFixed(1) + ' MB, over the 7 MB ' + (type === 'pdf' ? 'PDF' : 'picture') + ' limit.' };
   const f = { ...fields };
+  const said = file.said;
   if (type === 'zip' || APP_TYPES.has(type)) delete f.frame;
   // nameTitle: the title is only the file name, so a heading inside the file may replace it.
   const nameTitle = !f.title;
@@ -440,7 +626,7 @@ function fileSpec(file, fields) {
   // page, the same way for every client.
   if (Object.hasOwn(DESKTOP_TYPES, type) || (!f.title && (type === 'jsx' || type === 'tsx'))) f.filename = file.name;
   else if (!f.title) f.title = prettyName(file.name);
-  return { name: file.name, kind: type === 'zip' ? 'zip' : APP_TYPES.has(type) ? 'app' : 'inline', type, file, fields: f, slug: slugify(file.name), autoSlug: true, nameTitle };
+  return { name: file.name, kind: type === 'zip' ? 'zip' : APP_TYPES.has(type) ? 'app' : 'inline', type, file, fields: f, slug: slugify(file.name), autoSlug: true, nameTitle, ...(said && { said }) };
 }
 function queryOf(slug, fields, type) {
   const q = new URLSearchParams();
@@ -449,25 +635,21 @@ function queryOf(slug, fields, type) {
   // Never the password: a URL lands in proxy and tunnel logs. See sendSpec.
   for (const k of ['title', 'project', 'visibility', 'expiresAt', 'description', 'ogImage', 'filename']) if (fields[k]) q.set(k, fields[k]);
   if (fields.tags && fields.tags.length) q.set('tags', fields.tags.join(','));
+  if (typeof fields.frame === 'boolean') q.set('frame', fields.frame);
   return q;
 }
-// The zip and app endpoints read their options from the query string, so a password file goes
-// up private and gets its password in a PATCH body straight after.
+// A zip, an app build, a pdf and a picture go up as they are, with their fields in the address.
+const goesRaw = (spec) => spec.kind !== 'inline' || isBinary(spec.type);
+// Their password goes in a header: an address lands in logs.
+const passwordHeader = (password) => ({ 'X-Artifact-Password': encodeURIComponent(password) });
 async function sendRaw(spec, slug, onProgress) {
-  const pw = spec.fields.visibility === 'password' ? spec.fields.password : '';
-  const fields = pw ? { ...spec.fields, visibility: 'private' } : spec.fields;
+  const { fields } = spec;
   // What follows the file itself. A try that got no answer does it once the file is found.
-  const after = async (r) => {
-    if (pw && r.data.slug) {
-      const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(r.data.slug), { visibility: 'password', password: pw });
-      if (!p.ok) r.warn = 'Published as Private: the password could not be set (' + errText(p) + '). Set it on the file’s page.';
-    }
-    await sendNotes(r, r.data.slug, spec.fields.releaseNotes);
-  };
-  const headers = sending(spec, slug, { after });
+  const after = (r) => sendNotes(r, r.data.slug, fields.releaseNotes);
+  const headers = { ...sending(spec, slug, { after }), ...(fields.visibility === 'password' && passwordHeader(fields.password)) };
   const r = spec.kind === 'zip'
     ? await upload('POST', '/api/artifacts/zip?' + queryOf(slug, fields), spec.file, 'application/zip', onProgress, headers)
-    : await upload('POST', '/api/artifacts/app?' + queryOf(slug, fields, spec.type), spec.file, 'application/octet-stream', onProgress, headers);
+    : await upload('POST', (spec.kind === 'app' ? '/api/artifacts/app?' : '/api/artifacts?') + queryOf(slug, fields, spec.type), spec.file, 'application/octet-stream', onProgress, headers);
   const said = heard(r);
   if (said.ok) await after(said);
   return said;
@@ -526,15 +708,15 @@ async function lookForUpload(spec) {
   return found;
 }
 async function sendSpec(spec, slug, onProgress) {
-  if (spec.kind === 'zip' || spec.kind === 'app') return sendRaw(spec, slug, onProgress);
+  if (goesRaw(spec)) return sendRaw(spec, slug, onProgress);
   const content = await contentOf(spec);
   const body = { content, type: spec.type, ...spec.fields };
   if (slug) body.slug = slug;
   return heard(await sendJson('POST', '/api/artifacts', body, onProgress, sending(spec, slug)));
 }
-// The text of a spec, read from its file once. A PDF travels as a data URL.
+// The text of a spec, read from its file once.
 async function contentOf(spec) {
-  if (spec.content === undefined) spec.content = spec.type === 'pdf' ? await readDataUrl(spec.file) : await spec.file.text();
+  if (spec.content === undefined) spec.content = await spec.file.text();
   return spec.content;
 }
 
@@ -574,7 +756,7 @@ async function sameContent(spec, a) {
     const res = await fetch('/api/artifacts/' + encodeURIComponent(a.slug) + '/source', { headers: csrfHeader(), credentials: 'same-origin' });
     if (!res.ok) return false;
     if (a.type === 'zip') { const list = zipList(await spec.file.arrayBuffer()); return !!list && zipList(await res.arrayBuffer()) === list; }
-    if (a.type === 'pdf' || APP_TYPES.has(a.type)) return sameBytes(await res.arrayBuffer(), await spec.file.arrayBuffer());
+    if (isBinary(a.type) || APP_TYPES.has(a.type)) return sameBytes(await res.arrayBuffer(), await spec.file.arrayBuffer());
     return (await res.text()) === (await contentOf(spec));
   } catch {
     return false;
@@ -639,27 +821,43 @@ async function replaceInstead(spec, slug, onProgress) {
     asked.installable = !!guard?.on();
     spec.update = asked;
   }
+  // New files leave the settings of a website alone, so what was chosen goes on its own. Private and
+  // a password go before the files, which are then never open to more people than chosen. The rest
+  // follows them, or the old files would be open to more.
+  const site = spec.kind === 'zip';
+  const access = vis ? { visibility: vis, ...(vis === 'password' && { password: f.password }) } : {};
+  const closes = site && !!vis && vis !== 'public';
+  const rest = site ? { ...meta, ...(!closes && access) } : {};
   const after = async (r) => {
-    if (spec.kind !== 'inline' && vis === 'password') {
-      const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), { visibility: 'password', password: f.password });
-      if (!p.ok) r.warn = 'Updated, but the password could not be set (' + errText(p) + '). Set it on the file’s page.';
+    if (Object.keys(rest).length) {
+      const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), rest);
+      if (!p.ok) r.warn = 'Updated, but what you set could not be saved (' + errText(p) + '). Set it on the file’s page.';
     }
     if (spec.kind === 'app') await sendNotes(r, slug, f.releaseNotes);
   };
   await loadData(true);
   const live = bySlug(slug);
   if (live && !untouched(live, asked)) return liveChanged(slug, !spec.tried);
+  if (closes) {
+    const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), access);
+    if (!p.ok) return p;
+  }
   const again = spec.tried;
   spec.tried = true;
   const headers = sending(spec, slug, { replacing: { was: asked.was, createdAt: asked.createdAt }, after });
   let r;
-  if (spec.kind !== 'inline') {
-    const q = queryOf(null, { ...meta, visibility: vis === 'password' ? 'private' : vis, ...(f.filename && { filename: f.filename }) }, spec.kind === 'app' ? spec.type : '');
-    if (meta.project === '') q.set('project', '');
-    if (asked.createdAt) q.set('createdAt', asked.createdAt);
-    const route = spec.kind === 'zip' ? '/zip' : '/app' + (asked.installable ? '/installable' : '');
-    r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + route + '?' + q, spec.file, spec.kind === 'zip' ? 'application/zip' : 'application/octet-stream', onProgress, headers);
+  if (goesRaw(spec)) {
+    const binary = isBinary(spec.type);
+    const q = queryOf(null, { ...(!site && { ...meta, visibility: vis }), ...(f.filename && { filename: f.filename }) }, site ? '' : spec.type);
+    if (!site && meta.project === '') q.set('project', '');
+    // A pdf and a picture name the version they go on top of; a zip and a build name the file.
+    if (binary && asked.revision !== undefined) q.set('expectedRevision', asked.revision);
+    else if (asked.createdAt) q.set('createdAt', asked.createdAt);
+    const route = spec.kind === 'zip' ? '/zip' : spec.kind === 'app' ? '/app' + (asked.installable ? '/installable' : '') : '';
+    r = await upload('PUT', '/api/artifacts/' + encodeURIComponent(slug) + route + '?' + q, spec.file, spec.kind === 'zip' ? 'application/zip' : 'application/octet-stream', onProgress,
+      { ...headers, ...(!site && vis === 'password' && passwordHeader(f.password)) });
     if (!r.ok && asked.installable && guardProblem(r)) r.data = { ...r.data, error: guardProblem(r) };
+    if (r.data.code === 'content_changed') return liveChanged(slug, !again);
   } else {
     const body = { content: await contentOf(spec), type: spec.type, ...meta };
     if (asked.revision !== undefined) body.expectedRevision = asked.revision;
@@ -681,7 +879,7 @@ async function liveFile(a) {
   box.dataset.links = copies;
   box.innerHTML = `<div class="shot">${pagePicture(a, 'Picture of ' + titleOf(a))}</div>
     <dl><dt>Project</dt><dd>${esc(a.project ? pathLabel(a.project) : 'No project')}</dd>
-    <dt>Who has it</dt><dd>${esc(who + (copies ? ', and ' + plural(copies, 'pinned copy', 'pinned copies') : ''))}</dd>
+    <dt>Who has it</dt><dd>${esc(who + (copies ? ', and ' + plural(copies, 'review link or saved copy', 'review links and saved copies') : ''))}</dd>
     <dt>Last changed</dt><dd>${esc(fmtFull(a.updatedAt))}</dd></dl>`;
   wirePreviews(box);
   return box;

@@ -6,11 +6,31 @@
 // ---------------------------------------------------------------------------------------------
 let SETUP = false;
 let ELSEWHERE = null; // { url } when another service signs people in
+// What was said or shown to one person is not left for the next: good news, messages, a new key.
+function forgetSaid() {
+  endCheer();
+  clearTimeout(announcing);
+  $('live').textContent = '';
+  for (const row of qsa('.toast:not(#toast), .sender-line', $('toasts'))) {
+    clearTimeout(row._timer);
+    row._finished = true;
+    row.remove();
+  }
+  // A delete that waited on its Undo was never sent, and cannot be now.
+  S.pendingDeletes.clear();
+  hideToast();
+  $('toastMsg').textContent = '';
+  globalThis.forgetShownKeys?.(); // no key was shown before connect.js came
+  hideTip();
+}
 function showLock(msg) {
+  globalThis.EARLY?.drop(); // read for a session that is over
+  document.documentElement.classList.remove('fonts-later');
   qsa('dialog[open]').forEach((d) => d.close());
   closeMenu(true);
-  hideToast();
   document.body.dataset.state = 'lock';
+  forgetSaid();
+  hideDrafts();
   $('lockRetry').hidden = true;
   $('lockForm').hidden = $('lockFoot').hidden = false;
   document.title = (SETUP ? 'Set up' : 'Sign in') + ' · ' + PRODUCT;
@@ -33,11 +53,19 @@ function showLock(msg) {
   $('lockPass').value = '';
   $('lockError').textContent = msg || '';
   // Another service signs people in here, so there is no password to ask for.
+  $('lockArt').hidden = !ELSEWHERE;
   if (ELSEWHERE) {
+    // The kiln is cold until somebody is in. The one button says where it goes.
+    if (!$('lockArt').firstChild) $('lockArt').innerHTML = kilnSvg('cold');
+    const host = ELSEWHERE.url ? new URL(ELSEWHERE.url, location.href).host : '';
     $('lockForm').hidden = $('lockFoot').hidden = true;
-    $('lockLink').hidden = !ELSEWHERE.url;
-    if (ELSEWHERE.url) $('lockLink').href = ELSEWHERE.url;
-    $('lockSub').textContent = (msg ? 'Your session ended. ' : '') + 'Open this dashboard from your account page.';
+    $('lockLink').hidden = !host;
+    if (host) {
+      $('lockLink').href = ELSEWHERE.url;
+      $('lockLink').textContent = 'Go to ' + host;
+    }
+    $('lockSub').textContent = (msg ? 'Your sign-in ended. ' : '') + (host ? 'Your account at ' + host + ' opens this dashboard' : 'Your account opens this dashboard') + (msg ? ' again.' : '.');
+    setTimeout(() => (ELSEWHERE.url ? $('lockLink') : $('lockTitle')).focus(), 30);
     return;
   }
   setTimeout(() => ($('lockUser').value ? $('lockPass') : $('lockUser')).focus(), 30);
@@ -54,7 +82,7 @@ guardSubmit($('lockForm'), async () => {
   const username = $('lockUser').value.trim(), password = $('lockPass').value;
   $('lockError').textContent = '';
   if (!username || !password) { $('lockError').textContent = 'Enter your username and password.'; shakeLock(); return (username ? $('lockPass') : $('lockUser')).focus(); }
-  if (SETUP && !/^[a-zA-Z0-9._-]{3,32}$/.test(username)) { $('lockError').textContent = 'Usernames are 3 to 32 letters, digits, dots, dashes or underscores.'; return $('lockUser').focus(); }
+  if (SETUP && !/^[a-zA-Z0-9._-]{3,32}$/.test(username)) { $('lockError').textContent = 'Usernames are 3 to 32 letters, numbers, dots, dashes or underscores.'; return $('lockUser').focus(); }
   if (SETUP && password.length < 8) { $('lockError').textContent = 'The password needs at least 8 characters.'; return $('lockPass').focus(); }
   let res = null, d = {};
   try {
@@ -69,6 +97,8 @@ guardSubmit($('lockForm'), async () => {
     return $('lockPass').focus();
   }
   CSRF = d.csrf || '';
+  // Someone else than before: what was waiting in this page is not theirs.
+  if (S.user !== (d.username || username)) forgetUploads();
   S.user = d.username || username;
   store.set('dk-user', S.user);
   SETUP = false;
@@ -89,11 +119,21 @@ async function showApp() {
   renderConnect.loaded = false;
   $('keyReveal').innerHTML = '';
   route(true);
+  // "Search or run" was pressed before the scripts were here: the box is open, with its letters.
+  if (globalThis.EARLY?.handOver()) { holdBack(); commands(); }
   await Promise.all([loadConfig(), loadData(), loadStart()]);
   if (S.route.name === 'file' && bySlug(S.route.slug)) remember(S.route.slug);
   renderAll();
+  laterFonts();
   arrive();
+  openOnlyAnswer();
   resumeRun();
+  offerDrafts();
+}
+// The cards are drawn: the fonts that waited for them may come (index.html, base.css).
+function laterFonts() {
+  if (!document.documentElement.classList.contains('fonts-later')) return;
+  requestAnimationFrame(() => setTimeout(() => { document.documentElement.classList.remove('fonts-later'); store.set('dk-fonts', '2'); }));
 }
 // Only an answer from the server says whether someone is signed in. Without one the person is told
 // that, never shown the sign-in form.
@@ -102,7 +142,7 @@ function showUnreachable(answered) {
   document.title = PRODUCT;
   $('lockTitle').textContent = 'Could not reach your dashboard';
   $('lockSub').textContent = answered ? 'The server answered with an error. Nothing was changed.' : NO_CONNECTION;
-  $('lockOwn').hidden = $('lockForm').hidden = $('lockLink').hidden = $('lockFoot').hidden = true;
+  $('lockArt').hidden = $('lockOwn').hidden = $('lockForm').hidden = $('lockLink').hidden = $('lockFoot').hidden = true;
   $('lockRetry').hidden = false;
   tryByItself();
 }
@@ -126,7 +166,9 @@ async function checkSession() {
   checking = true;
   let res = null, s = null;
   try {
-    res = await fetch('/api/auth/session', { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+    const ask = () => fetch('/api/auth/session', { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+    const early = globalThis.EARLY?.take('/api/auth/session'); // asked by the first lines of the page
+    res = await (early ? early.catch(ask) : ask());
     if (res.ok) s = await res.json();
   } catch {}
   checking = false;
@@ -140,7 +182,9 @@ async function checkSession() {
   // out: signing in hands one back.
   if (s.authenticated && CSRF) return showApp();
   SETUP = !!s.needsSetup;
-  showLock();
+  let note = '';
+  try { note = sessionStorage.getItem('dk-lock-note') || ''; sessionStorage.removeItem('dk-lock-note'); } catch {}
+  showLock(note);
 }
 async function tryAgain() {
   const done = busy($('lockRetry'), 'Trying…');

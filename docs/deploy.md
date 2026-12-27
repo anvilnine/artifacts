@@ -247,6 +247,7 @@ What to know before turning it on:
 | `HELP_URL` | no | unset | A link to help for the owner. Use a full HTTP or HTTPS address. |
 | `AGENT_DOCS` | no | `on` | `/llms.txt` and `/openapi.json` tell anyone how to use this server: its address, formats and upload limits. Set to `off` to serve neither. See [what a server says about itself](api.md#what-a-server-says-about-itself). |
 | `FEEDBACK_URL` | no | unset | Where to send feedback submitted by the owner. Use a full HTTP or HTTPS address without a username or password. With no address, the dashboard can direct feedback to GitHub. |
+| `EVENTS_URL` | no | unset | Where to send a `POST` when a client answers. Use a full HTTP or HTTPS address without a username or password. See [events](configuration.md#events). |
 | `BASE_URL` | recommended | `http://localhost:3000` | Public origin in returned URLs, with `http://` or `https://` in front; an `https://` value marks the session cookie `Secure` |
 | `CONTENT_URL` | no | unset | Serve artifacts from an address of their own, such as `https://files.example.net`. See [A separate address for artifacts](#a-separate-address-for-artifacts) |
 | `STORAGE_BACKEND` | no | `local` | Storage backend: `local`, `s3`, `git`, `postgres`, or `sqlite` |
@@ -254,6 +255,7 @@ What to know before turning it on:
 | `PORT` | no | `3000` | Listen port |
 | `STORAGE_LIMIT_MB`, `MAX_LIVE_FILES`, `UPLOAD_MAX_MB`, `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB`, `ALLOWED_TYPES`, `SERVICE_MODE` | no | unset | Limits for a server with a fixed amount of room. See [Limits](#limits) |
 | `TRUST_PROXY` | no | `none` | Client-IP source for rate limiting: `none` (socket address), `cloudflare` (`CF-Connecting-IP`), or `xff` (last hop of `X-Forwarded-For`). See the security note below. |
+| `MCP_OAUTH` | no | unset | Set to `1` to let Claude Code, Codex, Hermes Agent and T3 Code sign in on your dashboard in place of a key. `0` or unset is off. See [Sign-in for MCP clients](auth.md#sign-in-for-mcp-clients). |
 | `DEFAULT_VISIBILITY` | no | `private` | Visibility for a new artifact when the caller gives none: `private` or `public`. Ships `private` (opt in to public). |
 | `PRIVATE_NO_STORE` | no | unset | Set to `1` to keep browsers from storing private and password-protected artifacts. By default a browser can keep a copy and must check access with the server before using it again. |
 | `APP_MAX_MB` | no | `200` | Largest app build (`.apk`, `.aab`, `.ipa`) the upload routes accept, in MB. The file is held in memory while it is checked. A value that is not a number from 1 to 4096 uses 200. See [app builds](formats.md#app-builds-apk-aab-ipa). |
@@ -441,7 +443,7 @@ Every setting here is optional. Leave them all unset to keep the built-in limits
 | `MAX_LIVE_FILES` | Refuses a new file at this count. Disabled and expired files count, and so does a file whose stored record is damaged. Files in Trash do not, and restoring one needs a free place. |
 | `UPLOAD_MAX_MB` | Largest file. It can only lower the built-in limits: 10 MB for JSON, 50 MB for a zip, `APP_MAX_MB` for an app build. |
 | `ZIP_MAX_FILES`, `ZIP_MAX_UNPACKED_MB` | Lower the zip limits of 2,000 files and 100 MB unpacked. |
-| `ALLOWED_TYPES` | Formats this server accepts, separated by commas: `html`, `jsx`, `tsx`, `md`, `pdf`, `bpmn`, `redirect`, `zip`, `apk`, `aab`, `ipa`, `dmg`, `pkg`, `msix`, `deb`. |
+| `ALLOWED_TYPES` | Formats this server accepts, separated by commas: `html`, `jsx`, `tsx`, `md`, `pdf`, `image`, `bpmn`, `redirect`, `zip`, `apk`, `aab`, `ipa`, `dmg`, `pkg`, `msix`, `deb`. |
 | `SERVICE_MODE` | `active`, `no_uploads` (links stay up, uploads answer 403) or `closed` (links answer 404 too). A new pin, restoring an earlier version and a reader's answer count as uploads. Pins you already shared follow the links. Signing in, editing details, renaming, deleting, revoking a pin and restoring from Trash work in all three. The owner can [download every file](api.md#getting-your-files-back) in all three. |
 
 A refused upload answers 403 for a format or a paused server, 409 at the file limit and 413 when it is
@@ -665,12 +667,22 @@ the repository or the database with their own tools.
 ### Go back to an older version
 
 Stop the server and keep a copy of the whole storage with `auth.json`. Then start the older version on it: follow the steps above
-with, for example, `git checkout v1.9.2` in place of `git pull`.
-Files, links, keys, Trash and earlier versions still work there. Use it only to read until you upgrade again:
+with, for example, `git checkout v1.10.0` in place of `git pull`.
+Files, links, keys, Trash and earlier versions still work there. Use it only to read until you upgrade again. What does not work
+there works again after you update, unless a line below says otherwise.
+
+On **1.10.0 and older**:
+
+- Pictures are not known there. A link to one opens an empty page, and so does a review link of one. `artifacts source` cannot
+  download it, and **Download everything** leaves it out. An ended review link of a picture puts `Could not clean pins` in the log.
+- Access from [sign-in for MCP clients](auth.md#sign-in-for-mcp-clients) is refused with `401`. It stays in the list of keys. On
+  1.10.0 the log calls it a connected key for another address or scope. Leave it there if you will update again.
+
+On **1.9.2 and older**, also:
 
 - A ZIP site that an older version replaces counts as a file with no known size until you replace it again.
-- A React page that you published or changed on this version stays on "Opening" there. It opens again after the update. Older pages open.
-- Links to pinned copies answer 404 there, and you do not see the answers. Both are back after you update again.
+- A React page that you published or changed on a newer version stays on "Opening" there. Older pages open.
+- Links to pinned copies answer 404 there, and you do not see the answers.
 - An older version ignores pins and revision checks. A change that ends pins does not end them there.
   [Revoke them again](api.md#private-pins) after the upgrade.
 - 1.9.0 to 1.9.2 do not count pins and feedback toward `STORAGE_LIMIT_MB`. Versions before them ignore the limits, the
@@ -679,7 +691,8 @@ Files, links, keys, Trash and earlier versions still work there. Use it only to 
   names and build file names. Restoring such a build then uses the title of the file.
 - A logo or icon over 8,192 characters is not shown there. If you save any setting there, it is gone and you must upload it again.
 - A key from `artifacts connect` works there like any other, also after you change `BASE_URL`. Remove it on the Connect page.
-- Do not run two versions on one storage at the same time.
+
+Do not run two versions on one storage at the same time.
 
 ## Any Dockerfile PaaS
 

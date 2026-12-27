@@ -175,7 +175,7 @@ function draw(keep) {
   if (sections.waiting) waitTimer = setTimeout(() => { if (top() === v && dialog.open) draw(selected?.key); }, 100);
 }
 function drawRow(r, i) {
-  const row = node(`<div role="option" id="command-${i}" aria-selected="false"><span class="pal-ic">${ic(r.icon)}</span><span class="pal-tx"><span class="pal-name" dir="auto">${esc(r.label)}</span>${r.sub ? `<span class="pal-sub${r.which ? ' which' : ''}">${esc(r.sub)}</span>` : ''}</span></div>`);
+  const row = node(`<div role="option" id="command-${i}" aria-selected="false"><span class="pal-ic">${ic(r.icon)}</span><span class="pal-tx"><span class="pal-name" dir="auto">${esc(r.label)}</span>${r.sub ? `<span class="pal-sub${r.which ? ' which' : r.wraps ? ' wraps' : ''}">${esc(r.sub)}</span>` : ''}</span></div>`);
   if (r.meta) row.append(node(`<span class="pal-meta">${[r.meta].flat().map((m) => `<span>${esc(m)}</span>`).join('')}</span>`));
   row.classList.toggle('risky', !!r.danger);
   row.classList.toggle('current', !!r.current);
@@ -226,7 +226,20 @@ function run(r) {
   if (r.counts) used(r.key);
   if (r.stay) return r.run();
   dialog.close();
+  const from = location.hash;
   r.run();
+  if (location.hash !== from) landOnTitle();
+}
+// Another page is coming: the focus goes to its title, not back to the button that opened this.
+function landOnTitle() {
+  opener.delete(dialog);
+  // After the page is drawn. A file's page takes the focus itself, a list does not.
+  addEventListener('hashchange', () => {
+    const title = qs('#main .view:not([hidden]) h1');
+    if (!title || qs('dialog[open]') || $('main').contains(document.activeElement)) return;
+    title.tabIndex = -1;
+    title.focus({ preventScroll: true });
+  }, { once: true });
 }
 
 // ---- picking several files ----
@@ -256,7 +269,10 @@ picks.onclick = (e) => {
 // What the file page shows: the stored picture, the page itself for HTML and Markdown, else the
 // drawing of its type. Other text files show how they start.
 function preview(a, into, signal) {
-  into.innerHTML = pagePicture(a);
+  // A heavy picture with no small copy yet is not fetched for a search result.
+  into.innerHTML = a.type === 'image' && !hasPicture(a) ? liveBox(a, miniature(a)) : pagePicture(a);
+  // A picture lies on the panel itself, with no sheet around it.
+  into.parentElement.classList.toggle('whole', a.type === 'image' && hasPicture(a));
   wirePreviews(into);
   // A thumbnail is too small for words.
   if (a.preview || LIVE_TYPES.has(a.type) || !TEXT_TYPES.has(a.type) || a.disabled || expired(a) || into.clientHeight < 100) return;
@@ -324,7 +340,7 @@ function drawFoot() {
 }
 
 // ---- keys ----
-input.addEventListener('input', () => { nav = false; peek = false; draw(); });
+input.addEventListener('input', () => { holdPreviews(); nav = false; peek = false; draw(); });
 main.addEventListener('keydown', (e) => {
   if (e.isComposing || !stack.length || top().body || ![input, heading, list].includes(e.target)) return;
   const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
@@ -536,14 +552,14 @@ function commands() {
     { key: 'cmd:project', label: 'New project', icon: 'folder-plus', run: () => newProject(currentProject()), words: 'create folder' },
     offers('redirect') && adds(link('cmd:short', 'New short link', 'link', () => shortLinkView(''), { words: 'redirect address url create' })),
     link('cmd:setup', 'Connect a tool', 'plug', setupView, { words: 'agent mcp codex cursor claude code opencode t3 terminal cli ci set up config snippet' }),
-    { key: 'cmd:code', label: 'Enter a code from your terminal', icon: 'code', run: () => window.open('/connect', '_blank', 'noopener'), words: 'approve allow connect device' },
+    { key: 'cmd:code', label: 'Connect your terminal', icon: 'code', run: () => window.open('/connect', '_blank', 'noopener'), words: 'approve allow connect device' },
     { key: 'cmd:new-key', label: 'New key', icon: 'key', stay: true, deeper: true, run: openCommandKey, words: 'create token api key' },
     link('cmd:keys', 'Manage keys', 'key', keysView, { words: 'api tokens turn off remove' }),
     link('cmd:trash', 'Find in Trash', 'trash', trashView, { words: 'deleted restore recover undelete' }),
     { key: 'cmd:signout', label: 'Sign out', icon: 'logout', run: () => signOutHere(), words: 'log out leave' },
     { key: 'cmd:help', label: 'Help and feedback', icon: 'help', run: () => openHelp(), words: 'support bug idea question guides shortcuts getting started' },
     { key: 'cmd:theme', label: isDark() ? 'Switch to light theme' : 'Switch to dark theme', icon: isDark() ? 'sun' : 'moon', run: toggleTheme, words: 'appearance colours dark light' },
-    cfg.hosted && cfg.accountUrl && { key: 'cmd:plan', label: 'Plan and billing', icon: 'open', run: () => window.open(cfg.accountUrl, '_blank', 'noopener'), words: 'account upgrade subscription invoice' },
+    cfg.hosted && cfg.accountUrl && { key: 'cmd:plan', label: 'Your account', icon: 'open', run: () => window.open(cfg.accountUrl, '_blank', 'noopener'), words: 'billing plan upgrade subscription invoice' },
     isDesk(S.route) && S.route.name !== 'library' && S.tabs.get(locKey(S.route)) && { key: 'cmd:tab', label: 'Tab menu', icon: 'pin', run: () => tabActions($('tabMenu'), locKey(S.route)) },
   ];
   return list.filter(Boolean).map((c) => ({ counts: true, ...c }));
@@ -614,7 +630,7 @@ function rootRows(text, words) {
   const exact = (a) => foldText(a.slug) === fold || foldText(a.title) === fold;
   // "copy link plan" asks for the link by name, so those files come before anything else.
   const wanted = !found.named.some(exact) && /^copy link (.+)/.exec(fold);
-  if (wanted) sections.push({ title: 'Copy link', items: searchArtifacts(S.items, wanted[1]).slice(0, 8).map((a) => ({ ...fileRow(a), key: 'copy:' + a.slug, icon: 'copy', verb: copyWords(canonicalLink(a)), run: () => copyLink(a) })) });
+  if (wanted) sections.push({ title: 'Copy link', items: searchArtifacts(S.items, wanted[1]).slice(0, 8).map((a) => ({ ...fileRow(a), key: 'copy:' + a.slug, icon: 'copy', verb: liveWords(a), run: () => copyLink(a) })) });
   const files = [];
   const group = (title, items) => files.push({ title, items: items.slice(0, MAX_ROWS + 1).map(fileRow) });
   if (found.understood.length) { group(found.filters.length > query.explicit.length ? 'Files with these words' : 'Files', found.named); group('Files that fit', found.understood); }
@@ -710,7 +726,7 @@ function keepCopy(a) {
 }
 function fileView(a, message) {
   const slug = a.slug;
-  return {
+  const view = {
     name: 'actions', title: labelOf(a), about: slug, label: 'Actions for ' + labelOf(a), placeholder: 'Search actions', note: message,
     rows(text, words) {
       const f = bySlug(slug);
@@ -719,11 +735,11 @@ function fileView(a, message) {
       const group = (title, items) => ({ title, items: matching(words, items.filter(Boolean)) });
       return [
         group('Share', [
-          !off && { key: 'copy', label: copyWords(canonicalLink(f)), icon: 'copy', run: () => copyLink(f) },
+          !off && { key: 'copy', label: liveWords(f), sub: canAsk(f) ? liveSays(f) : '', wraps: true, icon: 'copy', run: () => copyLink(f) },
+          !off && !!navigator.share && { key: 'share', label: shareWords(f) + '…', icon: 'share', run: () => shareFile(f) },
           !off && link('as', 'Copy as', 'code', () => copyView(f), { words: 'markdown html iframe embed qr code direct download link' }),
-          !off && !!navigator.share && { key: 'share', label: 'Share…', icon: 'share', run: () => shareFile(f) },
-          canAsk(f) && { key: 'ask', label: 'Ask for an answer', icon: 'note', words: 'pinned copy give version reviewer client review', run: () => askForAnswer(f) },
-          canPin(f) && { key: 'pin-copy', label: 'Pin this version', icon: 'pin', words: 'pinned copy keep a copy for review', run: () => keepCopy(f) },
+          canAsk(f) && { key: 'ask', label: REVIEW_WORDS, sub: reviewLine(f), wraps: true, icon: 'note', words: 'ask for an answer pinned copy saved give version reviewer client review', run: () => askForAnswer(f) },
+          canPin(f) && { key: 'pin-copy', label: 'Save a copy of this version', icon: 'pin', words: 'pinned copy keep a copy for review', run: () => keepCopy(f) },
           !!f.feedbackCount && { key: 'notes', label: 'Read ' + count(f.feedbackCount, 'answer'), icon: 'note', words: 'feedback answers review notes', run: () => readNotes(f) },
         ]),
         group('Open', [
@@ -753,6 +769,9 @@ function fileView(a, message) {
       ];
     },
   };
+  // The review link's date comes with the file's links, and the row is drawn again when it differs.
+  if (canAsk(a)) lookReviewEnds(a, () => { if (dialog.open && top() === view) draw(selected?.key); });
+  return view;
 }
 function manyView(files) {
   return {
@@ -835,7 +854,7 @@ function moveView(files) {
 }
 const tagView = (files) => form({
   title: 'Tag ' + namesOf(files), ok: 'Add tag', about: files.length === 1 ? files[0].slug : null, focus: 'tag',
-  fields: [{ name: 'tag', label: 'Tag', mono: true, list: [...new Set(S.items.flatMap((a) => a.tags || []))].sort(), hint: 'Lowercase letters, digits and dashes. Other tags stay.' }],
+  fields: [{ name: 'tag', label: 'Tag', mono: true, list: [...new Set(S.items.flatMap((a) => a.tags || []))].sort(), hint: 'Lowercase letters, numbers and dashes. Other tags stay.' }],
   async submit({ tag }) {
     const t = cleanTag(tag);
     if (!t) return 'Type a tag first.';
@@ -855,13 +874,14 @@ function accessView(files) {
     rows: (text, words) => [{ title: '', items: matching(words, [
       option('private', 'Private', 'lock', 'Only people you send a private link to', async () => {
         if (same('private')) return pop();
-        const body = now.includes('password') ? 'The address and password you sent stop working. Send those people a private link instead.'
-          : 'The plain address stops opening. Send a private link to the people who need ' + (one ? 'it' : 'them') + '.';
+        const still = ' ' + MAY_STILL(one ? 'the file' : 'one');
+        const body = now.includes('password') ? 'The address and password you sent will stop opening ' + (one ? 'the file' : 'the files') + '.' + still + ' Send those people a private link instead.'
+          : 'The plain address will stop opening.' + still + ' Send a private link to the people who need ' + (one ? 'it' : 'them') + '.';
         if (await askFirst({ title: 'Make ' + namesOf(files) + ' private?', body, ok: 'Make private', files })) set('private');
       }),
       option('password', 'Password', 'key', 'Anyone with the address and the password', async () => {
         const { pins, missed } = await withPins(files);
-        const pinned = pinsSkipPassword(missed ? null : pins.length);
+        const pinned = pinsSkipPassword(missed ? null : pins);
         const sent = now.includes('private') ? 'Anyone with the address and this password can open ' + (one ? 'it' : 'them') + '. Until now a private link was needed.' : same('password') ? 'The old password stops working.' : pinned ? '' : 'Links you already sent ask for this password.';
         push(form({
           title: 'Password for ' + namesOf(files), ok: 'Protect', focus: 'password', intro: [sent, pinned].filter(Boolean).join(' '),
@@ -923,7 +943,7 @@ async function askUnlessPinned(files, question) {
 }
 async function turnFilesOff(files) {
   const on = files.filter((a) => !a.disabled), one = on.length === 1;
-  if (await askUnlessPinned(on, { title: 'Turn off ' + namesOf(on) + '?', body: (one ? 'Its link shows' : 'Their links show') + ' nothing until you turn ' + (one ? 'it' : 'them') + ' on. Nothing is deleted.', ok: 'Turn off', files: on })) await finish(turnOff(fresh(on)));
+  if (await askUnlessPinned(on, { title: 'Turn off ' + namesOf(on) + '?', body: (one ? 'Its link will' : 'Their links will') + ' not open until you turn ' + (one ? 'it' : 'them') + ' on. ' + MAY_STILL(one ? 'the file' : 'one') + ' Nothing is deleted.', ok: 'Turn off', files: on })) await finish(turnOff(fresh(on)));
 }
 async function turnFilesOn(files) {
   const off = files.filter((a) => a.disabled), a = off[0];
@@ -936,7 +956,7 @@ async function newLink(a) {
   const still = guard();
   const { pins } = await withPins([a]);
   if (!still()) return;
-  const body = 'These stop working now: every link you have sent, and every browser that already opened one.'
+  const body = 'Old links will stop opening. ' + MAY_STILL()
     + (pins.length ? ' This also ends ' + pinsCalled(pins) + ' for good.' : '')
     + (a.visibility === 'password' ? ' The address and the password stay.' : ' The file stays, and you get a new link to send.');
   if (!await askFirst({ title: 'Change the link of ' + nameOf(a) + '?', body, ok: 'Change link' })) return;
@@ -950,13 +970,13 @@ async function newLink(a) {
   renderAll();
   const now = bySlug(a.slug) || a;
   delete now.rotateToken;
-  const said = 'The link is new and the old ones are dead. ' + copyWords(canonicalLink(now)) + ' gives you the new one.';
+  const said = 'The link is new and the old ones no longer open. ' + liveWords(now) + ' gives you the new one.';
   if (after()) replace(fileView(now, said));
   else toast(said);
 }
 async function trashThem(files) {
   const one = files.length === 1;
-  const body = (one ? 'Its link stops' : 'Their links stop') + ' working now. Trash keeps ' + (one ? 'it' : 'them') + ' for 30 days.'
+  const body = (one ? 'Its link stops' : 'Their links stop') + ' opening. ' + MAY_STILL(one ? 'the file' : 'one') + ' Trash keeps ' + (one ? 'it' : 'them') + ' for 30 days.'
     + (files.some((a) => a.visibility === 'private') ? ' Undo within 10 minutes keeps the private links you sent. After that they stay dead.' : '')
     + (files.some((a) => S.detailDirty && S.route.slug === a.slug) ? ' Your unsaved changes on its page are lost.' : '');
   if (!await askUnlessPinned(files, { title: 'Move ' + namesOf(files) + ' to Trash?', body, ok: 'Move to Trash', files })) return;
@@ -969,7 +989,7 @@ const linkOf = async (a) => (a.visibility === 'private' ? mintLink(a) : canonica
 const canDownloadDirect = (a) => a.type !== 'zip' && a.type !== 'redirect';
 async function directLink(a) {
   const u = new URL(await linkOf(a));
-  u.pathname = new URL(S.baseUrl).pathname.replace(/\/+$/, '') + '/a/' + a.slug + (a.type === 'pdf' ? '/file.pdf' : '/source');
+  u.pathname = new URL(S.baseUrl).pathname.replace(/\/+$/, '') + '/a/' + a.slug + (a.type === 'pdf' ? '/file.pdf' : a.type === 'image' && a.image ? '/file.' + a.image.kind : '/source');
   u.searchParams.set('download', '1');
   return u.href;
 }
@@ -991,7 +1011,7 @@ function copyView(a) {
     name: 'copy', title: 'Copy ' + nameOf(a), placeholder: 'Search formats', about: a.slug,
     note: [linksEndWords(a), here && reachText(here)].filter(Boolean).join(' '),
     rows: (text, words) => [{ title: '', items: matching(words, [
-      { key: 'link', label: 'Link', icon: 'link', run: () => copyLink(a) },
+      { key: 'link', label: canAsk(a) ? 'Live link' : 'Link', sub: canAsk(a) ? LIVE_SAYS : '', icon: 'link', run: () => copyLink(a) },
       { key: 'markdown', label: 'Markdown', sub: '[title](link)', icon: 'markdown', run: as('markdown', 'Markdown link copied.') },
       { key: 'html', label: 'HTML', sub: '<a href="link">title</a>', icon: 'code', run: as('html', 'HTML link copied.') },
       { key: 'iframe', label: 'Embed', sub: '<iframe src="link">', icon: 'image', meta: open ? '' : 'Needs a public file', words: 'iframe', run: () => copy(copyAs('iframe', { title, embed: canonicalLink(a) + '?raw=1' }), open ? 'Embed code copied.' : 'Copied. Other sites cannot show this file until it is public.') },
@@ -1079,7 +1099,9 @@ async function restore(a, v, c) {
     return toast(message, { error: true });
   }
   await refresh();
-  toast('The version from ' + when + ' is back, at the same link.');
+  const back = 'The version from ' + when + ' is back, at the same link.';
+  if (r.data.note && bySlug(a.slug)?.alt) readyToast(back + ' ' + r.data.note, ALT_TOAST, () => openAlt(a.slug));
+  else toast([back, r.data.note].filter(Boolean).join(' '));
   if (still()) home();
 }
 
@@ -1105,7 +1127,7 @@ function trashedView(a) {
       const keep = undoMinutes(a) > 0;
       // A late restore does not bring private links back, so it does not promise the same people.
       const body = !keep && a.visibility === 'private' ? 'The file returns to its old address. Send a new private link to anyone who needs it.'
-        : 'It returns to the same address, for the same people as before.' + (keep ? ' The links you sent and its pinned copies work again.' : '');
+        : 'It returns to the same address, for the same people as before.' + (keep ? ' The links you sent, review links and saved copies work again.' : '');
       if (await askFirst({ title: 'Restore ' + nameOf(a) + '?', body, ok: keep ? 'Undo' : 'Restore' })) after(restoreFiles([a], keep));
     } },
     { key: 'download', label: 'Download', icon: 'download', stay: true, run: async () => {
@@ -1121,7 +1143,7 @@ function trashedView(a) {
 // ---- keys ----
 function keysView() {
   return {
-    name: 'keys', title: 'Keys', placeholder: 'Search keys', load: keyList, empty: 'No keys yet. A key lets one tool publish here without your password.',
+    name: 'keys', title: 'Keys', placeholder: 'Search keys', load: keyList, empty: 'No keys yet. ' + keySays(),
     rows(text, words) {
       return [{ title: '', items: (this.data?.rows || []).filter((k) => !CON.removing.has(k.id)).map(keyRow).filter((r) => has(words, r.label, r.sub)) },
         { title: '', items: matching(words, [{ key: 'new-key', label: 'New key', icon: 'plus', stay: true, words: 'create token', run: openCommandKey }]) }];
@@ -1216,13 +1238,13 @@ async function send(specs) {
   const urlOf = (j) => shareUrlFor(bySlug(j.slug) || { slug: j.slug, type: j.spec.type, visibility: j.spec.fields.visibility }, j.url);
   const links = Promise.resolve(run).then(() => { if (!done().length) throw new Error('nothing published'); return done().map(urlOf).join('\n'); });
   // Asked for inside the press, so the browser still lets the link be copied when it arrives.
-  const copied = joined ? null : copyText(links);
+  const copied = joined ? null : copyText(links, true);
   if (!copied) links.catch(() => {});
   const failure = await run;
   if (failure) {
     if ($('dDone').open) $('dDone').close();
     if (failure.cancelled) return 'Not published.';
-    return failure.data.code === 'name_taken' ? 'Another file has that address.' : 'Not published. ' + errText(failure, 'The server did not answer');
+    return failure.data.code === 'name_taken' ? 'Another file’s link already ends like that.' : 'Not published. ' + errText(failure, 'The server did not answer');
   }
   // The result stays; this closes under it, and focus later goes where it came from.
   const stayed = still();
@@ -1247,6 +1269,7 @@ async function send(specs) {
 function publish({ files, text }) {
   const blocked = publishBlock();
   if (blocked) return toast(blocked, { error: true });
+  if (files?.some(needsJpeg)) return void readyPictures(files).then((ready) => publish({ files: ready, text }));
   let chosen = files;
   const kind = () => detectType(text || '') || 'md';
   const wrap = node('<div class="pal-src"><div class="pal-files"></div><label class="btn sm"><input class="sr" type="file" multiple><span></span></label></div>');
@@ -1256,21 +1279,31 @@ function publish({ files, text }) {
     qs('.pal-files', wrap).innerHTML = (chosen || []).map((f) => `<p>${ic('files')}<b>${esc(f.name)}</b><span>${f.size > 1048576 ? (f.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1024)) + ' KB'}</span></p>`).join('');
     qs('label span', wrap).textContent = chosen ? 'Choose others' : 'Choose files';
   };
-  picker.onchange = () => { if (picker.files.length) { chosen = [...picker.files]; drawFiles(); picker.form.dispatchEvent(new Event('input')); } };
+  picker.onchange = async () => { if (picker.files.length) { chosen = await readyPictures([...picker.files]); drawFiles(); picker.form?.dispatchEvent(new Event('input')); } };
   drawFiles();
   const byText = () => !chosen;
-  push(form({
+  // Text typed here is kept as it is in the New file form (drafts.js), and goes when this is closed.
+  const draft = newDraftId();
+  const keep = (v) => {
+    if (document.body.dataset.state !== 'app') return;
+    if (!chosen && v.text.trim()) keepDraft(draft, { kind: 'new', src: 'paste', type: detectType(v.text) || 'md', content: v.text, title: v.title.trim(), project: v.project, vis: v.visibility });
+    else dropDraft(draft);
+  };
+  const view = form({
     name: 'publish', title: files ? 'Publish ' + (files.length === 1 ? files[0].name : count(files.length, 'file')) : 'New file', ok: 'Publish and copy link', focus: files || text ? 'submit' : 'text',
     fields: [
       { node: wrap },
-      { name: 'text', label: 'Or paste text', type: 'textarea', value: text || '', placeholder: 'Markdown, HTML or a React component', when: byText, live: (v) => v.text.trim() ? 'Looks like ' + (TYPES[detectType(v.text) || 'md']) + '.' : '' },
+      { name: 'text', label: 'Or paste text', type: 'textarea', value: text || '', placeholder: 'Markdown, HTML or a React component', when: byText, live: (v) => {
+        keep(v);
+        return UNKEPT.has(draft) ? unkeptSays(v.text) : v.text.trim() ? 'Looks like ' + (TYPES[detectType(v.text) || 'md']) + '.' : '';
+      } },
       { name: 'title', label: 'Title (optional)', max: 200, placeholder: (text && guessTitle(kind(), text)) || 'Taken from the file', when: () => byText() || chosen.length === 1 },
       { name: 'project', label: 'Project', type: 'select', value: currentProject(), options: [['', 'No project'], ...allPaths().map((p) => [p, projectName(p)])], live: (v) => widens([v], v.project) },
       { name: 'visibility', label: 'Who can open it', type: 'seg', value: 'private', options: [['private', 'Private', 'lock'], ['password', 'Password', 'key'], ['public', 'Public', 'globe']] },
       { name: 'password', label: 'Password', type: 'password', when: (v) => v.visibility === 'password' },
     ],
     // Tags, an end date, an address of its own: the New file dialog, with what is here already.
-    extra: { label: 'More options', run: (v) => { dialog.close(); openNew({ files: chosen, text: chosen ? undefined : v.text || undefined, project: v.project }); } },
+    extra: { label: 'More options', run: (v) => { dropDraft(draft); dialog.close(); openNew({ files: chosen, text: chosen ? undefined : v.text || undefined, project: v.project }); } },
     async submit(v, touched) {
       if (!chosen && !v.text.trim()) return 'Paste something or choose a file first.';
       if (v.visibility === 'password' && !v.password) return 'Set a password first.';
@@ -1293,11 +1326,14 @@ function publish({ files, text }) {
           if (why) return why;
         }
         const name = title || (type === 'redirect' ? '' : guessTitle(type, content));
-        specs.push({ name: name || 'pasted ' + (TYPES[type] || type), kind: 'inline', type, content: type === 'redirect' ? content.trim() : content, fields: { ...fields, ...(name ? { title: name } : {}) }, slug: name ? slugify(name) : undefined, autoSlug: !!name, explicit });
+        specs.push({ draft, name: name || 'pasted ' + (TYPES[type] || type), kind: 'inline', type, content: type === 'redirect' ? content.trim() : content, fields: { ...fields, ...(name ? { title: name } : {}) }, slug: name ? slugify(name) : undefined, autoSlug: !!name, explicit });
       }
       return send(specs);
     },
-  }));
+  });
+  // Closed by the person. A session that ended closes it too, and keeps the text.
+  view.onleave = () => { if (document.body.dataset.state === 'app' && !inRun(draft)) dropDraft(draft); };
+  push(view);
 }
 function shortLinkView(url) {
   let suggested = '';
@@ -1312,8 +1348,8 @@ function shortLinkView(url) {
     async submit(v) {
       const target = v.target.trim(), slug = v.address.trim(), bad = badTarget(target);
       if (bad) return bad;
-      if (slug && !SLUG_RE.test(slug)) return 'Use 3 to 64 lowercase letters, digits and dashes.';
-      if (slug && bySlug(slug)) return 'Another file has that address.';
+      if (slug && !SLUG_RE.test(slug)) return 'Use 3 to 64 lowercase letters, numbers and dashes.';
+      if (slug && bySlug(slug)) return 'Another file’s link already ends like that.';
       return send([{ name: slug || 'short link', kind: 'inline', type: 'redirect', content: target, fields: { project: currentProject(), visibility: v.visibility }, slug: slug || undefined, autoSlug: false, explicit: {} }]);
     },
   });

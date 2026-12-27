@@ -8,6 +8,8 @@
 // were taken from. Check that page before changing one.
 // ---------------------------------------------------------------------------------------------
 // The name the tool will list this server under: the product name where it can be one.
+// A hosted owner has no password here: they sign in somewhere else.
+const keySays = () => (S.cfg && S.cfg.hosted ? 'A key lets one tool publish here. You can turn it off any time.' : 'A key lets one tool publish here without your password.');
 const mcpName = () => {
   const name = PRODUCT.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
   return /^[a-z]/.test(name) ? name : 'dropkiln';
@@ -718,7 +720,7 @@ function renderKeys() {
   let html;
   if (CON.keysError && !shown.length) html = '<button class="btn sm" type="button" data-kretry>Try again</button>';
   else if (CON.keys === null) html = '<p class="hint">Loading your keys…</p><div class="kskel" aria-hidden="true"></div>';
-  else if (!shown.length) html = `<div class="con-none"><p><b>No keys yet</b></p><p>A key lets one tool publish here without your password.</p><button class="btn sm" type="button" data-kfirst>${ic('key')}Make a key</button></div>`;
+  else if (!shown.length) html = `<div class="con-none"><p><b>No keys yet</b></p><p>${keySays()}</p><button class="btn sm" type="button" data-kfirst>${ic('key')}Make a key</button></div>`;
   else html = '<ul class="klist">' + shown.map(keyRow).join('') + '</ul>';
   // Left alone when nothing changed, so focus and a pressed button survive a check.
   if (html === CON.listSig) return;
@@ -869,6 +871,7 @@ function watchLeaving() {
   onConnect = here;
 }
 new MutationObserver(watchLeaving).observe($('vConnect'), { attributes: true, attributeFilter: ['hidden'] });
+watchLeaving(); // this file can arrive with Connect already on screen
 new MutationObserver(() => {
   if (document.body.dataset.state === 'app') return watchLeaving();
   // Signed out: a key made from search on any other screen goes too.
@@ -922,12 +925,6 @@ function openCommandKey() {
   resetQuickKey();
   qs('.kend', quickKeyForm).open = true;
   qs('[data-name]', quickKeyForm).select();
-}
-function backToCommands() {
-  $('commandKey').hidden = true;
-  $('commandSearch').hidden = false;
-  $('dCommands').setAttribute('aria-label', 'Search or run');
-  $('commandQuery').focus();
 }
 $('commandBack').onclick = backToCommands;
 $('dCommands').addEventListener('cancel', (e) => {

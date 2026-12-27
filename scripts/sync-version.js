@@ -38,6 +38,18 @@ for (const name of targets) {
   console.log(`synced ${name} to ${version}`);
 }
 
+const apiDoc = 'docs/api.md';
+const apiPath = path.join(root, apiDoc);
+const before = readFileSync(apiPath, 'utf8');
+const exampleVersion = /("events": false,\n  "version": ")[^"]+(")/;
+if (!exampleVersion.test(before)) throw new Error(`${apiDoc} has no config example version to sync`);
+const after = before.replace(exampleVersion, (_match, start, end) => `${start}${version}${end}`);
+if (after !== before) {
+  writeFileSync(apiPath, after);
+  staged.push(apiDoc);
+  console.log(`synced ${apiDoc} to ${version}`);
+}
+
 // npm sets this to an empty string when `--no-git-tag-version` is passed and leaves it
 // unset otherwise. No commit is coming in that case, so leave the index alone.
 const willCommit = process.env.npm_config_git_tag_version !== '';

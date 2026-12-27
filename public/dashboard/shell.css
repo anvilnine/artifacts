@@ -6,8 +6,18 @@ body[data-state=lock] #lock { display: grid; }
 .lock-brand { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s6); font: var(--t-dialog); font-stretch: 88%; letter-spacing: -.02em; min-width: 0; }
 .lock-brand .wm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #lockCard h1 { margin-bottom: var(--s2); }
+/* Signing in happens somewhere else: the kiln, unlit, says which door this is. */
+#lockArt { display: flex; justify-content: center; margin-bottom: var(--s5); }
+#lockArt .kiln { width: 144px; height: 144px; border-radius: var(--r-panel) var(--r-panel) 0 0; }
+.kiln.cold .fire { display: none; }
+#lockArt:not([hidden]) ~ :is(h1, .sub) { text-align: center; }
+#lockLink { overflow-wrap: anywhere; text-align: center; }
+/* On a phone on its side the drawing gives the button its room. */
+@media (max-height: 500px) { #lockArt { margin-bottom: var(--s3); } #lockArt .kiln { width: 112px; height: 112px; } .lock-brand { margin-bottom: var(--s3); } }
 #lockCard .sub { color: var(--muted); margin-bottom: var(--s5); }
 #lockCard .own { margin: calc(var(--s2) * -1) 0 var(--s4); padding: var(--s2) var(--s3); border-radius: var(--r-ctl); background: var(--warn-bg); color: var(--ink); font: var(--t-small); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 45%, transparent); }
+.lock-draft { margin-bottom: var(--s4); padding: var(--s3); border-radius: var(--r-ctl); background: var(--tint); font: var(--t-body); }
+.lock-draft .btn { margin-top: var(--s3); background: var(--paper); }
 .lock-foot { margin-top: var(--s4); text-align: center; color: var(--muted); font: var(--t-small); }
 .shake { animation: shake var(--slow); }
 @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
@@ -22,6 +32,8 @@ body[data-state=boot][data-boot=connect] #vConnect, body[data-state=boot][data-b
 body[data-state=boot] :is(#vConnect, #vSettings, #vTrash) > :not(.page-head) { display: none; }
 body[data-boot=connect] .arriving, body[data-boot=settings] .arriving, body[data-boot=trash] .arriving { display: none !important; }
 body[data-state=boot][data-frame=lock] #lock { display: grid; }
+/* Connect's own code and styles come when somebody goes there. */
+#vConnect:not([data-ready]) > .con { display: none; }
 body[data-state=boot] :is(#lockTitle, #lockSub, #lockForm, #lockFoot) { visibility: hidden; }
 #lockCard > .lift-in { position: relative; }
 .lock-wait { display: none; position: absolute; left: var(--s6); right: var(--s6); top: calc(var(--s8) * 2); }
@@ -158,6 +170,8 @@ main { flex: 1; min-width: 0; width: 100%; max-width: var(--main-max); margin: 0
   .rail { display: none; }
   .topbar { display: flex; align-items: center; gap: var(--s1); position: sticky; top: 0; z-index: 25; height: var(--topbar); padding: 0 var(--s2) 0 var(--s4); background: color-mix(in srgb, var(--wall) 92%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
   .topbar .brand { flex: 1; padding: 0; }
+  /* What takes the focus stays clear of both bars, also where big letters leave little between them. */
+  html { scroll-padding: calc(var(--topbar) + var(--s2)) 0 calc(var(--bnav) + var(--s7) + env(safe-area-inset-bottom)); }
   /* What a press jumps to lands below the top bar, not under it. */
   main :is(h2[tabindex="-1"], h3[tabindex="-1"], #freshResult, .set-sec .panel) { scroll-margin-top: calc(var(--topbar) + var(--s3)); }
   main { padding: var(--s4) var(--s4) calc(var(--bnav) + var(--s8) + env(safe-area-inset-bottom)); }

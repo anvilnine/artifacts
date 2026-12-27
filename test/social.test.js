@@ -8,6 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  chatPicture,
   parseDescription,
   parseOgImage,
   previewReach,
@@ -134,3 +135,38 @@ test('a redirect never carries a preview, framed or not', () => {
   }
 });
 
+
+// A public picture stands for itself in a chat. Anything else keeps the preview it had.
+test('only a public, live picture shows itself where its link is pasted', () => {
+  const picture = { slug: 'poster', type: 'image', title: 'Poster', image: { kind: 'jpg', bytes: 90_000, width: 800, height: 600 } };
+  const copy = { type: 'image/jpeg', size: 40_000, source: 'auto', width: 960, height: 720, updatedAt: '2026-12-26T00:00:00.000Z' };
+  const heavy = { ...picture, image: { ...picture.image, bytes: 4_000_000, width: 4000, height: 3000 } };
+  const shown = (meta) => {
+    const found = chatPicture(meta);
+    return found && [found.path.split('?')[0], found.width, found.height];
+  };
+  const page = '/a/poster/file.jpg';
+
+  assert.deepEqual(shown(picture), [page, 800, 600]);
+  assert.deepEqual(shown({ ...picture, image: { ...picture.image, turned: true } }), [page, 600, 800]);
+  assert.deepEqual(shown({ ...heavy, preview: copy }), ['/a/poster/card.jpg', 960, 720]);
+  // Too heavy and no copy, or only one that will not do: nothing.
+  assert.equal(shown(heavy), null);
+  assert.equal(shown({ ...heavy, preview: { ...copy, source: 'upload' } }), null);
+  assert.equal(shown({ ...heavy, preview: { ...copy, width: 1600 } }), null);
+  assert.equal(shown({ ...heavy, preview: { ...copy, size: 400_000 } }), null);
+  assert.equal(shown({ ...heavy, preview: { ...copy, stale: true } }), null);
+  assert.equal(shown({ ...picture, image: { ...picture.image, width: 3000, height: 3000 } }), null);
+  for (const closed of [
+    { visibility: 'private' }, { visibility: 'password' }, { disabled: true }, { pinned: true },
+    { expiresAt: '2000-01-01T00:00:00.000Z' }, { trashedAt: '2026-12-01T00:00:00.000Z' },
+  ]) assert.equal(shown({ ...picture, preview: copy, ...closed }), null, JSON.stringify(closed));
+
+  const tags = socialTags(picture, CANONICAL, undefined, { ...chatPicture(picture), url: 'https://artifacts.example.com/a/poster/file.jpg' });
+  assert.match(tags, /og:image" content="[^"]*\/file\.jpg"/);
+  assert.match(tags, /og:image:alt" content="Poster"/);
+  // The address the owner chose wins, and nothing about the picture is said beside it.
+  const owners = socialTags({ ...picture, ogImage: 'https://example.com/card.png' }, CANONICAL, undefined, { url: 'https://artifacts.example.com/x', width: 1 });
+  assert.match(owners, /og:image" content="https:\/\/example\.com\/card\.png"/);
+  assert.doesNotMatch(owners, /og:image:/);
+});

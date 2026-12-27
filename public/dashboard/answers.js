@@ -29,6 +29,15 @@ function dayWords(at) {
 // Short, for the mark on a card: "Link ends Fri".
 const shortDay = (at) => (dayWords(at) === 'today' ? 'today' : new Intl.DateTimeFormat('en', { weekday: 'short' }).format(at));
 
+// Arriving at Answers from outside, such as from an email: when one answer waits, its file opens, as the
+// link in the greeting does. Back then shows the answers.
+function openOnlyAnswer() {
+  if (S.route.name !== 'answers' || unreadTotal() !== 1) return;
+  const { slug } = S.items.find(unreadOf);
+  S.showFeedback = slug;
+  location.hash = '#a/' + encodeURIComponent(slug);
+}
+
 // ---------------------------------------------------------------------------------------------
 // The sidebar, the phone's bar and the tab's title.
 // ---------------------------------------------------------------------------------------------
@@ -52,9 +61,16 @@ function syncAnswers() {
 // "Looks good": the flame, once. The server remembers it was said, so no other device says it again.
 // ---------------------------------------------------------------------------------------------
 const CHEER = { said: new Set(), files: new Map() };
+// Where there is little height, as at 400% zoom or on a phone on its side, the card is part of the
+// page: laid over it, it would be most of the screen.
+const SHORT = matchMedia('(max-height: 500px)');
+const placeCheer = (box) => (SHORT.matches ? $('main').prepend(box) : document.body.append(box));
+SHORT.addEventListener('change', () => { const box = qs('.cheer'); if (box) placeCheer(box); });
 function cheer() {
   if (document.hidden || document.body.dataset.state !== 'app') return;
-  const news = S.items.filter((a) => a.answers?.fresh && !CHEER.said.has(a.slug + ' ' + a.answers.at));
+  // A file that is just opening says its own yes, at the top of its page (file.js).
+  const opening = (a) => S.route.name === 'file' && S.route.slug === a.slug && !Array.isArray(FILE.notes);
+  const news = S.items.filter((a) => a.answers?.fresh && !CHEER.said.has(a.slug + ' ' + a.answers.at) && !opening(a));
   if (!news.length) return;
   for (const a of news) {
     CHEER.said.add(a.slug + ' ' + a.answers.at);
@@ -72,12 +88,14 @@ function cheer() {
     box.setAttribute('aria-label', 'Good news');
     box.addEventListener('click', (e) => { if (e.target.closest('a, button')) endCheer(); });
     box.addEventListener('keydown', (e) => { if (e.key === 'Escape') endCheer(); });
-    document.body.append(box);
+    placeCheer(box);
   }
-  box.innerHTML = `${flameSvg}<p dir="auto">${esc(words)}</p>
+  box.innerHTML = `${flameSvg}<p dir="auto">${esc(words)}<span class="hint">Get a signature if you need one.</span></p>
     <button class="btn btn-ghost sm ib" type="button" aria-label="Dismiss">${ic('x')}</button>
     <a class="btn sm" href="${one ? '#a/' + encodeURIComponent(one[0]) : '#answers'}">${one ? 'See the answer' : 'See the answers'}</a>`;
-  announce(words);
+  // Arrived while its file is open: the answer is on this page already.
+  qs('a.btn', box).hidden = !!one && S.route.name === 'file' && S.route.slug === one[0];
+  announce(words + ' Get a signature if you need one.');
 }
 function endCheer() {
   const box = qs('.cheer');

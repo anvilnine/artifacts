@@ -112,3 +112,24 @@ test('a file that an old version lost halfway through a rename comes back, turne
   assert.deepEqual([two.slug, two.disabled], ['two', true]);
   assert.equal(await readFile(folder('copy', 'meta.json'), 'utf8'), record('kept', day));
 });
+
+test('a stored non-text title falls back to the slug on the page and in search', async (t) => {
+  const server = await startServer();
+  t.after(() => server.stop());
+  const slug = 'old-title';
+  const published = await server.api('POST', '/api/artifacts', { slug, content: '# Hello', type: 'md', visibility: 'public' });
+  assert.equal(published.status, 201);
+  const record = path.join(server.dataDir, 'artifacts', slug, 'meta.json');
+  const meta = JSON.parse(await readFile(record, 'utf8'));
+  await writeFile(record, JSON.stringify({ ...meta, title: { x: '1' } }));
+  const page = await fetch(`${server.base}/a/${slug}`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /<title>old-title<\/title>/);
+  const list = await server.api('GET', '/api/artifacts?q=old-title');
+  assert.equal(list.status, 200);
+  assert.equal((await list.json()).find((item) => item.slug === slug)?.title, slug);
+  assert.equal((await server.api('GET', '/api/export')).status, 200);
+  // No title was always the same as an empty one.
+  const without = await server.api('POST', '/api/artifacts', { slug: 'no-title', content: '# Hello', type: 'md', title: null });
+  assert.equal(without.status, 201);
+});

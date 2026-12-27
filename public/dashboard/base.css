@@ -1,6 +1,6 @@
 /* Tokens, type, buttons, fields, menus, dialogs, toasts. Load order: base, shell, library, file, connect, settings. */
 /* Dropkiln "Paper Stack" at app density. Self-hosted brand fonts, served by GET /fonts/:file. */
-@font-face { font-family: 'Bricolage'; src: url('/fonts/bricolage.woff2?v=1') format('woff2'); font-weight: 200 800; font-stretch: 75% 100%; font-display: swap; }
+@font-face { font-family: 'Bricolage'; src: url('/fonts/bricolage.woff2?v=2') format('woff2'); font-weight: 700 800; font-stretch: 75% 100%; font-display: swap; }
 @font-face { font-family: 'Funnel Sans'; src: url('/fonts/funnel-sans-400.woff2?v=1') format('woff2'); font-weight: 400; font-display: swap; }
 @font-face { font-family: 'Funnel Sans'; src: url('/fonts/funnel-sans-600.woff2?v=1') format('woff2'); font-weight: 600; font-display: swap; }
 @font-face { font-family: 'JB Mono'; src: url('/fonts/jbmono-500.woff2?v=1') format('woff2'); font-weight: 500; font-display: swap; }
@@ -16,6 +16,7 @@
 :root {
   color-scheme: light;
   --wall: #EDEEF9; --panel: #E3E5F6; --well: #F0F0F2; --paper: #FFFFFF; --raised: #FFFFFF;
+  --behind-clear: #FFFFFF; /* behind a picture with a clear background, in both themes */
   --hover: #F2F1F8; --wash: rgba(40, 34, 90, .07); --fold: #D7D5E7; --hair: #CFCDE3; --edge: #7C779F;
   --ink: #0C0B15; --muted: #4B4766; --faint: #5F5B7E; --hole: #0C0B15;
   --flame: #FF6A1A; --core: #FFD447; --flame-t: #B8430A;
@@ -77,6 +78,9 @@
   /* A card on the desk: its height, and its picture, normal and compact. */
   --card-h: 264px; --thumb: 112px; --thumb-dense: 72px; --card-min-dense: 192px;
 }
+/* A first visit, until the cards are drawn: the look-alikes stand in, so neither file downloads
+   beside the scripts (boot.js, laterFonts). */
+:root.fonts-later { --disp: 'Bricolage Fallback', sans-serif; --mono: ui-monospace, Menlo, Consolas, monospace; }
 @media (max-width: 719px) {
   :root { --t-hero: 800 min(2.375rem, 11vw)/1 var(--disp); --t-page: 800 min(1.75rem, 10vw)/1.15 var(--disp); }
 }
@@ -155,11 +159,15 @@ kbd { font: var(--t-code); }
 /* Working: busy(button, 'Saving…') in base.js keeps the width and says what is happening. */
 .btn.busy { pointer-events: none; opacity: .55; }
 .btn.busy[aria-busy] { opacity: 1; padding-inline: var(--s1); overflow: hidden; }
+/* A second press lands here and nowhere behind it; base.js drops it. */
+.btn.busy[data-copying] { pointer-events: auto; cursor: progress; }
 .spin { width: var(--i-s); height: var(--i-s); flex: none; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin var(--moment-wait) linear 100; }
 @keyframes spin { to { transform: rotate(1turn); } }
-/* Copied: copyText() marks the button that was pressed. An icon button says it in a bubble. */
+/* Copied, or not: copyText() marks the button that was pressed. An icon button says it in a bubble. */
 .btn.copied:not(.ib):not(.btn-blue) { color: var(--ok); }
-.copied-tip::after { content: 'Copied'; position: absolute; left: 50%; bottom: calc(100% + var(--s1)); transform: translateX(-50%); z-index: 5; padding: var(--s1) var(--s2); border-radius: var(--r-ctl); background: var(--ink); color: var(--paper); font: var(--t-micro); white-space: nowrap; pointer-events: none; }
+.btn.not-copied:not(.ib):not(.btn-blue) { color: var(--danger); }
+.copied-tip::after { content: attr(data-said); position: absolute; left: 50%; bottom: calc(100% + var(--s1)); transform: translateX(-50%); z-index: 5; padding: var(--s1) var(--s2); border-radius: var(--r-ctl); background: var(--ink); color: var(--paper); font: var(--t-micro); white-space: nowrap; pointer-events: none; }
+.room-way { display: block; min-height: 24px; margin: 0 0 var(--s3); }
 .linkbtn, .linkbtn:hover { border: 0; background: none; padding: 0; color: var(--acc-t); font: var(--t-strong); text-decoration: underline; text-underline-offset: 2px; }
 
 /* ---- fields: .field is label, control, then .hint or .err under it ---- */
@@ -237,6 +245,18 @@ html.large-text { --bnav: calc(var(--s8) * 2); }
 .mi:hover, .mi:focus-visible { background: var(--hover); }
 .mi:active { background: var(--wash); }
 .mi svg { color: var(--muted); }
+.mi:has(.mi-sub) { padding-block: var(--s2); }
+.mi-tx { display: flex; flex-direction: column; min-width: 0; }
+.mi-sub { color: var(--muted); font: var(--t-small); }
+
+/* The live link and the review link, each with what it gives, under the buttons that copy them. */
+/* Each link with its own buttons, and under them what it gives. */
+.link-pairs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--s4) var(--s5); margin: 0 0 var(--s4); }
+.link-pair { min-width: 0; }
+.link-acts { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.link-acts > .btn { flex: 1 1 auto; }
+.link-says { margin-top: var(--s2); color: var(--muted); font: var(--t-small); text-wrap: pretty; }
+.link-pair .hears { margin-top: var(--s1); }
 .mi.mi-danger, .mi.mi-danger:hover { color: var(--danger); }
 .mi.mi-danger svg { color: currentColor; }
 #menu .mi { overflow-wrap: anywhere; }
@@ -364,6 +384,9 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
 .live-file dt { color: var(--muted); }
 .live-file dd { margin: 0; overflow-wrap: anywhere; }
 .live-file + .hint, .live-file ~ .hint { flex-basis: 100%; }
+.unkept { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin: 0 0 var(--s4); padding: var(--s2) var(--s3); border-radius: var(--r-ctl); background: var(--warn-bg); box-shadow: inset 0 0 0 1px var(--warn); font: var(--t-small); }
+.unkept span { flex: 1 1 220px; min-width: 0; }
+.unkept .btn { background: var(--paper); }
 .link-offer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s3); margin: calc(var(--s2) * -1) 0 var(--s4); padding: var(--s2) var(--s2) var(--s2) var(--s3); border-radius: var(--r-ctl); background: var(--tint); font: var(--t-body); }
 /* A date and what it means, in the reader's own clock. */
 .cutoff { margin: calc(var(--s3) * -1) 0 var(--s4); }
@@ -371,6 +394,12 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
 .sender-line:not(.toast) { display: flex; align-items: center; gap: var(--s3); margin-top: var(--s4); padding: var(--s2) var(--s2) var(--s2) var(--s4); border-radius: var(--r-panel); background: var(--well); font: var(--t-small); }
 .sender-line .msg { flex: 1; min-width: 0; }
 .sender-line a { color: var(--acc-t); font: var(--t-label); white-space: nowrap; }
+.first-message { flex-wrap: wrap; }
+.first-message .msg { flex: 1 1 10rem; }
+/* In a dialog: the words and the cross on one line, the button under the words. */
+.first-message:not(.toast) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s1) var(--s3); padding-bottom: var(--s3); }
+.first-message:not(.toast) [data-say] { grid-row: 2; justify-self: start; }
+.first-message:not(.toast) [data-x] { grid-row: 1; grid-column: 2; }
 .tagbox { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); width: 100%; min-height: var(--ctl); padding: var(--s-row) var(--s1); border: 1.5px solid var(--edge); border-radius: var(--r-ctl); background: var(--paper); cursor: text; }
 .tagbox:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .tagchip { display: inline-flex; align-items: center; gap: var(--s-row); height: var(--ctl-in); padding: 0 0 0 var(--s2); border-radius: var(--r-ctl); background: var(--fold); color: var(--ink); font: var(--t-code); }
@@ -436,3 +465,17 @@ dialog[open] .dlg { animation: rise var(--slow) var(--ease); }
 }
 html[data-theme=dark] img.shot { filter: brightness(.88); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ---- the forced colours of Windows take every shadow and fill away: the edges of buttons and
+   choices are drawn as borders here, and what is chosen gets the system's own highlight ---- */
+@media (forced-colors: active) {
+  /* :root, because the screens' own stylesheets come after this one. */
+  :root :is(.btn, .seg, summary, .who, .peek, .file-more, .presets button, .con-tools span) { border: 1px solid ButtonText; }
+  :root :is(.seg input:checked + span, .con-tools input:checked + span, [role=option][aria-selected=true], [role=tab][aria-selected=true],
+    [aria-pressed=true], nav [aria-current=page]) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  /* Its own words and pictures, which would keep their theme's colours on that fill. */
+  :root :is(.seg input:checked + span, .con-tools input:checked + span, [role=option][aria-selected=true], [role=tab][aria-selected=true],
+    [aria-pressed=true], nav [aria-current=page]) * { background: none; color: HighlightText; }
+  input[type=checkbox], input[type=radio] { appearance: auto; -webkit-appearance: auto; }
+  :root .bnav .up { border: 1px solid ButtonText; }
+}

@@ -334,6 +334,71 @@ that would hurt you if a reader kept a copy: if the reader can see it, the reade
 protection that does exist here is [visibility](api.md#visibility), which decides who reaches the
 artifact at all.
 
+## Pictures
+
+PNG, JPEG, WebP and GIF use `type=image`. Send the picture as the request body.
+
+```bash
+curl "https://artifacts.example.com/api/artifacts?type=image&slug=poster" \
+  -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/octet-stream" \
+  --data-binary @poster.png
+```
+
+The API still accepts [base64 in JSON](api.md#uploading-a-picture-or-pdf-as-bytes).
+Use `artifacts publish poster.png` from a terminal, or drop, choose or paste the picture in the dashboard.
+
+| URL | What it serves |
+| --- | --- |
+| `/a/{slug}` | the picture on its own page, whole at first. A tap or a press shows it at full size, and again shows it whole. On a phone two fingers zoom |
+| `/a/{slug}/file.png` | the picture itself, with the ending of its kind: `png`, `jpg`, `webp` or `gif`. `?download=1` sends it as an attachment |
+
+HEIC, the format of iPhone photos, is not a type here. When the browser of the dashboard can draw it, as Safari can, a HEIC photo
+that you drop, choose or paste is made a JPEG before it is sent, turned right and within the size limit, and the result says
+`Saved as a JPEG.` The JPEG carries no location. In other browsers, and in the API, CLI and MCP, save it as a JPEG yourself.
+
+### What is checked and changed
+
+- The first bytes decide the kind. The file name and the `Content-Type` of a request count for nothing. What does not start as one
+  of the four is refused.
+- SVG is not taken, because it can carry scripts. Put it in a page.
+- Up to 7 MB, or `UPLOAD_MAX_MB` when that is less.
+- Up to 100 megapixels, read from the header and from every frame, so that no browser is asked to decode more.
+- A file that is cut off or cannot be read is refused.
+- Where a photo was taken is removed from JPEG, PNG and WebP: the GPS part of EXIF, the XMP part when it holds GPS values or a
+  latitude or longitude, comments that do, and a PNG text field named for a place, such as `Location`. The picture is not encoded
+  again. Rotation, colour profile and copyright stay. EXIF that cannot be read is removed whole, apart from the rotation.
+- Maker notes, the part of EXIF that a camera maker lays out in its own way, are removed. So is Photoshop data that carries EXIF or
+  XMP of its own.
+- What follows the picture in the file is cut off, such as the video of a motion photo or the extra picture that some phones add for
+  HDR screens. Blocks that no viewer draws from, such as data of other programs, are left out too.
+- The answer has `"note": "We removed where this photo was taken."` when a place was removed, or may have been in something that
+  was removed without being read. When a caption field still names a town or a country, the note is
+  `"We removed the exact place from this photo. Its caption still names a town or country."` instead, and the caption stays.
+- What a person wrote into a caption, a comment or a text field is theirs. Coordinates in the common spellings are removed. When
+  what stays holds digits that may be coordinates, the note says `"... Its caption may still name the place."`
+- A file of more than 50,000 blocks, or more than 8 EXIF blocks, is refused.
+
+This holds for a picture published on its own: a photo inside a ZIP site or an HTML page keeps its location.
+
+A place written in words stays, such as a town in a caption field, and so do bare numbers in a caption. So does a place that you can
+see in the picture.
+
+The stored file is served with its exact `Content-Type`, `X-Content-Type-Options: nosniff` and a `sandbox` content policy.
+
+### What the picture shows
+
+Somebody who cannot see the picture hears "Picture without a description" and the title, until you write what it shows: after
+publishing, on the file's page under **What does the picture show?**, or as `alt` with the upload or a `PATCH`, up to 300 characters. What you wrote stays when you publish a
+new picture or bring a version back, and the answer's `note` says so.
+
+### Cards
+
+A card shows the picture itself while it is 400 KB or less and at most 8 megapixels. For a larger one the dashboard draws a small copy in your browser, when
+you publish it there or open the file's page. Until then its card shows that it is a picture.
+
+A `PUT` of a picture has to name `type`, as for a PDF.
+
 ## Zip sites
 
 A zipped static project (HTML + CSS + JS + images) served under `/a/{slug}/`. Upload via the web UI (drop a `.zip`), the [CLI](cli.md) (`artifacts deploy ./dir`), or the [zip endpoint](api.md#zip-sites-multi-file-static-projects) — validation rules and limits are documented there.
@@ -701,6 +766,12 @@ string, from the row menu in the dashboard ("Description…" and "Preview image�
 
 With a product name set, the preview names it as the sender, and it is the description when the
 file has none. A password page's preview names the sender and never the file.
+
+A **public picture** is its own preview when you set no `ogImage`: the small copy the dashboard drew of it
+(at `/a/{slug}/card.jpg`), or else the file itself while it is under 300 KB and at most 8 megapixels. With
+neither, the preview has no picture of it, as before. The tags give its width, height, type and what it shows.
+A private, password, turned off or ended picture is never named, and `card` answers `404` for it. A picture
+that stops being public stops at once on this server. A chat app can keep the copy it already fetched.
 
 The tags land in the pages the server builds per request:
 

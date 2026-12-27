@@ -16,14 +16,14 @@ Both hold the address from `BASE_URL`, the accepted formats (`ALLOWED_TYPES`) an
 ## Routes
 
 ```
-POST   /api/artifacts        {ttl?, content, type: html|jsx|tsx|md|bpmn|pdf|redirect, slug?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → 201 {slug, url, visibility, revision}   [publish]
-POST   /api/artifacts/zip    raw zip body (?ttl=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=) → 201 {slug, url, files, visibility}   [publish]
-POST   /api/artifacts/app    raw .apk/.aab/.ipa/.dmg/.pkg/.msix/.deb body (?ttl=&type=&slug=&filename=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&password=&releaseNotes=) → 201 {slug, url, type, visibility, app, installCheck?}   [publish]
-PUT    /api/artifacts/:slug/zip  raw zip body (?ttl=) → 200 {slug, url, files, visibility}   [publish]
+POST   /api/artifacts        {ttl?, content, type: html|jsx|tsx|md|bpmn|pdf|image|redirect, slug?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → 201 {slug, url, visibility, revision}   [publish]
+POST   /api/artifacts/zip    raw zip body (?ttl=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=) → 201 {slug, url, files, visibility}   [publish]
+POST   /api/artifacts/app    raw .apk/.aab/.ipa/.dmg/.pkg/.msix/.deb body (?ttl=&type=&slug=&filename=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&releaseNotes=) → 201 {slug, url, type, visibility, app, installCheck?}   [publish]
+PUT    /api/artifacts/:slug/zip  raw zip body (?ttl=&filename=) → 200 {slug, url, files, visibility}   [publish]
 PUT    /api/artifacts/:slug/app  raw build body, same query fields except slug: swaps the build, keeps the link → {slug, url, type, visibility, app, installCheck?}   [publish]
 POST   /api/artifacts/app/installable, PUT /api/artifacts/:slug/app/installable  the same, but an IPA or AAB that cannot install is a 422 and stores nothing   [publish]
 PUT    /api/artifacts/:slug  {content, type, expectedRevision?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → {slug, url, visibility, revision, updatedAt, previousUpdatedAt}   [publish]
-PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, releaseNotes?, visibility?, password?, rotateToken?, undo?, ttl?} → {slug, url, visibility, updatedAt, previousUpdatedAt, note?, linksRestored?}   [publish]
+PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, alt?, releaseNotes?, visibility?, password?, rotateToken?, undo?, ttl?} → {slug, url, visibility, updatedAt, previousUpdatedAt, note?, linksRestored?}   [publish]
 POST   /api/artifacts/:slug/duplicate  {slug?, title?, visibility?, password?, and the other publish fields} → 201 {slug, url, visibility}   [publish]
 GET    /api/artifacts/:slug/versions                  → {limit, versions, type, updatedAt, revision?}   [full]
 PATCH  /api/artifacts/:slug/versions {limit: 1..10}   → {limit, versions}   [full]
@@ -50,7 +50,7 @@ POST   /api/projects         {path}                                          →
 POST   /api/projects/rename  {from, to}                                      → {from, to, artifacts}   [publish]
 PUT    /api/projects/access  {path, access: shared|separate} → {path, access}   [full]
 DELETE /api/projects?path=<path>                                             → {deleted}   [publish]
-GET    /api/config                                                           → {frame: {enabled, default}, md: {font, width, size, theme}, branding: {productName, logoUrl, faviconUrl, accentColor, footerText}, baseUrl, previews: {auto}}   [read]
+GET    /api/config                                                           → {frame: {enabled, default}, md: {font, width, size, theme}, branding: {productName, logoUrl, faviconUrl, accentColor, footerText}, baseUrl, previews: {auto}, limits: {mode, types, uploadBytes, limited, max: {text, pdf, zip, zipFiles, zipUnpacked, app, preview, wholeRequest}}}   [read]
 PUT    /api/config           {frame?: {enabled?, default?}, md?: {font?, width?, size?, theme?}, branding?: {productName?, logoUrl?, faviconUrl?, accentColor?, footerText?}} → updated config   [full]
 GET    /api/usage            counts, the report setting and the room used   → {report, reporting: {available, enabled, url, lastSentAt, lastError}, limits}   [full]
 PUT    /api/usage            {enabled: boolean} turns the daily report on or off      → same as GET, with report null if the files cannot be counted   [admin]
@@ -62,6 +62,7 @@ GET    /api/export           one zip with the original of every file, and files.
 POST   /api/downloads        {what: "everything" | "file" | "trash", slug?} → {url, expiresIn: 60}, a one-time address   [dashboard session]
 GET    /a/:slug/source       original uploaded source, text/plain (for a redirect, the stored target; for a pdf, the file as an attachment). `?download=1` sends any single file as an attachment
 GET    /a/:slug/file.pdf     a pdf artifact's file, application/pdf (?download=1 for an attachment; a falsy value renders inline)
+GET    /a/:slug/file.<ext>   a picture's file, ext png, jpg, webp or gif, with its image type (?download=1 for an attachment)
 GET    /a/:slug/<Name>-<version>.<ext>  an app build's file as an attachment; also at /a/:slug/app.<ext> (?t=<install token> on private/password builds)
 GET    /a/:slug/manifest.plist  an ipa's install manifest for itms-services (?t=<install token> on private/password builds)
 POST   /a/:slug/unlock       {password} → sets a per-slug unlock cookie (password mode only)
@@ -73,20 +74,21 @@ Semantics:
 
 - Every refusal has a `code`. See [Errors](#errors).
 - `limits` in `GET /api/usage` is `null` unless `STORAGE_LIMIT_MB` or `MAX_LIVE_FILES` is set. Otherwise it is `{bytes, parts: {current, versions, previews, pins, trash}, files, damaged, limitBytes, limitFiles}`. The parts add up to `bytes`. `pins` holds pinned copies and the feedback on them. A file in Trash counts under `trash` with all it keeps. `damaged` counts live files with a broken record or content the server could not measure. They still take a file slot. The server uses the best size it knows for each one. It also has `largest`, the five files that take the most room, and `history` and `picture`, the live file with the most earlier versions and the largest preview (or `null`). When the server cannot count the files just now, it still answers, with `report` or `limits` set to `null`.
-- A new file without a title uses its HTML title or first heading when available, then the original file name in words. Pass `filename` in the publish body or query string. Use the query string for ZIPs and app builds, and to name an upload that exceeds the body limit before the server can read it. A replacement keeps its title when you omit `title`.
-- Body limits by caller: a key with `publish` scope or better, and an admin session, get 10 MB of JSON (50 MB on the zip route, `APP_MAX_MB` on the app routes, 200 MB by default). Everyone else gets 256 kB, because no route here takes a bigger body below `publish` scope. The credential routes (`/api/auth/*`, `/a/:slug/unlock`) get 16 kB whoever is calling.
+- A new file without a title uses its HTML title or first heading when available, then the original file name in words. Pass `filename` in the publish body or query string. Use the query string for ZIPs and app builds, and to name an upload that exceeds the body limit before the server can read it. A replacement keeps its title when you omit `title`. A title must be a string. Other values answer `400` with `invalid_request`.
+- Body limits by caller: a key with `publish` scope or better, and an admin session, can send up to 10 MB of JSON, 7 MB of raw picture or PDF data, or a 50 MB ZIP. The app route uses `APP_MAX_MB`, which defaults to 200 MB. Everyone else gets 256 kB, because no route here takes a bigger body below `publish` scope. The credential routes (`/api/auth/*`, `/a/:slug/unlock`) get 16 kB whoever is calling.
 - Over whichever body limit applied is a `413` whose `error` is `body too large: the limit on this request is 256 kb`, naming the limit the request actually hit rather than every limit there is. A body the JSON parser refuses is a `400` whose `error` is `invalid JSON body: expected a JSON object`, which includes a bare `null`, `"x"`, `5` or `true`: the parser is in strict mode, so only an object or an array counts as a body. A body the parser refuses before it gets that far answers its own `4xx` carrying the parser's own message, and the full set is `invalid JSON body: expected a JSON object` (400), `unsupported charset "X"` (415), `unsupported content encoding "X"` (415), `content encoding unsupported` (415), `request aborted` (400) and `request size did not match content length` (400). Each one repeats only what the request itself carried. Everything else is a `500` with `{"error":"internal server error"}` and nothing else, apart from the one `503` in the write-queue bullet below, so a 5xx still never means your request was malformed.
 - Large bodies from a caller below `publish` scope are capped: 20 a minute per client IP, counting any request that carries a body and declares 256 kB or more in `Content-Length`, whatever its method or route. A chunked body declares no length and never counts; the 256 kB parser below is what bounds it. Over the budget is a `429` with `Retry-After` and `{"error":"too many large publishes, try again later"}`. The check runs above the body parser, so a refused request is never buffered. A key that may publish and an admin session never count against it, and an ordinary write is a few kB and never touches it. See [rate limiting and the edge](deploy.md#rate-limiting-and-the-edge).
 - Within one server process, writes to one slug run one at a time, so a `PUT`, `PATCH`, `DELETE` or duplicate waits for the write ahead of it. One write gets 3 minutes, which clears the longest publish this server can be asked to make (a zip deploy is one handler writing every file in the archive). A storage call that has not answered by then answers `503` with `{"error":"the storage backend did not answer in time; retry"}` and `Retry-After: 5`. The server is fine and that one call is not, which is why it is worth retrying. The slug is not handed on: the stalled call is still running and cannot be cancelled, so letting the next write land underneath it meant the stalled one put its own snapshot back on top and undid a visibility flip or a token rotation with a `200` on it. It may still land later, so a retry can find the change already made.
 - Everyone queued behind that write hears the same `503` at the same moment, and their writes are dropped where they stand rather than run later. Otherwise the caller in front got its answer and the callers in line got nothing at all: their writes never started, so their clocks never ran, and nothing else here closes an idle socket. A failure that is not a storage timeout (a `404` on a missing slug, a `409` on a taken one) belongs to the caller that made it and does not travel down the queue.
 - A `PUT` keeps the stored `type` when the body leaves it out, like every other optional field (`title`, `tags`, `project`, `description`, `ogImage`, `frame`, `visibility`, `pdf`). Send `type` only to convert the artifact, which deletes the files the old type owned, the source you uploaded among them. A pdf answers `400` without one (below), and a zip site refuses an inline `PUT` at all. `PATCH` never touches the body or the type.
-- `type: "pdf"` takes the file base64-encoded in `content` (a `data:application/pdf;base64,` prefix and wrapped lines are both fine). Max 7 MB measured on the decoded bytes. Two checks on the decoded body, both a `400`: it has to start with `%PDF-`, and it has to carry `%%EOF` in its last 1 KB, which is what a truncated upload fails. Nothing beyond those two is parsed. `GET /a/:slug` is a viewer page around the browser's own PDF viewer, `GET /a/:slug/file.pdf` is the file, and `?download=1` on it sends the same bytes as an attachment. Full behavior in [PDF](formats.md#pdf).
+- In JSON, `type: "pdf"` takes the file base64-encoded in `content` (a `data:application/pdf;base64,` prefix and wrapped lines are both fine). Max 7 MB measured on the decoded bytes. Two checks on the decoded body, both a `400`: it has to start with `%PDF-`, and it has to carry `%%EOF` in its last 1 KB, which is what a truncated upload fails. Nothing beyond those two is parsed. `GET /a/:slug` is a viewer page around the browser's own PDF viewer, `GET /a/:slug/file.pdf` is the file, and `?download=1` on it sends the same bytes as an attachment. Full behavior in [PDF](formats.md#pdf).
 - `PUT` on a pdf must name `type`. Where any other artifact converts, a pdf would lose bytes the caller cannot rebuild from anything it holds, so it is a `400` instead. Pass `type: "pdf"` to send new bytes, or another type to convert the artifact and drop the file.
 - PDF viewer controls: the `pdf` field takes `{mode, download}`. `mode` is `standard` (the default), `presentation` or `minimal`; `download` is a boolean, `true` by default. A patch naming one key keeps the other, `{"pdf": null}` restores both defaults, and an unknown key or value is a `400`. So is `pdf` on an artifact that is not a pdf, on any route that takes it. A `PUT` that omits `pdf` keeps the stored settings, the way it keeps `tags` and `project`; `{"pdf": null}` on a `PUT` resets them too. `POST /api/artifacts/:slug/duplicate` inherits the source's settings and takes a `pdf` override in the body, validated the same way. An artifact left on both defaults stores nothing and shows no `pdf` field in the list. `download: false` is viewer-level only: `/a/:slug/file.pdf` still answers with the bytes. See [What "disable download" actually does](formats.md#what-disable-download-actually-does).
+- In JSON, `type: "image"` takes a PNG, JPEG, WebP or GIF base64-encoded in `content`, up to 7 MB. The bytes decide the kind, and the answer to the list holds it as `image: {kind, width, height, bytes}`. Where a photo was taken is removed, and then the answer carries `note`. A `PUT` on a picture must name `type`. `PATCH {"alt": "..."}` says what it shows. Full behavior in [Pictures](formats.md#pictures).
 - App builds (`apk`, `aab`, `ipa` and [desktop packages](formats.md#desktop-packages)) go up as the raw file on `POST /api/artifacts/app`, with the other fields in the query string the way the zip endpoint takes them. Any `Content-Type` is accepted, because the server decides the type from what is inside the archive. `type` in the query is optional; a file that turns out to be a different kind of build is a `400` naming both, and so is a file that is not a build at all. For desktop packages, pass `filename=Tool-1.0.dmg` to use `Tool-1.0` as the title. The slug is the fallback. An explicit `title` takes precedence. The `app` field returns the size in bytes. For mobile builds, the title defaults to the app's name and `app` holds `name`, `id`, `version`, `build` and `size`, and `GET /api/artifacts` carries the full record read from the build (for an IPA, the provisioning profile's kind, team, expiry and device count, never the device ids). `type: "apk"` and the others on `POST /api/artifacts` are a `400` pointing at this endpoint. Full behavior, the install page and its tokens in [App builds](formats.md#app-builds-apk-aab-ipa).
 - `PUT /api/artifacts/:slug/app` swaps the build under an existing app artifact and keeps its slug, link, visibility, tags, project and title. Only the [automatic title](formats.md#desktop-packages) of a desktop package changes: it follows the `filename` you send with each build. Send `title` to set a custom title. Send `createdAt` from the artifact you mean to update, and the answer is a `409` if a different file has the address now. It is a `404` on a missing slug and a `400` on a slug that holds anything other than an app build. A JSON `PUT` on an app artifact must name `type`, for the same reason a pdf must: the build cannot be rebuilt from the request. Naming another type converts the artifact and deletes the build.
 - Release notes: `releaseNotes` is plain text of at most 4,000 characters, on app builds only. Send it in the query string with the build, or in a `PATCH` body, which suits long notes better. `null` or an empty string clears it. A new build without notes drops the old ones. The list returns them as `app.releaseNotes`, and each earlier build in `/versions` keeps its own.
-- Install check: `POST /api/artifacts/app/installable` and `PUT /api/artifacts/:slug/app/installable` take the same body and query as the app routes. They refuse an IPA or AAB that the server knows cannot install from its page. The answer is a `422` with the `code` `build_not_installable`, and nothing is stored. A conversion that fails or times out counts too. A `429` means another bundle is being converted: nothing changed, so retry. An accepted upload returns `installCheck`: `no_known_blocker` for an IPA or AAB, or `not_checked` for an APK or desktop package. Neither value says that a phone will accept the build. An older server answers `404` without a `code` and stores nothing, also during a rolling update. See [what it checks](formats.md#refuse-a-build-that-cannot-install).
+- Install check: `POST /api/artifacts/app/installable` and `PUT /api/artifacts/:slug/app/installable` take the same body, query fields and password header as the app routes. They refuse an IPA or AAB that the server knows cannot install from its page. The answer is a `422` with the `code` `build_not_installable`, and nothing is stored. A conversion that fails or times out counts too. A `429` means another bundle is being converted: nothing changed, so retry. An accepted upload returns `installCheck`: `no_known_blocker` for an IPA or AAB, or `not_checked` for an APK or desktop package. Neither value says that a phone will accept the build. An older server answers `404` without a `code` and stores nothing, also during a rolling update. See [what it checks](formats.md#refuse-a-build-that-cannot-install).
 - Install tokens: on a `private` or `password` build, the install page's file links carry `?t=<token>`, because iOS's install process and Android download managers fetch them without the unlock cookie. A token opens the build file and `manifest.plist` of its own slug and nothing else, lasts 6 hours, and dies on `rotateToken`.
 - `type: "bpmn"` takes BPMN 2.0 XML in `content` and serves a diagram viewer. The XML is checked on the way in: a file that does not parse, uses an unknown element, repeats an id, references an id that does not exist, or carries a `<!DOCTYPE>` is a `400` naming the problem. A file with no diagram layout gets one, and the laid-out file is what is stored and what `/source` returns. Details in [BPMN process maps](formats.md#bpmn-process-maps).
 - `type: "redirect"` publishes a short link instead of a page: `content` is the target, and `GET /a/:slug` answers `301` with `Location: <target>`, `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. The target must be an absolute `http://` or `https://` URL, cannot carry a username or password, and cannot point back at the slug being published; anything else is a `400`. What gets stored is the normalized URL, capped at 2048 characters, in `meta.target` (which the 301 follows) and in the artifact body. Redirects are never framed and ignore `?raw=1`, and `GET /a/:slug/source` returns the stored target as `text/plain`. Full behavior, including what an open redirector costs you, in [Redirects](formats.md#redirects).
@@ -109,6 +111,39 @@ Semantics:
   - `DELETE /api/projects?path=<path>` removes an empty project and every created path under it. A `409` names how many artifacts are still at or under it; move or delete those first.
   - Created paths live in one reserved key next to `config.json` (`DATA_DIR/artifacts/projects.json` on the local backend). Nothing is written until the first project is created, and a hand-edited entry this build refuses is skipped.
   - Known limit: project writes are ordered within one process only. Two replicas creating, deleting or renaming projects at the same moment each read, change and write `projects.json`, and the last write wins, so an empty folder one of them created can disappear. Artifacts are not affected (their `project` lives on each artifact). `config.json` behaves the same way.
+
+## Uploading a picture or PDF as bytes
+
+Use `POST /api/artifacts` to publish or `PUT /api/artifacts/:slug` to replace a file. Send the
+file as the request body with `Content-Type: application/octet-stream`. You can also use
+its exact media type, such as `image/png` or `application/pdf`.
+
+```bash
+curl "https://artifacts.example.com/api/artifacts?type=image&slug=poster&visibility=password" \
+  -H "Authorization: Bearer $ARTIFACTS_API_KEY" \
+  -H "Content-Type: application/octet-stream" \
+  -H "X-Artifact-Password: sample%20password" \
+  --data-binary @poster.png
+```
+
+Set `type=image` for a picture or `type=pdf` for a PDF. Put the other fields from the JSON
+request in the query string, except for `content` and `password`. Separate `tags` with commas.
+Send `frame=true` or `frame=false`, and URL-encode JSON text for `pdf`. On a replacement,
+`expectedRevision=null` matches a missing source, and an empty `expiresAt` clears the expiry.
+
+### Passwords on binary uploads
+
+Send the password in `X-Artifact-Password` after encoding it with `encodeURIComponent`.
+ZIP and app uploads, including the `/installable` routes, still accept `password` in the
+query string for older clients. Sending both gives `400` with `invalid_request`. For a
+picture or PDF sent as bytes, a password in the query string always gives `400`.
+
+Read `GET /api/artifacts` to check what a server accepts.
+
+- `X-Takes-Bytes: image, pdf` lists the types the server accepts as bytes. Use JSON with base64
+  for an allowed type missing from the header, or when an older server omits the header.
+- `X-Password-Header: X-Artifact-Password` advertises password headers on ZIP and app uploads.
+  Use the query string for passwords on those routes only if the server omits this header.
 
 ## Sending an upload again
 
@@ -230,8 +265,9 @@ missing, turned off or locked. `POST /api/feedback` sends `error` without a `cod
 | `server_error` | 500 | The server failed. Its log has the reason. |
 | `preview_failed` | 502 | The browser on the server could not draw the preview. |
 | `storage_timeout` | 503 | The storage did not answer in time. The change may still have been saved. |
+| `storage_refused` | 507 | The storage is full, or the server may not write to it. The change was not finished. The log has the reason. |
 
-These come only from [`artifacts connect`](auth.md#connect-a-terminal), its page and its routes under `/api/auth/connect`:
+These come only from [`artifacts connect`](auth.md#connect-a-terminal), its page and its routes under `/api/auth/connect`. The page for [MCP clients](auth.md#sign-in-for-mcp-clients) uses `unavailable` and `review_expired` too:
 
 | `code` | Status | Meaning |
 |---|---|---|
@@ -319,7 +355,7 @@ A long line is shortened to the part that differs, with `…` at the cut. `␍` 
 comparison reads up to 1 MiB and 20,000 lines from each side and follows up to 1,000 changed lines.
 It returns up to 400 lines, and up to about 400 characters of each.
 
-`hunks` is `null` when the type changes and for PDFs and app builds. `type` and `size` describe the
+`hunks` is `null` when the type changes and for PDFs, pictures and app builds. `type` and `size` describe the
 version, and `live` holds the same two fields for the live file. `identical` is present when both
 have the same type and are not app builds. A live app build has no `revision`. Send the returned
 `live.updatedAt` as `updatedAt` with the restore instead, and a build uploaded since gives `409`.
@@ -357,7 +393,9 @@ in between, what was held is dropped.
 
 ## Private pins
 
-Press **Ask for an answer** on a file in the dashboard, use the routes below or the `pin_artifact`
+The dashboard calls a pin that takes answers a **review link**. The API and MCP tools call it a pin with `feedback: true`.
+
+Press **Copy review link** on a file in the dashboard, use the routes below or the `pin_artifact`
 [MCP tool](mcp.md). The signed link opens a pinned copy that says which day's version it is and until
 when it is open.
 
@@ -387,8 +425,8 @@ never sees it. An empty string removes it. `latestExpiry` is the latest end this
 `null` for none.
 A browser that opened a pin keeps access for seven days after its last visit, or until the pin ends.
 
-- HTML, JSX, TSX, Markdown, BPMN and PDF only. ZIP sites, builds and redirects return `400`.
-- Download in the toolbar of a pinned PDF saves the pinned copy. The other types have no Download there.
+- HTML, JSX, TSX, Markdown, BPMN, PDF and pictures only. ZIP sites, builds and redirects return `400`.
+- Download in the toolbar of a pinned PDF or picture saves the pinned copy. The other types have no Download there.
 - The page shows the title the file had when you made the pin, also on an earlier version. Versions do not keep their own title.
 - Use a future ISO timestamp. Creation defaults to seven days or `CAP_TOKEN_MAX_TTL_DAYS` if shorter.
   An empty, past or over-limit date returns `400`. A pin always expires, even when the server allows permanent live links.
@@ -504,6 +542,8 @@ on as `previews: {auto: true|false}`.
   For HTML and ZIP pages, if Chromium stalls for 12 seconds, it gets up to 8 seconds to try
   again at normal speed.
 - An uploaded preview is never replaced by an automatic one. Delete it first.
+- An uploaded preview is checked as a [picture](formats.md#pictures) is: at most 100 megapixels, no location, nothing after the
+  picture. One that is cut off answers `400`.
 - Disabled and expired artifacts are skipped. pdf, redirect and app builds have no automatic
   preview; upload one. jsx, tsx and bpmn are skipped too when `PREVIEW_ALLOW_HOSTS` leaves out
   the CDN their viewer needs (see [deploying](deploy.md#automatic-preview-images)).
@@ -676,13 +716,15 @@ Calls without both receive `401` with the `code` `sign_in_required`.
   "accountUrl": null,
   "helpUrl": null,
   "feedback": "github",
-  "version": "1.9.2",
+  "events": false,
+  "version": "1.11.0",
   "localOnly": true
 }
 ```
 
-`feedback` is `"send"` when `FEEDBACK_URL` is set. `localOnly` indicates a loopback
-address in the artifact share URL.
+`feedback` is `"send"` when `FEEDBACK_URL` is set. `events` is `true` when
+[`EVENTS_URL`](configuration.md#events) is set. `localOnly` indicates a loopback
+address in the artifact share URL. The server reads `version` from `package.json`.
 
 `GET /api/artifacts/:slug/page` gives the finished page of a Markdown file as text, with `no-store`,
 `nosniff` and `Content-Security-Policy: sandbox`. The dashboard draws the file's picture from it. It
@@ -694,7 +736,7 @@ visit times. Both times are UTC. `previousVisitAt` stays the same for the rest o
 and is `null` until a second visit counts. `PUT /api/start` takes `{"hidden":true}` or
 `{"hidden":false}` and returns the same shape. It saves a change to the visibility of the
 steps as soon as the owner makes it. It also takes `{"seen":"door"}`, `{"seen":"first"}` or
-`{"seen":"tried"}`, which the dashboard sends so that a first-run moment plays only once. `seen`
+`{"seen":"tried"}`, `{"seen":"sender"}` or `{"seen":"message"}`, which the dashboard sends so that a moment plays only once. `seen`
 lists the marks saved so far.
 
 ```json
@@ -737,7 +779,7 @@ Write responses include `slug`, `url` and `visibility`. Publishing a redirect al
 
 **Revocation.** `PATCH /api/artifacts/:slug {"rotateToken": true}` bumps a per-artifact epoch, invalidating every issued capability token **and** every live unlock cookie for that slug immediately; it returns the `url` to hand out. For a password file that is the same plain address, so the answer adds a `note` saying that earlier links and unlocked browsers ended. Changing visibility revokes grants issued under the previous visibility. One change can be taken back: within ten minutes of making a private file public, `{"visibility": "private", "undo": true}` answers with `linksRestored` and the links sent before open again. A rotation, a rename or another change of visibility in between ends that. A valid dashboard session also opens private and password views on the same host. It cannot open disabled, deleted or expired content. The owner can still [download those files](#getting-your-files-back).
 
-**Link lifetime.** Pass `ttl` as a positive whole number of days or `"never"` to set the lifetime of a key link: a private file's `url`, or the `url_without_password` of a password file. Send it in JSON for inline uploads and rotation (`{"rotateToken":true,"ttl":90}`). Use the query string for ZIP and app uploads and `GET /api/artifacts/:slug/link?ttl=90`. This last route leaves existing links intact. Invalid values return `400` before any rotation. The default is `CAP_TOKEN_TTL_DAYS` (30). The server limits every new link, including `never`, to `CAP_TOKEN_MAX_TTL_DAYS` (365). Set the maximum to `never` to allow unlimited links. Artifact expiry still applies.
+**Link lifetime.** Pass `ttl` as a positive whole number of days or `"never"` to set the lifetime of a key link: a private file's `url`, or the `url_without_password` of a password file. Send it in JSON for inline uploads and rotation (`{"rotateToken":true,"ttl":90}`). Use the query string for uploads sent as bytes and for `GET /api/artifacts/:slug/link?ttl=90`. This last route leaves existing links intact. Invalid values return `400` before any rotation. The default is `CAP_TOKEN_TTL_DAYS` (30). The server limits every new link, including `never`, to `CAP_TOKEN_MAX_TTL_DAYS` (365). Set the maximum to `never` to allow unlimited links. Artifact expiry still applies.
 
 **The link past a password.** `GET /api/artifacts/:slug/link` on a password file answers with the plain `url`, and with `url_without_password`, a link that opens the file without the password. `url_without_password_note` says so in one sentence. It is the only REST answer with that link, so give it only to someone who may skip the password. A script that handed out the `?k=` link from a write answer for a password file must now call this route and read `url_without_password`.
 
@@ -786,4 +828,4 @@ The archive is validated before anything is stored:
 
 A `404.html` at the root of the zip becomes the site's not-found page: any miss under `/a/{slug}/` serves it with a 404 status. Sites without one fall back to the branded 404 card for a browser navigation, and to the plain-text `not found` for everything else. Locked artifacts are unaffected, they return the standard artifact-not-found page on every path. See [formats](formats.md#custom-not-found-page).
 
-Rename, disable/enable, expiry, and delete all work the same as single-file artifacts. To replace the files, send a raw `application/zip` body to `PUT /api/artifacts/:slug/zip` with `publish` scope. A valid ZIP for a missing slug returns `404` with `code` set to `artifact_not_found`. Trash reserves the address and returns `409` with `artifact_in_trash`. A different artifact type or invalid ZIP returns `400`. The server validates and stages the files before switching the site in one metadata write. Failed uploads leave the old files live. The slug, links, unlock cookies, visibility, tags, project and expiry stay the same. Use `PATCH` to change settings. ZIP sites have no version history. The web UI accepts dropped `.zip` files. For binary uploads use curl or the [CLI](cli.md).
+Rename, disable/enable, expiry, and delete all work the same as single-file artifacts. To replace the files, send a raw `application/zip` body to `PUT /api/artifacts/:slug/zip` with `publish` scope. A valid ZIP for a missing slug returns `404` with `code` set to `artifact_not_found`. Trash reserves the address and returns `409` with `artifact_in_trash`. A different artifact type or invalid ZIP returns `400`. The server validates and stages the files before switching the site in one metadata write. Failed uploads leave the old files live. The slug, links, unlock cookies, visibility, tags, project and expiry stay the same. Use `PATCH` to change settings, the password too. ZIP sites have no version history. The web UI accepts dropped `.zip` files. For binary uploads use curl or the [CLI](cli.md).
