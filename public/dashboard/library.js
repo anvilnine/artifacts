@@ -75,7 +75,12 @@ function pvImg(a, cls, alt) {
   return `<img class="${cls}${wholeClass(a)}" alt="${esc(alt || '')}" decoding="async" data-pv="${esc(a.slug)}" data-v="${esc(pvVer(a))}"${cached ? ` src="${cached}"` : ''}>`;
 }
 function showPreview(img, signal) {
-  return loadPreview(img.dataset.pv, img.dataset.v, signal).then((url) => { if (stillDrawn(img)) img.src = url; }, (err) => {
+  return loadPreview(img.dataset.pv, img.dataset.v, signal).then((url) => {
+    if (!stillDrawn(img)) return;
+    // A picture out of the page sends its error to nobody, so it listens for itself.
+    if (!img.isConnected) img.addEventListener('error', () => pvFail(img), { once: true });
+    img.src = url;
+  }, (err) => {
     if (err.name === 'AbortError') pvObserver?.observe(img); else pvFail(img);
   });
 }
