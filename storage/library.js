@@ -50,7 +50,8 @@ export function createLibraryReader(storage, { width = () => undefined } = {}) {
     storage.listMetas = async function (options = {}) {
       const rows = await list.call(this, options);
       if (options.strict) {
-        const kept = new Map(last);
+        // A count lists every record, so it replaces what was kept: a deleted file leaves with it.
+        const kept = new Map();
         for (const row of rows) if (!row.changing && typeof row.stamp === 'string') kept.set(row.slug, { slug: row.slug, buffer: row.buffer, stamp: row.stamp });
         last = kept;
       }
