@@ -6593,6 +6593,7 @@ app.listen(PORT, () => {
   // It reads every record, so it lets whoever woke the server be answered first.
   setTimeout(cleanTrashAndPins, FIRST_SWEEP_MS).unref();
   usage.start();
+  // test/helpers/server.js waits for this exact text before it trusts /healthz.
   console.log(`artifacts-host listening on :${PORT} (base url ${BASE_URL})`);
   if (!auth.admin && !ticketKey) console.log(`Open ${BASE_URL} to create your account.`);
   if (TRUST_PROXY === 'none') {

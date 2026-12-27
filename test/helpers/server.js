@@ -42,8 +42,11 @@ export async function startServer(env = {}, tries = 3) {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  // Both streams for the error messages, stdout alone for the listening line: a warning on stderr
+  // can arrive between two chunks of it.
   let output = '';
-  child.stdout.on('data', (d) => { output += d; });
+  let stdout = '';
+  child.stdout.on('data', (d) => { output += d; stdout += d; });
   child.stderr.on('data', (d) => { output += d; });
 
   const deadline = Date.now() + 15_000;
@@ -57,7 +60,7 @@ export async function startServer(env = {}, tries = 3) {
     // counts only once this child has said that it listens there.
     try {
       const res = await fetch(`${base}/healthz`);
-      if (res.ok && output.includes(`listening on :${port} `) && child.exitCode === null) break;
+      if (res.ok && stdout.includes(`listening on :${port} `) && child.exitCode === null) break;
     } catch {
       // not listening yet
     }
