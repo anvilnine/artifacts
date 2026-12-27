@@ -291,10 +291,15 @@ const widens = (files, to) => (isShared(to) && files.some((a) => locks(a.visibil
 const folderIcon = (p) => (isShared(p) ? 'folder-shared' : 'folder');
 const projectName = (p) => pathLabel(p) + (isShared(p) ? ' (shared)' : '');
 
+// While the next file uploads, a refresh can remove this file or a local edit can move it.
+function currentPublish(p) {
+  return p.slug && p.row?.slug === p.slug && p.libraryVersion === FRESH.version && latestStamp(p.row) === p.row.updatedAt;
+}
+
 // A publish already has its row. Before an update, check the live file by name.
 // Search can return a title match or cut off the file we need. In doubt, read the full list.
 async function readFiles({ slug, published } = {}) {
-  if (S.loaded && published?.length && published.every((p) => p.slug && p.row?.slug === p.slug)) {
+  if (S.loaded && published?.length && published.every(currentPublish)) {
     return { ok: true, changes: published.map((p) => p.row) };
   }
   if (S.loaded && slug) {
@@ -320,6 +325,8 @@ async function loadData(quiet, files) {
     else if (quiet !== true) toast('Could not refresh your files. ' + why, { error: true });
     return false;
   }
+  // The sidebar requests may have been in flight during another change.
+  if (list.changes && files.published && !files.published.every(currentPublish)) return loadData(quiet);
   // Only the sidebar asks: without an answer, Trash stays in view rather than hiding files.
   S.trashCount = trash.ok && Array.isArray(trash.data) ? trash.data.length : 1;
   if (projs) {
@@ -347,6 +354,7 @@ async function loadData(quiet, files) {
 }
 // A list from the server replaces what the page holds. Order stays; new files land first.
 function takeFiles(rows) {
+  FRESH.version++;
   S.items = (Array.isArray(rows) ? rows : []).filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug));
   deriveProjects();
   if (!S.loaded) resort();
@@ -1534,7 +1542,7 @@ $('projMenuBtn').addEventListener('click', () => projectMenu($('projMenuBtn'), S
 // at. What changed is redrawn where it is. A new file waits behind a button, and nothing moves
 // under the pointer.
 // ---------------------------------------------------------------------------------------------
-const FRESH = { at: 0, busy: false, waiting: new Map(), arrived: new Set() };
+const FRESH = { at: 0, version: 0, busy: false, waiting: new Map(), arrived: new Set() };
 const EVERY = 30000;
 const held = () => $('items').matches(':hover') || ($('items').contains(document.activeElement) && document.activeElement.matches(':focus-visible'));
 function offline(text) {
@@ -1587,6 +1595,7 @@ async function lookAgain(asked) {
   mergeRows(rows);
 }
 function mergeRows(rows) {
+  FRESH.version++;
   const incoming = new Map(rows.filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug)).map((a) => [a.slug, a]));
   const desk = isDesk(S.route) && $('items').dataset.built === deskKey();
   let gone = 0, answered = false, onPage = false;

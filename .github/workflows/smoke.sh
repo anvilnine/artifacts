@@ -1817,6 +1817,7 @@ if [ -n "$ADMIN_USER" ] && [ -n "$ADMIN_PASS" ]; then
     const assert = require("node:assert/strict");
     const first = JSON.parse(process.argv[1]).row, next = JSON.parse(process.argv[2]).row;
     assert.deepEqual(first.tags, ["draft"]);
+    assert.equal(first.hasPassword, true);
     assert.equal("password" in first, false);
     assert.deepEqual(next.tags, []);
     assert.deepEqual(next, JSON.parse(require("node:fs").readFileSync(0)).find(a => a.slug === "ci-publish-row"));

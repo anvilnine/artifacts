@@ -43,3 +43,31 @@ test('a storage that refused says so, in words for whoever can act on it', async
   assert.match(said(true).text, /^Too much was saved in one day/);
   for (const hosted of [true, false]) assert.equal(said(hosted).actions[0].label, 'Check the library');
 });
+
+// The first upload can move or go to Trash while the rest of the batch is still on the way.
+test('finishing a batch keeps newer library changes', async () => {
+  const script = await readFile(new URL('../public/dashboard/library.js', import.meta.url), 'utf8');
+  const code = /function currentPublish\([^]*?function takeFiles\([^]*?\n\}\n/.exec(script)[0];
+  const S = { loaded: true, projectsApi: false, pendingDeletes: new Map(), rank: new Map(), rankSeq: 0, sel: new Set() };
+  const fresh = { version: 0, waiting: new Map() };
+  const first = { slug: 'first', updatedAt: '1', project: 'Old' };
+  const second = { slug: 'second', updatedAt: '2', project: 'Old' };
+  const moved = { ...first, updatedAt: '3', project: 'New' };
+  const published = (row) => ({ slug: row.slug, row, libraryVersion: fresh.version });
+  let files = [first, second];
+  const api = async (_, url) => ({ ok: true, data: url === '/api/artifacts' ? files : [] });
+  const { takeFiles, loadData } = new Function('S', 'FRESH', 'api', 'deriveProjects', 'latestStamp',
+    code + 'return { takeFiles, loadData };')(S, fresh, api, () => {}, (row) => row === first ? moved.updatedAt : row.updatedAt);
+
+  takeFiles([first]);
+  const saved = published(first);
+  files = [moved, second];
+  await loadData(false, { published: [saved, published(second)] });
+  assert.deepEqual(S.items, [moved, second]);
+
+  const update = published(moved);
+  takeFiles([]);
+  files = [second];
+  await loadData(false, { published: [update, published(second)] });
+  assert.deepEqual(S.items, [second]);
+});

@@ -2291,7 +2291,12 @@ async function listForLimits(stored) {
   return [...own, ...others];
 }
 
-const libraryRow = (meta, access) => ({ ...publicMeta(meta, access), tags: meta.tags || [] });
+function libraryRow(meta, access) {
+  const row = publicMeta(meta, access);
+  if (row.title !== undefined) row.title = displayTitle(meta);
+  row.tags ||= [];
+  return row;
+}
 
 // Only a signed-in dashboard gets the owner's view of the file it just saved.
 const publishedRow = (meta, owner) => owner ? { row: libraryRow(meta, { feedback: true, owner: true }) } : {};

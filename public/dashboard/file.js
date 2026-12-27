@@ -1465,7 +1465,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
 // be shown is not "live": the box at the top of its page says why.
 async function published(slug, message, warn, answer, asked, found) {
   if (answer && answer.shows === false) { message = ''; warn = 'Published, but it cannot be shown yet.' + (warn ? ' ' + warn : ''); }
-  await loadData(false, { published: [{ slug, row: answer?.row }] });
+  await loadData(false, { published: [{ slug, row: answer?.row, libraryVersion: FRESH.version }] });
   const live = bySlug(slug);
   if (live && S.previewsAuto) pollPreviews([slug], 0);
   // A pinned link never moves, so what those links show is said instead of "same link".
