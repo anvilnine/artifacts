@@ -138,7 +138,7 @@ const page = body => new Response(`<ListBucketResult><IsTruncated>false</IsTrunc
 const entry = (key, size, tag = '') =>
   `<Contents><Key>${key}</Key><Size>${size}</Size>${tag && `<ETag>"${tag}"</ETag>`}</Contents>`;
 
-test('an unlimited list starts all record reads in one round', { skip }, async t => {
+test('small S3 lists read in one round and large lists keep reads bounded', { skip }, async t => {
   const slugs = Array.from({ length: 40 }, (_, i) => 'row-' + i);
   let pending = 0, peak = 0;
   const store = await bucket(t, async () => page(slugs.map(s => `<CommonPrefixes><Prefix>${s}/</Prefix></CommonPrefixes>`).join('')));
@@ -150,6 +150,14 @@ test('an unlimited list starts all record reads in one round', { skip }, async t
   };
   assert.equal((await store.listMetas()).length, slugs.length);
   assert.equal(peak, slugs.length);
+
+  slugs.push(...Array.from({ length: 1000 }, (_, i) => 'more-' + i));
+  for (const width of [undefined, Infinity]) {
+    peak = 0;
+    const rows = await store.listMetas({ width });
+    assert.ok(peak > 1 && peak < slugs.length);
+    assert.deepEqual(rows.map(row => row.slug), slugs);
+  }
 });
 
 test('a write with a lost reply can land after the next hosted count', { skip }, async t => {

@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- Opening a large S3 library or checking Trash uses less memory. Each list now limits how many records it reads at once.
 - Typing in the Library search box no longer freezes the page in a big library. With 10,000 files one letter could take about 6 seconds.
 
 ## 1.11.1
