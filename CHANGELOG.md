@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Connect shows how to sign in without a key from Claude Code, Codex, T3 Code and Hermes Agent when sign-in is enabled.
+
 ## 1.11.0
 
 Pictures are a format of their own, agents publish from disk, and a client's yes comes first. Read "Before you upgrade" first.

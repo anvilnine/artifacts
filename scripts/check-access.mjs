@@ -3,7 +3,7 @@
 //   node scripts/check-access.mjs sign-out     # the sections named
 //   BROWSER=webkit node scripts/check-access.mjs
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import AdmZip from 'adm-zip';
@@ -46,8 +46,8 @@ async function open(options = {}) {
   page.on('pageerror', (e) => { throw e; });
   return page;
 }
-async function signIn(page, hash = '') {
-  await page.goto(server.base + '/' + hash);
+async function signIn(page, hash = '', desk = server) {
+  await page.goto(desk.base + '/' + hash);
   await page.fill('#lockUser', ADMIN.username);
   await page.fill('#lockPass', ADMIN.password);
   await page.click('#lockSubmit');
@@ -738,6 +738,120 @@ const sections = {
       await visitor.context().close();
     }
     assert.deepEqual([...bad], []);
+  },
+
+  async 'connect-sign-in'() {
+    const desk = await startServer({ MCP_OAUTH: '1', ARTIFACTS_ADMIN_USERNAME: ADMIN.username, ARTIFACTS_ADMIN_PASSWORD: ADMIN.password });
+    const page = await open({ viewport: { width: 1440, height: 900 } });
+    const shot = async (name) => {
+      if (!process.env.SHOTS) return;
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: `${process.env.SHOTS}/connect-${name}.png`, fullPage: true });
+    };
+    const choose = (tool) => page.locator(`input[name=conTool][value=${tool}]`).press('Space');
+    const onlyWay = async (ids) => {
+      assert.deepEqual(await page.locator('#conSteps > li:visible').evaluateAll((nodes) => nodes.map((n) => n.id)), ['stepTool', ...ids]);
+    };
+    try {
+      await signIn(page, '#connect', desk);
+      await page.waitForFunction(() => S.cfg?.agentSignIn && typeof CON !== 'undefined' && CON.keys);
+      await onlyWay(['stepRun']);
+      await shot('claude-command-1440');
+      await page.locator('#conSignInFromRun').press('Enter');
+      await onlyWay(['stepSignIn']);
+      assert.equal(await focused(page), 'Sign in from Claude Code');
+      assert.equal(await page.locator('#conSignIn button:visible').count(), 1);
+      assert.match(await page.locator('#conSignIn pre').innerText(), / && claude mcp login dropkiln$/);
+      await shot('claude-sign-in-1440');
+      await page.setViewportSize(PHONE);
+      await shot('claude-sign-in-390');
+
+      // The owner allows the client, then the client trades its code for access.
+      const client_id = 'https://claude.ai/oauth/claude-code-client-metadata';
+      const redirect_uri = 'http://localhost:53211/callback';
+      const resource = desk.base + '/mcp';
+      const code_verifier = randomBytes(32).toString('base64url');
+      const code_challenge = createHash('sha256').update(code_verifier).digest('base64url');
+      const query = new URLSearchParams({ client_id, redirect_uri, resource, code_challenge, code_challenge_method: 'S256', response_type: 'code', scope: 'publish', state: 'browser-check' });
+      const review = await page.request.get(desk.base + '/oauth/authorize?' + query, {
+        headers: { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' },
+      });
+      assert.equal(review.status(), 200);
+      const handle = /name="oauth-review" content="([^"]+)"/.exec(await review.text())?.[1];
+      assert.ok(handle, 'a signed-in owner sees the approval');
+      const allowed = await page.request.post(desk.base + '/api/auth/oauth/decide', {
+        data: { handle, decision: 'allow' },
+        headers: { Origin: desk.base, 'X-Artifacts-Csrf': await page.evaluate(() => CSRF) },
+      });
+      assert.equal(allowed.status(), 200);
+      const code = new URL((await allowed.json()).to).searchParams.get('code');
+      const exchanged = await page.request.post(desk.base + '/oauth/token', {
+        form: { grant_type: 'authorization_code', client_id, redirect_uri, resource, code, code_verifier },
+      });
+      assert.equal(exchanged.status(), 200);
+      const { access_token } = await exchanged.json();
+      await page.getByText('Claude Code is connected', { exact: true }).waitFor();
+      assert.match(await page.locator('.klist .kname').innerText(), /^Claude Code\b/);
+      await shot('claude-connected-390');
+
+      const published = await page.request.post(resource, {
+        headers: { Authorization: `Bearer ${access_token}`, Accept: 'application/json, text/event-stream' },
+        data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'publish_artifact', arguments: { content: '<h1>Hello</h1>', type: 'html' } } },
+      });
+      assert.equal(published.status(), 200);
+      await page.locator('#conWait').getByRole('button', { name: 'Open', exact: true }).waitFor();
+
+      await choose('codex');
+      await onlyWay(['stepRun']);
+      await page.locator('#conSignInFromRun').press('Enter');
+      assert.match(await page.locator('#conSignIn pre').innerText(), / && codex mcp login dropkiln$/);
+      await page.locator('#signInWays [data-con-way=key]').press('Enter');
+      await onlyWay(['stepKey', 'stepUse']);
+      assert.equal(await focused(page), 'Make a key');
+      await page.locator('#conSignInFromKey').press('Enter');
+      assert.equal(await focused(page), 'Sign in from Codex');
+
+      await choose('t3');
+      await onlyWay(['stepSignIn']);
+      assert.match(await page.locator('#conSignIn').innerText(), /OAuth client ID\s+t3-code/);
+      // At 400% zoom a 1280px viewport reflows to 320 CSS pixels.
+      await page.setViewportSize({ width: 320, height: 800 });
+      await page.emulateMedia({ colorScheme: 'dark' });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await shot('t3-dark-320');
+      await page.setViewportSize(PHONE);
+      await shot('t3-dark-390');
+      await page.emulateMedia({ forcedColors: 'active' });
+      assert.deepEqual((await page.evaluate(unmarked)).filter((item) => item.includes('con-') || item.includes('signIn')), []);
+      await shot('t3-forced-390');
+
+      await choose('hermes');
+      await onlyWay(['stepSignIn']);
+      assert.match(await page.locator('#conSignIn pre').innerText(), /^hermes mcp add dropkiln .*\/mcp --auth oauth$/);
+      assert.equal(await page.locator('#signInWays').isVisible(), false);
+      await page.emulateMedia({ colorScheme: 'light', forcedColors: 'none' });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await shot('hermes-sign-in-1440');
+    } finally {
+      await page.context().close();
+      await desk.stop();
+    }
+
+    const off = await open();
+    try {
+      await signIn(off, '#connect');
+      await off.waitForFunction(() => S.cfg?.agentSignIn === false);
+      assert.equal(await off.locator('#conHermes').isVisible(), false);
+      assert.equal(await off.locator('#conSignInFromRun').isVisible(), false);
+      await off.locator('#conByHand').press('Enter');
+      assert.equal(await focused(off), 'Make a key');
+      assert.equal(await off.locator('#conSignInFromKey').isVisible(), false);
+      await off.locator('input[name=conTool][value=t3]').press('Space');
+      assert.equal(await off.locator('#stepKey').isVisible(), true);
+      assert.equal(await off.locator('#stepSignIn').isVisible(), false);
+    } finally {
+      await off.context().close();
+    }
   },
 
   // A picture is only its name to somebody who cannot see it, so its owner is offered the words.
