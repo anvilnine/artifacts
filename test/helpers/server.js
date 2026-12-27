@@ -63,7 +63,8 @@ export async function startServer(env = {}, tries = 3) {
       child.kill();
       throw new Error(`server did not start:\n${output}`);
     }
-    await new Promise((r) => setTimeout(r, 100));
+    // A start takes about 150 ms, so a coarse poll would add most of a step to each one.
+    await new Promise((r) => setTimeout(r, 10));
   }
 
   const api = (method, route, body, headers = {}) =>
