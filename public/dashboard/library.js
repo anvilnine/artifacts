@@ -342,7 +342,7 @@ function keepPlace(slugs) {
       const held = document.activeElement;
       // Focus on the bulk bar goes with the bar.
       if (held && held !== document.body && held.getClientRects().length && !held.closest('#bulk')) return;
-      const next = fileElements.get(S.shown?.[Math.min(at, S.shown.length - 1)]);
+      const next = reach(S.shown?.[Math.min(at, S.shown.length - 1)]);
       (next ? qs('.ttl, .t a', next) : $('vLibrary').hidden ? $('main') : $('search')).focus();
     });
   };
@@ -351,7 +351,7 @@ function keepPlace(slugs) {
 function focusCameBack(list) {
   requestAnimationFrame(() => {
     if (!isDesk(S.route) || qs('dialog[open]') || document.activeElement?.matches('input:not([type=checkbox]), textarea, select')) return;
-    titleLink(fileElements.get(list[0]?.slug))?.focus();
+    titleLink(reach(list[0]?.slug))?.focus();
   });
 }
 function loadErrorHtml() {
@@ -839,7 +839,7 @@ function renameTitle(a) {
     a.updatedAt = r.data.updatedAt;
     if (isDesk(S.route)) {
       renderLibrary();
-      fileElements.get(a.slug)?.querySelector('.ttl, .t a')?.focus();
+      reach(a.slug)?.querySelector('.ttl, .t a')?.focus();
     }
     toast('Renamed.');
   };
@@ -914,7 +914,9 @@ const titleLink = (el) => el && qs('[data-stop]', el);
 function syncStop(slug) {
   if (slug) stopSlug = slug;
   if (!(S.shown || []).includes(stopSlug)) stopSlug = S.shown?.[0] || '';
-  const row = fileElements.get(stopSlug);
+  let row = fileElements.get(stopSlug);
+  // Further down than the list is drawn: the first file stands in, and Tab goes on to the stop (focusin).
+  if (!row?.isConnected) row = fileElements.get(S.shown?.[0]);
   // The chosen file's title, then its menu button: Tab goes from one to the other and on past the list.
   const now = [titleLink(row), row && qs('[data-file-menu]', row)];
   for (const el of qsa('#items :is([data-stop], [data-file-menu])[tabindex="0"]')) if (!now.includes(el)) el.tabIndex = -1;
@@ -922,8 +924,8 @@ function syncStop(slug) {
 }
 // A list that is one stop for Tab looks like one file, so whoever arrives by keyboard is told once how
 // to go on. The list is described by the same words.
-let tabbed = false;
-addEventListener('keydown', (e) => { if (e.key === 'Tab') tabbed = true; }, true);
+let tabbed = false, tabNow = false;
+addEventListener('keydown', (e) => { if (e.key === 'Tab') { tabbed = tabNow = true; setTimeout(() => { tabNow = false; }); } }, true);
 addEventListener('pointerdown', () => { tabbed = false; }, true);
 // Safari brings what takes the focus into the window, and takes no notice of the padding that keeps it
 // clear of the bars lying over the window (shell.css). So after a Tab the page is moved the rest of the way.
@@ -956,6 +958,13 @@ const markHere = (row) => {
 };
 $('items').addEventListener('focusin', (e) => {
   const row = e.target.closest('[data-s]');
+  // Tab reached the first file standing in for a stop the list has not drawn yet: on to the stop.
+  // It may come from inside the list's box but not from a file: Select all, a sub-project.
+  if (tabNow && row && row.dataset.s !== stopSlug && e.target.tabIndex === 0 && !e.relatedTarget?.closest?.('#items [data-s]') && !fileElements.get(stopSlug)?.isConnected && (S.shown || []).includes(stopSlug)) {
+    const stop = reach(stopSlug);
+    const to = stop && (e.target.matches('[data-stop]') ? titleLink(stop) : qs('[data-file-menu]', stop));
+    if (to) return to.focus();
+  }
   markHere(row);
   if (row && row.dataset.s !== stopSlug) syncStop(row.dataset.s);
   if (row && e.target.matches('[data-stop]')) sayKeys(row);
@@ -970,6 +979,7 @@ function rowAway(shown, at, step) {
   let found = null;
   for (let i = at + step; i >= 0 && i < shown.length; i += step) {
     const el = fileElements.get(shown[i]);
+    if (!el?.isConnected) break;
     if (el.offsetTop === here.offsetTop) continue;
     if (found && el.offsetTop !== found.offsetTop) break;
     if (!found || Math.abs(el.offsetLeft - here.offsetLeft) < Math.abs(found.offsetLeft - here.offsetLeft)) found = el;
@@ -989,6 +999,8 @@ $('items').addEventListener('keydown', (e) => {
     e.preventDefault();
     return toggleSelect(a.slug);
   }
+  // The line of cards below has to be in the page to find the one under this.
+  if (e.key === 'ArrowDown' && (S.shown || []).indexOf(row.dataset.s) + 64 >= S.cap) growWindow(S.cap + WINDOW);
   const shown = S.shown || [], at = shown.indexOf(row.dataset.s);
   const list = S.view === 'list';
   const to = e.key === 'ArrowRight' ? shown[at + 1] : e.key === 'ArrowLeft' ? shown[at - 1]
@@ -996,7 +1008,7 @@ $('items').addEventListener('keydown', (e) => {
       : e.key === 'Home' ? shown[0] : e.key === 'End' ? shown[shown.length - 1] : undefined;
   if (!/^(Arrow|Home$|End$)/.test(e.key)) return;
   e.preventDefault();
-  if (to) titleLink(fileElements.get(to))?.focus();
+  if (to) titleLink(reach(to))?.focus();
 });
 
 function fileMenuButton(a) {
@@ -1111,6 +1123,133 @@ const contentAt = (a) => ts(a.contentUpdatedAt || a.updatedAt);
 const roomOrder = (a, b) => Number(!(a.disabled || expired(a))) - Number(!(b.disabled || expired(b))) || contentAt(a) - contentAt(b);
 const fileElements = new Map();
 let deskFiles = [];
+// Only the first matches are cards in the page, and more come as the person scrolls near the end:
+// every card costs the browser work on each change, and a big library is tens of thousands of them.
+// S.cap is how many are drawn; a place remembers it with its scroll position (shell.js).
+const WINDOW = 240;
+const moreObserver = 'IntersectionObserver' in window
+  ? new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) growWindow(S.cap + WINDOW * 2); }, { rootMargin: '1200px 0px' })
+  : null;
+let moreAt = null;
+// The mark under the last card is there while matches are left to draw. Watching it again asks for
+// a fresh answer, so a list still too short to reach the mark keeps growing.
+function syncMore() {
+  const more = qs('#items [data-more]');
+  if (moreAt && moreAt !== more) moreObserver?.unobserve(moreAt);
+  moreAt = more;
+  if (!more) return;
+  more.hidden = (S.shown || []).length <= S.cap;
+  if (!moreObserver) { if (!more.hidden) growWindow(Infinity); return; }
+  moreObserver.unobserve(more);
+  if (!more.hidden) moreObserver.observe(more);
+}
+// Files that left while the pointer was on the list stay as "No longer here" until the next redraw
+// (mergeRows). Those further down than the list was drawn show so when the list comes to them.
+const heldGone = new Map();
+const markGone = (el) => { el.classList.add('gone'); el.setAttribute('inert', ''); el.title = 'No longer here'; };
+// A search or filter leaves the gone cards after the matches, as when every file was drawn: so they
+// are in the page only once the list is drawn to its end.
+function placeGone(files) {
+  const shown = S.shown || [];
+  const end = shown.length <= S.cap;
+  for (const [slug, a] of heldGone) {
+    if (shown.includes(slug)) continue;
+    let el = fileElements.get(slug);
+    if (!end) { if (el) { el.remove(); fileElements.delete(slug); } continue; }
+    if (!el) {
+      const template = document.createElement('template');
+      template.innerHTML = listShown() ? rowHtml(a) : cardHtml(a);
+      el = template.content.firstElementChild;
+      markGone(el);
+      wirePreviews(template.content);
+      fileElements.set(slug, el);
+    }
+    el.hidden = false;
+    files.append(el);
+  }
+}
+// Draws the matches after the cards in the page, up to `to`. The cards in the page are the first
+// matches in order; when some left since (mergeRows), the next ones fill their places.
+function growWindow(to) {
+  const box = qs('#items');
+  if (!S.loaded || !isDesk(S.route) || box.dataset.built !== deskKey()) return;
+  const shown = S.shown || [];
+  S.cap = Math.max(S.cap, to);
+  let from = 0;
+  while (from < shown.length && fileElements.get(shown[from])?.isConnected) from++;
+  const slugs = shown.slice(from, S.cap);
+  // A card further on is in the page already: the order on screen is not this one, so draw it again.
+  if (slugs.some((slug) => fileElements.get(slug)?.isConnected)) return applyFilter();
+  if (slugs.length) {
+    const made = [];
+    let html = '';
+    for (const slug of slugs) {
+      const a = !fileElements.has(slug) && (bySlug(slug) || heldGone.get(slug));
+      if (a) { html += listShown() ? rowHtml(a) : cardHtml(a); made.push(slug); }
+    }
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    [...template.content.children].forEach((el, i) => { fileElements.set(made[i], el); if (heldGone.has(made[i])) markGone(el); });
+    wirePreviews(template.content);
+    const add = document.createDocumentFragment();
+    for (const slug of slugs) {
+      const el = fileElements.get(slug);
+      if (el) { el.hidden = false; add.append(el); }
+    }
+    qs(listShown() ? 'tbody' : 'ul[data-sec="files"]', box).append(add);
+  }
+  placeGone(qs(listShown() ? 'tbody' : 'ul[data-sec="files"]', box));
+  syncMore();
+  syncSetSize();
+  // A card that comes back may still hold the Tab stop it had when it left the page.
+  syncStop();
+}
+// The card of a file the list shows, drawn first when the list has not come that far yet.
+function reach(slug) {
+  const at = slug ? (S.shown || []).indexOf(slug) : -1;
+  if (at >= 0 && !fileElements.get(slug)?.isConnected) growWindow(at >= S.cap ? at + WINDOW : S.cap);
+  return fileElements.get(slug);
+}
+// The page holds only the cards drawn: a screen reader is told how many files the list has in all.
+function syncSetSize() {
+  const files = qs(listShown() ? '#items tbody' : '#items ul[data-sec="files"]');
+  if (!files) return;
+  const table = files.closest('table');
+  const shown = S.shown || [];
+  const partial = shown.length > S.cap;
+  if (!partial && !table?.hasAttribute('aria-rowcount') && !files.querySelector('[aria-posinset], [aria-rowindex]')) return;
+  const set = (el, name, value) => (partial ? el.setAttribute(name, value) : el.removeAttribute(name));
+  const rows = [...files.children].filter((el) => el.dataset.s);
+  // Each card by its place among the matches, all of them drawn from the first S.cap. A gone card
+  // is inert, out of what a screen reader hears, so it has no place and is not counted.
+  let total = shown.length;
+  const place = partial ? new Map() : null;
+  if (partial) {
+    for (const slug of heldGone.keys()) if (shown.includes(slug)) total--;
+    for (const slug of shown.slice(0, S.cap)) if (!heldGone.has(slug)) place.set(slug, place.size + 1);
+  }
+  const put = (el, name, value) => (value ? el.setAttribute(name, value) : el.removeAttribute(name));
+  if (!table) return rows.forEach((li) => { const n = place?.get(li.dataset.s); put(li, 'aria-setsize', n && total); put(li, 'aria-posinset', n); });
+  const head = qsa('tr', table).filter((tr) => !tr.dataset.s && !tr.hidden);
+  set(table, 'aria-rowcount', head.length + total);
+  head.forEach((tr, i) => set(tr, 'aria-rowindex', i + 1));
+  rows.forEach((tr) => { const n = place?.get(tr.dataset.s); put(tr, 'aria-rowindex', n && head.length + n); });
+}
+// A filter change keeps the cards on screen drawn, and enough after them to fill it, so the browser
+// holds the page's place on them as it does with every file in the page (refilter).
+let keepDrawn = [];
+function onScreen() {
+  const out = [];
+  if (!scrollY || $('vLibrary').hidden) return out;
+  for (const slug of S.shown || []) {
+    const el = fileElements.get(slug);
+    if (!el?.isConnected) break;
+    const at = el.getBoundingClientRect();
+    if (at.top >= innerHeight) break;
+    if (at.bottom > 0) out.push(slug);
+  }
+  return out;
+}
 S.dense = store.get('dk-dense') === 'true';
 function setView(value, redraw = true) {
   S.view = value === 'list' ? 'list' : 'grid';
@@ -1185,6 +1324,7 @@ function renderLibrary() {
   box.dataset.built = '';
   box.classList.toggle('dense', !listShown() && S.dense);
   fileElements.clear();
+  heldGone.clear();
   deskFiles = [];
   renderHead();
   syncArrivals();
@@ -1204,12 +1344,14 @@ function renderLibrary() {
     renderChips();
     $('count').textContent = '';
     box.innerHTML = S.loadError ? loadErrorHtml() : `<p class="sr" role="status">Loading your files…</p><ul class="desk" aria-hidden="true">${'<li class="skel"></li>'.repeat(8)}</ul>`;
+    syncMore();
     return;
   }
   if (r.name === 'project' && !S.projects.has(r.path)) {
     renderChips();
     $('count').textContent = '';
     box.innerHTML = emptyDesk('No project at this address', 'It may have been renamed or deleted.', toAll());
+    syncMore();
     S.shown = [];
     syncBulk();
     return;
@@ -1226,7 +1368,7 @@ function renderLibrary() {
   } else {
     html = `<div class="tbl-wrap" data-sec="files"><table class="tbl${r.name === 'room' ? ' tbl-room' : ''}" aria-describedby="filesKeys"><caption class="sr">Files</caption><thead><tr><th class="c-pick"><label class="pick" title="Select all"><input type="checkbox" data-pickall aria-label="Select all files shown"></label></th><th>Name</th><th class="c-who">Who can open it</th><th class="c-proj">Project</th><th class="c-upd">Changed</th><th class="act"><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}</tbody></table></div>`;
   }
-  html += `<div data-sec="empty" hidden></div>`;
+  html += `<div data-more hidden aria-hidden="true"></div><div data-sec="empty" hidden></div>`;
   box.innerHTML = html;
   box.dataset.built = deskKey();
   applyFilter();
@@ -1250,8 +1392,16 @@ function applyFilter() {
     // A bulk move can change a file's project before the next redraw.
     const here = inScope(a) && (filt || direct(a));
     if (here) total++;
-    const on = here && (!filt || matches(a, found));
-    if (on) shown.push(a.slug);
+    if (here && (!filt || matches(a, found))) shown.push(a.slug);
+  }
+  // The first matches are drawn, more as the person scrolls (growWindow), and the ones that were on
+  // screen. Every match counts, for the numbers, the selection and the keys.
+  let cap = Math.max(S.cap || 0, WINDOW);
+  if (keepDrawn.length) { const keep = new Set(keepDrawn); shown.forEach((slug, i) => { if (keep.has(slug)) cap = Math.max(cap, i + 1 + WINDOW / 2); }); }
+  S.cap = cap;
+  const drawn = new Set(shown.slice(0, S.cap));
+  for (const a of order) {
+    const on = drawn.has(a.slug);
     const el = fileElements.get(a.slug);
     // A card left out leaves the list. Hidden among thousands of hidden cards, every move below
     // made the browser walk them all again: seconds for one letter in a big library.
@@ -1271,6 +1421,8 @@ function applyFilter() {
     else files.insertBefore(el, at);
   }
   S.shown = shown;
+  placeGone(files);
+  syncMore();
   syncWhich();
   syncStop();
   const folders = r.name === 'project' && !filt ? childrenOf(r.path) : [];
@@ -1279,6 +1431,7 @@ function applyFilter() {
   showSec('folders', !!folders.length);
   showSec('fileslabel', !!folders.length && !!shown.length);
   showSec('files', !!shown.length || (listShown() && !!folders.length));
+  syncSetSize();
   const empty = qs('[data-sec="empty"]', box);
   const none = !shown.length && !folders.length;
   if (empty) {
@@ -1307,8 +1460,11 @@ function applyFilter() {
 }
 // A filter change: in place when the desk on screen is the one for this place and view.
 function refilter() {
+  keepDrawn = onScreen();
+  S.cap = WINDOW;
   if (S.loaded && qs('#items').dataset.built === deskKey()) applyFilter();
   else renderLibrary();
+  keepDrawn = [];
 }
 let searchTimer = null;
 $('search').addEventListener('input', () => {
@@ -1425,16 +1581,21 @@ function mergeRows(rows) {
   if (gone) {
     const here = new Set(rows.map((a) => a.slug));
     const under_ = held();
+    // Only a file the list showed stays as gone: one a search left out is not in the page to keep.
+    const wasShown = new Set(S.shown || []);
     for (const a of S.items.filter((x) => !here.has(x.slug))) {
       const el = fileElements.get(a.slug);
       S.sel.delete(a.slug);
-      if (!el) continue;
+      // Further down than the list is drawn: it is drawn as gone when the list comes to it, or leaves the matches.
+      if (!el) { if (under_ && wasShown.has(a.slug)) heldGone.set(a.slug, a); else if (S.shown) S.shown = S.shown.filter((s) => s !== a.slug); continue; }
       // Under the pointer the card stays, and says so. It leaves at the next redraw.
-      if (under_) { el.classList.add('gone'); el.setAttribute('inert', ''); el.title = 'No longer here'; }
+      if (under_) { markGone(el); if (wasShown.has(a.slug)) heldGone.set(a.slug, a); }
       else { el.remove(); fileElements.delete(a.slug); S.shown = S.shown.filter((s) => s !== a.slug); }
     }
     S.items = S.items.filter((a) => here.has(a.slug));
     deskFiles = deskFiles.filter((a) => here.has(a.slug));
+    // The next matches take the places of the cards that left.
+    growWindow(S.cap);
   }
   // An empty library has nothing to keep still: its first files show at once.
   if (!S.items.length && incoming.size) return firstArrivals([...incoming.values()]);
@@ -1463,6 +1624,7 @@ function redraw(a) {
   t.innerHTML = listShown() ? rowHtml(a) : cardHtml(a);
   const next = t.content.firstElementChild;
   next.hidden = el.hidden;
+  for (const name of ['aria-setsize', 'aria-posinset', 'aria-rowindex']) if (el.hasAttribute(name)) next.setAttribute(name, el.getAttribute(name));
   const focus = el.contains(document.activeElement) && document.activeElement;
   const mark = focus && ['data-pick', 'data-copy', 'data-open', 'data-file-menu', 'data-tagf', 'data-notes', 'data-bin'].find((n) => focus.hasAttribute(n));
   wirePreviews(t.content);
@@ -1505,7 +1667,7 @@ function firstArrivals(fresh) {
 $('arrivals').addEventListener('click', () => {
   const fresh = [...FRESH.waiting.values()];
   takeArrivals(fresh);
-  const first = fileElements.get(S.shown.find((s) => fresh.some((a) => a.slug === s)));
+  const first = reach(S.shown.find((s) => fresh.some((a) => a.slug === s)));
   if (first) {
     first.scrollIntoView({ block: 'nearest' });
     qs('.ttl, .t a', first)?.focus({ preventScroll: true });
@@ -1579,7 +1741,7 @@ addEventListener('keydown', (e) => {
     e.preventDefault();
     clearSelection();
     announce('Selection cleared.');
-    const back = fileElements.get(lastPick)?.querySelector('[data-pick]');
+    const back = reach(lastPick)?.querySelector('[data-pick]');
     if (back && !back.closest('[hidden]')) back.focus(); else $('main').focus({ preventScroll: true });
   } else if ((e.key === 'b' || e.key === 'B') && !typing && !e.target.closest('#bulk')) {
     e.preventDefault();

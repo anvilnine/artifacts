@@ -170,7 +170,7 @@ function route(initial) {
   if (initial || locKey(prev) !== key) {
     clearTimeout(searchTimer);
     const leaving = S.tabs.get(locKey(prev));
-    if (!initial && leaving) Object.assign(leaving, { q: $('search').value, chips: S.chips, y: scrollY });
+    if (!initial && leaving) Object.assign(leaving, { q: $('search').value, chips: S.chips, y: scrollY, cap: S.cap });
     if (isDesk(r)) {
       if (prev.name !== 'file' || S.lastDesk !== key) S.sel.clear();
       S.lastDesk = key;
@@ -179,6 +179,8 @@ function route(initial) {
       // Letters typed before the scripts were here stay.
       $('search').value = S.q = (!routed && $('search').value) || tab.q || '';
       S.chips = tab.chips || [];
+      // As many cards as were drawn here, so the saved position is still on the page.
+      S.cap = tab.cap;
     }
   }
   if (r.name === 'project') {
@@ -217,7 +219,7 @@ function route(initial) {
     // Back from a file: the focus returns to its card, in the place the person left.
     const held = document.activeElement;
     if (prev.name === 'file' && (!held || held === document.body || !held.getClientRects().length)) {
-      const card = titleLink(fileElements.get(prev.slug)) || $('main');
+      const card = titleLink(reach(prev.slug)) || $('main');
       card.focus({ preventScroll: true });
       const at = card.getBoundingClientRect();
       if (at.bottom < 0 || at.top > innerHeight) card.scrollIntoView({ block: 'center' });
