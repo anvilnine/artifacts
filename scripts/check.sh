@@ -5,6 +5,7 @@
 #   npm run check -- unit  # unit tests only (about 20s there, 45s when busy)
 #   npm run check -- smoke # smoke only
 #
+# Unchanged inputs reuse a green run. CHECK_FORCE=1 bypasses the cache.
 # The server gets a free port and a data dir under .tmp/, and both are torn down on exit,
 # pass or fail, so nothing is left listening or filling /tmp. Safe to run from several
 # worktrees at once.
@@ -15,34 +16,49 @@ cd "$ROOT"
 MODE=${1:-all}
 
 case "$MODE" in
-  all) modes="all unit smoke" ;;
-  unit|smoke) modes=$MODE ;;
+  all) modes="all unit smoke"; affected=$modes ;;
+  unit|smoke) modes=$MODE; affected="all $MODE" ;;
   *) echo "usage: npm run check -- [all|unit|smoke]" >&2; exit 2 ;;
 esac
 
 mkdir -p .tmp
-run=$(mktemp -d .tmp/check-run-XXXXXX)
 log=.tmp/check-last.log
 pass=.tmp/check-pass-$MODE
 green=.tmp/check-green-$MODE.log
-lock=.tmp/check-$$.lock
-trap 'rm -rf "$run"; rmdir "$lock" 2>/dev/null || true' EXIT
+stamp=.tmp/check-failed-$MODE
+# Compare unique failure IDs as well as times, even on filesystems with coarse clocks.
+previous=$(cat "$stamp" 2>/dev/null || true)
+run=$(mktemp -d ".tmp/check-run-$$-XXXXXX")
+trap 'rm -rf "$run"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
-# Register before looking for peers. Two simultaneous arrivals can both run uncached.
-# A dead process cannot block the next run, even after a hard kill.
-mkdir -p "$lock"
+# Each run directory doubles as its lock. Simultaneous arrivals can both run uncached.
 cache=yes
-for other in .tmp/check-*.lock; do
-  [ "$other" != "$lock" ] || continue
-  pid=${other#.tmp/check-}
-  if kill -0 "${pid%.lock}" 2>/dev/null; then
+for other in .tmp/check-run-*-*; do
+  [ "$other" != "$run" ] || continue
+  pid=${other#.tmp/check-run-}
+  pid=${pid%%-*}
+  [[ "$pid" =~ ^[0-9]+$ ]] || continue
+  if kill -0 "$pid" 2>/dev/null; then
     cache=no
   else
-    rmdir "$other" 2>/dev/null || true
+    rm -rf "$other"
   fi
 done
+
+clear_passes() {
+  for mode in $affected; do rm -f ".tmp/check-pass-$mode"; done
+}
+
+overlapping_failure() {
+  [ "$previous" != "$(cat "$stamp" 2>/dev/null || true)" ]
+}
+
+save_log() {
+  ln "$run/log" "$run/copy" 2>/dev/null || cp "$run/log" "$run/copy"
+  mv "$run/copy" "$1"
+}
 
 # CHECK_FORCE controls this script only. Keep it out of the tests and their key.
 force=${CHECK_FORCE:-}
@@ -59,12 +75,25 @@ snapshot() {
     }
     const paths = fs.readFileSync(0, "latin1").split("\0");
     paths.pop();
+    paths.sort();
+    changes.update(JSON.stringify(paths));
+    const excluded = new Set([".git", ".tmp", ".worktrees", "node_modules", "data"]);
+    function directories(dir) {
+      changes.update(dir + "\0" + fs.statSync(dir, { bigint: true }).mtimeNs + "\0");
+      for (const name of fs.readdirSync(dir).sort()) {
+        if (excluded.has(name)) continue;
+        const child = dir + "/" + name;
+        if (fs.lstatSync(child).isDirectory()) directories(child);
+      }
+    }
+    directories(".");
     paths.push("node_modules/.package-lock.json");
-    for (const name of paths.sort()) {
+    for (const name of paths) {
       const path = Buffer.from(name, "latin1");
       const stat = fs.lstatSync(path, { throwIfNoEntry: false, bigint: true });
       if (!stat || stat.isDirectory()) continue;
       const link = stat.isSymbolicLink();
+      if (link && !fs.realpathSync(path).startsWith(process.cwd() + "/")) process.exit(1);
       const data = link ? fs.readlinkSync(path, "buffer") : fs.readFileSync(path);
       tree.update(String(stat.mode)).update("\0").update(path).update("\0");
       tree.update(hash().update(data).digest());
@@ -94,15 +123,17 @@ set +e
     rm -f "$run/start"
     echo "check: could not hash inputs. Running without cache."
   else
-    if [ "$force" != 1 ] && [ -f "$pass" ] && [ -f "$green" ] &&
+    if [ "${force:-0}" = 0 ] && [ -f "$pass" ] && [ -f "$green" ] &&
        read -r saved when <"$pass" && grep -Fxq "$MODE $saved" "$run/start"; then
       touch "$run/skipped"
       echo "check: unchanged since $when ($MODE). Skipped. CHECK_FORCE=1 npm run check runs it again. Log: $green"
-      tail -1 "$green"
+      if [ "$MODE" != smoke ]; then
+        grep -E "^(ℹ|#) (tests|pass|fail) [0-9]+" "$green" || tail -1 "$green"
+      fi
+      if [ "$MODE" != unit ]; then tail -1 "$green"; fi
       exit 0
     fi
-    rm -f .tmp/check-pass-all
-    for mode in $modes; do rm -f ".tmp/check-pass-$mode"; done
+    clear_passes
   fi
 
   if [ "$MODE" = all ] || [ "$MODE" = unit ]; then
@@ -110,7 +141,8 @@ set +e
   fi
   [ "$MODE" = unit ] && exit 0
 
-  DATA=$(mktemp -d "$ROOT/.tmp/check-XXXXXX")
+  DATA="$ROOT/$run/server"
+  mkdir "$DATA"
   PORT=$(node -e 'const s=require("net").createServer().listen(0,()=>{console.log(s.address().port);s.close()})')
   PID=""
   trap cleanup EXIT INT TERM
@@ -136,8 +168,19 @@ set -e
 
 [ ! -f "$run/skipped" ] || exit 0
 if [ "$status" -ne 0 ]; then
-  if [ "$cache" = yes ]; then rm -f .tmp/check-pass-all "$pass"; fi
-  echo "check failed. Full log: $log" | tee -a "$run/log"
+  for mode in $affected; do
+    echo "$MODE $(date +%s) $run" >"$run/stamp"
+    mv "$run/stamp" ".tmp/check-failed-$mode"
+  done
+  clear_passes
+  failure=.tmp/check-failure-${run##*check-run-}.log
+  echo "check failed. Full log: $failure" | tee -a "$run/log"
+  save_log "$failure"
+  node -e '
+    const fs = require("node:fs");
+    const logs = process.argv.slice(1).map(path => ({ path, time: fs.statSync(path, { throwIfNoEntry: false })?.mtimeMs || 0 }));
+    for (const { path } of logs.sort((a, b) => b.time - a.time).slice(5)) fs.rmSync(path, { force: true });
+  ' .tmp/check-failure-*.log || true
   mv "$run/log" "$log"
   exit "$status"
 fi
@@ -147,14 +190,17 @@ if [ -f "$run/start" ]; then
     echo "check: could not hash inputs. Result not cached." | tee -a "$run/log"
   elif ! cmp -s "$run/start" "$run/end"; then
     echo "check: inputs changed during the run. Result not cached." | tee -a "$run/log"
+  elif overlapping_failure; then
+    echo "check: an overlapping check failed. Result not cached." | tee -a "$run/log"
   else
     for mode in $modes; do
       key=$(awk -v mode="$mode" '$1 == mode {print $2}' "$run/start")
       echo "$key $(date '+%F %T')" >"$run/pass"
-      ln "$run/log" "$run/green"
-      mv "$run/green" ".tmp/check-green-$mode.log"
+      save_log ".tmp/check-green-$mode.log"
       mv "$run/pass" ".tmp/check-pass-$mode"
     done
+    # A peer can fail between the first stamp check and the last rename.
+    if overlapping_failure; then clear_passes; fi
   fi
 fi
 mv "$run/log" "$log"
