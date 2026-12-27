@@ -162,6 +162,40 @@ const endSession = async (page) => {
 const keptHere = (page) => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith('dk-draft:')).map((k) => sessionStorage.getItem(k)).join('\n'));
 
 const sections = {
+  async 'new-version'() {
+    const made = await publish('quick-version', 'First');
+    const page = await open();
+    const held = Promise.withResolvers();
+    try {
+      await page.route('**/api/artifacts/quick-version/versions', async (route) => {
+        const response = await route.fetch();
+        await held.promise;
+        await route.fulfill({ response });
+      }, { times: 1 });
+      await signIn(page, '#a/quick-version');
+      // The owner presses New version before the page receives the current revision.
+      const button = page.locator('#vFile [data-act="replace"]').first();
+      await button.click();
+      assert.equal(await button.getAttribute('aria-busy'), 'true', 'a press on a slow line shows nothing');
+      assert.match(await button.innerText(), /Opening/);
+      await button.click({ force: true });
+      held.resolve();
+      await page.waitForSelector('#dAsk[open]');
+      assert.equal(await page.locator('#vFile [aria-busy="true"]').count(), 0, 'New version still says that it is opening');
+      await page.waitForFunction(() => FILE.versions?.revision);
+      await page.setInputFiles('#dAsk .nv-drop input', { name: 'new.html', mimeType: 'text/html', buffer: Buffer.from('<p>Second</p>') });
+      const sent = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().endsWith('/api/artifacts/quick-version'));
+      await page.click('#dAskOk');
+      const response = await sent;
+      assert.equal(response.request().postDataJSON().expectedRevision, made.revision);
+      assert.ok(response.ok(), await response.text());
+      await page.waitForSelector('#dAsk[open]', { state: 'hidden' });
+    } finally {
+      held.resolve();
+      await page.context().close();
+    }
+  },
+
   // From the email: the only answer's file opens, and the good news is still there to see.
   async yes() {
     const made = await publish('first-yes', 'First yes', { visibility: 'private' });

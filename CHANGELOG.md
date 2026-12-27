@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Pressing **New version** as soon as you open a file no longer warns that someone else changed it when nobody did.
+
 ## 1.11.0
 
 Pictures are a format of their own, agents publish from disk, and a client's yes comes first. Read "Before you upgrade" first.
