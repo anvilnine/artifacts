@@ -1147,6 +1147,27 @@ function syncMore() {
 // (mergeRows). Those further down than the list was drawn show so when the list comes to them.
 const heldGone = new Map();
 const markGone = (el) => { el.classList.add('gone'); el.setAttribute('inert', ''); el.title = 'No longer here'; };
+// A search or filter leaves the gone cards after the matches, as when every file was drawn: so they
+// are in the page only once the list is drawn to its end.
+function placeGone(files) {
+  const shown = S.shown || [];
+  const end = shown.length <= S.cap;
+  for (const [slug, a] of heldGone) {
+    if (shown.includes(slug)) continue;
+    let el = fileElements.get(slug);
+    if (!end) { if (el) { el.remove(); fileElements.delete(slug); } continue; }
+    if (!el) {
+      const template = document.createElement('template');
+      template.innerHTML = listShown() ? rowHtml(a) : cardHtml(a);
+      el = template.content.firstElementChild;
+      markGone(el);
+      wirePreviews(template.content);
+      fileElements.set(slug, el);
+    }
+    el.hidden = false;
+    files.append(el);
+  }
+}
 // Draws the matches after the cards in the page, up to `to`. The cards in the page are the first
 // matches in order; when some left since (mergeRows), the next ones fill their places.
 function growWindow(to) {
@@ -1177,6 +1198,7 @@ function growWindow(to) {
     }
     qs(listShown() ? 'tbody' : 'ul[data-sec="files"]', box).append(add);
   }
+  placeGone(qs(listShown() ? 'tbody' : 'ul[data-sec="files"]', box));
   syncMore();
   syncSetSize();
   // A card that comes back may still hold the Tab stop it had when it left the page.
@@ -1198,11 +1220,15 @@ function syncSetSize() {
   if (!partial && !table?.hasAttribute('aria-rowcount') && !files.querySelector('[aria-posinset], [aria-rowindex]')) return;
   const set = (el, name, value) => (partial ? el.setAttribute(name, value) : el.removeAttribute(name));
   const rows = [...files.children].filter((el) => el.dataset.s);
-  if (!table) return rows.forEach((li, i) => { set(li, 'aria-setsize', total); set(li, 'aria-posinset', i + 1); });
+  // Each card by its place among the matches, all of them drawn from the first S.cap.
+  // A gone card is not one of them and has no place.
+  const place = partial ? new Map(S.shown.slice(0, S.cap).map((slug, i) => [slug, i + 1])) : null;
+  const put = (el, name, value) => (value ? el.setAttribute(name, value) : el.removeAttribute(name));
+  if (!table) return rows.forEach((li) => { const n = place?.get(li.dataset.s); put(li, 'aria-setsize', n && total); put(li, 'aria-posinset', n); });
   const head = qsa('tr', table).filter((tr) => !tr.dataset.s && !tr.hidden);
   set(table, 'aria-rowcount', head.length + total);
   head.forEach((tr, i) => set(tr, 'aria-rowindex', i + 1));
-  rows.forEach((tr, i) => set(tr, 'aria-rowindex', head.length + i + 1));
+  rows.forEach((tr) => { const n = place?.get(tr.dataset.s); put(tr, 'aria-rowindex', n && head.length + n); });
 }
 // A filter change keeps the cards on screen drawn, and enough after them to fill it, so the browser
 // holds the page's place on them as it does with every file in the page (refilter).
@@ -1390,6 +1416,7 @@ function applyFilter() {
     else files.insertBefore(el, at);
   }
   S.shown = shown;
+  placeGone(files);
   syncMore();
   syncWhich();
   syncStop();
@@ -1555,7 +1582,7 @@ function mergeRows(rows) {
       // Further down than the list is drawn: it is drawn as gone when the list comes to it, or leaves the matches.
       if (!el) { if (under_) heldGone.set(a.slug, a); else if (S.shown) S.shown = S.shown.filter((s) => s !== a.slug); continue; }
       // Under the pointer the card stays, and says so. It leaves at the next redraw.
-      if (under_) markGone(el);
+      if (under_) { markGone(el); heldGone.set(a.slug, a); }
       else { el.remove(); fileElements.delete(a.slug); S.shown = S.shown.filter((s) => s !== a.slug); }
     }
     S.items = S.items.filter((a) => here.has(a.slug));
