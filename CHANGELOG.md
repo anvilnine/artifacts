@@ -1,15 +1,20 @@
 # Changelog
 
-## Unreleased
+## 1.11.1
+
+A small one. Nothing to do before you upgrade from 1.11.0.
 
 ### Added
 
-- With `MCP_OAUTH=1`, **Connect** shows how to sign in without a key from Claude Code, Codex, T3 Code and Hermes Agent.
+- **Connect shows how to sign in without a key.** With `MCP_OAUTH=1`, it has the steps for Claude Code, Codex, T3 Code and Hermes Agent. The page says when the tool has signed in. See [Sign-in for MCP clients](docs/auth.md#sign-in-for-mcp-clients).
+
+### Changed
+
+- **Codex with a key by hand.** The command in **Connect** writes the server into `~/.codex/config.toml` itself. `codex mcp add` opened a sign-in first on a server with `MCP_OAUTH=1`.
 
 ### Fixed
 
-- Pressing **New version** as soon as you open a file no longer warns that someone else changed it when nobody did.
-- With `MCP_OAUTH=1`, setting up Codex with a key by hand no longer opens a sign-in first.
+- Pressing **New version** as soon as you open a file no longer warns that someone else changed it when nobody did. On a slow line the button now says that it is opening.
 
 ## 1.11.0
 
