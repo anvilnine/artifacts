@@ -25,12 +25,41 @@ test('names that one computer would merge stay two files', () => {
 });
 
 test('a zip past 65,535 files still lists them all', async () => {
+  const count = 65_600;
+  const data = Buffer.alloc(0);
   async function* files() {
-    for (let n = 0; n < 65_600; n++) yield { name: `${n}`, data: Buffer.alloc(0) };
+    for (let n = 0; n < count; n++) yield { name: `${n}`, data };
   }
   const chunks = [];
   for await (const chunk of zipOut(files())) chunks.push(chunk);
-  assert.equal(new AdmZip(Buffer.concat(chunks)).getEntries().length, 65_600);
+  const zip = Buffer.concat(chunks);
+  assert.equal(new AdmZip(zip).getEntryCount(), count);
+
+  // Follow the ZIP64 locator just before the 22-byte end record.
+  const locator = zip.length - 22 - 20;
+  assert.equal(zip.toString('latin1', locator, locator + 4), 'PK\x06\x07');
+  const end = Number(zip.readBigUInt64LE(locator + 8));
+  assert.equal(zip.toString('latin1', end, end + 4), 'PK\x06\x06');
+  assert.equal(zip.readBigUInt64LE(end + 32), BigInt(count));
+
+  // Walk the actual directory without keeping an AdmZip object for every file.
+  let at = Number(zip.readBigUInt64LE(end + 48));
+  assert.equal(zip.readBigUInt64LE(end + 40), BigInt(end - at));
+  for (let n = 0; n < count; n++) {
+    assert.equal(zip.toString('latin1', at, at + 4), 'PK\x01\x02');
+    const length = zip.readUInt16LE(at + 28);
+    assert.equal(zip.toString('utf8', at + 46, at + 46 + length), String(n));
+    at += 46 + length + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
+  }
+  assert.equal(at, end);
+});
+
+test('an independent reader can list and extract the exported files', async () => {
+  const files = ['one', 'two'].map((name) => ({ name, data: Buffer.from(name) }));
+  const chunks = [];
+  for await (const chunk of zipOut(files)) chunks.push(chunk);
+  const entries = new AdmZip(Buffer.concat(chunks)).getEntries();
+  assert.deepEqual(entries.map((entry) => ({ name: entry.entryName, data: entry.getData() })), files);
 });
 
 test('a file that starts past 4 GB keeps its place in the list', () => {
