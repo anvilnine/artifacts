@@ -775,6 +775,9 @@ export async function shoot({
         localStorage.setItem('dk-recent:' + user, JSON.stringify(['quarter-report', 'launch-checklist', 'trail-map']));
         localStorage.setItem('dk-stars:' + user, JSON.stringify(['studio-handbook', 'launch-checklist']));
       }, [theme, USER]);
+      // Once per context: every call adds a script that each later load replays. The clock runs on
+      // from `now`, because the dashboard holds its previews for a while by this clock.
+      if (now) await context.clock.setSystemTime(now);
       return { context, origin, viewport, theme };
     };
     const owner = async (viewport, theme) => {
@@ -790,14 +793,14 @@ export async function shoot({
       p.phone = viewport.phone;
       p.setDefaultTimeout(10_000);
       const requests = openRequests(p);
-      // The clock runs on from `now`: the dashboard holds its previews for a while, by this clock.
-      if (now) await p.clock.setSystemTime(now);
       const errors = new Set();
       p.on('pageerror', (err) => errors.add(err.message));
       p.on('console', (message) => {
         if (message.type() !== 'error') return;
         // A 401, 404 or 410 page reports its own status as a failed load.
         if (/Failed to load resource/.test(message.text()) && message.location().url === p.url()) return;
+        // The clock's own script, refused by the sandboxed frames that draw a page.
+        if (now && message.text() === "Blocked script execution in 'about:srcdoc' because the document's frame is sandboxed and the 'allow-scripts' permission is not set.") return;
         // A request that a scene dropped on purpose.
         if (/net::ERR_FAILED/.test(message.text())) return;
         if (name === 'sign-in-wrong-password' && /status of 401/.test(message.text())) return;
