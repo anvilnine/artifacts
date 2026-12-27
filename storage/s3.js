@@ -456,18 +456,20 @@ export async function create() {
     },
 
     async listMetas({ strict = false, previous, width, unreadable } = {}) {
+      // The dashboard passes Infinity when limits are off. Starting a signed GET for every
+      // record at once can exhaust memory and sockets before the first one finishes.
+      const readers = Math.min(width ?? (previous ? 128 : Infinity), 256);
       const readAll = async () => {
         const began = performance.now();
         const slugs = await listSlugs(strict);
         const records = await readRecords(slugs, async slug => {
           const read = await this.readRecord(`${slug}/meta.json`);
           return read && { slug, ...read };
-        }, strict, width ?? (previous ? 128 : slugs.length), unreadable);
+        }, strict, readers, unreadable);
         if (!strict) [readAllMs, readAllRows] = [performance.now() - began, slugs.length];
         return records;
       };
-      // Keep the original one-round list without limits. For an asset-heavy
-      // store, a normal list can also skip walking every site directory.
+      // A first list or a list in an asset-heavy store can skip walking every site directory.
       if (!previous || (!strict && (!previous.size || manyAssets || listTags === false))) return readAll();
       // An ordinary list walks only while that was the cheaper way, and tries it again now and then.
       // A count always walks: it needs every object's size.
@@ -549,7 +551,7 @@ export async function create() {
         if (typeof row.stamp === 'string' && read?.stamp !== row.stamp) row.stamp = undefined;
         const fresh = checkRecord(row, row.size);
         return fresh.changing ? fresh : reuseRecord(fresh, previous.get(row.slug));
-      }, strict, width ?? 128, unreadable);
+      }, strict, readers, unreadable);
       walked();
       return Object.assign(records, { paged: pages > 1 });
     },
