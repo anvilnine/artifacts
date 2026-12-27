@@ -208,7 +208,15 @@ test('a record edited between LIST and GET cannot stop unrelated uploads', { ski
 
 // Change the source as its record is read, as a replacement that stops before writing meta.json can.
 async function reportBucket(t) {
-  const state = { size: 8192, onRead: null, tag: 'a', weak: false, assets: 0, heads: 0, folders: 0 };
+  const state = { size: 8192, onRead: null, tag: 'a', weak: false, assets: 0, heads: 0, folders: 0, changed: 'file-0', hold: null, held: 0 };
+  // Answers to LIST and HEAD wait for state.hold, after reading the state as it was when they came.
+  const respond = async answer => {
+    if (!state.hold) return answer;
+    state.held++;
+    state.onHold?.();
+    await state.hold;
+    return answer;
+  };
   const slugs = Array.from({ length: 10 }, (_, i) => 'file-' + i);
   const record = slug => JSON.stringify({ slug, type: 'md', updatedAt: 'a' });
   let now = 0;
@@ -222,21 +230,21 @@ async function reportBucket(t) {
     }
     if (url.searchParams.has('list-type')) {
       const objects = slugs.map(slug => {
-        const size = slug === 'file-0' ? state.size : 1;
-        const meta = entry(slug + '/meta.json', record(slug).length, slug === 'file-0' ? state.tag : 'a');
-        return (state.weak && slug === 'file-0' ? meta.replace('<ETag>', '<ETag>W/') : meta)
+        const size = slug === state.changed ? state.size : 1;
+        const meta = entry(slug + '/meta.json', record(slug).length, slug === state.changed ? state.tag : 'a');
+        return (state.weak && slug === state.changed ? meta.replace('<ETag>', '<ETag>W/') : meta)
           + (size === null ? '' : entry(slug + '/source.md', size));
       });
-      return page(objects.join('') + Array.from({ length: state.assets }, (_, i) => entry('old/site/' + i, 2)).join(''));
+      return respond(page(objects.join('') + Array.from({ length: state.assets }, (_, i) => entry('old/site/' + i, 2)).join('')));
     }
     const slug = url.pathname.split('/').at(-2);
     if (req.method === 'HEAD') {
       state.heads++;
-      const size = slug === 'file-0' ? state.size : 1;
-      return size === null ? new Response(null, { status: 404 }) : new Response(null, { headers: { 'content-length': String(size) } });
+      const size = slug === state.changed ? state.size : 1;
+      return respond(size === null ? new Response(null, { status: 404 }) : new Response(null, { headers: { 'content-length': String(size) } }));
     }
     now++;
-    if (slug === 'file-0') state.onRead?.();
+    if (slug === state.changed) state.onRead?.();
     return new Response(record(slug), { headers: { ETag: '"a"' } });
   });
   const usage = createUsage({
@@ -248,7 +256,11 @@ async function reportBucket(t) {
     const { report } = await usage.status();
     return [report.bytes, report.unmeasured];
   };
-  return { state, count };
+  const waitFor = held => new Promise(resolve => {
+    state.onHold = () => state.held >= held && resolve();
+    state.onHold();
+  });
+  return { state, count, waitFor };
 }
 
 test('a usage report sees a changed or missing source under the same record', { skip }, async t => {
@@ -273,6 +285,30 @@ test('a source deleted during the record GET is unmeasured on the first report',
   assert.deepEqual(await count(), [9, 1]);
 });
 
+test('a report keeps the sizes it read when an older overlapping report saves its own', { skip }, async t => {
+  for (const after of [150000, null]) for (const olderLast of [false, true]) await t.test(`${after} ${olderLast}`, async t => {
+    const { state, count, waitFor } = await reportBucket(t);
+    // The last key, so the first HEADs of each report read it while both reports are open.
+    state.changed = 'file-9';
+    const gate = () => { let open; return Object.assign(new Promise(resolve => { open = resolve; }), { open: () => open() }); };
+    const first = state.hold = gate();
+    const older = count();
+    await waitFor(9);
+    state.size = after;
+    const second = state.hold = gate();
+    const newer = count();
+    await waitFor(18);
+    state.hold = null;
+    const expected = after === null ? [9, 1] : [150009, 0];
+    for (const [gate, report, sizes] of olderLast ? [[second, newer, expected], [first, older, [8201, 0]]] : [[first, older, [8201, 0]], [second, newer, expected]]) {
+      gate.open();
+      assert.deepEqual(await report, sizes);
+    }
+    // An older report that finished last must not leave its size for the next one.
+    assert.deepEqual(await count(), expected);
+  });
+});
+
 for (const reason of ['weak ETag', 'many site assets']) {
   test(`a report reuses listed sizes after falling back because of ${reason}`, { skip }, async t => {
     const { state, count } = await reportBucket(t);
@@ -280,7 +316,7 @@ for (const reason of ['weak ETag', 'many site assets']) {
     if (reason === 'weak ETag') state.weak = true;
     else state.assets = 1001;
     await count();
-    state.folders = 0;
+    state.folders = state.heads = 0;
     assert.deepEqual(await count(), [8201, 0]);
     assert.equal(state.folders, 1);
     assert.equal(state.heads, 0);

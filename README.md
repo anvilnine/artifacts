@@ -237,7 +237,7 @@ One container, a single admin account, and no database by default. Pick a backen
 
 The optional backends load their dependency only when selected.
 
-The [usage report](docs/deploy.md#usage-reports) in Settings counts source files. Without file or storage limits, it can read many source sizes from one S3 listing. If listing earlier versions takes longer than reading file records, later reports reuse sizes for unchanged records. A few changes need only individual size checks. On local and git storage it checks source sizes on disk each time.
+The [usage report](docs/deploy.md#usage-reports) in Settings counts source files. Without file or storage limits, it can read many source sizes from one S3 listing. It checks single sizes from the other end at the same time and stops the listing where the two meet, so earlier versions, Trash or slow listing pages cannot make a report slower than the single checks alone. If a whole listing takes longer than reading file records, later reports reuse sizes for unchanged records. On local and git storage it checks source sizes on disk each time.
 
 For framed HTML on local, git and S3 storage, each server remembers revisions and ETags for up to 512 pages. It checks access and the file fingerprint or S3 ETag before reusing them. The cache keeps no page content.
 

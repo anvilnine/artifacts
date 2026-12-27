@@ -145,13 +145,15 @@ export async function createAt(root, { settleMs = 2000 } = {}) {
       if (!st.isFile()) return null;
       // One byte more than the stat says, so a file that grew meanwhile reads as changed. Its own
       // memory, not a slice of Node's shared 8 KB pool: the reader keeps it, and a slice keeps the
-      // whole block. A read may return less than asked, so read on to the end of the file.
+      // whole block. A read may return less than asked, so read on until the stat's length. A file
+      // that grew before then fills the extra byte. One more read only to find the end costs a call
+      // per file.
       const buffer = Buffer.allocUnsafeSlow(Number(st.size) + 1);
       let length = 0;
       for (;;) {
         const { bytesRead } = await readFd(fd, buffer, length, buffer.length - length, length);
         length += bytesRead;
-        if (bytesRead === 0 || length === buffer.length) break;
+        if (bytesRead === 0 || length === buffer.length || length === Number(st.size)) break;
       }
       return { buffer: buffer.subarray(0, length), st };
     } catch (err) {

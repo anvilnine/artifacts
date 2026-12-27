@@ -458,31 +458,35 @@ export async function create() {
       if (onlyIf && guards) return res.headers.get('etag') || true;
     },
 
-    // Read lengths after the record GETs. A replacement can change a source without changing
-    // its record. Keep only the requested keys, even when the bucket holds years of versions.
-    async listSourceSizes(keys) {
+    // Lengths of the requested source keys, one listing page at a time: { sizes, through, done }.
+    // `through` is the last key of the page, so a requested key at or before it that is not in
+    // `sizes` was not there. The caller may stop early: usage reports race this against HEADs.
+    async *listSourceSizes(keys, { signal } = {}) {
       const began = performance.now();
       fastSizeList = false;
-      const sizes = new Map();
       let assets = 0;
-      for await (const xml of listPages(prefix, undefined, true)) {
+      for await (const xml of listPages(prefix, undefined, true, signal)) {
+        const sizes = new Map();
+        let through;
         for (const [, block] of xml.matchAll(/<Contents>(.*?)<\/Contents>/gs)) {
           const key = decodeXml(block.match(/<Key>(.*?)<\/Key>/s)?.[1] ?? '');
           if (!key.startsWith(prefix)) continue;
           const relative = key.slice(prefix.length);
+          through = own(relative);
           if (!keys.has(relative)) {
-            if (/^[^/]+\/site(?:-|\/)/.test(relative) && ++assets > 1000) return sizes;
+            // Thousands of site assets make the listing dear: leave the rest to HEADs.
+            if (/^[^/]+\/site(?:-|\/)/.test(relative) && ++assets > 1000) return;
             continue;
           }
           const size = Number(block.match(/<Size>(\d+)<\/Size>/)?.[1]);
           if (Number.isSafeInteger(size)) sizes.set(own(relative), size);
         }
-        if (sizes.size === keys.size) break;
+        const done = !/<IsTruncated>\s*true\s*<\/IsTruncated>/.test(xml);
+        // A warm report can use the record validators in LIST, but only when a whole listing costs
+        // less than reading the records. Many versions can make the listing much slower.
+        if (done) fastSizeList = performance.now() - began < readAllMs;
+        yield { sizes, through, done };
       }
-      // A warm report can use the record validators in LIST, but only when that costs less
-      // than reading the records. Many versions can make the listing itself much slower.
-      fastSizeList = performance.now() - began < readAllMs;
-      return sizes;
     },
 
     async listMetas({ strict = false, previous, width, unreadable, signal, withSizes = false } = {}) {
