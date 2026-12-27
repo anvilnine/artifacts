@@ -68,12 +68,21 @@ describe('one-time sign-in', { concurrency: 4 }, () => {
   });
   // A server refuses tickets dated in the second it started, so ask until it is past that.
   async function firstGood(server, privateKey, headers) {
+    const deadline = Date.now() + 3000;
     for (;;) {
+      const sent = Date.now();
       const text = ticket(privateKey, { aud: server.base });
       const res = await post(server, text, headers);
       if (res.status !== 401) return { text, res };
+      assert.ok(sent < deadline, 'a ticket sent 3 s after the start was still refused');
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
+  }
+  // The same wait without a sign-in: startedAt is before startServer returned, so once a whole
+  // second has passed since then, a ticket dated now is past the second the server started in.
+  async function pastStart(readyAt) {
+    const safe = Math.ceil((readyAt + 1000) / 1000) * 1000;
+    while (Date.now() < safe) await new Promise((resolve) => setTimeout(resolve, safe - Date.now()));
   }
   const cookieOf = (res) => (res.headers.get('set-cookie') || '').split(';')[0];
   const session = async (server, cookie) => (await fetch(`${server.base}/api/auth/session`, { headers: { cookie } })).json();
@@ -147,8 +156,9 @@ describe('one-time sign-in', { concurrency: 4 }, () => {
   test('a server with a named owner takes a ticket for nobody else', async (t) => {
     const { privateKey, publicKey } = pair();
     const server = await startServer({ LOGIN_TICKET_PUBLIC_KEY: pem(publicKey), LOGIN_TICKET_SUBJECT: 'owner-1' });
+    const readyAt = Date.now();
     t.after(() => server.stop());
-    await firstGood(server, privateKey); // tickets from before the start are refused
+    await pastStart(readyAt); // tickets from before the start are refused, and the wrong owner must be the first to try
     const enter = async (sub) => (await fetch(`${server.base}/api/auth/ticket`, {
       method: 'POST', redirect: 'manual', body: new URLSearchParams({ ticket: ticket(privateKey, { aud: server.base, sub }) }),
     })).status;
