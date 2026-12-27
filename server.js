@@ -6584,9 +6584,12 @@ async function scanTrashAndPins() {
   }
 }
 
+// Tests set FIRST_SWEEP_MS so that a check of the first sweep does not wait two seconds.
+const FIRST_SWEEP_MS = Number(process.env.FIRST_SWEEP_MS) || 2000;
+
 app.listen(PORT, () => {
   // It reads every record, so it lets whoever woke the server be answered first.
-  setTimeout(cleanTrashAndPins, 2000).unref();
+  setTimeout(cleanTrashAndPins, FIRST_SWEEP_MS).unref();
   usage.start();
   console.log(`artifacts-host listening on :${PORT} (base url ${BASE_URL})`);
   if (!auth.admin && !ticketKey) console.log(`Open ${BASE_URL} to create your account.`);
