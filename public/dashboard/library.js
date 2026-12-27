@@ -1576,13 +1576,15 @@ function mergeRows(rows) {
   if (gone) {
     const here = new Set(rows.map((a) => a.slug));
     const under_ = held();
+    // Only a file the list showed stays as gone: one a search left out is not in the page to keep.
+    const wasShown = new Set(S.shown || []);
     for (const a of S.items.filter((x) => !here.has(x.slug))) {
       const el = fileElements.get(a.slug);
       S.sel.delete(a.slug);
       // Further down than the list is drawn: it is drawn as gone when the list comes to it, or leaves the matches.
-      if (!el) { if (under_) heldGone.set(a.slug, a); else if (S.shown) S.shown = S.shown.filter((s) => s !== a.slug); continue; }
+      if (!el) { if (under_ && wasShown.has(a.slug)) heldGone.set(a.slug, a); else if (S.shown) S.shown = S.shown.filter((s) => s !== a.slug); continue; }
       // Under the pointer the card stays, and says so. It leaves at the next redraw.
-      if (under_) { markGone(el); heldGone.set(a.slug, a); }
+      if (under_) { markGone(el); if (wasShown.has(a.slug)) heldGone.set(a.slug, a); }
       else { el.remove(); fileElements.delete(a.slug); S.shown = S.shown.filter((s) => s !== a.slug); }
     }
     S.items = S.items.filter((a) => here.has(a.slug));
