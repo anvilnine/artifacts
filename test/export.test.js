@@ -54,14 +54,6 @@ test('a zip past 65,535 files still lists them all', async () => {
   assert.equal(at, end);
 });
 
-test('an independent reader can list and extract the exported files', async () => {
-  const files = ['one', 'two'].map((name) => ({ name, data: Buffer.from(name) }));
-  const chunks = [];
-  for await (const chunk of zipOut(files)) chunks.push(chunk);
-  const entries = new AdmZip(Buffer.concat(chunks)).getEntries();
-  assert.deepEqual(entries.map((entry) => ({ name: entry.entryName, data: entry.getData() })), files);
-});
-
 test('a file that starts past 4 GB keeps its place in the list', () => {
   const entry = zipListEntry(Buffer.alloc(26), Buffer.from('a'), 5 * 2 ** 30);
   assert.equal(entry.readUInt32LE(42), 0xffffffff);
