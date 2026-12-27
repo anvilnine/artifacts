@@ -4027,8 +4027,11 @@ app.get('/api/artifacts/:slug/page', requireSession, async (req, res, next) => {
 });
 
 app.get('/a/:slug/source', (req, res, next) => serveSource(req, res, next, false).catch(next));
-app.get('/api/artifacts/:slug/source', downloadAuth('read'), zipSites.track, (req, res, next) =>
-  serveSource(req, res, next, true).catch(next));
+app.get('/api/artifacts/:slug/source', downloadAuth('read'), zipSites.track, (req, res, next) => {
+  // The dashboard's miniature opts in. A one-time download link always gets the file it was spent on.
+  res.locals.previewOnly = req.query.preview === '1' && req.query.ticket === undefined;
+  serveSource(req, res, next, true).catch(next);
+});
 
 async function serveSource(req, res, next, authenticated) {
   const { slug } = req.params;
@@ -4071,6 +4074,11 @@ async function sendOriginal(req, res, meta, authenticated) {
   }
   if (!bytes && authenticated && !wantsHtmlPage(req.headers.accept)) throw new ApiError(404, `slug "${slug}" has no readable source`, 'source_missing');
   if (!bytes) return missing(req, res);
+  // The dashboard's miniature (previewOnly, set by the owner source route) gets an empty answer for an
+  // HTML source it cannot draw.
+  if (res.locals.previewOnly && meta.type === 'html' && bytes.length > PAGE_MAX_BYTES) {
+    return res.set('Cache-Control', 'private, no-store').status(204).end();
+  }
   // Everything but a PDF and a picture is text/plain, so an HTML or JSX source is never executed. A PDF
   // and a picture are attachments, which keeps a plugin from rendering them on the artifact origin.
   let type = 'text/plain; charset=utf-8';
