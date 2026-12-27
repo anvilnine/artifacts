@@ -29,6 +29,8 @@ This file is the rulebook for every coding agent (Claude Code, Codex, Antigravit
 ```bash
 npm ci                 # once per checkout
 npm run check          # unit tests + smoke.sh on a throwaway server, ~50s. The gate.
+# An unchanged tree skips a repeat check. CHECK_FORCE=1 npm run check forces a full run.
+# Read .tmp/check-last.log for the full output instead of running the check again.
 npm run check -- unit  # unit only, ~20s, for the inner loop
 node --test --test-name-pattern="<name>" test/<file>.test.js   # one test
 node scripts/preview.mjs               # throwaway server with made-up files, for design work

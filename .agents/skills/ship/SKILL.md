@@ -15,8 +15,11 @@ git status --short          # know exactly what you changed
 npm run check               # unit + smoke on a throwaway server
 ```
 
-Red? Read the failing assertion, fix the cause, run `npm run check` again. Do not skip, loosen or
-delete a test to get green unless the test is wrong, and then say so in the report.
+An unchanged tree skips a repeat check. Use `CHECK_FORCE=1 npm run check` to force a full run.
+
+If the check fails, read `.tmp/check-last.log` before running it again. Fix the cause and run
+`npm run check`. Do not skip, loosen or delete a test to get green unless the test is wrong.
+If you change a faulty test, say so in the report.
 
 Check your diff against the test policy in `AGENTS.md`. Delete any test you added that only checks
 a default, a type, copy, or a case another test covers.
