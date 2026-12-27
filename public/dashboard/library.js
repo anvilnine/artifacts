@@ -1215,14 +1215,19 @@ function syncSetSize() {
   const files = qs(listShown() ? '#items tbody' : '#items ul[data-sec="files"]');
   if (!files) return;
   const table = files.closest('table');
-  const total = (S.shown || []).length;
-  const partial = total > S.cap;
+  const shown = S.shown || [];
+  const partial = shown.length > S.cap;
   if (!partial && !table?.hasAttribute('aria-rowcount') && !files.querySelector('[aria-posinset], [aria-rowindex]')) return;
   const set = (el, name, value) => (partial ? el.setAttribute(name, value) : el.removeAttribute(name));
   const rows = [...files.children].filter((el) => el.dataset.s);
-  // Each card by its place among the matches, all of them drawn from the first S.cap.
-  // A gone card is not one of them and has no place.
-  const place = partial ? new Map(S.shown.slice(0, S.cap).map((slug, i) => [slug, i + 1])) : null;
+  // Each card by its place among the matches, all of them drawn from the first S.cap. A gone card
+  // is inert, out of what a screen reader hears, so it has no place and is not counted.
+  let total = shown.length;
+  const place = partial ? new Map() : null;
+  if (partial) {
+    for (const slug of heldGone.keys()) if (shown.includes(slug)) total--;
+    for (const slug of shown.slice(0, S.cap)) if (!heldGone.has(slug)) place.set(slug, place.size + 1);
+  }
   const put = (el, name, value) => (value ? el.setAttribute(name, value) : el.removeAttribute(name));
   if (!table) return rows.forEach((li) => { const n = place?.get(li.dataset.s); put(li, 'aria-setsize', n && total); put(li, 'aria-posinset', n); });
   const head = qsa('tr', table).filter((tr) => !tr.dataset.s && !tr.hidden);
