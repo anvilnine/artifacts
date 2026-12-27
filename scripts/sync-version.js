@@ -41,7 +41,7 @@ for (const name of targets) {
 const apiDoc = 'docs/api.md';
 const apiPath = path.join(root, apiDoc);
 const before = readFileSync(apiPath, 'utf8');
-const exampleVersion = /("events": false,\n  "version": ")[^"]+(")/;
+const exampleVersion = /(\n  "version": ")[^"]+(",\n  "localOnly": )/;
 if (!exampleVersion.test(before)) throw new Error(`${apiDoc} has no config example version to sync`);
 const after = before.replace(exampleVersion, (_match, start, end) => `${start}${version}${end}`);
 if (after !== before) {
