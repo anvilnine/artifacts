@@ -237,7 +237,7 @@ One container, a single admin account, and no database by default. Pick a backen
 
 The optional backends load their dependency only when selected.
 
-For framed HTML on local, git and S3 storage, each server keeps up to 512 pages in a 16 MiB cache. It stores revisions, ETags and, for pages of at least 64 KiB, gzip copies. The server checks access and the file fingerprint or S3 ETag before reusing a copy.
+For framed HTML on local, git and S3 storage, each server keeps up to 512 pages in a 16 MiB cache. It stores revisions and ETags. For pages of at least 64 KiB it can also keep a gzip copy up to 4 MiB. The server checks access and the file fingerprint or S3 ETag before reusing a copy.
 
 ## FAQ
 

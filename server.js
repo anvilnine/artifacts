@@ -3451,33 +3451,54 @@ function sendArtifactPage(req, res, meta, html) {
   sendCachedBody(req, res, PAGE_TYPE, html, pageParts(meta));
 }
 
-// A failed conditional read leaves the caller to resolve the label against fresh bytes.
+async function frameRevision(meta) {
+  const page = meta.type === 'html' && await htmlCache(meta.slug);
+  if (page && !page.revision) await page.read();
+  if (page?.revision) return page.revision;
+  const source = await readSource(storage, meta);
+  return source && contentRevision(meta.type, source);
+}
+
+// A changed object falls through to a fresh read. A timed out read has already
+// spent its deadline, so drop the label as for any unavailable source.
 async function sendLabelledHtml(req, res, meta, page, wanted) {
-  const encoding = responseEncoding(req, res, PAGE_TYPE, page.size);
-  const parts = [PAGE_TYPE, encoding, pageParts(meta)];
-  const variant = encoding ? 'gzipTag' : 'identityTag';
-  const key = entityTag(parts);
+  async function read() {
+    try {
+      const bytes = await page.read();
+      if (!bytes) res.removeHeader('ETag');
+      return bytes;
+    } catch {
+      res.removeHeader('ETag');
+      res.set('Cache-Control', 'no-store').redirect(302, `/a/${meta.slug}?raw=1`);
+      return null;
+    }
+  }
   let bytes;
-  if (!page.revision || (page.revision === wanted && page[variant]?.key !== key)) {
-    bytes = await page.read();
-    if (!bytes) return false;
+  if (!page.revision) {
+    bytes = await read();
+    if (!bytes) return res.headersSent;
   }
   if (page.revision !== wanted) {
     res.set('Cache-Control', 'no-store').redirect(302, labelUrl(req, page.revision));
     return true;
   }
-  if (page[variant]?.key !== key) page[variant] = { key, tag: entityTag(parts, bytes) };
+  const encoding = responseEncoding(req, res, PAGE_TYPE, page.size);
+  const parts = [PAGE_TYPE, encoding, pageParts(meta)];
+  const variant = encoding ? 'gzipTag' : 'identityTag';
+  const key = entityTag(parts);
+  if (page[variant]?.key !== key) {
+    bytes ??= await read();
+    if (!bytes) return res.headersSent;
+    if (page[variant]?.key !== key) page[variant] = { key, tag: entityTag(parts, bytes) };
+  }
   setArtifactCache(res, meta);
   if (notModified(req, res, page[variant].tag)) return true;
   let compressed;
   if (req.method !== 'HEAD') {
     compressed = encoding && await page.compressed;
     if (!compressed) {
-      bytes ??= await page.read();
-      if (!bytes) {
-        res.removeHeader('ETag');
-        return false;
-      }
+      bytes ??= await read();
+      if (!bytes) return res.headersSent;
       if (encoding) compressed = await page.gzip(bytes);
     }
   }
@@ -3864,10 +3885,7 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
     if (meta.type === 'zip' && !req.path.endsWith('/')) {
       return res.set('Cache-Control', 'no-store').redirect(301, `/a/${slug}/`);
     }
-    const page = meta.type === 'html' && await htmlCache(slug);
-    if (page && !page.revision) await page.read();
-    const source = !page?.revision && await readSource(storage, meta).catch(() => null);
-    const revision = page?.revision || (source && contentRevision(meta.type, source));
+    const revision = await frameRevision(meta).catch(() => null);
     const rawUrl = meta.type === 'zip' ? `/a/${slug}/?raw=1` : `/a/${slug}?raw=1${revision ? `&${REVISION_PARAM}=${revision}` : ''}`;
     res.set({
       'Content-Security-Policy': FRAME_CSP,
