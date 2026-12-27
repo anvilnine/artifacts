@@ -142,11 +142,11 @@ test('an unlimited list starts all record reads in one round', { skip }, async t
   const slugs = Array.from({ length: 40 }, (_, i) => 'row-' + i);
   let pending = 0, peak = 0;
   const store = await bucket(t, async () => page(slugs.map(s => `<CommonPrefixes><Prefix>${s}/</Prefix></CommonPrefixes>`).join('')));
-  store.getBuffer = async () => {
+  store.readRecord = async () => {
     peak = Math.max(peak, ++pending);
     await Promise.resolve();
     pending--;
-    return Buffer.from('{}');
+    return { buffer: Buffer.from('{}') };
   };
   assert.equal((await store.listMetas()).length, slugs.length);
   assert.equal(peak, slugs.length);
@@ -183,7 +183,7 @@ test('a record edited between LIST and GET cannot stop unrelated uploads', { ski
       + entry('stable/meta.json', stable.length, 'fixed') + entry('stable/source.md', 50));
     if (req.url.endsWith('/stable/meta.json')) {
       stableReads++;
-      return new Response(stable);
+      return new Response(stable, { headers: { ETag: '"fixed"' } });
     }
     changes++;
     return new Response(body());
@@ -254,4 +254,57 @@ test('a count looks once more when a file is on no page of the listing', { skip 
   [home, hidden, lists] = ['new', true, 0];
   assert.equal((await limits.snapshot()).room.files, 2);
   assert.equal(lists, 2);
+});
+
+test('a record is reused only under one strong ETag from the listing and the read', { skip }, async t => {
+  const { createLibraryReader } = await import('../storage/library.js');
+  // The ETag the listing sends, the one a read sends, and whether the store is hosted.
+  const cases = [[undefined, '"r"', true], ['W/"r"', 'W/"r"', false], ['"r"', undefined, false], ['"r"', 'W/"r"', false], ['"r"', '"r"', false]];
+  for (const [listed, sent, hosted] of cases) await t.test(`${listed} ${sent} ${hosted}`, async t => {
+    let title = 'aaaa', gets = 0;
+    const record = () => JSON.stringify({ slug: 'one', title });
+    const tag = value => value?.replace('r', title);
+    const store = await bucket(t, async req => {
+      const query = new URL(req.url).searchParams;
+      if (query.has('delimiter')) return page('<CommonPrefixes><Prefix>one/</Prefix></CommonPrefixes>');
+      const etag = listed ? `<ETag>${tag(listed).replaceAll('"', '&quot;')}</ETag>` : '';
+      if (query.has('list-type')) return page(`<Contents><Key>one/meta.json</Key><Size>${record().length}</Size>${etag}</Contents>`);
+      gets++;
+      return new Response(record(), { headers: sent ? { ETag: tag(sent) } : {} });
+    }, hosted);
+    const reuse = listed === '"r"' && sent === '"r"';
+    // A held clock: a slow machine must not make the walk lose to reading every record.
+    t.mock.method(performance, 'now', () => 0);
+    const library = createLibraryReader(store);
+    const list = async () => {
+      gets = 0;
+      const [row] = await library.records();
+      return { gets, title: JSON.parse(row.buffer).title };
+    };
+    await list();
+    assert.equal((await list()).gets, reuse ? 0 : 1);
+    // Another writer changes the record and keeps its size.
+    title = 'bbbb';
+    assert.deepEqual(await list(), { gets: 1, title: 'bbbb' });
+    // A count reuses as well, except a hosted store's own stamps (see noteWrite).
+    const first = await store.listMetas({ strict: true, previous: new Map() });
+    gets = 0;
+    await store.listMetas({ strict: true, previous: new Map(first.map(row => [row.slug, row])) });
+    assert.equal(gets, reuse || (hosted && !listed) ? 0 : 1);
+  });
+});
+
+test('a record read under another ETag than the listing showed is read again', { skip }, async t => {
+  // Listed as A, changed to B of the same size before the GET, and back to A by the next listing.
+  const [a, b] = [JSON.stringify({ slug: 'one', title: 'a' }), JSON.stringify({ slug: 'one', title: 'b' })];
+  let gets = 0;
+  const store = await bucket(t, async req => {
+    if (req.url.includes('list-type')) return page(entry('one/meta.json', a.length, 'ea'));
+    gets++;
+    return new Response(gets === 1 ? b : a, { headers: { ETag: gets === 1 ? '"eb"' : '"ea"' } });
+  });
+  const first = await store.listMetas({ strict: true, previous: new Map() });
+  const [row] = await store.listMetas({ strict: true, previous: new Map(first.map(r => [r.slug, r])) });
+  assert.equal(JSON.parse(row.buffer).title, 'a');
+  assert.equal(gets, 2);
 });
