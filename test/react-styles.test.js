@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { startServer } from './helpers/server.js';
-import { stylesheetFits, stylesheetSize } from '../lib/tailwind-css.js';
+import { STYLE_LIMITS, stylesheetFits, stylesheetSize } from '../lib/tailwind-css.js';
 
 const browserBuild = /<script async crossorigin="anonymous" src="[^"]*\/tailwind\.[0-9a-f]+\.js"><\/script>/;
 const view = async (srv, slug) => (await fetch(`${srv.base}/a/${slug}?raw=1`)).text();
@@ -59,8 +59,8 @@ test('after a start, a stored stylesheet stays inside its style element and page
 });
 
 test('the stylesheet caps count UTF-8 bytes, not characters', () => {
-  // 140 Ki characters, 280 KiB: under a character count, over the 256 KiB cap.
-  const wide = 'é'.repeat(140 * 1024);
+  // Two bytes each: under the caps in characters, over them in bytes.
+  const wide = 'é'.repeat(STYLE_LIMITS.bytes / 2 + 1024);
   assert.equal(stylesheetSize(`export default () => <p>${wide}</p>`), false);
   assert.equal(stylesheetFits('.p-4{padding:1rem}', [wide]), false);
   assert.equal(stylesheetSize('export default () => <p className="p-4">é</p>'), true);
