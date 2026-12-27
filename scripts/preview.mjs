@@ -603,25 +603,103 @@ async function ready(p) {
   }
 }
 
-async function settle(p) {
-  await p.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
-  // Preview pictures load as they come near the screen. Scrolling would move an open menu.
-  const over = await p.evaluate(() => !!document.querySelector('dialog[open], #menu:not([hidden])'));
-  await p.evaluate(async (still) => {
-    if (!still) for (let y = 0; y < document.documentElement.scrollHeight; y += innerHeight / 2) {
-      window.scrollTo(0, y);
-      await new Promise((r) => setTimeout(r, 60));
+// How long one screenful may take to draw, and how long settling and the overflow check of one shot
+// may take together. Navigation, the scene's waits and the screenshot keep Playwright's 10 s default.
+const SCREEN_MS = 5_000;
+const SETTLE_MS = 30_000;
+
+// The GET requests the page has open: a picture or a source counts, whichever part of the page asked.
+// A sent form is not one: a scene waits for its result, and an unread reply never counts as finished.
+function openRequests(p) {
+  const open = new Set();
+  p.on('request', (r) => { if (r.method() === 'GET' && !['eventsource', 'websocket'].includes(r.resourceType())) open.add(r); });
+  p.on('requestfinished', (r) => open.delete(r));
+  p.on('requestfailed', (r) => open.delete(r));
+  return open;
+}
+
+// Runs in the page: what on screen is still being drawn, or '' when nothing is.
+async function unfinished() {
+  const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  await frame();
+  await frame();
+  if (document.fonts.status !== 'loaded') return 'fonts';
+  // Cards waiting their turn to be read have asked for nothing yet.
+  if (document.body.dataset.state === 'app' && (PREVIEWS.wanted.size || PREVIEWS.reading.size || lineBusy)) {
+    const names = [...PREVIEWS.reading.values(), ...[...PREVIEWS.wanted].map((el) => el.dataset.pv || el.dataset.live)];
+    return `previews in the line: ${names.join(', ') || 'the line is busy'}`;
+  }
+  const shown = (el) => {
+    const r = el.getBoundingClientRect();
+    return el.getClientRects().length && r.bottom >= 0 && r.right >= 0 && r.top < innerHeight && r.left < innerWidth
+      && el.checkVisibility({ visibilityProperty: true });
+  };
+  const images = [...document.images];
+  const img = images.find((i) => shown(i) && !(i.getAttribute('src') && i.complete));
+  if (img) return `picture ${img.getAttribute('src') || img.dataset.pv || img.alt}`;
+  // A frame stays see-through until it has loaded: `.lit` on a file's box, `.in` on a result's.
+  const frames = [...document.querySelectorAll('.live:not(.lit) > iframe, .stage .page iframe:not(.in)')];
+  if (frames.some(shown)) return 'a page in its frame';
+  const decoded = Promise.all(images.filter((i) => i.complete && i.naturalWidth).map((i) => i.decode().catch(() => {})));
+  let timer;
+  const slow = new Promise((resolve) => { timer = setTimeout(resolve, 1000, 'decoding pictures'); });
+  return Promise.race([decoded.then(() => ''), slow]).finally(() => clearTimeout(timer));
+}
+
+// A stalled page must not hang the run: `p.evaluate` has no time limit of its own.
+function within(ms, message, promise) {
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message())), ms); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+// One screenful: `first`, then the wait until nothing is on its way, seen twice in a row (an answer
+// takes a frame to reach the page). One timer covers all of it. A wait it cuts off ends with the page.
+function drawn(p, open, shot, first) {
+  shot.waiting = 'the page to draw a frame';
+  const wait = async () => {
+    await first?.();
+    shot.waiting = 'the page to draw a frame';
+    for (let quiet = 0; quiet < 2;) {
+      let waiting = await p.evaluate(unfinished);
+      if (!waiting && open.size) waiting = `${open.size} open requests`;
+      quiet = waiting ? 0 : quiet + 1;
+      if (waiting) shot.waiting = waiting;
     }
-    if (!still) window.scrollTo(0, 0);
-    await document.fonts.ready;
-  }, over);
-  await p.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
-  await p.waitForFunction(() => [...document.querySelectorAll('img[data-pv]')].filter((i) => i.getClientRects().length)
-    .every((i) => i.getAttribute('src') && i.complete), null, { timeout: 3_000 }).catch(() => {});
-  // The dashboard skips drawing cards below the fold, which a full-page picture would show as blank.
-  if (new URL(p.url()).pathname === '/') await p.addStyleTag({ content: '.desk .sheet { content-visibility: visible !important; }' });
-  await p.waitForTimeout(250);
-  return { fullPage: !over };
+  };
+  return within(SCREEN_MS, () => {
+    const url = [...open][0]?.url();
+    return `not drawn after ${SCREEN_MS / 1000} s: ${shot.waiting}${url ? `, open ${url}` : ''}`;
+  }, wait());
+}
+
+async function settle(p, name, open, shot) {
+  const dashboard = new URL(p.url()).pathname === '/';
+  if (!dashboard && ['page-jsx', 'page-tsx', 'page-bpmn', 'page-pdf'].includes(name)) {
+    // These viewers render after load. The answer and connect scenes already wait for their result.
+    await p.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => {});
+  }
+  let fullPage;
+  await drawn(p, open, shot, async () => {
+    if (dashboard) {
+      shot.waiting = 'the dashboard to finish loading';
+      // Draw cards below the fold and wait for debounced searches before measuring the page.
+      await p.addStyleTag({ content: '.desk .sheet { content-visibility: visible !important; }' });
+      await p.waitForFunction(() => document.body.dataset.state === 'lock' ||
+        (!lineBusy && S.q === document.querySelector('#search').value));
+    }
+    // With a menu or dialog open, don't scroll: it would move the menu.
+    fullPage = await p.evaluate(() => !document.querySelector('dialog[open], #menu:not([hidden])'));
+  });
+  // Previews ask for their picture as they come near the screen, so a long page is walked down.
+  if (fullPage && await p.evaluate(() => [...document.querySelectorAll('img[data-pv], [data-live]')].some((el) => el.getClientRects().length))) {
+    const { height } = p.viewportSize();
+    for (let y = height; await p.evaluate((y) => y < document.documentElement.scrollHeight, y); y += height) {
+      await drawn(p, open, shot, () => p.evaluate((y) => window.scrollTo(0, y), y));
+    }
+  }
+  if (fullPage) await drawn(p, open, shot, () => p.evaluate(() => window.scrollTo(0, 0)));
+  return { fullPage };
 }
 
 const shotLabel = (name, viewport, theme) => `${name}.${viewport.name}.${theme}`;
@@ -667,7 +745,7 @@ function planShots({ state, setup, allWidths, only }) {
 }
 
 // Takes the selected shots into `out`, and returns the sideways overflows and console errors it saw.
-// `now` pins the clock the pages read, so two runs over the same data give the same pictures.
+// `now` starts the clock the pages read, so two runs over the same data give the same dates.
 export async function shoot({
   base, out, state, setupBase, now, only, allWidths,
   pairs = planShots({ state, setup: Boolean(setupBase), allWidths, only }).pairs,
@@ -701,6 +779,9 @@ export async function shoot({
         localStorage.setItem('dk-recent:' + user, JSON.stringify(['quarter-report', 'launch-checklist', 'trail-map']));
         localStorage.setItem('dk-stars:' + user, JSON.stringify(['studio-handbook', 'launch-checklist']));
       }, [theme, USER]);
+      // Once per context: every call adds a script that each later load replays. The clock runs on
+      // from `now`, because the dashboard holds its previews for a while by this clock.
+      if (now) await context.clock.setSystemTime(now);
       return { context, origin, viewport, theme };
     };
     const owner = async (viewport, theme) => {
@@ -715,13 +796,15 @@ export async function shoot({
       p.base = origin;
       p.phone = viewport.phone;
       p.setDefaultTimeout(10_000);
-      if (now) await p.clock.setFixedTime(now);
+      const requests = openRequests(p);
       const errors = new Set();
       p.on('pageerror', (err) => errors.add(err.message));
       p.on('console', (message) => {
         if (message.type() !== 'error') return;
         // A 401, 404 or 410 page reports its own status as a failed load.
         if (/Failed to load resource/.test(message.text()) && message.location().url === p.url()) return;
+        // The clock's own script, refused by the sandboxed frames that draw a page.
+        if (now && message.text() === "Blocked script execution in 'about:srcdoc' because the document's frame is sandboxed and the 'allow-scripts' permission is not set.") return;
         // A request that a scene dropped on purpose.
         if (/net::ERR_FAILED/.test(message.text())) return;
         if (name === 'sign-in-wrong-password' && /status of 401/.test(message.text())) return;
@@ -730,11 +813,16 @@ export async function shoot({
       try {
         await go(p);
         await ready(p);
-        const frame = await settle(p);
-        const over = await p.evaluate((width) => {
-          const boxes = [['page', document.documentElement], ...[...document.querySelectorAll('dialog[open] .dlg')].map((d) => ['dialog', d])];
-          return boxes.map(([what, el]) => [what, el.scrollWidth - (what === 'page' ? width : el.clientWidth)]).filter(([, by]) => by > 1);
-        }, viewport.width);
+        const shot = { waiting: '' };
+        const late = () => `settling and the overflow check took over ${SETTLE_MS / 1000} s${shot.waiting ? `, last waiting for ${shot.waiting}` : ''}`;
+        const [frame, over] = await within(SETTLE_MS, late, (async () => {
+          const settled = await settle(p, name, requests, shot);
+          shot.waiting = 'the overflow check';
+          return [settled, await p.evaluate((width) => {
+            const boxes = [['page', document.documentElement], ...[...document.querySelectorAll('dialog[open] .dlg')].map((d) => ['dialog', d])];
+            return boxes.map(([what, el]) => [what, el.scrollWidth - (what === 'page' ? width : el.clientWidth)]).filter(([, by]) => by > 1);
+          }, viewport.width)];
+        })());
         for (const [what, by] of over) problems.push(`${label}: ${what} overflows sideways by ${by}px`);
         // Off any card, so the last click leaves no hover behind.
         await p.mouse.move(0, 0);

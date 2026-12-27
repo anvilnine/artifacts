@@ -36,7 +36,8 @@ test('nothing of a file in Trash or turned off opens, also after a restart and o
     await srv.stop();
     return boot();
   };
-  t.after(() => Promise.all(running.map((srv) => srv.stop())));
+  const stopAll = () => Promise.all(running.splice(0).map((srv) => srv.stop()));
+  t.after(stopAll);
   let one = await boot();
   let two;
 
@@ -193,18 +194,22 @@ test('nothing of a file in Trash or turned off opens, also after a restart and o
   await check(one, (a) => !a.route.includes('note'), 'after a move and a stale Undo at once');
 
   // ---- after ten minutes, and by a normal restore, the sent links stay dead ----
+  // A sweep on the second server could put the old trash date back after the restore.
+  await stopAll();
   const file = path.join(DATA_DIR, 'artifacts', 'note', 'meta.json');
   const meta = JSON.parse(await readFile(file, 'utf8'));
   const old = new Date(Date.parse(meta.trashedAt) - UNDO_MS).toISOString();
   meta.trashedAt = old;
   meta.held.trash.at = old;
   await writeFile(file, JSON.stringify(meta));
+  one = await boot();
   const late = await (await undo('note', old)).json();
   assert.equal(late.linksRestored, false);
   assert.deepEqual(await told(), { unread: 1, linkEndsAt: undefined }, 'dead links have no end to tell of');
   await check(one, (a) => !a.route.includes('note'), 'after a late restore');
   assert.equal((await get(one, await link('note'))).status, 302, 'a new link opens it');
 
+  two = await boot();
   await json('POST', '/api/artifacts/paper/trash');
   const plain = await json('POST', '/api/trash/paper/restore');
   assert.equal(plain.linksRestored, false);
@@ -221,10 +226,13 @@ test('nothing of a file in Trash or turned off opens, also after a restart and o
 
   // ---- a 1970 date only holds an address: it is no Trash, so nothing lists, restores or empties it ----
   await json('POST', '/api/artifacts/last/trash');
+  // Stop both servers so pin cleanup cannot overwrite the date we write by hand.
+  await stopAll();
   const record = path.join(DATA_DIR, 'artifacts', 'last', 'meta.json');
   const stored = JSON.parse(await readFile(record, 'utf8'));
   const held = '1970-01-01T00:00:00.000Z';
   await writeFile(record, JSON.stringify({ ...stored, trashedAt: held }));
+  one = await boot();
   assert.ok(!(await json('GET', '/api/trash')).some((row) => row.slug === 'last'));
   assert.equal((await undo('last', held)).status, 404);
   assert.equal((await one.api('DELETE', `/api/trash/last?trashedAt=${held}`)).status, 404);
