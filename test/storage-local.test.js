@@ -103,24 +103,32 @@ test('a scratch file a crash left behind is swept at startup and never copied', 
   assert.deepEqual(await fs.readdir(path.join(root, 'race')), ['meta.json']);
 });
 
-test('a second store clears an old file with the same PID without interrupting a put', async () => {
-  const { root, store } = await tmpStore();
+test('a second store leaves a stalled write alone until its hidden writer stops renewing', async (t) => {
+  const root = await tmpDir('artifacts-local-');
+  const stat = fs.stat;
+  t.mock.method(fs, 'stat', async (file, ...args) => {
+    if (file === '/proc/self/ns/pid') throw Object.assign(new Error('denied'), { code: 'EACCES' });
+    return stat(file, ...args);
+  });
+  const writer = await createAt(root, { deferSweep: true });
   const other = await createAt(root, { deferSweep: true });
+  const dir = path.join(root, 'race');
+  const hidden = '.put.1.unknown.0e4b1c2d-1111-4222-8333-444455556666.tmp';
   async function* bytes() {
     yield 'first';
-    const dir = path.join(root, 'race');
-    const [scratch] = await fs.readdir(dir);
+    // Model another process's file, which cannot be in this process's in-flight set.
+    await fs.writeFile(path.join(dir, hidden), SHORT);
     assert.deepEqual(await other.listKeys('race'), []);
-    await fs.utimes(path.join(dir, scratch), 1, 1);
-    // A restart can reuse PID 1 while a scratch file from the previous run remains.
-    const old = scratch.replace(/[a-f0-9-]{36}\.tmp$/, '0e4b1c2d-1111-4222-8333-444455556666.tmp');
-    await fs.writeFile(path.join(dir, old), SHORT, { flag: 'wx' });
     await other.sweepScratch();
-    assert.deepEqual(await fs.readdir(dir), [scratch]);
+    assert.equal(await fs.readFile(path.join(dir, hidden), 'utf8'), SHORT);
     yield 'second';
   }
-  await store.put('race/meta.json', bytes());
-  assert.equal(String(await store.getBuffer('race/meta.json')), 'firstsecond');
+  await writer.put('race/meta.json', bytes());
+  const lease = (await fs.readdir(root)).find(name => name.endsWith('.lease'));
+  await fs.utimes(path.join(root, lease), 1, 1);
+  await other.sweepScratch();
+  assert.deepEqual(await fs.readdir(dir), ['meta.json']);
+  assert.equal(String(await writer.getBuffer('race/meta.json')), 'firstsecond');
 });
 
 // A slug directory that is really a symlink to a directory outside the store. Reads already

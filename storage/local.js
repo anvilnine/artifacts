@@ -4,7 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { constants, unlinkSync } from 'node:fs';
 import path from 'node:path';
 
 import { checkRecord, readRecords, RecordChanged } from './read-many.js';
@@ -32,45 +32,89 @@ export function isScratchFile(name) {
   return SCRATCH_RE.test(name);
 }
 
-async function abandoned(file, name, namespace) {
-  const owner = OWNER.exec(name);
-  if (owner && namespace !== 'unknown' && owner[2] === namespace) {
-    const pid = Number(owner[1]);
-    // We've ruled out our own live writes. A previous run can have the same PID.
-    if (pid === process.pid) return true;
+const LEASE = /^\.writer\.([1-9]\d*)\.(host|unknown|\d+)\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.lease$/;
+const MINUTE = 60_000;
+
+// Register before the first local put, so a read-only store can still start.
+// Keep renewing while a write is stalled, even after the request times out.
+function writerLease(file) {
+  let timer, pending, refreshed;
+  async function renew() {
+    const now = new Date();
     try {
-      process.kill(pid, 0); // Check for a writer without sending it a signal.
-      return false;
+      await fs.lutimes(file, now, now);
     } catch (err) {
-      return err.code === 'ESRCH';
+      if (err.code !== 'ENOENT') throw err;
+      await fs.writeFile(file, '', { flag: 'wx', mode: 0o600 });
     }
+    refreshed = now.getTime();
   }
 
-  // Another container can hide the writer. Give it an hour before this boot,
-  // even if the scan itself takes hours. Older releases recorded no owner.
-  // Check ctime too because copies can keep an old mtime. Allow for rounding.
-  const cutoff = performance.timeOrigin - (owner ? 60 * 60 * 1000 : 2000);
-  const st = await fs.lstat(file).catch(() => null);
-  return st?.isFile() && Math.max(st.ctimeMs, st.mtimeMs) < cutoff;
+  function refresh() {
+    return pending ??= renew().finally(() => { pending = undefined; });
+  }
+
+  return () => {
+    if (!timer) {
+      timer = setInterval(() => {
+        refresh().catch(err => console.error('storage: could not renew writer lease', err));
+      }, MINUTE).unref();
+      process.once('exit', () => {
+        clearInterval(timer);
+        try { unlinkSync(file); } catch { /* The next start can clear it. */ }
+      });
+    }
+    // After a suspension or failed renewal, register again before writing.
+    if (!refreshed || Math.abs(Date.now() - refreshed) >= MINUTE) return refresh();
+  };
+}
+
+function running(pid, namespace, localNamespace) {
+  if (namespace === 'unknown' || namespace !== localNamespace || pid === process.pid) return false;
+  try {
+    process.kill(pid, 0); // Check for a writer without sending it a signal.
+    return true;
+  } catch (err) {
+    return err.code !== 'ESRCH';
+  }
+}
+
+// Never infer that a write has stopped from the age of its scratch file.
+// A container may hide the PID, but the writer renews its lease on the shared disk.
+async function otherWriter(lease, namespace) {
+  const root = path.dirname(lease);
+  const ownLease = path.basename(lease);
+  const entries = await fs.readdir(root);
+  let active = false;
+  for (const name of entries) {
+    const owner = LEASE.exec(name);
+    if (!owner || name === ownLease) continue;
+    const file = path.join(root, name);
+    try {
+      const st = await fs.lstat(file);
+      if (!st.isFile() || !(st.mode & 0o444) || Date.now() - st.mtimeMs < 10 * MINUTE
+          || running(Number(owner[1]), owner[2], namespace)) {
+        active = true;
+      } else {
+        await fs.unlink(file);
+      }
+    } catch (err) {
+      if (!isMissing(err)) active = true;
+    }
+  }
+  return active;
 }
 
 // Visit only the root, slug folders and pin folders. Dirent skips symlinks and
 // avoids walking the contents of zip sites.
-async function sweepScratch(root, localNamespace, background) {
-  let swept = 0;
-  const clear = async (dir, entries) => {
+async function sweepScratch(root, localNamespace, ownLease) {
+  const candidates = [];
+  const collect = (dir, entries) => {
     for (const entry of entries) {
       if (!entry.isFile() || !isScratchFile(entry.name) || inFlight.has(entry.name)) continue;
-      const file = path.join(dir, entry.name);
-      if (background && !(await abandoned(file, entry.name, localNamespace))) continue;
-      const real = await fs.realpath(file).catch(() => null);
-      if (real !== file) continue;
-      try {
-        await fs.unlink(file);
-        swept++;
-      } catch (err) {
-        if (!isMissing(err)) console.error('storage: could not remove scratch file', err);
-      }
+      const owner = OWNER.exec(entry.name);
+      if (ownLease && owner && running(Number(owner[1]), owner[2], localNamespace)) continue;
+      candidates.push(path.join(dir, entry.name));
     }
   };
   let top;
@@ -80,21 +124,40 @@ async function sweepScratch(root, localNamespace, background) {
     if (isMissing(err)) return;
     throw err;
   }
-  await clear(root, top);
+  collect(root, top);
   const folders = top.filter((entry) => entry.isDirectory()).map((entry) => path.join(root, entry.name)).values();
   // Leave room in the filesystem thread pool for requests during the scan.
-  await Promise.all(Array.from({ length: background ? 2 : 16 }, async () => {
+  await Promise.all(Array.from({ length: ownLease ? 2 : 16 }, async () => {
     for (const dir of folders) {
       const inner = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
-      await clear(dir, inner);
+      collect(dir, inner);
       if (!inner.some((entry) => entry.name === 'versions' && entry.isDirectory())) continue;
       const history = path.join(dir, 'versions');
       const versions = await fs.readdir(history, { withFileTypes: true }).catch(() => []);
       if (!versions.some((entry) => entry.name === 'pins' && entry.isDirectory())) continue;
       const pins = path.join(history, 'pins');
-      await clear(pins, await fs.readdir(pins, { withFileTypes: true }).catch(() => []));
+      collect(pins, await fs.readdir(pins, { withFileTypes: true }).catch(() => []));
     }
   }));
+  // Check leases AFTER collecting names. A writer that started during the walk
+  // registered before it created its file. A later write gets a different UUID.
+  if (ownLease && await otherWriter(ownLease, localNamespace)) return;
+  let swept = 0;
+  for (const file of candidates) {
+    // Older versions wrote no lease. Leave recent files alone on upgrade.
+    if (ownLease && !OWNER.test(path.basename(file))) {
+      const st = await fs.lstat(file).catch(() => null);
+      if (!st?.isFile() || Math.max(st.ctimeMs, st.mtimeMs) >= performance.timeOrigin - 2000) continue;
+    }
+    const real = await fs.realpath(file).catch(() => null);
+    if (real !== file) continue;
+    try {
+      await fs.unlink(file);
+      swept++;
+    } catch (err) {
+      if (!isMissing(err)) console.error('storage: could not remove scratch file', err);
+    }
+  }
   if (swept) {
     console.log(`storage: cleared ${swept} half-written file(s) left behind by a previous run.`);
   }
@@ -102,14 +165,14 @@ async function sweepScratch(root, localNamespace, background) {
 
 export async function create() {
   const dataDir = path.resolve(process.env.DATA_DIR || '/data');
-  return createAt(path.join(dataDir, 'artifacts'), { deferSweep: true });
+  return createAt(path.join(dataDir, 'artifacts'), { deferSweep: true, leaseDir: dataDir });
 }
 
 // Build a filesystem-backed store rooted at an arbitrary directory. Exported so other
 // backends (e.g. git, whose working copy is a local tree) can reuse the hardened read/
 // write/serve logic — streaming range reads, symlink refusal, realpath containment — and
 // layer their own durability on top.
-export async function createAt(root, { deferSweep = false } = {}) {
+export async function createAt(root, { deferSweep = false, leaseDir = root } = {}) {
   await fs.mkdir(root, { recursive: true });
   // Resolve the root through any symlinks once (e.g. /tmp -> /private/tmp) so containment
   // checks compare real paths against a real base.
@@ -119,7 +182,9 @@ export async function createAt(root, { deferSweep = false } = {}) {
     ? await fs.stat('/proc/self/ns/pid').then(st => String(st.ino), () => 'unknown')
     : 'host';
   // The single-writer git checkout still cleans up before it accepts any writes.
-  const sweep = () => sweepScratch(realRoot, namespace, deferSweep);
+  const lease = deferSweep && path.join(leaseDir, `.writer.${process.pid}.${namespace}.${randomUUID()}.lease`);
+  const register = lease && writerLease(lease);
+  const sweep = () => sweepScratch(realRoot, namespace, lease);
   if (!deferSweep) await sweep();
 
   // Map a validated key to an absolute path and confirm it stays within `root`. The guard
@@ -261,6 +326,7 @@ export async function createAt(root, { deferSweep = false } = {}) {
       await assertInsideRoot(key, abs);
       const dir = path.dirname(abs);
       await fs.mkdir(dir, { recursive: true });
+      if (register) await register();
       const name = `.put.${process.pid}.${namespace}.${randomUUID()}.tmp`;
       const tmp = path.join(dir, name);
       inFlight.add(name);
