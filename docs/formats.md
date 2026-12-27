@@ -162,6 +162,13 @@ It compiles older uploads and pinned copies from source when needed. Dropkiln se
 React DOM and Tailwind CSS 3.4 from the same address as the page. Tailwind classes work without
 a build step, including classes added while the page runs.
 
+On publish, Dropkiln also builds the Tailwind stylesheet for the class names written in the file
+and keeps it with the compiled page, so the page opens styled without running Tailwind in the
+reader's browser. A class the file does not spell out, such as `` `bg-${color}-500` ``, loads
+Tailwind in the browser when it first appears. A file that sets `tailwind.config` or uses
+`<style type="text/tailwindcss">` always uses Tailwind in the browser, as do pages published
+before this was added.
+
 ```jsx
 import { useState } from 'react';
 import { Rocket } from 'lucide-react';

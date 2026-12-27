@@ -1,0 +1,44 @@
+<script type="application/json" id="__tw_known">{{KNOWN}}</script>
+<script>
+// The stylesheet above was built at publish from the class names in the source. A class the source
+// does not spell out (built at run time, or added by a library) still gets Tailwind: the browser
+// compiler loads the first time one appears.
+(function () {
+  var known = new Set(JSON.parse(document.getElementById('__tw_known').textContent));
+  // The viewer's own classes and those of libraries pages often use: no Tailwind utility matches them.
+  var ignored = /^(?:lucide|recharts)(?:-|$)|^[xy]Axis$|^legend-item-\d+$|^dk-(?:wait|tw)$/;
+  var own = document.getElementById('__artifact_error');
+  var observer = new MutationObserver(function (records) {
+    for (var i = 0; i < records.length; i++) {
+      var record = records[i];
+      if (record.type === 'attributes') {
+        if (unknown(record.target)) return load();
+        continue;
+      }
+      for (var j = 0; j < record.addedNodes.length; j++) {
+        var node = record.addedNodes[j];
+        if (node.nodeType !== 1) continue;
+        if (unknown(node)) return load();
+        var inside = node.querySelectorAll('[class]');
+        for (var k = 0; k < inside.length; k++) if (unknown(inside[k])) return load();
+      }
+    }
+  });
+  function unknown(el) {
+    if (own.contains(el)) return false;
+    var names = el.classList;
+    for (var i = 0; names && i < names.length; i++) if (!known.has(names[i]) && !ignored.test(names[i])) return true;
+    return false;
+  }
+  function load() {
+    observer.disconnect();
+    var script = document.createElement('script');
+    script.src = '{{TAILWIND}}';
+    script.crossOrigin = 'anonymous';
+    // The compiler builds at the next change to the document.
+    script.onload = function () { document.documentElement.classList.add('dk-tw'); };
+    document.head.append(script);
+  }
+  observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+})();
+</script>

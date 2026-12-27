@@ -12,9 +12,9 @@
   #__loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; font: 14px/1.4 system-ui, sans-serif; color: GrayText; animation: dk-appear .3s .25s both; }
   @keyframes dk-appear { from { opacity: 0; } }
 </style>
-<script async crossorigin="anonymous" src="{{TAILWIND}}"></script>
+{{STYLES}}
 <script type="importmap" id="__import_map">{{IMPORT_MAP}}</script>
-<link rel="modulepreload" href="{{RUNTIME}}">
+<link rel="modulepreload" href="{{RUNTIME}}">{{PRELOADS}}
 </head>
 <body>
 <div id="root"></div>
@@ -46,6 +46,6 @@ openReactPage({
   page: JSON.parse(document.getElementById('__page').textContent),
   errorLabel: {{ERROR_LABEL}},
 });
-</script>
+</script>{{STYLE_CHECK}}
 </body>
 </html>
