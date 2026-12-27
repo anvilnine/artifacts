@@ -113,6 +113,13 @@ export async function create() {
   const stamps = new Map();
   const uncertain = new Set();
   let manyAssets = false;
+  // What an ordinary list took the last time it read every record, and the last time it walked every
+  // object instead. Walking skips the record reads but pages through every version and preview, so
+  // with many of those, or a slow store, it costs more. See listMetas.
+  let readAllMs;
+  let walkMs;
+  let sinceWalk = 0;
+  const WALK_AGAIN = 20;
   // `response` is missing when no answer came, and then the write can still land. A 412 or a 501 wrote
   // nothing.
   function noteWrite(key, method, response) {
@@ -441,21 +448,41 @@ export async function create() {
     },
 
     async listMetas({ strict = false, previous, width, unreadable } = {}) {
-      // Keep the original one-round list without limits. For an asset-heavy
-      // store, a normal list can also skip walking every site directory.
-      if (!previous || (!strict && (!previous.size || manyAssets))) {
+      const readAll = async () => {
+        const began = performance.now();
         const slugs = await listSlugs(strict);
-        return readRecords(slugs, async slug => {
+        const records = await readRecords(slugs, async slug => {
           const read = await this.readRecord(`${slug}/meta.json`);
           return read && { slug, ...read };
         }, strict, width ?? (previous ? 128 : slugs.length), unreadable);
-      }
+        if (!strict) readAllMs = performance.now() - began;
+        return records;
+      };
+      // Keep the original one-round list without limits. For an asset-heavy
+      // store, a normal list can also skip walking every site directory.
+      if (!previous || (!strict && (!previous.size || manyAssets))) return readAll();
+      // An ordinary list walks only while that was the cheaper way, and tries it again now and then.
+      // A count always walks: it needs every object's size.
+      if (!strict && walkMs > readAllMs && ++sinceWalk < WALK_AGAIN) return readAll();
+      const began = performance.now();
+      // A walk that takes longer than reading every record did stops there and reads them instead.
+      const deadline = strict || readAllMs === undefined ? Infinity : began + readAllMs;
+      // A walk that had to stop counts as the dearer way until it is tried again.
+      const walked = (stopped = false) => {
+        if (strict) return;
+        walkMs = stopped ? Infinity : performance.now() - began;
+        sinceWalk = 0;
+      };
       // One paged LIST supplies both record validators and content lengths.
       // Keep only the keys needed for counting, even on a site with many assets.
       const rows = new Map();
       let assets = 0;
       let pages = 0;
       for await (const xml of listPages(prefix, undefined, true)) {
+        if (performance.now() > deadline) {
+          walked(true);
+          return readAll();
+        }
         pages++;
         for (const [, block] of xml.matchAll(/<Contents>(.*?)<\/Contents>/gs)) {
           const key = decodeXml(block.match(/<Key>(.*?)<\/Key>/s)?.[1] ?? '');
@@ -496,10 +523,15 @@ export async function create() {
       const records = await readRecords([...rows.values()].filter(row => row.size !== undefined), async row => {
         const cached = reuseRecord(row, previous.get(row.slug));
         if (cached.buffer) return cached;
-        row.buffer = await this.getBuffer(`${row.slug}/meta.json`);
+        const read = await this.readRecord(`${row.slug}/meta.json`);
+        row.buffer = read?.buffer ?? null;
+        // The record can change between the listing and this read. Bytes under another ETag than the
+        // listing showed are used once and not reused, or a change back would hide them.
+        if (typeof row.stamp === 'string' && read?.stamp && read.stamp !== row.stamp) row.stamp = undefined;
         const fresh = checkRecord(row, row.size);
         return fresh.changing ? fresh : reuseRecord(fresh, previous.get(row.slug));
       }, strict, width ?? 128, unreadable);
+      walked();
       return Object.assign(records, { paged: pages > 1 });
     },
 

@@ -82,7 +82,8 @@ export async function create() {
 // backends (e.g. git, whose working copy is a local tree) can reuse the hardened read/
 // write/serve logic — streaming range reads, symlink refusal, realpath containment — and
 // layer their own durability on top.
-export async function createAt(root) {
+// `settleMs`: how long a changed record is read again on every ordinary list. See listMetas.
+export async function createAt(root, { settleMs = 2000 } = {}) {
   await fs.mkdir(root, { recursive: true });
   // Resolve the root through any symlinks once (e.g. /tmp -> /private/tmp) so containment
   // checks compare real paths against a real base.
@@ -128,9 +129,6 @@ export async function createAt(root) {
     if (!contained(real)) return null;
     return st;
   }
-
-  // How long a changed record is read again on every list. See listMetas.
-  const SETTLE_MS = 2000;
 
   // Read a file whose lstat said it is a plain file: what statFile checks after that.
   async function readInside(abs) {
@@ -315,7 +313,7 @@ export async function createAt(root) {
         // Some file systems keep time in steps of milliseconds or a whole second, so an edit in
         // place of the same size, soon after this read, could keep this fingerprint. An ordinary
         // list reads a record changed that recently again next time. A count keeps its own rule.
-        const settled = strict || Date.now() - Number(st.ctimeNs / 1_000_000n) > SETTLE_MS;
+        const settled = strict || Date.now() - Number(st.ctimeNs / 1_000_000n) > settleMs;
         return checkRecord({ slug, buffer, stamp: settled ? stamp : undefined, sizes: new Map() }, Number(st.size));
       }, strict, undefined, unreadable);
     },

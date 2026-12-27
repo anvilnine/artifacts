@@ -213,3 +213,18 @@ test('a first count reuses what a list read, and counts a source that changed si
   assert.deepEqual(reused, await count());
   assert.ok(reused.bytes >= 5000);
 });
+
+test('a record read under another ETag than the listing showed is read again', { skip }, async t => {
+  // Listed as A, changed to B of the same size before the GET, and back to A by the next listing.
+  const [a, b] = [JSON.stringify({ slug: 'one', title: 'a' }), JSON.stringify({ slug: 'one', title: 'b' })];
+  let gets = 0;
+  const store = await bucket(t, async req => {
+    if (req.url.includes('list-type')) return page(entry('one/meta.json', a.length, 'ea'));
+    gets++;
+    return new Response(gets === 1 ? b : a, { headers: { ETag: gets === 1 ? '"eb"' : '"ea"' } });
+  });
+  const first = await store.listMetas({ strict: true, previous: new Map() });
+  const [row] = await store.listMetas({ strict: true, previous: new Map(first.map(r => [r.slug, r])) });
+  assert.equal(JSON.parse(row.buffer).title, 'a');
+  assert.equal(gets, 2);
+});

@@ -3019,7 +3019,7 @@ async function checkSettled(slug, meta, { original = false } = {}) {
   }
 }
 
-const listTrash = async () => (await listArtifactMetas({ trash: true }, await library.records())).filter((meta) => !heldAddress(meta.trashedAt));
+const listTrash = async (since) => (await listArtifactMetas({ trash: true }, await library.records(since))).filter((meta) => !heldAddress(meta.trashedAt));
 
 // Deleted for good, or past its last day in Trash, with the folder still to be removed. Nothing may
 // hand it out any more. See endForGood.
@@ -3122,6 +3122,13 @@ for (const method of ['use', 'get', 'post', 'put', 'patch', 'delete']) {
   const add = app[method].bind(app);
   app[method] = (...args) => add(...args.map(caught));
 }
+
+// When the request arrived. A list that is already running is shared only with requests that arrived
+// before it began, so it cannot miss a write that the client finished first. See storage/library.js.
+app.use((req, res, next) => {
+  req.arrivedAt = performance.now();
+  next();
+});
 
 // A request can name a whole address in place of a path. One that is no address is refused before
 // anything reads it.
@@ -4604,7 +4611,7 @@ app.post('/api/artifacts/:slug/versions/:id/restore', requireAuth('full'), versi
 
 app.get('/api/trash', requireAuth('full'), async (req, res, next) => {
   try {
-    const rows = (await listTrash()).filter(meta => trashDeadline(meta.trashedAt) > Date.now());
+    const rows = (await listTrash(req.arrivedAt)).filter(meta => trashDeadline(meta.trashedAt) > Date.now());
     res.set('Cache-Control', 'no-store').json(rows.map(trashItem));
   } catch (err) {
     next(err);
@@ -5255,7 +5262,7 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
       opts.limit = Number(limit);
     }
     const type = 'application/json; charset=utf-8';
-    const rows = await library.records();
+    const rows = await library.records(req.arrivedAt);
     // The dashboard asks again every 30 seconds. Unchanged records give the same body, so its tag
     // can be checked before every record is parsed, sorted and hashed again.
     const version = req.get('If-None-Match') ? library.version(rows) : undefined;
@@ -5290,7 +5297,7 @@ const registry = createProjectRegistry(storage);
 const projects = createProjects({
   registry,
   artifacts: listArtifactMetas,
-  listed: async () => listArtifactMetas({}, await library.records()),
+  listed: async (since) => listArtifactMetas({}, await library.records(since)),
   // One artifact's project, moved inside its own write chain and re-read there, so a PATCH that
   // landed since the listing is kept. updatedAt is left alone: the content did not change, and a
   // folder rename should not reshuffle a list sorted by it.
@@ -5306,7 +5313,7 @@ const projects = createProjects({
 
 app.get('/api/projects', requireAuth('read'), async (req, res, next) => {
   try {
-    res.json(await projects.list());
+    res.json(await projects.list(req.arrivedAt));
   } catch (err) {
     next(err);
   }
@@ -5431,7 +5438,7 @@ async function startStatus(req, res, next) {
       }
     }
     // The records are read once for both lists: in a store such as S3 each one is a request.
-    const rows = await library.records();
+    const rows = await library.records(req.arrivedAt);
     const metas = await listArtifactMetas({ own: true }, rows);
     await settleMonth(rows);
     const { month, ...state } = await readStart({ visit: req.method === 'GET', hidden, seen });
@@ -5724,7 +5731,7 @@ app.get('/api/keys', requireAdmin, async (req, res, next) => {
     // the knob a self-hoster asked for. Counted on read rather than kept as a running total on
     // the record: a delete would leave a stored counter high forever, and this is an admin
     // route that already costs a full read of the artifact list one screen over.
-    const redirects = countRedirectsByKey(await listArtifactMetas({}, await library.records()));
+    const redirects = countRedirectsByKey(await listArtifactMetas({}, await library.records(req.arrivedAt)));
     res.json(rows.map((k) => ({ ...publicKey(k), redirects: redirects.get(k.id) || 0 })));
   } catch (err) {
     next(err);

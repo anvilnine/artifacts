@@ -12,29 +12,59 @@ import { createLibraryReader } from '../storage/library.js';
 
 const titles = (rows) => Object.fromEntries(rows.map(({ slug, buffer }) => [slug, JSON.parse(buffer).title]));
 
-test('a list shows a record edited on disk by another process, and a write of this server', async () => {
+// A list shared by mistake can wait on the held one forever, so this fails rather than hangs.
+test('a list shows a record edited on disk by another process, and a write of this server', { timeout: 10_000 }, async () => {
   const root = await tmpDir('artifacts-library-');
-  const store = await createAt(root);
-  const library = createLibraryReader(store);
+  // No settling time, so the second list already keeps a fingerprint for each record.
+  const store = await createAt(root, { settleMs: 0 });
+  // Holds one list after it has read: `hold.read` settles once it has, `hold.go` lets it finish.
+  let hold;
+  const held = Object.create(store);
+  held.listMetas = async (options) => {
+    const rows = await store.listMetas(options);
+    const wait = hold;
+    hold = undefined;
+    wait?.read.resolve();
+    await wait?.go.promise;
+    return rows;
+  };
+  const holdNext = () => (hold = { read: Promise.withResolvers(), go: Promise.withResolvers() });
+  const library = createLibraryReader(held);
   await store.put('one-file/meta.json', JSON.stringify({ slug: 'one-file', title: 'aaaa' }));
   await store.put('two-file/meta.json', JSON.stringify({ slug: 'two-file', title: 'bbbb' }));
-  const first = await library.records();
-  assert.deepEqual(titles(first), { 'one-file': 'aaaa', 'two-file': 'bbbb' });
+  await library.records();
+  const stamped = await library.records();
+  const reused = await library.records();
+  assert.equal(reused.find((row) => row.slug === 'one-file'), stamped.find((row) => row.slug === 'one-file'));
 
   // Same length, same inode: only the file's own times tell.
-  const file = await fs.open(path.join(root, 'one-file/meta.json'), 'r+');
-  await file.write(JSON.stringify({ slug: 'one-file', title: 'cccc' }), 0);
-  await file.close();
-  const second = await library.records();
-  assert.deepEqual(titles(second), { 'one-file': 'cccc', 'two-file': 'bbbb' });
-  assert.notEqual(library.version(second), library.version(first));
+  const file = path.join(root, 'one-file/meta.json');
+  const handle = await fs.open(file, 'r+');
+  await handle.write(JSON.stringify({ slug: 'one-file', title: 'cccc' }), 0);
+  await handle.close();
+  await fs.utimes(file, new Date(), new Date(Date.now() + 60_000));
+  assert.deepEqual(titles(await library.records()), { 'one-file': 'cccc', 'two-file': 'bbbb' });
 
-  // A list that began before a write of this server is not handed to a request after it.
-  const before = library.records();
-  await store.put('two-file/meta.json', JSON.stringify({ slug: 'two-file', title: 'dddd' }));
-  const after = await library.records();
+  // A request that arrives while a list runs, after another server wrote, gets the next list.
+  const first = holdNext();
+  const running = library.records(performance.now());
+  await first.read.promise;
+  await fs.writeFile(file, JSON.stringify({ slug: 'one-file', title: 'eeee' }));
+  const later = library.records(performance.now());
+  first.go.resolve();
+  assert.equal(titles(await later)['one-file'], 'eeee');
+  await running;
+
+  // One that arrived before the list began may share it, but not across a write of this server.
+  const second = holdNext();
+  const arrived = performance.now();
+  const before = library.records(arrived);
+  await second.read.promise;
+  await held.put('two-file/meta.json', JSON.stringify({ slug: 'two-file', title: 'dddd' }));
+  const after = library.records(arrived);
+  second.go.resolve();
+  assert.equal(titles(await after)['two-file'], 'dddd');
   await before;
-  assert.equal(titles(after)['two-file'], 'dddd');
 });
 
 test('the list is not answered 304 after an edit on disk, or with the tag of another view', async (t) => {

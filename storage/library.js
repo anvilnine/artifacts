@@ -46,24 +46,42 @@ export function createLibraryReader(storage, { width = () => undefined } = {}) {
       : await storage.listMetas({ width: wide });
     // Two lists can finish out of order. Keep what the later one saw. A row the store could not pin
     // to one validator is read again next time.
+    // An S3 row also carries the size of every object of its file. Only the record and its ETag are
+    // needed to reuse it, so that is all that is kept.
     if (validated && seq > lastStarted) {
       lastStarted = seq;
-      last = new Map(rows.filter((row) => !row.changing).map((row) => [row.slug, row]));
+      last = new Map(rows.filter((row) => !row.changing).map((row) => [row.slug, row.sites
+        ? { slug: row.slug, buffer: row.buffer, stamp: row.stamp, sizes: new Map() }
+        : row]));
     }
     return rows;
   }
 
+  // Requests that arrive together, as the dashboard's do when it opens, share one list. `since` is
+  // when the request arrived. A list that began after that reads after anything the client wrote
+  // first, through this server or another one, so the request may share it, unless this server has
+  // started or finished a write since it began. A request that arrived after the running list began
+  // gets a list that starts on the next turn of the event loop, shared by every request that comes
+  // before then. Waiting for the running list to end instead measured slower on S3. Without `since` a
+  // list starts at once.
   let pending;
-  // Requests that arrive together, as the dashboard's do when it opens, share one list. Only while
-  // no write of this server has started or ended since that list began.
-  function records() {
-    if (pending && pending.writes === writes) return pending.read;
-    const entry = { writes, read: read() };
+  let next;
+  function start() {
+    const entry = { writes, began: performance.now(), read: read() };
     pending = entry;
     entry.read.catch(() => {}).finally(() => {
       if (pending === entry) pending = undefined;
     });
     return entry.read;
+  }
+  function records(since) {
+    if (since === undefined || !pending) return start();
+    if (pending.began >= since && pending.writes === writes) return pending.read;
+    next ??= new Promise((resolve) => setImmediate(() => {
+      next = undefined;
+      resolve(start());
+    }));
+    return next;
   }
 
   // A number for the content of a list: the same number means the same records, byte for byte.
