@@ -5362,13 +5362,17 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
       opts.limit = Number(limit);
     }
     const type = 'application/json; charset=utf-8';
-    const rows = await library.records(req.arrivedAt);
-    // The dashboard asks again every 30 seconds. Unchanged records give the same body, so its tag
-    // can be checked before every record is parsed, sorted and hashed again.
-    const version = req.get('If-None-Match') ? library.version(rows) : undefined;
+    // SQLite can check the tag before reading any records. Take its version first so a write
+    // during the read invalidates the tag on the next request. On a miss listArtifacts reads afresh.
+    let version = storage.listVersion?.();
+    let rows;
+    if (version === undefined) {
+      rows = await library.records(req.arrivedAt);
+      if (req.get('If-None-Match')) version = library.version(rows);
+    }
     const view = JSON.stringify(opts);
     const known = listTags.get(view);
-    if (version !== undefined && known?.version === version) {
+    if (req.get('If-None-Match') && version !== undefined && known?.version === version) {
       if (opts.query || opts.limit) res.set('X-More-Matches', String(known.more));
       cacheAuthenticatedResponse(res);
       if (responseEncoding(req, res, type, known.size) === known.encoding && notModified(req, res, known.tag)) return;
@@ -5411,9 +5415,17 @@ const projects = createProjects({
   }),
 });
 
+let projectList;
 app.get('/api/projects', requireAuth('read'), async (req, res, next) => {
   try {
-    res.json(await projects.list(req.arrivedAt));
+    const version = storage.listVersion?.();
+    if (version === undefined) return res.json(await projects.list(req.arrivedAt));
+    // The version covers both the registry and file records. Start the read after checking it,
+    // so a list already in progress cannot put older data under a newer version.
+    if (projectList?.version !== version) {
+      projectList = { version, body: JSON.stringify(await projects.list()) };
+    }
+    res.type('json').send(projectList.body);
   } catch (err) {
     next(err);
   }

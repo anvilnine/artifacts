@@ -239,6 +239,8 @@ One container, a single admin account, and no database by default. Pick a backen
 
 The optional backends load their dependency only when selected.
 
+On SQLite, an unchanged dashboard refresh skips reading file records. The server keeps the project list and checks for writes from any connection before reusing it.
+
 For framed HTML on local, git and S3 storage, each server remembers revisions and ETags for up to 512 pages. It checks access and the file fingerprint or S3 ETag before reusing them. The cache keeps no page content.
 
 ## FAQ

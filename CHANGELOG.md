@@ -5,6 +5,7 @@
 ### Changed
 
 - Publishing a file or a new version from the dashboard is faster on slow connections. The dashboard updates the file in place and checks the rest of the library on the next refresh.
+- On SQLite, the dashboard refreshes faster when nothing has changed. It checks for writes instead of reading every file record twice.
 - **React pages open faster, mostly on phones.** A JSX or TSX publish now builds the page's Tailwind stylesheet once, and the viewer sends it with the page. Readers' browsers no longer download and run Tailwind for classes written in the file, and React's files load at the same time. On a phone-speed processor the page is styled 2 to 3 times sooner. Pages whose code names `tailwind` or puts class names together while it runs, such as `` `bg-${color}-500` ``, and pages published before this release, use Tailwind in the browser as before. An element with a class the file does not spell out stays hidden until Tailwind has styled it, for at most 3 seconds. A publish takes about 45 ms longer. See [JSX/TSX artifacts](docs/formats.md#jsxtsx-artifacts).
 - Download everything reads several files at once, so large libraries download faster on S3. If you cancel, the server stops asking storage for files.
 - Sending an answer is faster when the owner has many unread answers on the same file.
