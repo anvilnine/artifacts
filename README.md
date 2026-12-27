@@ -237,6 +237,8 @@ One container, a single admin account, and no database by default. Pick a backen
 
 The optional backends load their dependency only when selected.
 
+The [usage report](docs/deploy.md#usage-reports) in Settings counts source files. Without file or storage limits, it reads sizes from the S3 listing when the listing and the record agree on a strong ETag. It can ask for sizes separately if a source is missing or a site has many assets. On local and git storage it checks source sizes on disk each time.
+
 For framed HTML on local, git and S3 storage, each server remembers revisions and ETags for up to 512 pages. It checks access and the file fingerprint or S3 ETag before reusing them. The cache keeps no page content.
 
 ## FAQ

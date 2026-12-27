@@ -8,7 +8,7 @@ import { close, constants, fstat, open, read } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { checkRecord, readRecords, RecordChanged } from './read-many.js';
+import { checkRecord, readMany, readRecords, RecordChanged } from './read-many.js';
 import { assertSafeKey, UnsafeKeyError } from './index.js';
 
 const [openFd, fstatFd, readFd, closeFd] = [open, fstat, read, close].map((call) => promisify(call));
@@ -213,6 +213,18 @@ export async function createAt(root, { settleMs = 2000 } = {}) {
         if (isMissing(err)) return null;
         throw err;
       }
+    },
+
+    // Recheck sources even when their records match. A replacement can stop between the two writes.
+    async statSizes(keys) {
+      return new Map(await readMany(keys, async key => {
+        try {
+          const st = await statFile(resolveKey(key));
+          return [key, st ? Number(st.size) : null];
+        } catch {
+          return [key, null];
+        }
+      }));
     },
 
     async head(key) {

@@ -232,6 +232,7 @@ export async function create() {
     get: (key, opts) => files.get(key, opts),
     getBuffer: (key, options) => files.getBuffer(key, options),
     head: (key, opts) => files.head(key, opts),
+    statSizes: files.statSizes,
     listMetas: (options) => files.listMetas(options),
     listKeys: (folder, options) => files.listKeys(folder, options),
     put: (key, data, opts) => files.put(key, data, opts),

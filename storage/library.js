@@ -59,15 +59,15 @@ export function createLibraryReader(storage, { width = () => undefined } = {}) {
     };
   }
 
-  async function read() {
+  async function read(withSizes = false) {
     const seq = ++started;
     const base = last;
     // A first list reads as before, so a start is no slower, unless a count already gave validators.
     // Local disk has no width. Later lists ask the store to check, even when nothing could be kept:
     // that list is what gives the validators.
     const wide = width();
-    const rows = validated && (lastStarted || last.size)
-      ? await storage.listMetas({ previous: base, width: wide }).catch(() => storage.listMetas({ width: wide }))
+    const rows = validated && (withSizes || lastStarted || last.size)
+      ? await storage.listMetas({ previous: base, width: wide, withSizes }).catch(() => storage.listMetas({ width: wide }))
       : await storage.listMetas({ width: wide });
     // Two lists can finish out of order. Keep what the later one saw. A row the store could not pin
     // to one validator is read again next time, so it is not kept. Only the record and its validator
@@ -134,5 +134,6 @@ export function createLibraryReader(storage, { width = () => undefined } = {}) {
     return number;
   }
 
-  return { records, version };
+  // A report needs sizes even on its first read. An ordinary list in flight may have none.
+  return { records, version, recordsWithSizes: () => read(true) };
 }

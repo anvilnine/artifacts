@@ -223,6 +223,7 @@ const usage = createUsage({
   storage,
   listMetas: stored => listArtifactMetas({}, stored),
   snapshot: limits.limited ? limits.snapshot : undefined,
+  recordsWithSizes: library.recordsWithSizes,
   version: VERSION,
   backend: process.env.STORAGE_BACKEND || 'local',
   reportUrl,

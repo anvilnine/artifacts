@@ -457,7 +457,7 @@ export async function create() {
       if (onlyIf && guards) return res.headers.get('etag') || true;
     },
 
-    async listMetas({ strict = false, previous, width, unreadable, signal } = {}) {
+    async listMetas({ strict = false, previous, width, unreadable, signal, withSizes = false } = {}) {
       // The dashboard passes Infinity when limits are off. Starting a signed GET for every
       // record at once can exhaust memory and sockets before the first one finishes.
       const readers = Math.min(width ?? (previous ? 128 : Infinity), 256);
@@ -471,20 +471,21 @@ export async function create() {
         if (!strict) [readAllMs, readAllRows] = [performance.now() - began, slugs.length];
         return records;
       };
-      // A first list or a list in an asset-heavy store can skip walking every site directory.
-      if (!previous || (!strict && (!previous.size || manyAssets || listTags === false))) return readAll();
+      // Reports need sizes even on the first list, unless the store has many assets or no validators.
+      const ordinary = !strict && !withSizes;
+      if (!previous || (ordinary && !previous.size) || (!strict && (manyAssets || listTags === false))) return readAll();
       // An ordinary list walks only while that was the cheaper way, and tries it again now and then.
       // A count always walks: it needs every object's size.
       // What reading every record would take now: the last full read, scaled up to this many records.
       // One of an empty store says nothing: its time would stop the first walk at once.
       const fullMs = readAllRows ? readAllMs * Math.max(1, previous.size / readAllRows) : undefined;
-      if (!strict && walkMs > fullMs && ++sinceWalk < walkAgain) return readAll();
+      if (ordinary && walkMs > fullMs && ++sinceWalk < walkAgain) return readAll();
       const began = performance.now();
       // A walk that takes longer than reading every record did stops there and reads them instead.
-      const deadline = strict || fullMs === undefined ? Infinity : began + fullMs;
+      const deadline = !ordinary || fullMs === undefined ? Infinity : began + fullMs;
       // A walk that had to stop counts as the dearer way until it is tried again.
       const walked = (stopped = false) => {
-        if (strict) return;
+        if (!ordinary) return;
         walkMs = stopped ? Infinity : performance.now() - began;
         sinceWalk = 0;
         walkMisses = walkMs > fullMs ? walkMisses + 1 : 0;
@@ -516,6 +517,11 @@ export async function create() {
           // Keep a total per site, not a key for every asset.
           if (file === 'site' || file.startsWith('site-')) {
             assets++;
+            // A usage report can ask for individual sizes instead of paging through a large site.
+            if (!strict && withSizes && assets > 1000) {
+              manyAssets = true;
+              return readAll();
+            }
             const folder = `${slug}/${file}`;
             if (!row.sites.has(folder)) row.sites.set(folder, { size: 0, files: 0 });
             const site = row.sites.get(folder);

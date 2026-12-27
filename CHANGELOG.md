@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Settings shows usage sooner on servers without file or storage limits. On S3, the report can read file sizes from the bucket listing. On disk, it checks source sizes even when the file record has stayed the same.
 - **React pages open faster, mostly on phones.** A JSX or TSX publish now builds the page's Tailwind stylesheet once, and the viewer sends it with the page. Readers' browsers no longer download and run Tailwind for classes written in the file, and React's files load at the same time. On a phone-speed processor the page is styled 2 to 3 times sooner. Pages whose code names `tailwind` or puts class names together while it runs, such as `` `bg-${color}-500` ``, and pages published before this release, use Tailwind in the browser as before. An element with a class the file does not spell out stays hidden until Tailwind has styled it, for at most 3 seconds. A publish takes about 45 ms longer. See [JSX/TSX artifacts](docs/formats.md#jsxtsx-artifacts).
 - Download everything reads several files at once, so large libraries download faster on S3. If you cancel, the server stops asking storage for files.
 - Sending an answer is faster when the owner has many unread answers on the same file.

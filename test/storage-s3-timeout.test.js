@@ -5,6 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { createUsage } from '../lib/usage-report.js';
+import { createLibraryReader } from '../storage/library.js';
 import { createLimits } from '../lib/limits.js';
 import { createHtmlCache } from '../lib/html-cache.js';
 import { contentRevision } from '../lib/revision.js';
@@ -204,6 +206,38 @@ test('a record edited between LIST and GET cannot stop unrelated uploads', { ski
   assert.equal((await limits.usage()).files, 2);
 });
 
+test('a usage report sees a changed or missing source under the same record', { skip }, async t => {
+  const record = JSON.stringify({ slug: 'one', type: 'md', updatedAt: 'a' });
+  let size = 5, tag = 'a';
+  const storage = await bucket(t, async req => {
+    if (req.url.endsWith('/usage.json')) return new Response(null, { status: 404 });
+    if (req.url.includes('list-type')) {
+      const source = size === null ? '' : entry('one/source.md', size);
+      return page(entry('one/meta.json', record.length, tag) + source);
+    }
+    if (req.method === 'HEAD') return size === null ? new Response(null, { status: 404 }) : new Response(null, { headers: { 'content-length': '12' } });
+    return new Response(record, { headers: { ETag: '"a"' } });
+  });
+  const usage = createUsage({
+    storage, version: '1.0.0', backend: 's3',
+    recordsWithSizes: createLibraryReader(storage).recordsWithSizes,
+    listMetas: rows => rows.map(row => JSON.parse(row.buffer)),
+  });
+  const count = async () => {
+    const { report } = await usage.status();
+    return [report.bytes, report.unmeasured];
+  };
+  assert.deepEqual(await count(), [5, 0]);
+  size = 0;
+  assert.deepEqual(await count(), [0, 0]);
+  size = null;
+  assert.deepEqual(await count(), [0, 1]);
+  // The record changed between LIST and GET, so the size in LIST may already be old.
+  size = 7;
+  tag = 'b';
+  assert.deepEqual(await count(), [12, 0]);
+});
+
 test('a bucket full of old site assets needs no HEADs and a plain list can skip them', { skip }, async t => {
   const { createLimits } = await import('../lib/limits.js');
   const record = JSON.stringify({ slug: 'old', type: 'zip' });
@@ -265,7 +299,6 @@ test('a count looks once more when a file is on no page of the listing', { skip 
 });
 
 test('a record is reused only under one strong ETag from the listing and the read', { skip }, async t => {
-  const { createLibraryReader } = await import('../storage/library.js');
   // The ETag the listing sends, the one a read sends, and whether the store is hosted.
   const cases = [[undefined, '"r"', true], ['W/"r"', 'W/"r"', false], ['"r"', undefined, false], ['"r"', 'W/"r"', false], ['"r"', '"r"', false]];
   for (const [listed, sent, hosted] of cases) await t.test(`${listed} ${sent} ${hosted}`, async t => {
