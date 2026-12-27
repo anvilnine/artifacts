@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Repeat visits to large HTML pages in the viewer load faster on local, git and S3 storage. The server can reuse the compressed page after checking access and confirming the file is unchanged.
+
 ## 1.11.1
 
 A small one. Nothing to do before you upgrade from 1.11.0.
