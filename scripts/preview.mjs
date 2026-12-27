@@ -11,7 +11,7 @@
 // `npx playwright-core install chromium` downloads.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -52,53 +52,44 @@ export const freePort = () => new Promise((resolve, reject) => {
 });
 
 // `watch` restarts the server when a page or stylesheet changes, so a reload shows the edit.
-export async function startServer({ dataDir, port, admin = true, watch = false, idleMs, onActivity, onStart }) {
+export async function startServer({ dataDir, port, admin = true, watch = false, idleMs, idleReady, onIdle, onStart }) {
   const base = `http://localhost:${port}`;
   const flags = [];
-  const activityLine = 'preview:http-activity';
-  if (onActivity) {
-    // A missed close or a dead worker cannot keep the preview up without fresh activity.
-    // Renew the idle period for an open response only while bytes move on its socket.
+  const workerPrefix = 'preview:worker:';
+  const idleLine = 'preview:idle';
+  if (idleReady) {
+    // Let the worker see when responses are really done, including downloads under backpressure.
     const hook = `
       import { channel } from 'node:diagnostics_channel';
-      const sockets = new Map();
-      let heartbeat;
-      const report = () => process.stdout.write('\\n${activityLine}\\n');
-      const bytesOn = (socket) => socket.bytesRead + socket.bytesWritten;
-      const checkProgress = () => {
-        let moved = false;
-        for (const [socket, entry] of sockets) {
-          const bytes = bytesOn(socket);
-          if (bytes !== entry.bytes) moved = true;
-          entry.bytes = bytes;
-        }
-        if (moved) report();
-      };
+      import { existsSync } from 'node:fs';
+      const active = new Set();
+      let ready = false;
+      let lastActive = Date.now();
+      process.stdout.write('\\n${workerPrefix}' + process.pid + '\\n');
       channel('http.server.request.start').subscribe(({ request, response }) => {
-        // A pipelined response may never get a socket of its own before a disconnect.
-        const socket = request.socket;
-        let entry = sockets.get(socket);
-        if (!entry) {
-          const forget = () => {
-            if (!sockets.delete(socket)) return;
-            socket.off('close', forget);
-            if (!sockets.size) {
-              clearInterval(heartbeat);
-              heartbeat = undefined;
-            }
-            report();
-          };
-          entry = { pending: 0, bytes: bytesOn(socket), forget };
-          sockets.set(socket, entry);
-          socket.once('close', forget);
-        }
-        entry.pending++;
-        response.once('close', () => {
-          if (--entry.pending === 0) entry.forget();
-        });
-        heartbeat ??= setInterval(checkProgress, ${Math.max(1, Math.floor(idleMs / 3))}).unref();
-        report();
+        active.add({ request, response });
+        lastActive = Date.now();
       });
+      const timer = setInterval(() => {
+        const now = Date.now();
+        if (active.size) lastActive = now;
+        for (const entry of active) {
+          const { request, response } = entry;
+          // A queued response can have a destroyed request socket before it gets its own.
+          if (response.writableFinished || response.destroyed || request.socket?.destroyed || response.socket?.destroyed) {
+            active.delete(entry);
+          }
+        }
+        // The parent arms the timer after seeding. The file also arms each fresh watch worker.
+        if (!ready && existsSync(${JSON.stringify(idleReady)})) {
+          ready = true;
+          lastActive = now;
+        }
+        if (ready && !active.size && now - lastActive >= ${idleMs}) {
+          clearInterval(timer);
+          process.stdout.write('\\n${idleLine}\\n');
+        }
+      }, ${Math.max(1, Math.min(1000, Math.floor(idleMs / 4)))}).unref();
     `;
     flags.push(`--import=data:text/javascript,${encodeURIComponent(hook)}`);
   }
@@ -119,10 +110,15 @@ export async function startServer({ dataDir, port, admin = true, watch = false, 
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
-  if (onActivity) {
+  if (idleReady) {
+    let workerPid;
     createInterface({ input: child.stdout }).on('line', (line) => {
-      if (line === activityLine) onActivity();
-      else if (line) output += `${line}\n`;
+      if (line.startsWith(workerPrefix)) workerPid = Number(line.slice(workerPrefix.length));
+      else if (line === idleLine && Number.isSafeInteger(workerPid) && workerPid > 0) {
+        // A worker can exit during a reload before the parent reads its final output.
+        try { process.kill(workerPid, 0); } catch { return; }
+        onIdle?.();
+      } else if (line) output += `${line}\n`;
     });
   } else {
     child.stdout.on('data', (d) => { output += d; });
@@ -873,17 +869,11 @@ async function main() {
   await mkdir(path.join(ROOT, '.tmp'), { recursive: true });
   const dataDir = await mkdtemp(path.join(ROOT, '.tmp', 'preview-'));
   const servers = [];
+  const idleReady = !plan && idleMs ? path.join(dataDir, 'idle-ready') : undefined;
   let onIdle;
-  let idleTimer;
-  const onActivity = () => {
-    if (!onIdle) return;
-    clearTimeout(idleTimer);
-    idleTimer = setTimeout(onIdle, idleMs);
-  };
   let cleaningUp;
   const cleanUp = () => cleaningUp ??= (async () => {
     onIdle = undefined;
-    clearTimeout(idleTimer);
     await Promise.all(servers.map((s) => s.stop()));
     await rm(dataDir, { recursive: true, force: true });
   })();
@@ -900,26 +890,26 @@ async function main() {
         dataDir: path.join(dataDir, 'data'),
         watch: !plan,
         idleMs,
-        onActivity: !plan && idleMs ? onActivity : undefined,
+        idleReady,
+        onIdle: () => onIdle?.(),
       });
       await seed(server.base, values.state);
     }
     if (!plan) {
       console.log(`Dashboard  ${server.base}\nSign in    ${USER} / ${PASSWORD}\nAPI key    ${KEY}\n`);
       console.log(`Password-protected files use the password ${PASSWORD}.\nEdits under public/ and shells/ restart the server: reload the browser. Ctrl+C stops and deletes the data.`);
-      console.log(idleMs ? `Stops after ${idleMinutes} minutes without HTTP activity.` : 'Idle shutdown is off.');
-      const expired = await new Promise((resolve) => {
+      console.log(idleReady ? `Stops after ${idleMinutes} minutes with no active HTTP responses.` : 'Idle shutdown is off.');
+      const stopped = new Promise((resolve) => {
         const exited = () => resolve(false);
         if (server.child.exitCode !== null || server.child.signalCode !== null) return exited();
         server.child.once('exit', exited);
-        if (idleMs) {
-          onIdle = () => {
-            server.child.off('exit', exited);
-            resolve(true);
-          };
-          onActivity();
-        }
+        onIdle = () => {
+          server.child.off('exit', exited);
+          resolve(true);
+        };
       });
+      if (idleReady) await writeFile(idleReady, '');
+      const expired = await stopped;
       if (expired) console.log('Idle limit reached. Stopping the preview.');
       await cleanUp();
       return;
