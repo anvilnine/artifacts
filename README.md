@@ -187,6 +187,8 @@ curl -sS -X POST http://localhost:3000/api/artifacts \
 
 If the response says `unauthorized`, [check the key](docs/deploy.md#unauthorized). The [CLI](docs/cli.md) does the same with one command.
 
+For Markdown, use `"type": "md"`. If you omit `title`, a short first line like `# Report` lets the server name the page without parsing the rest of the file.
+
 ### 4. Let an agent publish
 
 On macOS and Linux, one command sets up Claude Code, Codex and OpenCode:
