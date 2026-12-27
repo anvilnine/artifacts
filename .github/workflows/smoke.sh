@@ -198,6 +198,51 @@ curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$stamp_body" >/
 curl -sf -X DELETE "$item" -H "$AUTH" >/dev/null
 echo "ok: PATCH, Trash and DELETE accept matching or omitted timestamps"
 
+# A labelled iframe must follow a new draft and respect access changes even with a matching ETag.
+BASE="$BASE" KEY="$KEY" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const slug = 'ci-html-revision';
+const root = process.env.BASE + '/api/artifacts';
+const write = async (method, data) => {
+  const r = await fetch(method === 'POST' ? root : root + '/' + slug, {
+    method, headers: { Authorization: 'Bearer ' + process.env.KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  assert.ok(r.ok, method + ' ' + r.status);
+  return r;
+};
+const view = (revision, tag) => fetch(process.env.BASE + '/a/' + slug + '?raw=1&dk-revision=' + revision, {
+  redirect: 'manual', headers: tag ? { 'If-None-Match': tag } : {},
+});
+const html = value => ({ type: 'html', content: value.repeat(70000) });
+const first = await (await write('POST', { slug, visibility: 'public', ...html('A') })).json();
+try {
+  const old = await view(first.revision);
+  const tag = old.headers.get('etag');
+  assert.equal(await old.text(), html('A').content);
+  assert.equal((await view(first.revision, tag)).status, 304);
+  const { revision } = await (await write('PUT', html('B'))).json();
+  const stale = await view(first.revision, tag);
+  assert.equal(stale.status, 302);
+  assert.ok(stale.headers.get('location').endsWith('dk-revision=' + revision));
+  const current = await view(revision, tag);
+  assert.equal(await current.text(), html('B').content);
+  const nextTag = current.headers.get('etag');
+  assert.notEqual(nextTag, tag);
+  await write('PATCH', { visibility: 'private' });
+  assert.equal((await view(revision, nextTag)).status, 404);
+  await write('PATCH', { visibility: 'public' });
+  const publicPage = await view(revision);
+  assert.equal(publicPage.status, 200);
+  await publicPage.arrayBuffer();
+  await write('PATCH', { visibility: 'password', password: 'page-password' });
+  assert.equal((await view(revision, publicPage.headers.get('etag'))).status, 401);
+} finally {
+  await write('DELETE');
+}
+JS
+echo "ok: labelled HTML revalidates only the current draft after checking access"
+
 # Two edits of one draft must not silently overwrite each other.
 BASE="$BASE" KEY="$KEY" node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
