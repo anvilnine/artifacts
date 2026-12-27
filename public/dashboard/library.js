@@ -75,7 +75,12 @@ function pvImg(a, cls, alt) {
   return `<img class="${cls}${wholeClass(a)}" alt="${esc(alt || '')}" decoding="async" data-pv="${esc(a.slug)}" data-v="${esc(pvVer(a))}"${cached ? ` src="${cached}"` : ''}>`;
 }
 function showPreview(img, signal) {
-  return loadPreview(img.dataset.pv, img.dataset.v, signal).then((url) => { if (img.isConnected) img.src = url; }, (err) => {
+  return loadPreview(img.dataset.pv, img.dataset.v, signal).then((url) => {
+    if (!stillDrawn(img)) return;
+    // A picture out of the page sends its error to nobody, so it listens for itself.
+    if (!img.isConnected) img.addEventListener('error', () => pvFail(img), { once: true });
+    img.src = url;
+  }, (err) => {
     if (err.name === 'AbortError') pvObserver?.observe(img); else pvFail(img);
   });
 }
@@ -105,6 +110,8 @@ function readPreviews() {
     const card = !!el.closest('#items');
     if (el.isConnected && card && (PREVIEWS.reading.size >= PREVIEWS_AT_ONCE || lineBusy || Date.now() < PREVIEWS.heldUntil)) continue;
     PREVIEWS.wanted.delete(el);
+    // A card the search left out is still watched: its picture is read when it comes back.
+    if (!el.isConnected && stillDrawn(el)) continue;
     pvObserver.unobserve(el);
     if (!el.isConnected) continue;
     const stop = card ? new AbortController() : null;
@@ -114,6 +121,9 @@ function readPreviews() {
   // The line has no bell of its own: look again while anything waits.
   if (PREVIEWS.wanted.size) PREVIEWS.timer = setTimeout(readPreviews, 200);
 }
+// In the page, or in a card the search left out: out of the page but still the one drawn for its
+// file, so a preview read for it is kept for when it comes back.
+const stillDrawn = (el) => { if (el.isConnected) return true; const row = el.closest('[data-s]'); return !!row && fileElements.get(row.dataset.s) === row; };
 // Gives the line up. The reads under way stop and are asked for again later, except the one of
 // `keep`, the file being opened, whose page takes it over. A preview that is there stays.
 function holdPreviews(keep) {
@@ -161,7 +171,7 @@ function stampsHtml(a, withPublic) {
   return s;
 }
 function pvFail(img) {
-  if (!img.isConnected) return;
+  if (!stillDrawn(img)) return;
   const a = bySlug(img.dataset.pv || '');
   const wrap = img.closest('.shotwrap') || img;
   if (wrap.closest('.pvwrap')) { wrap.replaceWith(Object.assign(document.createElement('div'), { className: 'pv', innerHTML: a ? miniature(a) : '' })); return; }
@@ -1243,7 +1253,9 @@ function applyFilter() {
     const on = here && (!filt || matches(a, found));
     if (on) shown.push(a.slug);
     const el = fileElements.get(a.slug);
-    if (el) el.hidden = !on;
+    // A card left out leaves the list. Hidden among thousands of hidden cards, every move below
+    // made the browser walk them all again: seconds for one letter in a big library.
+    if (el) { el.hidden = !on; if (!on) el.remove(); }
     else if (on) { html += listShown() ? rowHtml(a) : cardHtml(a); made.push(a.slug); }
   }
   const template = document.createElement('template');
@@ -1254,7 +1266,7 @@ function applyFilter() {
   let at = [...files.children].find((el) => el.dataset.s) || null;
   for (const a of order) {
     const el = fileElements.get(a.slug);
-    if (!el) continue;
+    if (!el || el.hidden) continue;
     if (el === at) at = el.nextElementSibling;
     else files.insertBefore(el, at);
   }
