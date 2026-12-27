@@ -1808,6 +1808,23 @@ if [ -n "$ADMIN_USER" ] && [ -n "$ADMIN_PASS" ]; then
     -d '{"name":"ci-csrf-probe","scopes":["full"]}')
   expect_code 401 "$code" "minting a key with the session cookie alone"
 
+  # A dashboard update must drop cleared fields and keep the password hash out of the row.
+  saved=$(curl -sf -X POST "$BASE/api/artifacts" -b /tmp/sessjar -H "$CSRF" -H "$JSON" \
+    -d '{"slug":"ci-publish-row","type":"html","content":"first","visibility":"password","password":"example","tags":["draft"]}')
+  updated=$(curl -sf -X PUT "$BASE/api/artifacts/ci-publish-row" -b /tmp/sessjar -H "$CSRF" -H "$JSON" \
+    -d '{"content":"second","tags":[]}')
+  curl -sf "$BASE/api/artifacts?q=ci-publish-row" -b /tmp/sessjar -H "$CSRF" | node -e '
+    const assert = require("node:assert/strict");
+    const first = JSON.parse(process.argv[1]).row, next = JSON.parse(process.argv[2]).row;
+    assert.deepEqual(first.tags, ["draft"]);
+    assert.equal("password" in first, false);
+    assert.deepEqual(next.tags, []);
+    assert.deepEqual(next, JSON.parse(require("node:fs").readFileSync(0)).find(a => a.slug === "ci-publish-row"));
+  ' "$saved" "$updated"
+  keyed=$(curl -sf -X PUT "$BASE/api/artifacts/ci-publish-row" -H "$AUTH" -H "$JSON" -d '{"content":"third"}')
+  if echo "$keyed" | grepq -F '"row":'; then fail "a key got the dashboard row"; fi
+  curl -sf -X DELETE "$BASE/api/artifacts/ci-publish-row" -H "$AUTH" > /dev/null
+
   # The bootstrap key and a cookie without its CSRF token cannot use owner forms.
   for endpoint in 'GET start' 'PUT start' 'POST feedback'; do
     verb=${endpoint% *}

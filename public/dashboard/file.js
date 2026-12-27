@@ -1386,7 +1386,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
     const releaseNotes = app ? notes.value.trim() : '';
     if (!sent) {
       // Read just before it goes, so that a change seen later is this one.
-      if (await loadData(true)) was = bySlug(a.slug)?.contentUpdatedAt ?? was;
+      if (await loadData(true, { slug: a.slug })) was = bySlug(a.slug)?.contentUpdatedAt ?? was;
     }
     const press = sent || { id: newUploadId(), key, slug: a.slug, revision, replacing: { was, createdAt } };
     keep();
@@ -1465,7 +1465,7 @@ async function newVersion(a, dropped, to, asked, compare, check) {
 // be shown is not "live": the box at the top of its page says why.
 async function published(slug, message, warn, answer, asked, found) {
   if (answer && answer.shows === false) { message = ''; warn = 'Published, but it cannot be shown yet.' + (warn ? ' ' + warn : ''); }
-  await loadData();
+  await loadData(false, { published: [{ slug, row: answer?.row }] });
   const live = bySlug(slug);
   if (live && S.previewsAuto) pollPreviews([slug], 0);
   // A pinned link never moves, so what those links show is said instead of "same link".

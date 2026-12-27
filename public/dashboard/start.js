@@ -392,7 +392,7 @@ function settleDraft(id) {
 function arrived(job, r) {
   PUBLISHED_NOW.add(r.data.slug);
   const blank = job.spec.type === 'html' && looksBlank(job.spec.content) ? BLANK_SAYS : '';
-  Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, note: [job.spec.said, r.data.note, blank].filter(Boolean).join(' '), problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
+  Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, row: r.data.row, url: r.data.url, replaced: r.replaced, warn: r.warn, note: [job.spec.said, r.data.note, blank].filter(Boolean).join(' '), problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
   settleDraft(job.spec.draft);
 }
 
@@ -529,6 +529,8 @@ function dropJob(job) {
 function resumeRun() {
   if (RUN.owner && RUN.owner !== S.user) return forgetUploads();
   if (!RUN.jobs.some((j) => (j.state === 'err' && (j.signedOut || j.unsure)) || (j.state === 'done' && !j.filled))) return;
+  // Signing back in just loaded a newer list than the receipts kept here.
+  for (const job of RUN.jobs) delete job.row;
   openDlg($('dDone'), $('dDoneT'));
   finishRun();
 }
@@ -563,7 +565,8 @@ async function finishRun() {
   const unsure = failed.filter((j) => j.unsure);
   // A file with no answer may be there, so the list is read for that too.
   if (done.length || unsure.length) {
-    await loadData(!done.length);
+    const published = unsure.length ? [] : done.filter((j) => !j.filled);
+    await loadData(!done.length, { published });
     for (const job of done) S.rank.set(job.slug, -(++S.rankSeq));
     if (done.some((j) => j.replaced) && START.info) START.info.steps.versioned = true;
     renderAll();

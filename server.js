@@ -1231,7 +1231,7 @@ const ZIP_TOO_BIG = `zip uncompressed size exceeds ${ZIP_MAX_UNCOMPRESSED / (102
 // Chained on the target slug like every other write: the 409 below is a read followed by a
 // write, so a zip deploy and an inline publish naming one slug both used to answer 201 and the
 // loser's bytes stayed on disk with nothing serving them.
-async function saveZipArtifact(buffer, input, replace, { handsOut = false, upload } = {}) {
+async function saveZipArtifact(buffer, input, replace, { handsOut = false, upload, owner = false } = {}) {
   const wanted = wantedSlug(input.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) {
     throw slugError(wanted);
@@ -1239,7 +1239,7 @@ async function saveZipArtifact(buffer, input, replace, { handsOut = false, uploa
   const finalSlug = wanted || upload?.address || nanoid();
   if (replace) await settleMark(finalSlug);
   const mark = replace ? upload?.versionMark(finalSlug) : upload?.mark(finalSlug);
-  return withMetaChain(finalSlug, () => onePress(finalSlug, mark, input.ttl, () => storeZipArtifact(buffer, finalSlug, input, replace, { handsOut, mark }), replace));
+  return withMetaChain(finalSlug, () => onePress(finalSlug, mark, input.ttl, () => storeZipArtifact(buffer, finalSlug, input, replace, { handsOut, owner, mark }), replace));
 }
 
 function missingArtifact(slug) {
@@ -1273,7 +1273,7 @@ async function noArtifact(slug) {
   return new ApiError(404, `slug "${slug}" not found`, meta.trashedAt === undefined ? 'record_damaged' : 'artifact_in_trash');
 }
 
-async function storeZipArtifact(buffer, finalSlug, input, replace, { handsOut = false, mark } = {}) {
+async function storeZipArtifact(buffer, finalSlug, input, replace, { handsOut = false, owner = false, mark } = {}) {
   limits.accept('zip');
   const ttlMs = capLifetime(input.ttl);
   const stored = replace ? await readStoredMeta(finalSlug, { strict: true }) : await claimSlug(finalSlug);
@@ -1353,7 +1353,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace, { handsOut = 
   await limits.write({ bytes: meta.bytes, files: files.length + (existing ? 0 : 1), record, isNew: !existing }, () => (address ? address.take(store) : store()));
   if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   queueAutoPreview(finalSlug, meta);
-  return { slug: finalSlug, url: tokenedUrl(meta, ttlMs), files: files.length, visibility: meta.visibility || 'public', ...hiddenState(meta) };
+  return { slug: finalSlug, url: tokenedUrl(meta, ttlMs), files: files.length, visibility: meta.visibility || 'public', ...hiddenState(meta), ...publishedRow(meta, owner) };
 }
 
 // ---------------------------------------------------------------------------
@@ -1367,7 +1367,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace, { handsOut = 
 // The build is read before the write chain is joined. It is CPU work on the request's own bytes
 // (a zip directory walk, two small inflates, a SHA-256) and needs no lock, and a bad file should
 // be refused without holding the slug.
-async function saveAppArtifact(buffer, input, { replace = false, mustInstall = false, handsOut = false, upload } = {}) {
+async function saveAppArtifact(buffer, input, { replace = false, mustInstall = false, handsOut = false, upload, owner = false } = {}) {
   const wanted = wantedSlug(input.slug);
   if (wanted !== undefined && !SLUG_RE.test(wanted)) {
     throw slugError(wanted);
@@ -1377,7 +1377,7 @@ async function saveAppArtifact(buffer, input, { replace = false, mustInstall = f
   const finalSlug = wanted || upload?.address || nanoid();
   if (replace) await settleMark(finalSlug);
   const mark = replace ? upload?.versionMark(finalSlug) : upload?.mark(finalSlug);
-  return withMetaChain(finalSlug, () => onePress(finalSlug, mark, input.ttl, () => storeAppArtifact(buffer, finalSlug, type, app, input, { replace, mustInstall, handsOut, mark }), replace));
+  return withMetaChain(finalSlug, () => onePress(finalSlug, mark, input.ttl, () => storeAppArtifact(buffer, finalSlug, type, app, input, { replace, mustInstall, handsOut, owner, mark }), replace));
 }
 
 // What the server already knows would stop this build from installing off its page, or null. Only an
@@ -1400,7 +1400,7 @@ function conversionFailed(err, replacing) {
   return notInstallable(`No APK came out of this App Bundle: ${why}`, replacing);
 }
 
-async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, restoring = false, mustInstall = false, handsOut = false, mark }) {
+async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, restoring = false, mustInstall = false, handsOut = false, owner = false, mark }) {
   limits.accept(type);
   const ttlMs = capLifetime(input.ttl);
   const { title, description, ogImage, expiresAt, tags, project, visibility, password, releaseNotes } = input;
@@ -1511,6 +1511,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
     type,
     visibility: meta.visibility || 'public',
     ...hiddenState(meta),
+    ...publishedRow(meta, owner),
     app: appAnswer(app),
     ...(installCheck && { installCheck }),
   };
@@ -1756,7 +1757,7 @@ function requirePublishText(value, field) {
   }
 }
 
-async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false, handsOut = false, mark } = {}) {
+async function storeArtifact(finalSlug, input, { replace = false, keyId = null, card = false, handsOut = false, owner = false, mark } = {}) {
   const ttlMs = capLifetime(input.ttl);
   const { content, title, description, ogImage, expiresAt, frame, tags, project, visibility, password, pdf, alt } = input;
   requirePublishText(title, 'title');
@@ -1990,7 +1991,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   // it is created lazily (at setup otherwise), so force it here. A record that was
   // ever non-public keeps its epoch, so this can also run for a public one, which costs nothing.
   if (meta.tokenEpoch !== undefined) await ensureSessionSecret();
-  const out = { slug: finalSlug, url: tokenedUrl(meta, ttlMs), visibility: meta.visibility || 'public', ...hiddenState(meta) };
+  const out = { slug: finalSlug, url: tokenedUrl(meta, ttlMs), visibility: meta.visibility || 'public', ...hiddenState(meta), ...publishedRow(meta, owner) };
   // A redirect answers with the target it stored, which is not always the string that was sent:
   // the host case-folds, a bare host gains a slash, and everything else percent-encodes. Without
   // it a caller that wants to show the target has to guess or re-fetch the list.
@@ -2290,8 +2291,13 @@ async function listForLimits(stored) {
   return [...own, ...others];
 }
 
+const libraryRow = (meta, access) => ({ ...publicMeta(meta, access), tags: meta.tags || [] });
+
+// Only a signed-in dashboard gets the owner's view of the file it just saved.
+const publishedRow = (meta, owner) => owner ? { row: libraryRow(meta, { feedback: true, owner: true }) } : {};
+
 async function listArtifacts({ tag, project, descendants = false, feedback = false, owner = false, query, limit }, rows) {
-  let items = (await listArtifactMetas({}, rows ?? await library.records())).map((m) => ({ ...publicMeta(m, { feedback, owner }), tags: m.tags || [] }));
+  let items = (await listArtifactMetas({}, rows ?? await library.records())).map((m) => libraryRow(m, { feedback, owner }));
   if (tag !== undefined) {
     const wanted = String(tag).trim().toLowerCase();
     items = items.filter((a) => a.tags.includes(wanted));
@@ -4360,9 +4366,11 @@ function publishInput(req) {
   return input;
 }
 
+const publishOptions = (req) => ({ handsOut: byKey(req), upload: uploadFrom(req), owner: Boolean(req.principal.session) });
+
 app.post('/api/artifacts', requireAuth('publish'), bytesBody, async (req, res, next) => {
   try {
-    res.status(201).json(await saveArtifact(publishInput(req), { keyId: req.principal.keyId, handsOut: byKey(req), upload: uploadFrom(req) }));
+    res.status(201).json(await saveArtifact(publishInput(req), { keyId: req.principal.keyId, ...publishOptions(req) }));
   } catch (err) {
     next(err);
   }
@@ -4398,7 +4406,7 @@ async function uploadZip(req, res, next) {
       throw new ApiError(400, 'new files do not change who can open a site. Change its password with PATCH.');
     }
     const input = replace ? { slug: req.params.slug, ttl: req.query.ttl, filename: req.query.filename } : { ...req.query, password: uploadPassword(req) };
-    res.status(replace ? 200 : 201).json(await saveZipArtifact(req.body, input, replace, { handsOut: byKey(req), upload: uploadFrom(req) }));
+    res.status(replace ? 200 : 201).json(await saveZipArtifact(req.body, input, replace, publishOptions(req)));
   } catch (err) {
     next(err);
   }
@@ -4428,7 +4436,7 @@ const newBuild = (mustInstall) => async (req, res, next) => {
       const name = fileName(req.query.filename) || 'This app build';
       throw new ApiError(400, `${name} is empty. Send the app build file as the request body.`);
     }
-    res.status(201).json(await saveAppArtifact(req.body, appQuery(req), { mustInstall, handsOut: byKey(req), upload: uploadFrom(req) }));
+    res.status(201).json(await saveAppArtifact(req.body, appQuery(req), { mustInstall, ...publishOptions(req) }));
   } catch (err) {
     next(err);
   }
@@ -4440,7 +4448,7 @@ const nextBuild = (mustInstall) => async (req, res, next) => {
       const name = fileName(req.query.filename) || req.params.slug;
       throw new ApiError(400, `${name} is empty. Send the app build file as the request body.`);
     }
-    res.json(await saveAppArtifact(req.body, { ...appQuery(req), slug: req.params.slug }, { replace: true, mustInstall, handsOut: byKey(req), upload: uploadFrom(req) }));
+    res.json(await saveAppArtifact(req.body, { ...appQuery(req), slug: req.params.slug }, { replace: true, mustInstall, ...publishOptions(req) }));
   } catch (err) {
     next(err);
   }
@@ -4454,7 +4462,7 @@ app.put('/api/artifacts/:slug/app/installable', requireAuth('publish'), accepts(
 
 app.put('/api/artifacts/:slug', requireAuth('publish'), bytesBody, async (req, res, next) => {
   try {
-    res.json(await saveArtifact({ ...publishInput(req), slug: req.params.slug }, { replace: true, keyId: req.principal.keyId, handsOut: byKey(req), upload: uploadFrom(req) }));
+    res.json(await saveArtifact({ ...publishInput(req), slug: req.params.slug }, { replace: true, keyId: req.principal.keyId, ...publishOptions(req) }));
   } catch (err) {
     next(err);
   }

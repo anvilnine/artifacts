@@ -291,10 +291,25 @@ const widens = (files, to) => (isShared(to) && files.some((a) => locks(a.visibil
 const folderIcon = (p) => (isShared(p) ? 'folder-shared' : 'folder');
 const projectName = (p) => pathLabel(p) + (isShared(p) ? ' (shared)' : '');
 
+// A publish already has its row. Before an update, check the live file by name.
+// Search can return a title match or cut off the file we need. In doubt, read the full list.
+async function readFiles({ slug, published } = {}) {
+  if (S.loaded && published?.length && published.every((p) => p.slug && p.row?.slug === p.slug)) {
+    return { ok: true, changes: published.map((p) => p.row) };
+  }
+  if (S.loaded && slug) {
+    const r = await api('GET', '/api/artifacts?q=' + encodeURIComponent(slug) + '&limit=20');
+    if (r.status === 401) return r;
+    const row = r.ok && Array.isArray(r.data) && r.data.find((a) => a?.slug === slug);
+    if (row) return { ok: true, changes: [row] };
+  }
+  return api('GET', '/api/artifacts');
+}
+
 // `quiet` leaves a failed read to the caller, which has its own words for it.
-async function loadData(quiet) {
+async function loadData(quiet, files) {
   const [list, projs, trash] = await Promise.all([
-    api('GET', '/api/artifacts'),
+    readFiles(files),
     S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
     api('GET', '/api/trash'),
   ]);
@@ -310,6 +325,13 @@ async function loadData(quiet) {
   if (projs) {
     if (projs.ok && Array.isArray(projs.data)) { S.projectsApi = true; takeRegistry(projs.data); }
     else if (projs.status === 404) { S.projectsApi = false; takeRegistry([]); }
+  }
+  if (list.changes) {
+    // Keep other arrivals waiting and let the next refresh check the rest of the library.
+    const changed = new Map(list.changes.map((a) => [a.slug, a]));
+    for (const slug of changed.keys()) FRESH.waiting.delete(slug);
+    takeFiles([...changed.values(), ...S.items.filter((a) => !changed.has(a.slug))]);
+    return true;
   }
   takeFiles(list.data);
   if (!S.loaded && projs?.ok) {
@@ -1540,6 +1562,7 @@ async function lookAgain(asked) {
   // Settings that did not arrive are asked for again: links are built from them.
   if (!S.cfg) loadConfig().then(() => { if (S.cfg) renderAll(); });
   if (!asked && (Date.now() - FRESH.at < 5000 || changeQueue || qs('dialog[open]') || !$('menu').hidden || qs('.inline-title'))) return;
+  const before = S.items;
   FRESH.busy = true;
   let res = null, rows = null, registry = null;
   try {
@@ -1559,7 +1582,7 @@ async function lookAgain(asked) {
   FRESH.at = Date.now();
   offline('');
   // Something the person did meanwhile is newer than this answer.
-  if (changeQueue) return;
+  if (changeQueue || S.items !== before) return;
   if (Array.isArray(registry)) takeRegistry(registry);
   mergeRows(rows);
 }

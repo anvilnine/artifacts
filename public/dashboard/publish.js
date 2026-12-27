@@ -657,6 +657,7 @@ async function sendRaw(spec, slug, onProgress) {
 // Release notes follow the build in a body: long ones do not fit in a URL.
 async function sendNotes(r, slug, releaseNotes) {
   if (!releaseNotes) return;
+  delete r.data.row; // The following change needs a fresh read.
   const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), { releaseNotes });
   if (!p.ok) r.warn = [r.warn, 'The release notes were not saved (' + errText(p) + '). Add them on the file’s page.'].filter(Boolean).join(' ');
 }
@@ -830,12 +831,13 @@ async function replaceInstead(spec, slug, onProgress) {
   const rest = site ? { ...meta, ...(!closes && access) } : {};
   const after = async (r) => {
     if (Object.keys(rest).length) {
+      delete r.data.row; // The site settings follow the upload.
       const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), rest);
       if (!p.ok) r.warn = 'Updated, but what you set could not be saved (' + errText(p) + '). Set it on the file’s page.';
     }
     if (spec.kind === 'app') await sendNotes(r, slug, f.releaseNotes);
   };
-  await loadData(true);
+  await loadData(true, { slug });
   const live = bySlug(slug);
   if (live && !untouched(live, asked)) return liveChanged(slug, !spec.tried);
   if (closes) {
@@ -913,8 +915,8 @@ async function publishSpec(spec, onProgress, single) {
     // Two files of one run that have one name are both new.
     if (spec.choice !== 'copy' && !PUBLISHED_NOW.has(slug)) {
       // The list on screen can be old: another tab, a tool or an agent may have made the file.
-      if (!await loadData(true)) return { ok: false, status: document.body.dataset.state === 'app' ? 0 : 401, data: {} };
-      renderAll(); // the list was read anew, and its new files belong on the page
+      if (!await loadData(true, { slug })) return { ok: false, status: document.body.dataset.state === 'app' ? 0 : 401, data: {} };
+      renderAll();
       const there = bySlug(slug);
       if (there && canFollow(spec, there)) {
         const chosen = spec.update?.slug === slug;
