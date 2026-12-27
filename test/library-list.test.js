@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpDir } from './helpers/tmp.js';
 import { startServer } from './helpers/server.js';
 
@@ -112,4 +113,35 @@ test('the list is not answered 304 after an edit on disk, or with the tag of ano
   const changed = await list('/api/artifacts', tag);
   assert.equal(changed.status, 200);
   assert.equal((await changed.json()).find((a) => a.slug === 'first-file').title, 'New');
+});
+
+test('SQLite refresh sees a move on this server and an equal-length edit by another writer', async (t) => {
+  const srv = await startServer({ STORAGE_BACKEND: 'sqlite' });
+  t.after(() => srv.stop());
+  const api = '/api/artifacts';
+  const projects = async () => (await (await srv.api('GET', '/api/projects')).json()).map((row) => row.path);
+  const refresh = (tag) => srv.api('GET', api, undefined, { 'If-None-Match': tag });
+  await srv.api('POST', api, { slug: 'one', type: 'md', content: 'x', project: 'Old' });
+  const tag = (await srv.api('GET', api)).headers.get('etag');
+  assert.equal((await refresh(tag)).status, 304);
+  assert.deepEqual(await projects(), ['Old']);
+
+  await srv.api('PATCH', api + '/one', { project: 'New' });
+  const moved = await refresh(tag);
+  assert.equal((await moved.json())[0].project, 'New');
+  assert.deepEqual(await projects(), ['New']);
+
+  const db = new DatabaseSync(path.join(srv.dataDir, 'artifacts.db'));
+  try {
+    // A table in the file can shadow SQLite's built-in pragma_data_version.
+    db.exec('CREATE TABLE pragma_data_version AS SELECT 1 AS data_version');
+    assert.deepEqual(await projects(), ['New']);
+    assert.equal((await refresh(moved.headers.get('etag'))).status, 304);
+    db.exec("UPDATE artifacts SET data = CAST(replace(CAST(data AS TEXT), 'New', 'Two') AS BLOB) WHERE key = 'one/meta.json'");
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(await projects(), ['Two']);
+  const edited = await refresh(moved.headers.get('etag'));
+  assert.equal((await edited.json())[0].project, 'Two');
 });

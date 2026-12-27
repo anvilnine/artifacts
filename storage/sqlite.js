@@ -149,5 +149,15 @@ export async function create() {
     },
   };
 
-  return makeSqlStore(driver);
+  // total_changes() counts writes on this connection. data_version catches commits on all others.
+  // Compare these only within this process, never as a browser tag across restarts.
+  // Look up the built-in in temp so a table named pragma_data_version in the file cannot hide it.
+  let versionStmt;
+  return {
+    ...makeSqlStore(driver),
+    listVersion() {
+      versionStmt ??= db.prepare("SELECT total_changes() || ':' || data_version AS value FROM temp.pragma_data_version");
+      return versionStmt.get().value;
+    },
+  };
 }
