@@ -75,7 +75,7 @@ function pvImg(a, cls, alt) {
   return `<img class="${cls}${wholeClass(a)}" alt="${esc(alt || '')}" decoding="async" data-pv="${esc(a.slug)}" data-v="${esc(pvVer(a))}"${cached ? ` src="${cached}"` : ''}>`;
 }
 function showPreview(img, signal) {
-  return loadPreview(img.dataset.pv, img.dataset.v, signal).then((url) => { if (img.isConnected) img.src = url; }, (err) => {
+  return loadPreview(img.dataset.pv, img.dataset.v, signal).then((url) => { if (stillDrawn(img)) img.src = url; }, (err) => {
     if (err.name === 'AbortError') pvObserver?.observe(img); else pvFail(img);
   });
 }
@@ -106,7 +106,7 @@ function readPreviews() {
     if (el.isConnected && card && (PREVIEWS.reading.size >= PREVIEWS_AT_ONCE || lineBusy || Date.now() < PREVIEWS.heldUntil)) continue;
     PREVIEWS.wanted.delete(el);
     // A card the search left out is still watched: its picture is read when it comes back.
-    if (!el.isConnected && leftOut(el)) continue;
+    if (!el.isConnected && stillDrawn(el)) continue;
     pvObserver.unobserve(el);
     if (!el.isConnected) continue;
     const stop = card ? new AbortController() : null;
@@ -116,8 +116,9 @@ function readPreviews() {
   // The line has no bell of its own: look again while anything waits.
   if (PREVIEWS.wanted.size) PREVIEWS.timer = setTimeout(readPreviews, 200);
 }
-// A card the search left out is out of the page but still the one drawn for its file.
-const leftOut = (el) => { const row = el.closest('[data-s]'); return !!row && fileElements.get(row.dataset.s) === row; };
+// In the page, or in a card the search left out: out of the page but still the one drawn for its
+// file, so a preview read for it is kept for when it comes back.
+const stillDrawn = (el) => { if (el.isConnected) return true; const row = el.closest('[data-s]'); return !!row && fileElements.get(row.dataset.s) === row; };
 // Gives the line up. The reads under way stop and are asked for again later, except the one of
 // `keep`, the file being opened, whose page takes it over. A preview that is there stays.
 function holdPreviews(keep) {
@@ -165,7 +166,7 @@ function stampsHtml(a, withPublic) {
   return s;
 }
 function pvFail(img) {
-  if (!img.isConnected) return;
+  if (!stillDrawn(img)) return;
   const a = bySlug(img.dataset.pv || '');
   const wrap = img.closest('.shotwrap') || img;
   if (wrap.closest('.pvwrap')) { wrap.replaceWith(Object.assign(document.createElement('div'), { className: 'pv', innerHTML: a ? miniature(a) : '' })); return; }

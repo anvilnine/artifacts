@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Typing in the Library search box no longer freezes the page in a big library. With 10,000 files one letter could take 5 seconds, and with 30,000 more than a minute.
+- Typing in the Library search box no longer freezes the page in a big library. With 10,000 files one letter could take about 6 seconds.
 
 ## 1.11.1
 
