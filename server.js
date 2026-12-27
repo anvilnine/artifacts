@@ -112,6 +112,7 @@ import {
 } from './lib/redirect.js';
 import { fillShell } from './lib/shells.js';
 import { getReactPage, reactPageImports, scriptJson } from './lib/react-page.js';
+import { styleText } from './lib/tailwind-css.js';
 import { loadViewerAssets } from './lib/viewer-assets.js';
 import { contentProblem, contentUpdatedAt, newContent, newSettings } from './lib/content-time.js';
 import { loadDashboard, packed } from './lib/dashboard-assets.js';
@@ -322,6 +323,7 @@ const CARD_MIME = 'text/html;profile=mcp-app';
 const CARD_HTML = await fs.readFile(path.join(__dirname, 'shells', 'artifacts.html'), 'utf8');
 const CARD_META = { ui: { resourceUri: CARD_URI }, 'ui/resourceUri': CARD_URI };
 const JSX_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'jsx.html'), 'utf8');
+const JSX_TAILWIND = (await fs.readFile(path.join(__dirname, 'shells', 'jsx-tailwind.html'), 'utf8')).trimEnd();
 const viewerAssets = await loadViewerAssets();
 const MD_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'md.html'), 'utf8');
 const FRAME_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'frame.html'), 'utf8');
@@ -554,17 +556,28 @@ const MAX_TAGS = 10;
 // A project is one grouping label per artifact, optionally a path of up to four segments
 // (`Acme/Website/Q4`). The rule and the registry of empty projects live in lib/projects.js.
 
-function buildJsxHtml(page, title) {
+// `program` is what index.html stores, with the stylesheet a publish built. A view takes the
+// stylesheet out of the program and puts it in the page.
+function buildJsxHtml(page, title, { stored = false } = {}) {
   const { map, warnings, problem, loads } = reactPageImports(page, viewerAssets.reactImports, ARTIFACT_URL);
   const program = scriptJson(page);
+  const { tw, ...shown } = page;
+  const styled = !stored && typeof tw?.css === 'string' && Array.isArray(tw.known);
+  const react = viewerAssets.reactImports;
+  // Without a stored stylesheet, React must not arrive before Tailwind does: no preloads then.
+  const preloads = [react.react, react['react-dom'], react['react-dom/client'],
+    ...page.imports?.some(({ target }) => target === 'react/jsx-runtime') ? [react['react/jsx-runtime']] : []];
   return {
     html: fillShell(JSX_SHELL, {
       ...jsxBrandSlots(config.current.branding),
       TITLE: escapeHtml(title),
       IMPORT_MAP: scriptJson(map),
-      PROGRAM: program,
+      PROGRAM: stored ? program : scriptJson(shown),
       RUNTIME: viewerAssets.jsxRuntime,
-      TAILWIND: viewerAssets.tailwind,
+      STYLES: styled ? `<style id="__tw">${styleText(tw.css)}</style>`
+        : `<script async crossorigin="anonymous" src="${viewerAssets.tailwind}"></script>`,
+      PRELOADS: styled ? preloads.map((href) => `\n<link rel="modulepreload" href="${href}">`).join('') : '',
+      STYLE_CHECK: styled ? '\n' + fillShell(JSX_TAILWIND, { KNOWN: scriptJson(tw.known), TAILWIND: viewerAssets.tailwind }) : '',
     }),
     warnings, problem, loads, program,
   };
@@ -1832,7 +1845,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   if (type === 'html') html = content;
   else if (type === 'jsx' || type === 'tsx') {
     const revision = contentRevision(type, content);
-    const page = buildJsxHtml(await getReactPage(content, revision), finalTitle);
+    const page = buildJsxHtml(await getReactPage(content, revision), finalTitle, { stored: true });
     ({ html, warnings, problem, loads } = page);
     programHash = reactProgramHash(revision, page.program);
   }
