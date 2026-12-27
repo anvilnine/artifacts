@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The one command to run before you commit: unit tests, then smoke.sh against a fresh server.
 #
-#   npm run check          # unit + smoke (about 20s)
-#   npm run check -- unit  # unit tests only
+#   npm run check          # unit + smoke (about 50s on a 24 core Mac, 100s when busy)
+#   npm run check -- unit  # unit tests only (about 20s there, 45s when busy)
 #   npm run check -- smoke # smoke only
 #
 # The server gets a free port and a data dir under .tmp/, and both are torn down on exit,
