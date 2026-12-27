@@ -717,13 +717,15 @@ Calls without both receive `401` with the `code` `sign_in_required`.
   "helpUrl": null,
   "feedback": "github",
   "events": false,
+  "agentSignIn": false,
   "version": "1.11.0",
   "localOnly": true
 }
 ```
 
 `feedback` is `"send"` when `FEEDBACK_URL` is set. `events` is `true` when
-[`EVENTS_URL`](configuration.md#events) is set. `localOnly` indicates a loopback
+[`EVENTS_URL`](configuration.md#events) is set. `agentSignIn` is `true` when
+[sign-in for MCP clients](auth.md#sign-in-for-mcp-clients) is enabled. `localOnly` indicates a loopback
 address in the artifact share URL. The server reads `version` from `package.json`.
 
 `GET /api/artifacts/:slug/page` gives the finished page of a Markdown file as text, with `no-store`,
