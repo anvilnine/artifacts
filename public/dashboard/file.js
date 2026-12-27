@@ -1204,7 +1204,10 @@ async function newVersion(a, dropped, to, asked, compare, check) {
   if (!app && !zip && revision === undefined) {
     // A second read could pick up an edit made after the owner pressed New version.
     const pending = FILE.slug === a.slug && !FILE.versions && FILE.readingVersions;
+    // On a slow line this takes a while. The button says so, and takes no second press.
+    const free = dropped ? () => {} : busy(pressed, 'Opening…');
     const r = await (pending || api('GET', fileApi(a, '/versions')));
+    free();
     if (!r.ok) return toast(errText(r, 'Could not read the file. Try again'), { error: true });
     revision = r.data.revision;
   }

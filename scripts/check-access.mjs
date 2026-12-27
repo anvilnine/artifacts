@@ -173,9 +173,15 @@ const sections = {
         await route.fulfill({ response });
       }, { times: 1 });
       await signIn(page, '#a/quick-version');
-      await page.click('#vFile [data-act="replace"]');
       // The owner presses New version before the page receives the current revision.
+      const button = page.locator('#vFile [data-act="replace"]').first();
+      await button.click();
+      assert.equal(await button.getAttribute('aria-busy'), 'true', 'a press on a slow line shows nothing');
+      assert.match(await button.innerText(), /Opening/);
+      await button.click({ force: true });
       held.resolve();
+      await page.waitForSelector('#dAsk[open]');
+      assert.equal(await page.locator('#vFile [aria-busy="true"]').count(), 0, 'New version still says that it is opening');
       await page.waitForFunction(() => FILE.versions?.revision);
       await page.setInputFiles('#dAsk .nv-drop input', { name: 'new.html', mimeType: 'text/html', buffer: Buffer.from('<p>Second</p>') });
       const sent = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().endsWith('/api/artifacts/quick-version'));
