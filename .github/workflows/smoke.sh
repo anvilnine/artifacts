@@ -3387,6 +3387,10 @@ got=$(curl -sf -o /dev/null -w '%{http_code} %{size_download}' "$BASE/api/artifa
 expect_code "200 1572864" "$got" "dashboard preview of a page at the limit"
 got=$(curl -sf -o /dev/null -w '%{http_code} %{size_download}' "$BASE/api/artifacts/ci-bigpage-1572865/source?preview=1" -H "$AUTH")
 expect_code "204 0" "$got" "dashboard preview of a page over the limit"
+curl -sf -X POST "$BASE/api/artifacts/ci-bigpage-1572865/trash" -H "$AUTH" > /dev/null
+got=$(curl -sf -o /dev/null -w '%{http_code} %{size_download}' "$BASE/api/trash/ci-bigpage-1572865/source?preview=1" -H "$AUTH")
+expect_code "200 1572865" "$got" "Trash download of a page over the limit with preview=1"
+curl -sf -X POST "$BASE/api/trash/ci-bigpage-1572865/restore" -H "$AUTH" > /dev/null
 for n in 1572864 1572865; do curl -sf -X DELETE "$BASE/api/artifacts/ci-bigpage-$n" -H "$AUTH" > /dev/null; done
 rm "$bigpage"
 

@@ -245,6 +245,13 @@ function rebuildText(live, hunks) {
   }
   return out.concat(lines.slice(at)).join('\n');
 }
+// The whole saved version from the comparison `c` and the live text, or null. The changes apply only
+// to the text they were taken from, so a write between the two reads leaves the excerpt.
+function rebuiltVersion(size, c, live) {
+  if (!c.ok || live === null || !c.data.hunks || c.data.cut || live.revision !== c.data.revision) return null;
+  const built = rebuildText(live.text, c.data.hunks);
+  return new TextEncoder().encode(built).length === size ? built : null;
+}
 
 // ---------------------------------------------------------------------------------------------
 // The page. It is painted part by part: a part is rewritten only when what it says changes, and
@@ -1908,8 +1915,13 @@ async function deleteNotes(a, ids) {
 // Older versions
 // ---------------------------------------------------------------------------------------------
 const versionOf = (id) => FILE.versions && FILE.versions.versions.find((v) => v.id === id);
+// The current text with the revision it was read at, or null.
 async function liveSource(a) {
-  return fetch(fileApi(a, '/source'), { headers: csrfHeader() }).then(readSome).catch(() => null);
+  return fetch(fileApi(a, '/source'), { headers: csrfHeader() })
+    .then(async (res) => {
+      const text = await readSome(res);
+      return text === null ? null : { text, revision: res.headers.get('X-Artifact-Revision') };
+    }).catch(() => null);
 }
 async function seeVersion(a, id, button) {
   const version = versionOf(id);
@@ -1926,10 +1938,7 @@ async function seeVersion(a, id, button) {
       const source = version.size <= LIVE_BYTES ? liveSource(a) : comparison.then((c) =>
         (!c.ok || c.data.cut || !c.data.hunks || c.data.live?.size > LIVE_BYTES ? null : liveSource(a)));
       const [c, live] = await Promise.all([comparison, source]);
-      if (c.ok && live !== null && c.data.hunks && !c.data.cut) {
-        const built = rebuildText(live, c.data.hunks);
-        if (new TextEncoder().encode(built).length === version.size) text = built;
-      }
+      text = rebuiltVersion(version.size, c, live);
     }
   }
   done();

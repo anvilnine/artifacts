@@ -57,7 +57,7 @@ PUT    /api/usage            {enabled: boolean} turns the daily report on or off
 GET    /a/:slug              rendered artifact, framed when active (public unless private/password)
 GET    /a/:slug?k=<token>    capability-link exchange: sets the unlock cookie, 302s to a clean URL (private/password)
 GET    /a/:slug?raw=1        bare artifact without the frame
-GET    /api/artifacts/:slug/source  original source with read scope; a zip site comes back as a new zip of its files. `?preview=1` answers 204 with no body for an HTML source over 1.5 MiB, which the dashboard cannot draw
+GET    /api/artifacts/:slug/source  original source with read scope; a zip site comes back as a new zip of its files. `?preview=1` answers 204 with no body for an HTML source over 1.5 MiB, which the dashboard cannot draw (not with `?ticket=`)
 GET    /api/export           one zip with the original of every file, and files.json   [full]
 POST   /api/downloads        {what: "everything" | "file" | "trash", slug?} → {url, expiresIn: 60}, a one-time address   [dashboard session]
 GET    /a/:slug/source       original uploaded source, text/plain (for a redirect, the stored target; for a pdf, the file as an attachment). `?download=1` sends any single file as an attachment
