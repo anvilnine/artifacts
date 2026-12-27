@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Publishing several JSX or TSX revisions in a row is faster. The server reuses the React compiler for up to 200 pages and stops it after 30 seconds of inactivity. A new JSX or TSX publish whose syntax tree is nested more than 256 levels deep, parentheses included, returns a `react_compiler_limit` error, whatever pages the compiler handled before. Real pages stay far below that. Pages already stored, and their pins, open as before.
+
 ### Fixed
 
 - Typing in the Library search box no longer freezes the page in a big library. With 10,000 files one letter could take about 6 seconds.
