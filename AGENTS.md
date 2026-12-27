@@ -31,7 +31,7 @@ npm ci                 # once per checkout
 npm run check          # unit tests + smoke.sh on a throwaway server, ~20s. The gate.
 npm run check -- unit  # unit only, ~5s, for the inner loop
 node --test --test-name-pattern="<name>" test/<file>.test.js   # one test
-node scripts/preview.mjs               # throwaway server with made-up files, for design work
+node scripts/preview.mjs               # throwaway server with sample files, stops after 30 idle minutes
 node scripts/preview.mjs --shots .tmp/shots   # screenshots every screen and lists overflows and console errors. Add --only <text> to filter by name.
 node scripts/design-check.mjs   # dashboard values outside the system at the top of base.css
 npm run clean          # stop this checkout's servers and delete its .tmp/
