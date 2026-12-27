@@ -659,7 +659,10 @@ function land() {
   setTimeout(() => qsa('.card.landed').forEach((c) => c.classList.remove('landed')), 1700);
   // The button that started this may be gone with the empty library: go to what it made.
   const at = document.activeElement;
-  if (at === document.body || !at.getClientRects().length) (qs(`#items [data-s="${slugs[0]}"] :is(.ttl, .t a)`) || $('main')).focus({ preventScroll: true });
+  if (at === document.body || !at.getClientRects().length) {
+    reach(slugs[0]);
+    (qs(`#items [data-s="${slugs[0]}"] :is(.ttl, .t a)`) || $('main')).focus({ preventScroll: true });
+  }
 }
 $('dDone').addEventListener('closed', () => {
   $('dDone').classList.remove('flare', 'over');
@@ -950,7 +953,8 @@ $('doneFoot').addEventListener('click', (e) => {
 const undoToastBase = undoToast;
 undoToast = function undoWithOutline(msg, action, opts) {
   return undoToastBase(msg, () => {
-    const before = new Set(qsa('#items [data-s]:not([hidden])').map((el) => el.dataset.s));
+    // Every match counts, drawn or not: a card drawn later by scrolling did not come back.
+    const before = new Set(S.shown || []);
     const watch = new MutationObserver(() => {
       for (const el of qsa('#items [data-s]')) {
         if (before.has(el.dataset.s)) continue;

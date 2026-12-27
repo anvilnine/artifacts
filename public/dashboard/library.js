@@ -342,7 +342,7 @@ function keepPlace(slugs) {
       const held = document.activeElement;
       // Focus on the bulk bar goes with the bar.
       if (held && held !== document.body && held.getClientRects().length && !held.closest('#bulk')) return;
-      const next = fileElements.get(S.shown?.[Math.min(at, S.shown.length - 1)]);
+      const next = reach(S.shown?.[Math.min(at, S.shown.length - 1)]);
       (next ? qs('.ttl, .t a', next) : $('vLibrary').hidden ? $('main') : $('search')).focus();
     });
   };
@@ -351,7 +351,7 @@ function keepPlace(slugs) {
 function focusCameBack(list) {
   requestAnimationFrame(() => {
     if (!isDesk(S.route) || qs('dialog[open]') || document.activeElement?.matches('input:not([type=checkbox]), textarea, select')) return;
-    titleLink(fileElements.get(list[0]?.slug))?.focus();
+    titleLink(reach(list[0]?.slug))?.focus();
   });
 }
 function loadErrorHtml() {
@@ -839,7 +839,7 @@ function renameTitle(a) {
     a.updatedAt = r.data.updatedAt;
     if (isDesk(S.route)) {
       renderLibrary();
-      fileElements.get(a.slug)?.querySelector('.ttl, .t a')?.focus();
+      reach(a.slug)?.querySelector('.ttl, .t a')?.focus();
     }
     toast('Renamed.');
   };
@@ -910,10 +910,12 @@ $('items').addEventListener('click', e => {
 // the menu key (or Shift and F10) opens the menu, X selects. The rest is in the menu.
 // ---------------------------------------------------------------------------------------------
 let stopSlug = '';
+// Whether the person went to that file. Only then is the list drawn down to it (applyFilter).
+let stopChosen = false;
 const titleLink = (el) => el && qs('[data-stop]', el);
 function syncStop(slug) {
-  if (slug) stopSlug = slug;
-  if (!(S.shown || []).includes(stopSlug)) stopSlug = S.shown?.[0] || '';
+  if (slug) { stopSlug = slug; stopChosen = true; }
+  if (!(S.shown || []).includes(stopSlug) || (!stopChosen && !fileElements.get(stopSlug)?.isConnected)) { stopSlug = S.shown?.[0] || ''; stopChosen = false; }
   const row = fileElements.get(stopSlug);
   // The chosen file's title, then its menu button: Tab goes from one to the other and on past the list.
   const now = [titleLink(row), row && qs('[data-file-menu]', row)];
@@ -957,7 +959,7 @@ const markHere = (row) => {
 $('items').addEventListener('focusin', (e) => {
   const row = e.target.closest('[data-s]');
   markHere(row);
-  if (row && row.dataset.s !== stopSlug) syncStop(row.dataset.s);
+  if (row && (row.dataset.s !== stopSlug || !stopChosen)) syncStop(row.dataset.s);
   if (row && e.target.matches('[data-stop]')) sayKeys(row);
 });
 $('items').addEventListener('focusout', (e) => {
@@ -970,6 +972,7 @@ function rowAway(shown, at, step) {
   let found = null;
   for (let i = at + step; i >= 0 && i < shown.length; i += step) {
     const el = fileElements.get(shown[i]);
+    if (!el?.isConnected) break;
     if (el.offsetTop === here.offsetTop) continue;
     if (found && el.offsetTop !== found.offsetTop) break;
     if (!found || Math.abs(el.offsetLeft - here.offsetLeft) < Math.abs(found.offsetLeft - here.offsetLeft)) found = el;
@@ -989,6 +992,8 @@ $('items').addEventListener('keydown', (e) => {
     e.preventDefault();
     return toggleSelect(a.slug);
   }
+  // The line of cards below has to be in the page to find the one under this.
+  if (e.key === 'ArrowDown' && (S.shown || []).indexOf(row.dataset.s) + 64 >= S.cap) growWindow(S.cap + WINDOW);
   const shown = S.shown || [], at = shown.indexOf(row.dataset.s);
   const list = S.view === 'list';
   const to = e.key === 'ArrowRight' ? shown[at + 1] : e.key === 'ArrowLeft' ? shown[at - 1]
@@ -996,7 +1001,7 @@ $('items').addEventListener('keydown', (e) => {
       : e.key === 'Home' ? shown[0] : e.key === 'End' ? shown[shown.length - 1] : undefined;
   if (!/^(Arrow|Home$|End$)/.test(e.key)) return;
   e.preventDefault();
-  if (to) titleLink(fileElements.get(to))?.focus();
+  if (to) titleLink(reach(to))?.focus();
 });
 
 function fileMenuButton(a) {
@@ -1111,6 +1116,64 @@ const contentAt = (a) => ts(a.contentUpdatedAt || a.updatedAt);
 const roomOrder = (a, b) => Number(!(a.disabled || expired(a))) - Number(!(b.disabled || expired(b))) || contentAt(a) - contentAt(b);
 const fileElements = new Map();
 let deskFiles = [];
+// Only the first matches are cards in the page, and more come as the person scrolls near the end:
+// every card costs the browser work on each change, and a big library is tens of thousands of them.
+// S.cap is how many are drawn; a place remembers it with its scroll position (shell.js).
+const WINDOW = 240;
+let drawnList = null;
+const moreObserver = 'IntersectionObserver' in window
+  ? new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) growWindow(S.cap + WINDOW * 2); }, { rootMargin: '1200px 0px' })
+  : null;
+let moreAt = null;
+// The mark under the last card is there while matches are left to draw. Watching it again asks for
+// a fresh answer, so a list still too short to reach the mark keeps growing.
+function syncMore() {
+  const more = qs('#items [data-more]');
+  if (moreAt && moreAt !== more) moreObserver?.unobserve(moreAt);
+  moreAt = more;
+  if (!more) return;
+  more.hidden = (S.shown || []).length <= S.cap;
+  if (!moreObserver) { if (!more.hidden) growWindow(Infinity); return; }
+  moreObserver.unobserve(more);
+  if (!more.hidden) moreObserver.observe(more);
+}
+// Draws the matches up to `to` after the ones in the page.
+function growWindow(to) {
+  const box = qs('#items');
+  if (!S.loaded || !isDesk(S.route) || box.dataset.built !== deskKey()) return;
+  const shown = S.shown || [];
+  const from = Math.min(S.cap, shown.length);
+  S.cap = Math.max(S.cap, to);
+  if (from >= shown.length) return syncMore();
+  // Files came or went since the list was drawn: draw it again.
+  if (shown !== drawnList) return applyFilter();
+  const files = qs(listShown() ? 'tbody' : 'ul[data-sec="files"]', box);
+  const slugs = shown.slice(from, S.cap);
+  const made = [];
+  let html = '';
+  for (const slug of slugs) {
+    const a = !fileElements.has(slug) && bySlug(slug);
+    if (a) { html += listShown() ? rowHtml(a) : cardHtml(a); made.push(slug); }
+  }
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  [...template.content.children].forEach((el, i) => fileElements.set(made[i], el));
+  wirePreviews(template.content);
+  const add = document.createDocumentFragment();
+  for (const slug of slugs) {
+    const el = fileElements.get(slug);
+    if (el) { el.hidden = false; add.append(el); }
+  }
+  files.append(add);
+  syncMore();
+}
+// The card of a file the list shows, drawn first when the list has not come that far yet.
+function reach(slug) {
+  const at = slug ? (S.shown || []).indexOf(slug) : -1;
+  // Files that left since the list was drawn can leave a gap before the end of the window.
+  if (at >= S.cap || (at >= 0 && S.shown !== drawnList && !fileElements.get(slug)?.isConnected)) growWindow(at + WINDOW);
+  return fileElements.get(slug);
+}
 S.dense = store.get('dk-dense') === 'true';
 function setView(value, redraw = true) {
   S.view = value === 'list' ? 'list' : 'grid';
@@ -1226,7 +1289,7 @@ function renderLibrary() {
   } else {
     html = `<div class="tbl-wrap" data-sec="files"><table class="tbl${r.name === 'room' ? ' tbl-room' : ''}" aria-describedby="filesKeys"><caption class="sr">Files</caption><thead><tr><th class="c-pick"><label class="pick" title="Select all"><input type="checkbox" data-pickall aria-label="Select all files shown"></label></th><th>Name</th><th class="c-who">Who can open it</th><th class="c-proj">Project</th><th class="c-upd">Changed</th><th class="act"><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}</tbody></table></div>`;
   }
-  html += `<div data-sec="empty" hidden></div>`;
+  html += `<div data-more hidden aria-hidden="true"></div><div data-sec="empty" hidden></div>`;
   box.innerHTML = html;
   box.dataset.built = deskKey();
   applyFilter();
@@ -1250,8 +1313,14 @@ function applyFilter() {
     // A bulk move can change a file's project before the next redraw.
     const here = inScope(a) && (filt || direct(a));
     if (here) total++;
-    const on = here && (!filt || matches(a, found));
-    if (on) shown.push(a.slug);
+    if (here && (!filt || matches(a, found))) shown.push(a.slug);
+  }
+  // The first matches are drawn, more as the person scrolls (growWindow), and the file Tab comes
+  // back to if the person went to it. Every match counts, for the numbers, the selection and the keys.
+  S.cap = Math.max(S.cap || 0, WINDOW, stopChosen ? shown.indexOf(stopSlug) + 1 : 0);
+  const drawn = new Set(shown.slice(0, S.cap));
+  for (const a of order) {
+    const on = drawn.has(a.slug);
     const el = fileElements.get(a.slug);
     // A card left out leaves the list. Hidden among thousands of hidden cards, every move below
     // made the browser walk them all again: seconds for one letter in a big library.
@@ -1270,7 +1339,8 @@ function applyFilter() {
     if (el === at) at = el.nextElementSibling;
     else files.insertBefore(el, at);
   }
-  S.shown = shown;
+  S.shown = drawnList = shown;
+  syncMore();
   syncWhich();
   syncStop();
   const folders = r.name === 'project' && !filt ? childrenOf(r.path) : [];
@@ -1307,6 +1377,7 @@ function applyFilter() {
 }
 // A filter change: in place when the desk on screen is the one for this place and view.
 function refilter() {
+  S.cap = WINDOW;
   if (S.loaded && qs('#items').dataset.built === deskKey()) applyFilter();
   else renderLibrary();
 }
@@ -1428,7 +1499,8 @@ function mergeRows(rows) {
     for (const a of S.items.filter((x) => !here.has(x.slug))) {
       const el = fileElements.get(a.slug);
       S.sel.delete(a.slug);
-      if (!el) continue;
+      // Further down than the list is drawn: it only leaves the matches.
+      if (!el) { if (S.shown) S.shown = S.shown.filter((s) => s !== a.slug); continue; }
       // Under the pointer the card stays, and says so. It leaves at the next redraw.
       if (under_) { el.classList.add('gone'); el.setAttribute('inert', ''); el.title = 'No longer here'; }
       else { el.remove(); fileElements.delete(a.slug); S.shown = S.shown.filter((s) => s !== a.slug); }
@@ -1505,7 +1577,7 @@ function firstArrivals(fresh) {
 $('arrivals').addEventListener('click', () => {
   const fresh = [...FRESH.waiting.values()];
   takeArrivals(fresh);
-  const first = fileElements.get(S.shown.find((s) => fresh.some((a) => a.slug === s)));
+  const first = reach(S.shown.find((s) => fresh.some((a) => a.slug === s)));
   if (first) {
     first.scrollIntoView({ block: 'nearest' });
     qs('.ttl, .t a', first)?.focus({ preventScroll: true });
@@ -1579,7 +1651,7 @@ addEventListener('keydown', (e) => {
     e.preventDefault();
     clearSelection();
     announce('Selection cleared.');
-    const back = fileElements.get(lastPick)?.querySelector('[data-pick]');
+    const back = reach(lastPick)?.querySelector('[data-pick]');
     if (back && !back.closest('[hidden]')) back.focus(); else $('main').focus({ preventScroll: true });
   } else if ((e.key === 'b' || e.key === 'B') && !typing && !e.target.closest('#bulk')) {
     e.preventDefault();

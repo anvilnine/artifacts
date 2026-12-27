@@ -5,6 +5,7 @@
 ### Fixed
 
 - Typing in the Library search box no longer freezes the page in a big library. With 10,000 files one letter could take about 6 seconds.
+- A big library opens, refreshes and searches without freezing the page. The Library draws the first 240 files and more as you scroll, so with 30,000 files the page no longer stops for about 9 seconds every 30 seconds. Your browser's find in page sees only the files drawn so far: use the Library search box for the rest.
 
 ## 1.11.1
 
