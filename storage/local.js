@@ -4,11 +4,14 @@
 
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { close, constants, fstat, open, read } from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 import { checkRecord, readRecords, RecordChanged } from './read-many.js';
 import { assertSafeKey, UnsafeKeyError } from './index.js';
+
+const [openFd, fstatFd, readFd, closeFd] = [open, fstat, read, close].map((call) => promisify(call));
 
 function isMissing(err) {
   return err && (err.code === 'ENOENT' || err.code === 'ENOTDIR');
@@ -82,7 +85,8 @@ export async function create() {
 // backends (e.g. git, whose working copy is a local tree) can reuse the hardened read/
 // write/serve logic — streaming range reads, symlink refusal, realpath containment — and
 // layer their own durability on top.
-export async function createAt(root) {
+// `settleMs`: how long a changed record is read again on every ordinary list. See listMetas.
+export async function createAt(root, { settleMs = 2000 } = {}) {
   await fs.mkdir(root, { recursive: true });
   // Resolve the root through any symlinks once (e.g. /tmp -> /private/tmp) so containment
   // checks compare real paths against a real base.
@@ -127,6 +131,35 @@ export async function createAt(root) {
     }
     if (!contained(real)) return null;
     return st;
+  }
+
+  // Read a file whose lstat said it is a plain file: what statFile checks after that. The stat comes
+  // from the open descriptor, as in get, so it always describes the bytes read: { buffer, st } or
+  // null. A plain descriptor: a FileHandle and readFile made a list's reads half again as slow.
+  async function readInside(abs) {
+    let fd;
+    try {
+      if (!contained(await fs.realpath(abs))) return null;
+      fd = await openFd(abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const st = await fstatFd(fd, { bigint: true });
+      if (!st.isFile()) return null;
+      // One byte more than the stat says, so a file that grew meanwhile reads as changed. Its own
+      // memory, not a slice of Node's shared 8 KB pool: the reader keeps it, and a slice keeps the
+      // whole block. A read may return less than asked, so read on to the end of the file.
+      const buffer = Buffer.allocUnsafeSlow(Number(st.size) + 1);
+      let length = 0;
+      for (;;) {
+        const { bytesRead } = await readFd(fd, buffer, length, buffer.length - length, length);
+        length += bytesRead;
+        if (bytesRead === 0 || length === buffer.length) break;
+      }
+      return { buffer: buffer.subarray(0, length), st };
+    } catch (err) {
+      if (isMissing(err) || err.code === 'ELOOP') return null;
+      throw err;
+    } finally {
+      if (fd !== undefined) await closeFd(fd).catch(() => {});
+    }
   }
 
   // App writes replace the inode. The timestamps also catch changes made in place.
@@ -295,8 +328,18 @@ export async function createAt(root) {
           }
           return known;
         }
-        const buffer = await this.getBuffer(key);
-        return checkRecord({ slug, buffer, stamp, sizes: new Map() }, Number(st.size));
+        // The lstat above already refused a link or a folder, so only the real path is left to
+        // check. A second lstat here made a first list half again as slow at 50,000 files.
+        // The fingerprint kept is the one of the file read, not of what the path showed before:
+        // a folder swapped in between would otherwise pin other bytes under this one.
+        // A record gone by then is a change under way: checkRecord marks it so.
+        const read = await readInside(resolveKey(key));
+        if (!read) return checkRecord({ slug, buffer: null, sizes: new Map() }, Number(st.size));
+        // Some file systems keep time in steps of milliseconds or a whole second, so an edit in
+        // place of the same size, soon after this read, could keep this fingerprint. An ordinary
+        // list reads a record changed that recently again next time. A count keeps its own rule.
+        const settled = strict || Date.now() - Number(read.st.ctimeNs / 1_000_000n) >= settleMs;
+        return checkRecord({ slug, buffer: read.buffer, stamp: settled ? fingerprint(read.st) : undefined, sizes: new Map() }, Number(read.st.size));
       }, strict, undefined, unreadable);
     },
 

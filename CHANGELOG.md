@@ -4,6 +4,7 @@
 
 ### Changed
 
+- **Large libraries open faster.** The library, Trash, folders and first steps read a file's record again only when it changed, also when another server or process changed it. A refresh with nothing new is answered before the list is built. On S3 this needs a store whose listing and reads send the same strong ETag for a record. A store that sends none, or weak ones, reads every record on each list, as before.
 - Repeat visits to large HTML pages in the viewer load faster on local, git and S3 storage. The server can confirm that the browser has the current page without reading the whole file again.
 - Publishing several JSX or TSX revisions in a row is faster. The server reuses the React compiler for up to 200 pages and stops it after 30 seconds of inactivity. A new JSX or TSX publish whose syntax tree is nested more than 256 levels deep, parentheses included, returns a `react_compiler_limit` error, whatever pages the compiler handled before. Real pages stay far below that. Pages already stored, and their pins, open as before.
 
