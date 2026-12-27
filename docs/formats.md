@@ -181,6 +181,10 @@ keep their addresses. The API, CLI and MCP tools report the outside URLs mention
 including literal dynamic imports. A reader who cannot reach a required library sees a
 **Try again** button. Syntax and runtime errors show the source line when available.
 
+A new publish can nest at most 256 levels deep in its syntax tree, counting parentheses: about
+250 nested JSX elements, or half that for nested objects. Real pages stay far below it. Pages
+already stored keep opening as before.
+
 For a project with local files or aliases such as `@/components/ui/button`, or a page that
 exceeds the server's compiler limits, build the site and [publish its output as a zip](#zip-sites).
 

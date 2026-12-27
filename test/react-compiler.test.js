@@ -44,8 +44,21 @@ test('a publish recovers when an idle compiler dies before the host notices', as
   }
 });
 
-test('deep JSX stays over the limit even after Babel warms up', async () => {
-  for (let i = 0; i < 80; i++) await getReactPage(`export default () => <p>${i}</p>`, `warm-${i}`);
-  const deep = 'export default () => ' + '<div>'.repeat(800) + 'x' + '</div>'.repeat(800);
-  await assert.rejects(getReactPage(deep, 'deep'), limit);
+test('deep JSX and deep parentheses stay over the publish limit after Babel warms up', async () => {
+  for (let i = 0; i < 80; i++) await getReactPage(`export default () => <p>{${'('.repeat(40)}${i}${')'.repeat(40)}}</p>`, `warm-${i}`);
+  const jsx = 'export default () => ' + '<div>'.repeat(800) + 'x' + '</div>'.repeat(800);
+  const parens = 'export default () => <p>{' + '('.repeat(400) + '1' + ')'.repeat(400) + '}</p>';
+  await assert.rejects(getReactPage(jsx, 'deep-jsx'), limit);
+  await assert.rejects(getReactPage(parens, 'deep-parens'), limit);
+});
+
+test('a view of a stored page skips the publish depth limit, whichever comes first', async () => {
+  // 300 levels is under what a cold compiler handles and over the publish limit.
+  const page = (n) => `export default () => ${'<div>'.repeat(300)}${n}${'</div>'.repeat(300)}`;
+  const view = (n) => getReactPage(page(n), `stored-${n}`, async () => undefined);
+  const publish = (n) => getReactPage(page(n), `stored-${n}`);
+  assert.ok((await view(1)).code);
+  await assert.rejects(publish(1), limit);
+  await assert.rejects(publish(2), limit);
+  assert.ok((await view(2)).code);
 });
