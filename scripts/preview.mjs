@@ -1,8 +1,7 @@
 // A throwaway server with made-up files in it, for working on the design.
 //
-//   node scripts/preview.mjs                      # about 40 files, stops after 30 idle minutes
+//   node scripts/preview.mjs                      # about 40 files, stays up until Ctrl+C
 //   node scripts/preview.mjs --state empty|one|many
-//   node scripts/preview.mjs --idle-minutes <n>    # 0 keeps it running until Ctrl+C
 //   node scripts/preview.mjs --shots <folder>     # screenshot every view, dialog and visitor page
 //   node scripts/preview.mjs --shots <folder> --only <text> # match names, ignoring case. Repeat or use commas.
 //   node scripts/preview.mjs --shots <folder> --all-widths   # also at 820x1180 and 1920x1080
@@ -11,10 +10,9 @@
 // `npx playwright-core install chromium` downloads.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
-import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import zlib from 'node:zlib';
@@ -52,49 +50,9 @@ export const freePort = () => new Promise((resolve, reject) => {
 });
 
 // `watch` restarts the server when a page or stylesheet changes, so a reload shows the edit.
-export async function startServer({ dataDir, port, admin = true, watch = false, idleMs, idleReady, onIdle, onStart }) {
+export async function startServer({ dataDir, port, admin = true, watch = false, onStart }) {
   const base = `http://localhost:${port}`;
-  const flags = [];
-  const workerPrefix = 'preview:worker:';
-  const idleLine = 'preview:idle';
-  if (idleReady) {
-    // Let the worker see when responses are really done, including downloads under backpressure.
-    const hook = `
-      import { channel } from 'node:diagnostics_channel';
-      import { existsSync } from 'node:fs';
-      const active = new Set();
-      let ready = false;
-      let lastActive = Date.now();
-      process.stdout.write('\\n${workerPrefix}' + process.pid + '\\n');
-      channel('http.server.request.start').subscribe(({ request, response }) => {
-        active.add({ request, response });
-        lastActive = Date.now();
-      });
-      const timer = setInterval(() => {
-        const now = Date.now();
-        if (active.size) lastActive = now;
-        for (const entry of active) {
-          const { request, response } = entry;
-          // A queued response can have a destroyed request socket before it gets its own.
-          if (response.writableFinished || response.destroyed || request.socket?.destroyed || response.socket?.destroyed) {
-            active.delete(entry);
-          }
-        }
-        // The parent arms the timer after seeding. The file also arms each fresh watch worker.
-        if (!ready && existsSync(${JSON.stringify(idleReady)})) {
-          ready = true;
-          lastActive = now;
-        }
-        if (ready && !active.size && now - lastActive >= ${idleMs}) {
-          clearInterval(timer);
-          process.stdout.write('\\n${idleLine}\\n');
-        }
-      }, ${Math.max(1, Math.min(1000, Math.floor(idleMs / 4)))}).unref();
-    `;
-    flags.push(`--import=data:text/javascript,${encodeURIComponent(hook)}`);
-  }
-  // Node 22.0 can drop the flag after --watch-preserve-output in the worker.
-  if (watch) flags.push('--watch-path=public', '--watch-path=shells', '--watch-preserve-output');
+  const flags = watch ? ['--watch-path=public', '--watch-path=shells', '--watch-preserve-output'] : [];
   const child = spawn(process.execPath, [...flags, 'server.js'], {
     cwd: ROOT,
     // Only what is listed here, so a CONTENT_URL or a storage backend in the shell cannot leak in.
@@ -110,19 +68,7 @@ export async function startServer({ dataDir, port, admin = true, watch = false, 
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
-  if (idleReady) {
-    let workerPid;
-    createInterface({ input: child.stdout }).on('line', (line) => {
-      if (line.startsWith(workerPrefix)) workerPid = Number(line.slice(workerPrefix.length));
-      else if (line === idleLine && Number.isSafeInteger(workerPid) && workerPid > 0) {
-        // A worker can exit during a reload before the parent reads its final output.
-        try { process.kill(workerPid, 0); } catch { return; }
-        onIdle?.();
-      } else if (line) output += `${line}\n`;
-    });
-  } else {
-    child.stdout.on('data', (d) => { output += d; });
-  }
+  child.stdout.on('data', (d) => { output += d; });
   child.stderr.on('data', (d) => { output += d; });
   const stop = () => new Promise((resolve) => {
     if (child.exitCode !== null || child.signalCode !== null) return resolve();
@@ -847,16 +793,9 @@ async function main() {
     shots: { type: 'string' },
     only: { type: 'string', multiple: true },
     'all-widths': { type: 'boolean' },
-    'idle-minutes': { type: 'string', default: '30' },
   } });
   if (!STATES.includes(values.state)) throw new Error(`--state is one of ${STATES.join(', ')}`);
   if (values.only && !values.shots) throw new Error('--only requires --shots');
-  const idleMinutes = Number(values['idle-minutes']);
-  const idleMs = idleMinutes * 60_000;
-  const maxIdleMinutes = Math.floor((2 ** 31 - 1) / 60_000);
-  if (!values['idle-minutes'].trim() || !Number.isFinite(idleMinutes) || idleMinutes < 0 || idleMinutes > maxIdleMinutes) {
-    throw new Error(`--idle-minutes must be a number from 0 to ${maxIdleMinutes}`);
-  }
   const plan = values.shots ? planShots({ state: values.state, setup: true, allWidths: values['all-widths'], only: values.only }) : null;
   if (values.only) {
     if (!plan.matched) {
@@ -869,11 +808,8 @@ async function main() {
   await mkdir(path.join(ROOT, '.tmp'), { recursive: true });
   const dataDir = await mkdtemp(path.join(ROOT, '.tmp', 'preview-'));
   const servers = [];
-  const idleReady = !plan && idleMs ? path.join(dataDir, 'idle-ready') : undefined;
-  let onIdle;
   let cleaningUp;
   const cleanUp = () => cleaningUp ??= (async () => {
-    onIdle = undefined;
     await Promise.all(servers.map((s) => s.stop()));
     await rm(dataDir, { recursive: true, force: true });
   })();
@@ -889,29 +825,12 @@ async function main() {
       server = await start({
         dataDir: path.join(dataDir, 'data'),
         watch: !plan,
-        idleMs,
-        idleReady,
-        onIdle: () => onIdle?.(),
       });
       await seed(server.base, values.state);
     }
     if (!plan) {
       console.log(`Dashboard  ${server.base}\nSign in    ${USER} / ${PASSWORD}\nAPI key    ${KEY}\n`);
       console.log(`Password-protected files use the password ${PASSWORD}.\nEdits under public/ and shells/ restart the server: reload the browser. Ctrl+C stops and deletes the data.`);
-      console.log(idleReady ? `Stops after ${idleMinutes} minutes with no active HTTP responses.` : 'Idle shutdown is off.');
-      const stopped = new Promise((resolve) => {
-        const exited = () => resolve(false);
-        if (server.child.exitCode !== null || server.child.signalCode !== null) return exited();
-        server.child.once('exit', exited);
-        onIdle = () => {
-          server.child.off('exit', exited);
-          resolve(true);
-        };
-      });
-      if (idleReady) await writeFile(idleReady, '');
-      const expired = await stopped;
-      if (expired) console.log('Idle limit reached. Stopping the preview.');
-      await cleanUp();
       return;
     }
     let setup;
