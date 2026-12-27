@@ -170,3 +170,18 @@ test('a rename and reuse of a queued address cannot put new bytes under the old 
   assert.ok(!files.some((file) => file.slug === last.slug));
   assert.deepEqual(JSON.parse(entries.get('files.json')).notIncluded.map((file) => file.slug), [last.slug]);
 });
+
+test('an edit while the source is read packs the new bytes under the new name and time', async () => {
+  let meta = record('a', { title: 'Original', updatedAt: '2026-01-01T00:00:00.000Z' });
+  let source = 'old';
+  const storage = {
+    async getBuffer(key) {
+      if (key !== 'a/source.md') return null;
+      if (source === 'old') [meta, source] = [{ ...meta, title: 'Replacement', updatedAt: '2026-01-02T00:00:00.000Z' }, 'new'];
+      return Buffer.from(source);
+    },
+  };
+  const { entries, files } = await exported([meta], {}, { storage, readMeta: async () => meta });
+  assert.equal(entries.get('Replacement.md'), 'new');
+  assert.deepEqual(files.map(({ path, updatedAt }) => [path, updatedAt]), [['Replacement.md', '2026-01-02T00:00:00.000Z']]);
+});
