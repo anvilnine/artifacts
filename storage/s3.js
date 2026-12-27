@@ -103,10 +103,8 @@ export async function create() {
   // later PATCH, PUT, DELETE and duplicate on that slug parked behind it while reads kept
   // working, so the artifact looked healthy and could not be managed.
   //
-  // get() is the one call this does not wrap. Its body is piped straight to the viewer, so a
-  // slow reader holds the response open and a deadline here would cut a healthy download in
-  // half. It gets sendForStream below, which puts the same deadline on the wait for the
-  // response headers and none on the body.
+  // A download piped straight to the viewer gets a deadline on headers only, so a slow
+  // reader can finish. A buffered read needs the deadline through the last byte.
   // Older hosted stores have no ETags in LIST. A failed write can still land
   // after the next GET, so that slug needs fresh reads for the rest of this run.
   const hosted = process.env.HOSTED === '1';
@@ -383,11 +381,11 @@ export async function create() {
       };
     },
 
-    async get(key, { range, ifMatch } = {}) {
+    async get(key, { range, ifMatch, buffered } = {}) {
       const headers = {};
       if (range) headers.Range = `bytes=${range.start}-${range.end}`;
       if (ifMatch !== undefined) headers['If-Match'] = ifMatch;
-      const res = await sendForStream(objectUrl(key), { headers });
+      const res = await (buffered ? send : sendForStream)(objectUrl(key), { headers });
       if (res.status === 404) {
         await drain(res);
         return null;
@@ -397,16 +395,16 @@ export async function create() {
         await res.body?.cancel();
         return { changed: true };
       }
-      if (res.status !== (range ? 206 : 200) || !fingerprint || fingerprint.startsWith('W/')) {
+      // A buffered reader can hash the bytes itself when the store has no strong ETag.
+      const missingTag = !fingerprint || fingerprint.startsWith('W/');
+      if (res.status !== (range ? 206 : 200) || (!buffered && missingTag)) {
         await drain(res);
         throw new Error(`s3 get ${key}: ${res.status}`);
       }
       const len = res.headers.get('content-length');
-      return {
-        stream: Readable.fromWeb(res.body),
-        size: len == null ? undefined : Number(len),
-        fingerprint,
-      };
+      const size = len == null ? undefined : Number(len);
+      if (buffered) return { bytes: Buffer.from(await res.arrayBuffer()), size, fingerprint };
+      return { stream: Readable.fromWeb(res.body), size, fingerprint };
     },
 
     async put(key, data, { contentType, onlyIf } = {}) {
