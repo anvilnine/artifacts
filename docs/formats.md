@@ -164,10 +164,11 @@ a build step, including classes added while the page runs.
 
 On publish, Dropkiln also builds the Tailwind stylesheet for the class names written in the file
 and keeps it with the compiled page, so the page opens styled without running Tailwind in the
-reader's browser. A class the file does not spell out, such as `` `bg-${color}-500` ``, loads
-Tailwind in the browser when it first appears. A file that sets `tailwind.config` or uses
-`<style type="text/tailwindcss">` always uses Tailwind in the browser, as do pages published
-before this was added.
+reader's browser. These pages use Tailwind in the browser instead, as before: a file that mentions
+`tailwind` anywhere (a config, `tailwind.colors`, `<style type="text/tailwindcss">`), a file that
+puts class names together while it runs, such as `` `bg-${color}-500` `` or `'text-' + size`, a
+file over 256 KB, and pages published before this was added. A class that appears some other way,
+such as one a library adds, loads Tailwind in the browser when it first appears.
 
 ```jsx
 import { useState } from 'react';
