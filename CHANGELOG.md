@@ -4,6 +4,7 @@
 
 ### Changed
 
+- When your library reaches its file limit during a batch upload, the dashboard stops sending new files. You can still update existing files and retry the rest after making room.
 - Large Markdown files publish faster and use less memory when the server can take the title from a short heading on the first line.
 - On SQLite, the dashboard refreshes faster when nothing has changed. It checks for writes instead of reading every file record twice.
 - `artifacts publish` checks for a file with the same name without downloading the whole library. This speeds up publishing over slow connections.
