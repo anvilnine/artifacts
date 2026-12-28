@@ -294,6 +294,7 @@ const projectName = (p) => pathLabel(p) + (isShared(p) ? ' (shared)' : '');
 // The last full list loadData took in, as sent, with its tag. A 304 says that list is still the
 // server's, so its text is read again into new rows, as if it had been sent once more.
 let lastList = null;
+let listGeneration = 0;
 // `quiet` leaves a failed read to the caller, which has its own words for it.
 async function loadData(quiet) {
   const sent = lastList;
@@ -326,11 +327,13 @@ async function loadData(quiet) {
   S.loaded = true;
   S.loadError = '';
   FRESH.at = Date.now();
+  offline('');
   FRESH.waiting.clear();
   return true;
 }
 // A list from the server replaces what the page holds. Order stays; new files land first.
 function takeFiles(rows) {
+  listGeneration++;
   S.items = (Array.isArray(rows) ? rows : []).filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug));
   deriveProjects();
   if (!S.loaded) resort();
@@ -1547,18 +1550,23 @@ async function lookAgain(asked) {
   if (!S.cfg) loadConfig().then(() => { if (S.cfg) renderAll(); });
   if (!asked && (Date.now() - FRESH.at < 5000 || changeQueue || qs('dialog[open]') || !$('menu').hidden || qs('.inline-title'))) return;
   FRESH.busy = true;
+  const generation = listGeneration;
   let res = null, rows = null, registry = null;
   try {
-    // 'no-cache' asks every time; an unchanged list costs a 304.
-    res = await fetch('/api/artifacts', { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache' });
+    // 'no-cache' asks every time; an unchanged list costs a 304. X-Refresh lets the server answer every
+    // open dashboard from one list made in the last few seconds; a retry the person asked for skips it.
+    const headers = asked ? csrfHeader() : { ...csrfHeader(), 'X-Refresh': '1' };
+    res = await fetch('/api/artifacts', { headers, credentials: 'same-origin', cache: 'no-cache' });
     if (res.ok) rows = await res.json();
     if (rows && S.projectsApi) {
-      const p = await fetch('/api/projects', { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache' });
+      const p = await fetch('/api/projects', { headers, credentials: 'same-origin', cache: 'no-cache' });
       if (p.ok) registry = await p.json();
     }
   } catch {}
   FRESH.busy = false;
   if (res && res.status === 401) return sessionLost();
+  // Returning to a file tab also loads the list directly. Keep that newer list and its project access.
+  if (generation !== listGeneration) return;
   if (!Array.isArray(rows)) {
     return offline((res ? 'The server did not answer.' : 'No connection.') + ' These are the files as of ' + new Date(FRESH.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.');
   }
