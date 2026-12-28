@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import test from 'node:test';
+import { createMdCache } from '../lib/md-cache.js';
+
+test('gzip chunks and UTF-8 HTML share the render budget in least-recently-used order', () => {
+  const cache = createMdCache(10);
+  const first = cache.render('a|1', () => '🌊');
+  const second = cache.render('b|1', () => 'bbbb');
+  assert.equal(cache.render('a|1', assert.fail), first);
+  const stream = new EventEmitter();
+  cache.capture(first, stream);
+  stream.emit('data', Buffer.from('zip'));
+  stream.emit('end');
+  stream.emit('close');
+  assert.deepEqual(cache.render('a|1', assert.fail).gzip, Buffer.from('zip'));
+  assert.notEqual(cache.render('b|1', () => 'b'), second);
+  cache.drop('a');
+  cache.render('large|1', () => '123456789');
+  assert.equal(cache.render('b|1', assert.fail).html, 'b');
+});
+
+test('a late gzip cannot repopulate an evicted or replaced render, even for the same key', () => {
+  for (const evict of [true, false]) {
+    const cache = createMdCache(10);
+    const old = cache.render('a|1', () => 'aaaa');
+    const late = new EventEmitter();
+    cache.capture(old, late);
+    late.emit('data', Buffer.from('old'));
+    if (evict) cache.render('b|1', () => 'bbbb');
+    else cache.drop('a');
+    const current = cache.render('a|1', () => 'aaaa');
+    late.emit('data', Buffer.from('tail'));
+    late.emit('end');
+    late.emit('close');
+    assert.equal(current.gzip, undefined);
+    cache.render('c|1', () => 'cccccc');
+    assert.equal(cache.render('a|1', assert.fail), current);
+  }
+});
+
+test('only one stream collects gzip and a premature close releases its bytes for a retry', () => {
+  const cache = createMdCache(10);
+  const page = cache.render('a|1', () => 'aaaa');
+  const aborted = new EventEmitter();
+  const other = new EventEmitter();
+  cache.capture(page, aborted);
+  aborted.emit('data', Buffer.from('part'));
+  cache.capture(page, other);
+  other.emit('data', Buffer.from('other'));
+  other.emit('end');
+  assert.equal(page.gzip, undefined);
+  aborted.emit('close');
+  const retry = new EventEmitter();
+  cache.capture(page, retry);
+  retry.emit('data', Buffer.from('one'));
+  retry.emit('data', Buffer.from('two'));
+  retry.emit('end');
+  assert.deepEqual(cache.render('a|1', assert.fail).gzip, Buffer.from('onetwo'));
+});
