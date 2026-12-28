@@ -118,3 +118,18 @@ test('a requested preview jumps the queue, runs once and keeps background render
   assert.deepEqual(calls, ['busy', 'c', 'a', 'fail', 'b', 'd', 'busy']);
   assert.equal(await add('end'), 'end');
 });
+
+test('a click never makes a waiting preview render later', async () => {
+  const q = createSerialQueue();
+  const calls = [];
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const busy = q.push('busy', async () => { started.resolve(); await release.promise; });
+  await started.promise;
+  const jobs = ['A', 'B', 'C', 'D', 'E', 'F'].map((key) => q.push(key, async () => { calls.push(key); }));
+  // A was first in line; clicking it after D, E and F must not push it behind them.
+  for (const key of ['D', 'E', 'F', 'A']) assert.equal(q.push(key, () => assert.fail('duplicate'), { requested: true }), jobs['ABCDEF'.indexOf(key)]);
+  release.resolve();
+  await Promise.all([busy, ...jobs]);
+  assert.deepEqual(calls, ['D', 'A', 'E', 'B', 'F', 'C']);
+});
