@@ -90,7 +90,8 @@ export async function create() {
     async readdir(dir, ...args) {
       const full = path.resolve(dir);
       if (full === trashDir || full.startsWith(trashDir + path.sep)) return [];
-      return fsp.readdir(dir, ...args);
+      const entries = await fsp.readdir(dir, ...args);
+      return full === artifactsRoot ? entries.filter(e => (e.name ?? e) !== TRASH_DIR) : entries;
     },
   };
   // A commit the remote does not have yet. A retry of a write whose push failed changes no file,
@@ -176,7 +177,7 @@ export async function create() {
       }
       for (const e of entries) {
         const full = path.join(dir, e.name);
-        if (e.name === '.git' || (full === trashDir && e.isDirectory())) continue;
+        if (e.name === '.git' || full === trashDir) continue;
         if (e.isSymbolicLink()) {
           throw new Error(`refusing to serve: symlink in rehydrated repo at ${path.relative(workDir, full)}`);
         }

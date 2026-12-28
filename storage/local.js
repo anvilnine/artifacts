@@ -2,7 +2,7 @@
 // `${DATA_DIR}/artifacts/<slug>/...`, exactly as the server always has — so an existing
 // `/data` volume keeps working with zero migration.
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { close, constants, fstat, open, read } from 'node:fs';
 import path from 'node:path';
@@ -37,7 +37,7 @@ export function isScratchFile(name) {
 }
 
 // The local backend's sweep moves old scratch files into this folder of the storage root instead
-// of removing them, and removes them 7 days after the move. No slug can take this name (a slug
+// of removing them, and clears their bytes after 7 days. No slug can take this name (a slug
 // starts with a letter or a digit), and listings, counts, copies and git skip it.
 export const TRASH_DIR = '.scratch-trash';
 const TRASH_KEEP_MS = 7 * 86_400_000;
@@ -90,11 +90,11 @@ async function sweepScratch(root, { background = false } = {}) {
   let kept = 0;
   let trash;
   if (background) await purgeTrash(root);
-  const before = background ? await sweepCutoff(root) : Infinity;
+  const beforeNs = background ? (await sweepCutoff(root)) * 1e6 : Infinity;
   const clear = async (dir, entries) => {
     for (const entry of entries) {
       if (!entry.isFile() || !isScratchFile(entry.name)) continue;
-      if (background && entry.name.includes('\\')) continue; // The purge rejects these names.
+      if (background && (writing.has(entry.name) || entry.name.includes('\\'))) continue;
       const file = path.join(dir, entry.name);
       if (!background) {
         // Checked right before the removal, after the last await.
@@ -103,8 +103,9 @@ async function sweepScratch(root, { background = false } = {}) {
         swept++;
         continue;
       }
-      const st = await fs.lstat(file).catch(() => null);
-      if (!st?.isFile() || st.mtimeMs >= before || st.ctimeMs >= before) continue;
+      const st = await fs.lstat(file, { bigint: true }).catch(() => null);
+      if (!st?.isFile() || st.ino <= 0n || st.nlink !== 1n) continue;
+      if (st.mtimeNs >= beforeNs || st.ctimeNs >= beforeNs) continue;
       // Made on the first file to move, so a store with nothing to move gets no trash folder.
       trash ??= trashFolder(root);
       if ((await trash) && (await moveToTrash(root, file, entry.name, st))) swept++;
@@ -139,47 +140,63 @@ async function sweepScratch(root, { background = false } = {}) {
     }
   }));
   if (swept && background) {
-    console.log(`storage: moved ${swept} half-written file(s) left behind by a previous run to ${path.join(root, TRASH_DIR)}. They are removed 7 days after the move.`);
+    console.log(`storage: moved ${swept} interrupted write(s) to ${path.join(root, TRASH_DIR)}. `
+      + 'Copy files out to recover them. A startup scan clears verified bytes after 7 days. '
+      + 'Allow disk space until then. A paused PUT that lost its file will fail.');
   } else if (swept) {
     console.log(`storage: cleared ${swept} half-written file(s) left behind by a previous run.`);
   }
   if (kept) console.warn(`storage: could not move ${kept} half-written file(s) to ${TRASH_DIR}. They stay where they are.`);
 }
 
-// Move one scratch file into its own new folder in TRASH_DIR with a single rename, on the same
-// filesystem. The folder is made with a plain mkdir, which fails rather than reuse a folder, so
-// the rename always lands in an empty place and never replaces an earlier trashed file. A slug
-// folder on another filesystem (EXDEV) or any other failure leaves the file where it was.
-async function moveToTrash(root, file, name, st) {
-  const move = { time: Date.now(), id: randomUUID(), file: path.relative(root, file), ino: st.ino };
-  const entry = path.join(root, TRASH_DIR, `${move.time}-${move.id}`);
-  const target = path.join(entry, move.file);
-  try {
-    await fs.mkdir(entry);
-  } catch {
-    return false;
-  }
-  try {
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    // Record the move before the rename. A crash must never leave a file with no record.
-    await fs.writeFile(path.join(entry, MOVE_MARKER), JSON.stringify(move), { flag: 'wx', mode: 0o600 });
-    // Checked right before the rename, after the last await.
-    if (writing.has(name)) throw new Error('in flight');
-    await fs.rename(file, target);
-    return true;
-  } catch {
-    await removeMoveFolders(entry, target);
-    return false;
-  }
+// App writes replace the inode. The timestamps also catch changes made in place.
+function fingerprint(st) {
+  return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
 }
 
-// Leave anything else put here by hand, even inside a folder the sweep made.
-async function removeMoveFolders(entry, target) {
-  await fs.unlink(path.join(entry, MOVE_MARKER)).catch(() => {});
-  for (let dir = path.dirname(target); dir !== entry; dir = path.dirname(dir)) {
-    await fs.rmdir(dir).catch(() => {});
+// A same-size edit can fit in one tick of the disk clock. Hash in chunks and reject
+// files that changed while we read them. Never clear bytes shared by another hard link.
+async function scratchDigest(handle, stamp) {
+  const hash = createHash('sha256');
+  for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
+  const after = await handle.stat({ bigint: true });
+  if (after.nlink !== 1n || fingerprint(after) !== stamp) return null;
+  return hash.digest('hex');
+}
+
+// Hold the original open across the rename. A replacement at the source must never get
+// its own expiry record. A crash or an uncertain move leaves recoverable bytes alone.
+async function moveToTrash(root, file, name, st) {
+  const entry = `${Date.now()}-${randomUUID()}`;
+  const dir = path.join(root, TRASH_DIR, entry);
+  const relative = path.relative(root, file);
+  const target = path.join(dir, relative);
+  let handle;
+  let renamed = false;
+  try {
+    handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    if (fingerprint(await handle.stat({ bigint: true })) !== fingerprint(st)) return false;
+    await fs.mkdir(dir, { mode: 0o700 });
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    if (writing.has(name)) return false;
+    await fs.rename(file, target);
+    renamed = true;
+    const time = Date.now();
+    const moved = await fs.lstat(target, { bigint: true });
+    if (!moved.isFile() || moved.dev !== st.dev || moved.ino !== st.ino || moved.nlink !== 1n
+      || moved.size !== st.size || moved.mtimeNs !== st.mtimeNs) return true;
+    const stamp = fingerprint(moved);
+    const digest = await scratchDigest(handle, stamp);
+    if (!digest) return true;
+    const record = JSON.stringify({ entry, time, file: relative, stamp, digest });
+    await fs.writeFile(path.join(dir, MOVE_MARKER), record, { flag: 'wx', mode: 0o600 });
+  } catch (err) {
+    if (!renamed) return false;
+    console.warn(`storage: keeping an unconfirmed move in ${dir} (${err.code || err.message}).`);
+  } finally {
+    await handle?.close();
   }
-  await fs.rmdir(entry).catch(() => {});
+  return true;
 }
 
 // Make TRASH_DIR if it is missing. True only if it is a real folder: a link in its place could
@@ -202,15 +219,17 @@ async function purgeTrash(root) {
     const dir = path.join(trash, entry.name);
     const marker = path.join(dir, MOVE_MARKER);
     try {
-      if (!(await fs.lstat(marker)).isFile()) continue;
-      const record = await fs.readFile(marker, 'utf8');
-      const { time, id, file, ino } = JSON.parse(record);
-      if (record !== JSON.stringify({ time, id, file, ino })) continue;
-      if (!Number.isSafeInteger(time) || now - time <= TRASH_KEEP_MS) continue;
-      if (typeof id !== 'string' || entry.name !== `${time}-${id}`) continue;
-      if (typeof file !== 'string' || !Number.isInteger(ino) || ino <= 0) continue;
       if (await fs.realpath(dir) !== dir) continue;
-      await purgeMove(dir, file, ino);
+      const info = await fs.lstat(marker);
+      if (!info.isFile() || info.size > 4096) continue;
+      const record = await fs.readFile(marker, {
+        encoding: 'utf8', flag: constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      });
+      const { time, file, stamp, digest } = JSON.parse(record);
+      if (record !== JSON.stringify({ entry: entry.name, time, file, stamp, digest })) continue;
+      if (!Number.isSafeInteger(time) || time < Number(entry.name.slice(0, 13)) || now - time <= TRASH_KEEP_MS) continue;
+      if (typeof file !== 'string' || typeof stamp !== 'string' || typeof digest !== 'string') continue;
+      await purgeMove(dir, file, stamp, digest);
     } catch {
       // Keep the folder if the marker or the recorded path cannot be read.
     }
@@ -218,28 +237,31 @@ async function purgeTrash(root) {
 }
 
 // The scan only visits the root, a slug and its versions/pins folder.
-async function purgeMove(dir, file, ino) {
+async function purgeMove(dir, file, stamp, digest) {
   const folders = file.split(path.sep);
   const name = folders.pop();
   if (!isScratchFile(name) || name.includes('\\')) return;
   if (folders.length && !SLUG_RE.test(folders[0])) return;
   if (folders.length > 1 && (folders.length !== 3 || folders[1] !== 'versions' || folders[2] !== 'pins')) return;
   const target = path.join(dir, file);
-  try {
-    // Check every parent even if the file is missing. Cleanup must never follow a link.
-    let parent = dir;
-    for (const folder of folders) {
-      parent = path.join(parent, folder);
-      if (!(await fs.lstat(parent)).isDirectory()) return;
-    }
-    const st = await fs.lstat(target);
-    if (!st.isFile() || st.ino !== ino) return;
-    await fs.unlink(target);
-  } catch (err) {
-    // A crash between writing the marker and renaming the file leaves only empty folders.
-    if (err.code !== 'ENOENT') throw err;
+  let parent = dir;
+  for (const folder of folders) {
+    parent = path.join(parent, folder);
+    if (!(await fs.lstat(parent)).isDirectory()) return;
   }
-  await removeMoveFolders(dir, target);
+  const st = await fs.lstat(target, { bigint: true });
+  if (!st.isFile() || !st.size || st.ino <= 0n || st.nlink !== 1n || fingerprint(st) !== stamp) return;
+  const handle = await fs.open(target, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const opened = await handle.stat({ bigint: true });
+    if (!opened.isFile() || opened.nlink !== 1n || fingerprint(opened) !== stamp) return;
+    if (await scratchDigest(handle, stamp) !== digest) return;
+    // A rename can change any path after validation. Only the open handle still
+    // identifies the file we checked. Leave the empty file, record and folders.
+    await handle.truncate(0);
+  } finally {
+    await handle.close();
+  }
 }
 
 export async function create() {
@@ -327,11 +349,6 @@ export async function createAt(root, { deferSweep = false, settleMs = 2000 } = {
     } finally {
       if (fd !== undefined) await closeFd(fd).catch(() => {});
     }
-  }
-
-  // App writes replace the inode. The timestamps also catch changes made in place.
-  function fingerprint(st) {
-    return `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
   }
 
   // The write side of the same guard. Reads refuse a symlink and re-check the real path, but

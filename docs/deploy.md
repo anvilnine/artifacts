@@ -507,6 +507,23 @@ has been saved. The first accepted `PUT` writes all six fields to the backend, a
 then reads those on restart and ignores the env vars. To change a saved setting across a fleet,
 `PUT` it rather than editing env.
 
+### Recover an interrupted local write
+
+Look under `DATA_DIR/artifacts/.scratch-trash/<time>-<uuid>/`. Each move keeps the
+original path, for example `page/.meta.json.<uuid>.tmp`. Show hidden files to see it.
+Copy the file outside the data folder before restarting. Check the copy for missing
+or private data before you use it. A write paused for over an hour on a shared disk
+can lose its scratch file to another server's scan. That PUT fails and needs a retry.
+
+The local scan runs once per start, 30 seconds after the server starts listening.
+With `HOSTED=1` it finishes before the port opens. It leaves recent writes in place.
+Allow space for at least seven days of interrupted writes. The first scan more than
+seven days after a move clears the verified file's contents. The empty file, folders
+and `.move.json` stay in place. The scan keeps bytes it cannot verify, including
+changed files and moves with missing or damaged records. Stop all writers before
+you inspect or clean up those entries by hand. Git storage still removes scratch
+files at startup before accepting writes.
+
 ### S3 (and S3-compatible: R2, B2, MinIO, Spaces, Wasabi, GCS interop)
 
 ```bash
@@ -636,10 +653,10 @@ S3 object keys mirror the on-disk layout. Exclude the root trash folder too.
 Interrupted writes there may contain private data.
 
 ```bash
-aws s3 sync ./data/artifacts s3://my-artifacts --exclude '.scratch-trash/*'
+aws s3 sync ./data/artifacts s3://my-artifacts --exclude '.scratch-trash' --exclude '.scratch-trash/*' --no-follow-symlinks
 ```
 
-For R2 or B2, use `rclone sync` with `--exclude '/.scratch-trash/**'`. Then set
+For R2 or B2, use `rclone sync` with `--exclude '/.scratch-trash' --exclude '/.scratch-trash/**'`. Then set
 `STORAGE_BACKEND=s3` and the `S3_*` variables and restart.
 
 ## Update
