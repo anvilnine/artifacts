@@ -1595,17 +1595,21 @@ function mergeRows(rows) {
   if (gone) {
     const here = new Set(rows.map((a) => a.slug));
     const under_ = held();
-    // Only a file the list showed stays as gone: one a search left out is not in the page to keep.
-    const wasShown = new Set(S.shown || []);
+    const keepShown = new Set(S.shown || []);
     for (const a of S.items.filter((x) => !here.has(x.slug))) {
       const el = fileElements.get(a.slug);
       S.sel.delete(a.slug);
-      // Further down than the list is drawn: it is drawn as gone when the list comes to it, or leaves the matches.
-      if (!el) { if (under_ && wasShown.has(a.slug)) heldGone.set(a.slug, a); else if (S.shown) S.shown = S.shown.filter((s) => s !== a.slug); continue; }
-      // Under the pointer the card stays, and says so. It leaves at the next redraw.
-      if (under_) { markGone(el); if (wasShown.has(a.slug)) heldGone.set(a.slug, a); }
-      else { el.remove(); fileElements.delete(a.slug); S.shown = S.shown.filter((s) => s !== a.slug); }
+      if (under_) {
+        if (el) markGone(el);
+        // Keep a place even below the drawn cards, but only for files that matched the filter.
+        if (keepShown.has(a.slug)) heldGone.set(a.slug, a);
+      } else {
+        if (el) { el.remove(); fileElements.delete(a.slug); }
+        keepShown.delete(a.slug);
+      }
     }
+    // Filter once, keeping the order and any placeholders from an earlier refresh.
+    if (S.shown && keepShown.size < S.shown.length) S.shown = S.shown.filter((s) => keepShown.has(s));
     S.items = S.items.filter((a) => here.has(a.slug));
     deskFiles = deskFiles.filter((a) => here.has(a.slug));
     // The next matches take the places of the cards that left.
