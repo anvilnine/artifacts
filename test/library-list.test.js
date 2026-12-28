@@ -68,6 +68,69 @@ test('a list shows a record edited on disk by another process, and a write of th
   await before;
 });
 
+// A shared list that waits on the held one forever fails here rather than hangs.
+test('a dashboard refresh shares a list, but never across a write of this server', { timeout: 10_000 }, async () => {
+  const store = await createAt(await tmpDir('artifacts-library-'), { settleMs: 0 });
+  let hold;
+  const held = Object.create(store);
+  held.listMetas = async (options) => {
+    const rows = await store.listMetas(options);
+    const wait = hold;
+    hold = undefined;
+    wait?.read.resolve();
+    await wait?.go.promise;
+    return rows;
+  };
+  const holdNext = () => (hold = { read: Promise.withResolvers(), go: Promise.withResolvers() });
+  const library = createLibraryReader(held);
+  const title = async (rows) => titles(await rows)['one-file'];
+  await held.put('one-file/meta.json', JSON.stringify({ slug: 'one-file', title: 'aaaa' }));
+  await library.records();
+
+  const first = holdNext();
+  const running = library.records(performance.now());
+  await first.read.promise;
+  const joined = library.records(performance.now(), { refresh: true });
+  first.go.resolve();
+  assert.equal(await joined, await running);
+
+  // Right after that list ended, a write of this server shows on the next refresh.
+  await held.put('one-file/meta.json', JSON.stringify({ slug: 'one-file', title: 'bbbb' }));
+  assert.equal(await title(library.records(performance.now(), { refresh: true })), 'bbbb');
+
+  // A write while a list runs keeps a refresh off that list.
+  const second = holdNext();
+  const before = library.records(performance.now());
+  await second.read.promise;
+  await held.put('one-file/meta.json', JSON.stringify({ slug: 'one-file', title: 'cccc' }));
+  const after = library.records(performance.now(), { refresh: true });
+  second.go.resolve();
+  assert.equal(await title(after), 'cccc');
+  await before;
+});
+
+test('a refresh measures the age of running and finished lists from the start', async (t) => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const held = Promise.withResolvers();
+  let reads = 0;
+  const library = createLibraryReader({ listMetas: async () => ++reads === 1 ? held.promise : [] });
+  const refresh = () => library.records(0, { refresh: true });
+
+  const slow = refresh();
+  now = 1100;
+  held.resolve([]);
+  const rows = await slow;
+  now = 4900;
+  assert.equal(await refresh(), rows);
+  now = 5000;
+  const running = refresh();
+  now += 5000;
+  const later = refresh();
+  assert.notEqual(await running, rows);
+  assert.notEqual(await later, await running);
+});
+
 test('a record read while its folder was swapped is not kept under the real one\'s fingerprint', async (t) => {
   const root = await tmpDir('artifacts-library-');
   const store = await createAt(root, { settleMs: 0 });
@@ -113,6 +176,39 @@ test('the list is not answered 304 after an edit on disk, or with the tag of ano
   const changed = await list('/api/artifacts', tag);
   assert.equal(changed.status, 200);
   assert.equal((await changed.json()).find((a) => a.slug === 'first-file').title, 'New');
+});
+
+test('a failed gzip response does not give a retry the ETag for the file list', async (t) => {
+  const hook = `
+    import zlib from 'node:zlib';
+    import { syncBuiltinESMExports } from 'node:module';
+    const gzip = zlib.gzip;
+    let fail = true;
+    zlib.gzip = function (input, opts, callback) {
+      if (!fail || !input.includes('retry-file')) return gzip.apply(this, arguments);
+      fail = false;
+      queueMicrotask(() => callback(new Error('test gzip failure')));
+    };
+    syncBuiltinESMExports();
+  `;
+  const srv = await startServer({ NODE_OPTIONS: '--import=data:text/javascript,' + encodeURIComponent(hook) });
+  t.after(() => srv.stop());
+  const api = '/api/artifacts';
+  for (let i = 0; i < 6; i++) {
+    assert.equal((await srv.api('POST', api, { slug: 'retry-file-' + i, type: 'md', content: '# x' })).status, 201);
+  }
+  const list = (tag) => srv.api('GET', api, undefined, {
+    'Accept-Encoding': 'gzip', 'X-Refresh': '1', 'If-None-Match': tag,
+  });
+  const failed = await list('"old"');
+  assert.equal(failed.status, 500);
+  await failed.text();
+  const retry = await list(failed.headers.get('etag') ?? '"old"');
+  assert.equal(retry.status, 200);
+  assert.equal(retry.headers.get('content-encoding'), 'gzip');
+  assert.equal((await retry.json()).length, 6);
+  assert.notEqual(failed.headers.get('etag'), retry.headers.get('etag'));
+  assert.equal((await list(retry.headers.get('etag'))).status, 304);
 });
 
 test('SQLite refresh sees a move on this server and an equal-length edit by another writer', async (t) => {
