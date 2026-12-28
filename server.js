@@ -34,6 +34,7 @@ import {
 } from './lib/auth.js';
 import { SOURCE_EXT, appBuildFiles, dropOrphanObjects, dropStaleObjects, isBinary, sourceKey } from './lib/artifact-files.js';
 import { createHtmlCache } from './lib/html-cache.js';
+import { createMdCache } from './lib/md-cache.js';
 import { artifactGzip, entityTag, gzipBytes, notModified, responseEncoding } from './lib/artifact-response.js';
 import {
   APP_MIME,
@@ -847,34 +848,14 @@ async function serveAppFile(req, res, meta) {
 // Writers also drop their slug's entries so old renders do not occupy space until the cache fills.
 // Bounded by rendered bytes, not entry count, because the entries worth caching are the large ones.
 const MD_CACHE_MAX_BYTES = 48 * 1024 * 1024;
-const mdRenderCache = new Map();
-let mdCacheBytes = 0;
-
-// `name` is the slug, or the path of a pin. Neither can hold a '|', so dropMdRender can match on it.
-async function cachedRender(name, parts, source, build) {
-  const key = `${name}|${entityTag(parts, source)}`;
-  const hit = mdRenderCache.get(key);
-  if (hit !== undefined) {
-    mdRenderCache.delete(key); // re-insert so iteration order stays least-recent-first
-    mdRenderCache.set(key, hit);
-    return hit;
-  }
-  const html = await build();
-  const raced = mdRenderCache.get(key);
-  if (raced !== undefined) return raced;
-  mdRenderCache.set(key, html);
-  mdCacheBytes += html.length;
-  while (mdCacheBytes > MD_CACHE_MAX_BYTES && mdRenderCache.size > 1) {
-    const oldest = mdRenderCache.keys().next().value;
-    mdCacheBytes -= mdRenderCache.get(oldest).length;
-    mdRenderCache.delete(oldest);
-  }
-  return html;
-}
+const mdCache = createMdCache(MD_CACHE_MAX_BYTES);
+const dropMdRender = mdCache.drop;
 
 // `revision` is null on a pin, which gets no notice about newer drafts.
-const renderMd = (meta, source, revision, name = meta.slug, { md, branding } = config.current) =>
-  cachedRender(name, [publicMeta(meta), revision, md, branding], source, () => buildMdHtml(source.toString('utf8'), revision, meta, md, branding));
+function renderMd(meta, source, revision, name = meta.slug, { md, branding } = config.current) {
+  const key = `${name}|${entityTag([publicMeta(meta), revision, md, branding], source)}`;
+  return mdCache.render(key, () => buildMdHtml(source.toString('utf8'), revision, meta, md, branding));
+}
 
 const reactProgramHash = (revision, program) => entityTag(['react-program-v1', revision], program);
 
@@ -899,16 +880,6 @@ async function renderJsx(meta, source, revision = contentRevision(meta.type, sou
     page = { error: { message: err.message } };
   }
   return buildJsxHtml(page, meta.title || meta.slug).html;
-}
-
-// Any write to a slug (replace, rename, duplicate target, delete) invalidates its renders.
-function dropMdRender(slug) {
-  for (const key of mdRenderCache.keys()) {
-    if (key.slice(0, key.indexOf('|')) === slug) {
-      mdCacheBytes -= mdRenderCache.get(key).length;
-      mdRenderCache.delete(key);
-    }
-  }
 }
 
 const icon = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
@@ -3423,7 +3394,7 @@ function parseRange(header, size) {
 }
 
 // Abort on a read error after the headers go out so a truncated download cannot look complete.
-function pipeStream(req, res, stream, encoding) {
+function pipeStream(req, res, stream, encoding, onGzip) {
   const gzip = encoding ? artifactGzip() : null;
   function failed(err) {
     if (res.headersSent || res.destroyed) return res.destroy();
@@ -3446,6 +3417,7 @@ function pipeStream(req, res, stream, encoding) {
   });
   if (gzip) {
     gzip.on('error', failed);
+    onGzip?.(gzip);
     stream.pipe(gzip).pipe(res);
   } else {
     stream.pipe(res);
@@ -3505,6 +3477,35 @@ function pageParts(meta) {
 function sendArtifactPage(req, res, meta, html) {
   setArtifactCache(res, meta);
   sendCachedBody(req, res, PAGE_TYPE, html, pageParts(meta));
+}
+
+function sendMdPage(req, res, meta, page) {
+  if (artifactGated(meta) || page.size < 64 * 1024 || page.size > MD_CACHE_MAX_BYTES / 2) {
+    return sendArtifactPage(req, res, meta, page.html);
+  }
+  setArtifactCache(res, meta);
+  const encoding = responseEncoding(req, res, PAGE_TYPE, page.size);
+  const parts = [PAGE_TYPE, encoding, pageParts(meta)];
+  const variant = encoding ? 'gzipTag' : 'identityTag';
+  const key = entityTag(parts);
+  let bytes;
+  if (page[variant]?.key !== key) {
+    bytes = Buffer.from(page.html);
+    page[variant] = { key, tag: entityTag(parts, bytes) };
+  }
+  if (notModified(req, res, page[variant].tag)) return;
+  if (req.method === 'HEAD' || !encoding) {
+    if (req.method !== 'HEAD') bytes ??= Buffer.from(page.html);
+    return sendBody(req, res, PAGE_TYPE, bytes, encoding, page.size);
+  }
+  if (res.destroyed) return;
+  res.set('Content-Type', PAGE_TYPE).set('Content-Encoding', 'gzip');
+  if (page.gzip) {
+    res.write(page.gzip);
+    return res.end();
+  }
+  bytes ??= Buffer.from(page.html);
+  pipeStream(req, res, Readable.from(bytes), encoding, gzip => mdCache.capture(page, gzip));
 }
 
 async function frameRevision(meta) {
@@ -3755,7 +3756,7 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
     if (!source) return notFound(res);
     const text = source.toString('utf8');
     switch (pin.type) {
-      case 'md': return res.send(withStorageShim(await renderMd(view, source, null, path)));
+      case 'md': return res.send(withStorageShim(renderMd(view, source, null, path).html));
       case 'bpmn': return res.send(buildBpmnHtml(view, text, null));
       case 'html': return sendPinnedHtml(req, res, text);
       case 'jsx':
@@ -3991,7 +3992,7 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
   if (wanted && !buf) return res.set('Cache-Control', 'no-store').redirect(302, `/a/${slug}?raw=1`);
   if (meta.type === 'md') {
     if (!buf) return notFound(res);
-    return sendArtifactPage(req, res, meta, await renderMd(meta, buf, revision));
+    return sendMdPage(req, res, meta, renderMd(meta, buf, revision));
   }
   if (meta.type === 'bpmn') {
     if (!buf) return notFound(res);
@@ -4046,7 +4047,7 @@ app.get('/api/artifacts/:slug/page', requireSession, async (req, res, next) => {
     const { slug } = req.params;
     const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
     const source = meta && meta.slug === slug && meta.type === 'md' ? await readSource(storage, meta) : null;
-    const page = source && source.length <= PAGE_MAX_BYTES ? await renderMd(meta, source, null) : '';
+    const page = source && source.length <= PAGE_MAX_BYTES ? renderMd(meta, source, null).html : '';
     if (!page || Buffer.byteLength(page) > PAGE_MAX_BYTES) throw new ApiError(404, 'no page to show for this file');
     res.type('text/plain').send(page);
   } catch (err) {
