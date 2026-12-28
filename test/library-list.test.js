@@ -178,6 +178,39 @@ test('the list is not answered 304 after an edit on disk, or with the tag of ano
   assert.equal((await changed.json()).find((a) => a.slug === 'first-file').title, 'New');
 });
 
+test('a failed gzip response does not give a retry the ETag for the file list', async (t) => {
+  const hook = `
+    import zlib from 'node:zlib';
+    import { syncBuiltinESMExports } from 'node:module';
+    const gzip = zlib.gzip;
+    let fail = true;
+    zlib.gzip = function (input, opts, callback) {
+      if (!fail || !input.includes('retry-file')) return gzip.apply(this, arguments);
+      fail = false;
+      queueMicrotask(() => callback(new Error('test gzip failure')));
+    };
+    syncBuiltinESMExports();
+  `;
+  const srv = await startServer({ NODE_OPTIONS: '--import=data:text/javascript,' + encodeURIComponent(hook) });
+  t.after(() => srv.stop());
+  const api = '/api/artifacts';
+  for (let i = 0; i < 6; i++) {
+    assert.equal((await srv.api('POST', api, { slug: 'retry-file-' + i, type: 'md', content: '# x' })).status, 201);
+  }
+  const list = (tag) => srv.api('GET', api, undefined, {
+    'Accept-Encoding': 'gzip', 'X-Refresh': '1', 'If-None-Match': tag,
+  });
+  const failed = await list('"old"');
+  assert.equal(failed.status, 500);
+  await failed.text();
+  const retry = await list(failed.headers.get('etag') ?? '"old"');
+  assert.equal(retry.status, 200);
+  assert.equal(retry.headers.get('content-encoding'), 'gzip');
+  assert.equal((await retry.json()).length, 6);
+  assert.notEqual(failed.headers.get('etag'), retry.headers.get('etag'));
+  assert.equal((await list(retry.headers.get('etag'))).status, 304);
+});
+
 test('SQLite refresh sees a move on this server and an equal-length edit by another writer', async (t) => {
   const srv = await startServer({ STORAGE_BACKEND: 'sqlite' });
   t.after(() => srv.stop());

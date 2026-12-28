@@ -141,9 +141,15 @@ export function createLibraryReader(storage, { width = () => undefined } = {}) {
   let versions = 0;
   let numbered = { slugs: [], buffers: [], version: 0 };
   const versionOf = new WeakMap();
-  function version(rows) {
+  function version(rows, { conditional = true } = {}) {
     let number = versionOf.get(rows);
     if (number !== undefined) return number;
+    // An unconditional request only needs to share the answer with readers of this exact list.
+    // Give it a number without keeping a second copy of every record alive after the list expires.
+    if (!conditional) {
+      versionOf.set(rows, ++versions);
+      return versions;
+    }
     const { slugs, buffers } = numbered;
     let same = rows.length === slugs.length;
     for (let i = 0; same && i < rows.length; i++) {

@@ -5446,7 +5446,7 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
     if (version === undefined) {
       // The dashboard's background refresh says so, and may share a list another request started.
       rows = await library.records(req.arrivedAt, { refresh: req.get('X-Refresh') === '1' });
-      version = library.version(rows);
+      version = library.version(rows, { conditional: Boolean(req.get('If-None-Match')) });
     }
     const view = JSON.stringify(opts);
     const known = listTags.get(view);
@@ -5479,6 +5479,8 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
     const zipped = await answer.gzip;
     res.set('Content-Type', type).set('Content-Encoding', 'gzip').set('Content-Length', String(zipped.length)).end(zipped);
   } catch (err) {
+    // A client retrying a failed gzip response must not get a 304 for a body it never received.
+    if (!res.headersSent) res.removeHeader('ETag');
     next(err);
   }
 });
