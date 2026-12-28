@@ -143,53 +143,69 @@ test('a full batch notices a slot freed during a name check and keeps unconfirme
   assert.deepEqual(sent, ['first', 'live', 'second', 'unconfirmed', 'new']);
 });
 
-test('a batch only offers early links when the upload confirms access for a new file', async () => {
+test('a late library refresh cannot put the previous batch on the clipboard or in the dialog', async () => {
   const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
-  const code = /function showArrived\([^]*?\n\}\n/.exec(script)[0];
-  const links = [];
-  const run = { autoCopy: true };
-  const show = new Function('RUN', 'fillRow', `${code}; return showArrived;`)(run, (el, a, url) => links.push(url));
-  const fields = { title: 'Plan', visibility: 'private' };
-  const spec = { file: {}, type: 'md', fields };
-  const job = { spec, slug: 'plan', url: '/a/plan?k=example' };
-  const result = { data: { visibility: 'private' } };
-  // A pending copy of the entire batch would overwrite a manually copied link.
-  show(job, result);
-  assert.deepEqual(links, []);
-  run.autoCopy = false;
-  show({ ...job, replaced: true }, result);
-  show({ ...job, spec: { ...spec, fields: { ...fields, project: 'Shared' } } }, result);
-  show(job, { data: { visibility: 'password' } });
-  show(job, { data: { visibility: 'private', disabled: true } });
-  assert.deepEqual(links, []);
-  show(job, result);
-  assert.deepEqual(links, [job.url]);
+  const palette = await readFile(new URL('../public/dashboard/palette.js', import.meta.url), 'utf8');
+  const finish = /async function finishRun\([^]*?\n\}\n/.exec(script)[0];
+  const send = /async function send\(specs\) \{[^]*?\n\}\n/.exec(palette)[0];
+  const first = ['a', 'b'].map((slug) => ({ state: 'done', slug, url: slug }));
+  const RUN = { jobs: first };
+  const writes = [];
+  const helpers = {
+    RUN, document: { body: { dataset: { state: 'app' } } }, $: () => ({ open: false }),
+    S: { rank: new Map(), rankSeq: 0 }, loadData: async () => {}, renderAll() {},
+    fillTicket: () => assert.fail('the older batch tried to draw a result in the newer dialog'),
+    guard: () => () => false, publishBlock() {}, bySlug: (slug) => ({ slug }), shareUrlFor: (_, url) => url,
+    copyText: (links) => links.then((text) => writes.push(text), () => false),
+  };
+  const finishRun = new Function(...Object.keys(helpers), `${finish}; return finishRun;`)(...Object.values(helpers));
+  const next = [{ state: 'done', slug: 'c' }];
+  const refresh = finishRun();
+  RUN.jobs = next;
+  await refresh;
+  assert.ok(first.every((job) => !job.filled));
+
+  RUN.jobs = first;
+  const publish = new Function(...Object.keys(helpers), 'runPublishes', `${send}; return send;`);
+  const sendBatch = publish(...Object.values(helpers), async () => {});
+  const pending = sendBatch(first);
+  RUN.jobs = next;
+  writes.push('c');
+  await pending;
+  await Promise.resolve();
+  assert.deepEqual(writes, ['c']);
+
+  // A failed single upload clears the list so the form can show the error.
+  const failed = publish(...Object.values(helpers), async () => {
+    await Promise.resolve();
+    RUN.jobs = [];
+    return { cancelled: true };
+  });
+  assert.equal(await failed(next), 'Not published.');
 });
 
-test('a batch copy cannot offer a message with the old title and link after a refresh', async () => {
+test('only changed batch links refresh the summary, once for simultaneous changes', async () => {
   const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
-  const code = /function fillRow\([^]*?\n\}\n/.exec(script)[0];
-  const offers = [];
-  const copy = { isConnected: true, addEventListener(_, click) { this.click = click; } };
+  const code = script.slice(script.indexOf('function fillRow('), script.indexOf('function saySeveral()'));
+  let draws = 0;
   const blank = () => '';
   const helpers = {
-    qs: (selector) => selector === '[data-tcopy]' ? copy : selector === '.result-who' ? {} : null,
-    shareUrlFor: (_, url) => url, lasting: async (_, url) => url, canAsk: () => false,
+    qs: () => null, shareUrlFor: (_, url) => url, lasting: async (file, url) => file.updated || url,
     esc: blank, titleOf: blank, fileName: blank, liveWords: blank, needsKey: () => true,
-    openWithKey: blank, whoLine: blank, noteCopied: blank, copyInto: async () => true,
-    offerFirst: (file, url) => offers.push([file.title, url]),
+    canAsk: () => false, openWithKey: blank, saySeveral: () => draws++,
   };
   const fill = new Function(...Object.keys(helpers), `${code}; return fillRow;`)(...Object.values(helpers));
-  const job = {};
-  fill({ dataset: {} }, { title: 'Draft' }, 'first', false, null, job);
-  const pending = copy.click();
-  job.filled = true;
-  await pending;
-  assert.deepEqual(offers, []);
-  await copy.click();
-  assert.deepEqual(offers, [['Draft', 'first']]);
-  const later = copy.click();
-  copy.isConnected = false;
-  await later;
-  assert.equal(offers.length, 1);
+  const add = (updated, isConnected = true) => {
+    const row = { dataset: {}, isConnected };
+    fill(row, { updated }, 'original', false);
+    return row;
+  };
+  const unchanged = [add(), add(), add('new', false)];
+  await new Promise(setImmediate);
+  assert.equal(draws, 0);
+  assert.equal(unchanged[0].dataset.url, 'original');
+  const changed = [add('first'), add('second')];
+  await new Promise(setImmediate);
+  assert.equal(draws, 1);
+  assert.deepEqual(changed.map((row) => row.dataset.url), ['first', 'second']);
 });

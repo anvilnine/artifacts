@@ -292,13 +292,12 @@ function runTitle(text) {
   $('dDoneT').textContent = text;
   announce(text);
 }
-async function runPublishes(specs, fromForm = false, refused = [], { autoCopy = false } = {}) {
+async function runPublishes(specs, fromForm = false, refused = []) {
   const blocked = publishBlock();
   if (blocked) return refuse(blocked);
   const joined = RUN.busy;
   if (!joined) {
     RUN.jobs = [];
-    RUN.autoCopy = autoCopy;
     RUN.fileDraft = '';
     RUN.owner = S.user;
     RUN.first = !hasSeen('first') && S.loaded && !S.items.length;
@@ -379,7 +378,6 @@ async function drainRun(fromForm) {
       arrived(job, r);
       const bar = qs('.prog i', job.el);
       if (bar) bar.style.width = '100%';
-      if (RUN.jobs.length > 1) showArrived(job, r);
     } else if (fromForm && RUN.jobs.length === 1 && !r.unsure && !r.conflict && !r.changed && r.status !== 401) {
       // The form still holds everything that was typed; it says what went wrong.
       RUN.busy = false;
@@ -397,17 +395,6 @@ async function drainRun(fromForm) {
   if (RUN.jobs.some((job) => job.state === 'wait')) return drainRun(false);
   RUN.busy = false;
   await finishRun();
-}
-// Offer the live link for a new file. Project access, review links and updates wait for the library.
-function showArrived(job, { data }) {
-  // The palette already has a clipboard write waiting for all the links.
-  if (RUN.autoCopy) return;
-  const { file, type, fields } = job.spec;
-  if (!file || job.replaced || job.found || job.problem || job.note || job.warn || job.loads?.length ||
-      type === 'image' || !fields.title || fields.project || fields.expiresAt || data.disabled || data.expired ||
-      data.shows === false || !job.url || !['private', 'public'].includes(data.visibility) || data.visibility !== fields.visibility) return;
-  job.early = { slug: job.slug, type, title: fields.title, visibility: data.visibility };
-  fillRow(job.el, job.early, job.url, false, null, job);
 }
 // The session ended before this one went: what can be kept of it is kept (drafts.js).
 function keepUnsent(job) {
@@ -605,8 +592,9 @@ function retryJob(job) {
 }
 
 async function finishRun() {
-  const done = RUN.jobs.filter((j) => j.state === 'done');
-  const failed = RUN.jobs.filter((j) => j.state === 'err');
+  const batch = RUN.jobs;
+  const done = batch.filter((j) => j.state === 'done');
+  const failed = batch.filter((j) => j.state === 'err');
   const open = () => $('dDone').open;
   // Signed out meanwhile: the list waits, and resumeRun() shows it after the sign-in.
   const locked = () => document.body.dataset.state !== 'app';
@@ -623,8 +611,8 @@ async function finishRun() {
   for (const job of done) {
     if (!job.filled && job.replaced && !job.problem) job.stays = await staysBehind(bySlug(job.slug));
   }
-  // Another file may have joined while the list loaded.
-  if (locked() || RUN.busy || RUN.jobs.some((j) => j.state === 'wait' || j.state === 'up')) return;
+  // Another batch may own the dialog by the time the library loads.
+  if (locked() || RUN.jobs !== batch || RUN.busy || batch.some((j) => j.state === 'wait' || j.state === 'up')) return;
   // A page that cannot be shown gets no "live" and no flame.
   const broken = done.filter((j) => j.problem);
   const first = RUN.first && done.length === 1 && !done[0].replaced && !broken.length;
@@ -633,19 +621,9 @@ async function finishRun() {
     job.filled = true;
     const a = bySlug(job.slug) || { slug: job.slug, type: job.spec.type, title: job.spec.fields.title, visibility: job.spec.fields.visibility };
     const alone = RUN.jobs.length === 1;
-    // Keep the buttons under the pointer and keyboard unless the library changed the row.
-    const early = job.early;
-    const answer = early && qs('[data-tanswer]', job.el);
-    if (!alone && early && early.type === a.type && early.title === a.title && early.visibility === a.visibility &&
-        !a.disabled && !a.expiresAt && !a.project && a.shows !== false && !!answer === canAsk(a)) {
-      if (answer) answer.hidden = false;
-      continue;
-    }
-    const held = early && job.el.contains(document.activeElement) && (document.activeElement.hasAttribute('data-topen') ? '[data-topen]' : '[data-tcopy]');
     if (job.problem) fillBroken(job.el, a, job.url, job.problem, alone);
     else if (alone) fillTicket(job.el, a, job.url, job.replaced, { source: job.spec.content ?? job.spec.file, moment: first ? 'first' : 'done', password: job.warn ? '' : job.spec.fields.password, stays: job.stays });
     else fillRow(job.el, a, job.url, job.replaced, job.stays);
-    if (held) qs(held, job.el)?.focus({ preventScroll: true });
     const loads = !job.problem && loadsLine(job.loads);
     if (loads) job.el.insertAdjacentHTML('beforeend', `<p class="result-loads">${esc(loads)}</p>`);
     // Before the link is copied: what the server did to a picture.
@@ -691,9 +669,7 @@ async function finishRun() {
     if (first && !reduced()) $('dDone').classList.add('flare');
     // After the dialog has placed its own first focus, which a quick publish can still be waiting for.
     const copy = qs('[data-tfix], [data-act=send-review], [data-tcopy], [data-check]', $('tickets'));
-    if (copy) setTimeout(() => {
-      if ($('dDone').contains(document.activeElement) && !$('tickets').contains(document.activeElement)) copy.focus({ preventScroll: true });
-    }, 60);
+    if (copy) setTimeout(() => { if ($('dDone').contains(document.activeElement)) copy.focus({ preventScroll: true }); }, 60);
     return;
   }
   // The dialog was put away while this ran: the result is not lost.
@@ -908,7 +884,7 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
   qs('[data-tmessage]', el)?.addEventListener('click', () => copyMessageFor(bySlug(a.slug) || a));
   paintPage(qs('.page', el), a, opts.source);
 }
-function fillRow(el, a, mintedUrl, replaced, stays, pending = null) {
+function fillRow(el, a, mintedUrl, replaced, stays) {
   let url = shareUrlFor(a, mintedUrl);
   const ready = lasting(a, url).then((u) => {
     if (url !== u && el.isConnected) {
@@ -932,27 +908,19 @@ function fillRow(el, a, mintedUrl, replaced, stays, pending = null) {
   const copy = qs('[data-tcopy]', el);
   if (copy) copy.addEventListener('click', async () => {
     ready.then(noteCopied);
-    // Only offer a message for a confirmed row. The refresh can replace its title and link.
-    const confirmed = !pending || pending.filled;
     const ok = await copyInto(copy, ready, liveWords(a, url), () => copyMessage(a, url));
-    if (ok && confirmed && copy.isConnected) offerFirst(a, url);
+    if (ok && copy.isConnected) offerFirst(a, url);
   });
   const answer = qs('[data-tanswer]', el);
   if (answer) answer.addEventListener('click', () => askForAnswer(bySlug(a.slug) || a, answer));
   openWithKey(qs('[data-topen]', el), a);
-  if (pending) {
-    if (answer) answer.hidden = true;
-    const line = qs('.result-who', el);
-    line.textContent = whoLine(a, url, false) + (answer ? ' ' + liveSays(a, url) : '');
-    line.hidden = false;
-  }
   // A file that was here before may already have a review link for this version, with its own end.
   if (replaced && canAsk(a) && !stays) lookReviewEnds(a, saySeveralSoon);
 }
 // Refresh the summary once when several links change together.
 let sayingSoon = false;
 function saySeveralSoon() {
-  if (sayingSoon || RUN.busy) return;
+  if (sayingSoon) return;
   sayingSoon = true;
   queueMicrotask(() => { sayingSoon = false; saySeveral(); });
 }

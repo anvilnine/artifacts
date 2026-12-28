@@ -1232,11 +1232,16 @@ async function send(specs) {
   if (blocked) return blocked;
   const still = guard();
   const joined = RUN.busy;
-  const run = runPublishes(specs, specs.length === 1, [], { autoCopy: true });
-  const jobs = RUN.jobs.slice(-specs.length);
+  const run = runPublishes(specs, specs.length === 1);
+  const batch = RUN.jobs;
+  const jobs = batch.slice(-specs.length);
   const done = () => jobs.filter((j) => j.state === 'done');
   const urlOf = (j) => shareUrlFor(bySlug(j.slug) || { slug: j.slug, type: j.spec.type, visibility: j.spec.fields.visibility }, j.url);
-  const links = Promise.resolve(run).then(() => { if (!done().length) throw new Error('nothing published'); return done().map(urlOf).join('\n'); });
+  const links = Promise.resolve(run).then(() => {
+    // A newer upload can take over while the library refreshes. Leave its clipboard alone.
+    if (RUN.jobs !== batch || !done().length) throw new Error('no current links');
+    return done().map(urlOf).join('\n');
+  });
   // Asked for inside the press, so the browser still lets the link be copied when it arrives.
   const copied = joined ? null : copyText(links, true);
   if (!copied) links.catch(() => {});
@@ -1246,6 +1251,7 @@ async function send(specs) {
     if (failure.cancelled) return 'Not published.';
     return failure.data.code === 'name_taken' ? 'Another file’s link already ends like that.' : 'Not published. ' + errText(failure, 'The server did not answer');
   }
+  if (RUN.jobs !== batch) return;
   // The result stays; this closes under it, and focus later goes where it came from.
   const stayed = still();
   if (stayed) {
@@ -1256,6 +1262,7 @@ async function send(specs) {
   // Someone who has moved on is told by the publish itself (start.js): no dialog follows them.
   if (!copied || !stayed) return;
   links.then((text) => copied.then((ok) => {
+    if (RUN.jobs !== batch) return;
     const first = done()[0];
     if (!ok) return copyByHand(text, 'Link');
     const message = done().length > 1 ? 'Links copied.' : copyMessage(bySlug(first.slug) || { visibility: first.spec.fields.visibility }, text);
