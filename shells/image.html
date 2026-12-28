@@ -59,9 +59,9 @@
       function full() { return root.classList.contains('full'); }
       // A picture that already shows every pixel has nothing to open up.
       function larger() { return picture.naturalWidth > stage.clientWidth + 1 || picture.naturalHeight > stage.clientHeight + 1; }
+      function sized() { return picture.naturalWidth > 0 && picture.naturalHeight > 0; }
       function offer() {
-        if (!picture.naturalWidth) return;
-        var can = full() || larger();
+        var can = !zoom.hidden && sized() && (full() || larger());
         root.classList.toggle('zoomable', can);
         if (can) {
           zoom.setAttribute('role', 'button');
@@ -104,10 +104,22 @@
       });
       window.addEventListener('resize', offer);
 
-      function shown() { loading.hidden = true; offer(); }
+      // A large picture can show detail long before the last bytes arrive.
+      var sizing;
+      function stopWatching() {
+        if (sizing) sizing.disconnect();
+        sizing = null;
+      }
+      function shown() {
+        stopWatching();
+        loading.hidden = true;
+        offer();
+      }
       function failed() {
+        stopWatching();
         loading.hidden = true;
         zoom.hidden = true;
+        set(false);
         document.getElementById('failed').hidden = false;
         // The file may have been replaced meanwhile. The newer draft notice checks on this.
         window.dispatchEvent(new Event('focus'));
@@ -115,6 +127,15 @@
       picture.addEventListener('load', shown);
       picture.addEventListener('error', failed);
       if (picture.complete) { if (picture.naturalWidth) shown(); else failed(); }
+      else if (sized()) offer();
+      else if (window.ResizeObserver) {
+        sizing = new ResizeObserver(function () {
+          if (!sized()) return;
+          stopWatching();
+          offer();
+        });
+        sizing.observe(picture);
+      }
     })();
   </script>
 </body>
