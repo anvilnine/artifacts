@@ -147,11 +147,16 @@ test('a batch only offers early links when the upload confirms access for a new 
   const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
   const code = /function showArrived\([^]*?\n\}\n/.exec(script)[0];
   const links = [];
-  const show = new Function('fillRow', `${code}; return showArrived;`)((el, a, url) => links.push(url));
+  const run = { autoCopy: true };
+  const show = new Function('RUN', 'fillRow', `${code}; return showArrived;`)(run, (el, a, url) => links.push(url));
   const fields = { title: 'Plan', visibility: 'private' };
   const spec = { file: {}, type: 'md', fields };
   const job = { spec, slug: 'plan', url: '/a/plan?k=example' };
   const result = { data: { visibility: 'private' } };
+  // A pending copy of the entire batch would overwrite a manually copied link.
+  show(job, result);
+  assert.deepEqual(links, []);
+  run.autoCopy = false;
   show({ ...job, replaced: true }, result);
   show({ ...job, spec: { ...spec, fields: { ...fields, project: 'Shared' } } }, result);
   show(job, { data: { visibility: 'password' } });
@@ -159,4 +164,32 @@ test('a batch only offers early links when the upload confirms access for a new 
   assert.deepEqual(links, []);
   show(job, result);
   assert.deepEqual(links, [job.url]);
+});
+
+test('a batch copy cannot offer a message with the old title and link after a refresh', async () => {
+  const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
+  const code = /function fillRow\([^]*?\n\}\n/.exec(script)[0];
+  const offers = [];
+  const copy = { isConnected: true, addEventListener(_, click) { this.click = click; } };
+  const blank = () => '';
+  const helpers = {
+    qs: (selector) => selector === '[data-tcopy]' ? copy : selector === '.result-who' ? {} : null,
+    shareUrlFor: (_, url) => url, lasting: async (_, url) => url, canAsk: () => false,
+    esc: blank, titleOf: blank, fileName: blank, liveWords: blank, needsKey: () => true,
+    openWithKey: blank, whoLine: blank, noteCopied: blank, copyInto: async () => true,
+    offerFirst: (file, url) => offers.push([file.title, url]),
+  };
+  const fill = new Function(...Object.keys(helpers), `${code}; return fillRow;`)(...Object.values(helpers));
+  const job = {};
+  fill({ dataset: {} }, { title: 'Draft' }, 'first', false, null, job);
+  const pending = copy.click();
+  job.filled = true;
+  await pending;
+  assert.deepEqual(offers, []);
+  await copy.click();
+  assert.deepEqual(offers, [['Draft', 'first']]);
+  const later = copy.click();
+  copy.isConnected = false;
+  await later;
+  assert.equal(offers.length, 1);
 });

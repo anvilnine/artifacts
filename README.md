@@ -160,7 +160,7 @@ printf '<h1>Hello</h1>\n' > hello.html
 
 Click **Choose a file** in the dashboard, select `hello.html`, and click **Publish**. Open the link shown after the upload. Share that whole link. The browser drops `?k=…` from the address bar, and the short address opens only for you. The link works for 30 days unless you [choose another lifetime](docs/api.md#visibility).
 
-When you drop several files, you can copy a new page’s live link while the others upload. Review links, project files and updates to existing files appear after the batch finishes.
+When you drop several files, you can copy a new page’s live link while the others upload. Review links, project files, updates to existing files and **Copy with a message** wait until the batch finishes. The command palette copies the batch together at the end.
 
 If you reach your file limit during an upload, the dashboard shows which files it did not upload. Choose **Make room** to move a file to Trash in another tab. Return to the upload list and choose **Try again** beside the file you want to publish.
 

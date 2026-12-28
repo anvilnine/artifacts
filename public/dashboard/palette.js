@@ -1232,7 +1232,7 @@ async function send(specs) {
   if (blocked) return blocked;
   const still = guard();
   const joined = RUN.busy;
-  const run = runPublishes(specs, specs.length === 1);
+  const run = runPublishes(specs, specs.length === 1, [], { autoCopy: true });
   const jobs = RUN.jobs.slice(-specs.length);
   const done = () => jobs.filter((j) => j.state === 'done');
   const urlOf = (j) => shareUrlFor(bySlug(j.slug) || { slug: j.slug, type: j.spec.type, visibility: j.spec.fields.visibility }, j.url);
