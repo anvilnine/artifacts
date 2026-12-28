@@ -16,11 +16,15 @@ import { tmpDir } from './helpers/tmp.js';
 describe('the CLI with private files', { concurrency: 4 }, () => {
   test('CLI replaces a zip with one PUT and sends link lifetimes to the right endpoints', async (t) => {
     const requests = [];
+    const hints = [];
     const server = createServer(async (req, res) => {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       // The look for a file of the same name fails here, and the publish must not.
-      if (req.method === 'GET' && req.url === '/api/artifacts') return res.writeHead(500).end();
+      if (req.method === 'GET' && req.url.startsWith('/api/artifacts?')) {
+        hints.push(Object.fromEntries(new URL(req.url, 'http://localhost').searchParams));
+        return res.writeHead(500).end();
+      }
       requests.push({ method: req.method, url: req.url, body: Buffer.concat(chunks) });
       res.end(JSON.stringify({ slug: 'demo', url: 'https://example.test/a/demo/?k=token', visibility: 'private', files: 1 }));
     });
@@ -51,6 +55,7 @@ describe('the CLI with private files', { concurrency: 4 }, () => {
 
     await cli('publish', page, '--ttl', '90');
     assert.equal(JSON.parse(requests[2].body).ttl, '90');
+    assert.deepEqual(hints, [{ fileSlug: 'index', sameAs: 'demo' }]);
     await cli('publish', page, '--type', 'apk', '--ttl', '90');
     const app = new URL(requests[3].url, env.ARTIFACTS_URL);
     assert.equal(app.pathname, '/api/artifacts/app');
@@ -134,6 +139,9 @@ describe('the CLI with private files', { concurrency: 4 }, () => {
     const command = (await run('publish', file)).stderr.match(/use: (artifacts update .+)/)[1];
     const { stdout } = await promisify(execFile)('/bin/sh', ['-c', `artifacts() { printf '%s\\n' "$@"; }; ${command}`]);
     assert.deepEqual(stdout.trim().split('\n'), ['update', slug, file]);
+    // A newer match by address wins over a title match, even with a different title.
+    await srv.api('POST', '/api/artifacts', { slug: 'it-s-a-draft', type: 'md', content: '# Other' });
+    assert.match((await run('publish', file)).stderr, /artifacts update it-s-a-draft /);
     await assert.rejects(run('publish', dir), /artifacts deploy/);
     await writeFile(join(dir, 'a.mp4'), 'x');
     await assert.rejects(run('publish', join(dir, 'a.mp4')), /MP4 files cannot be published/);
@@ -195,6 +203,8 @@ describe('the CLI with private files', { concurrency: 4 }, () => {
     let lists = 0;
     const server = createServer(async (req, res) => {
       if (req.method === 'GET') {
+        const query = new URL(req.url, 'http://localhost').searchParams;
+        if (lists < 2 ? query.get('fileSlug') !== 'map' : query.get('limit') !== '1') return res.writeHead(400).end();
         if (++lists > 2) res.setHeader('X-Takes-Bytes', 'pdf, image');
         if (lists > 4) res.setHeader('X-Password-Header', 'X-Artifact-Password');
         res.setHeader('X-More-Matches', 'false');

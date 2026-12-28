@@ -2290,6 +2290,23 @@ async function listForLimits(stored) {
   return [...own, ...others];
 }
 
+// Text has already been published. Pictures and PDFs ask before upload, with the request
+// that checks which formats we take. Keep the list's newest match and its order on ties.
+function publishHint(items, { fileSlug, sameAs, fileType, titleHash }) {
+  const made = sameAs && items.find((item) => item.slug === sameAs);
+  if (sameAs && !made) return [];
+  const type = made ? made.type : fileType;
+  let same;
+  for (const item of items) {
+    if (item.slug === sameAs || item.type !== type || !SLUG_RE.test(item.slug)) continue;
+    const sameTitle = made ? item.title === made.title
+      : typeof item.title === 'string' && crypto.hash('sha256', item.title) === titleHash;
+    if (item.slug !== fileSlug && !sameTitle) continue;
+    if (!same || (item.updatedAt || '').localeCompare(same.updatedAt || '') > 0) same = item;
+  }
+  return [made, same].filter(Boolean).map(({ slug, type, title }) => ({ slug, type, title }));
+}
+
 async function listArtifacts({ tag, project, descendants = false, feedback = false, owner = false, query, limit }, rows) {
   let items = (await listArtifactMetas({}, rows ?? await library.records())).map((m) => ({ ...publicMeta(m, { feedback, owner }), tags: m.tags || [] }));
   if (tag !== undefined) {
@@ -5355,6 +5372,11 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
     const bytes = Object.keys(BYTE_KINDS).filter((type) => limits.settings.types?.includes(type) ?? true);
     if (bytes.length) res.set('X-Takes-Bytes', bytes.join(', '));
     res.set('X-Password-Header', PASSWORD_HEADER);
+    if (typeof req.query.fileSlug === 'string' && (req.query.sameAs || req.query.titleHash)) {
+      const items = await listArtifactMetas({}, await library.records(req.arrivedAt));
+      cacheAuthenticatedResponse(res);
+      return res.json(publishHint(items, req.query));
+    }
     const { tag, project, descendants, q, limit } = req.query;
     const opts = { feedback: hasScope(req.principal.scopes, 'publish'), owner: Boolean(req.principal.session) };
     if (typeof tag === 'string' && tag !== '') opts.tag = tag;
