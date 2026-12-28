@@ -29,7 +29,7 @@ test('an upload is sent again under another name only when its name is taken', a
 
 // A stale list can silently publish a copy or ask to update a file that was deleted.
 test('a batch rechecks names added or deleted in another tab', async () => {
-  const live = new Map(['first', 'second', 'gone'].map((slug) => [slug, { slug, type: 'md' }]));
+  const live = new Map(['first', 'second', 'gone', 'changed'].map((slug) => [slug, { slug, type: 'md', updatedAt: 'before' }]));
   let list = new Map(live), reads = 0;
   const sent = [];
   const sendSpec = async (_, slug) => {
@@ -39,6 +39,7 @@ test('a batch rechecks names added or deleted in another tab', async () => {
   const loadData = async () => { reads++; list = new Map(live); return true; };
   const publishSpec = publisher({
     bySlug: (slug) => list.get(slug), sendSpec, loadData, renderAll() {}, canFollow: () => true, sentLinks: () => 0,
+    api: async (_, url) => ({ ok: live.has(url.split('/')[3]), data: live.get(url.split('/')[3]) }),
     csrfHeader: () => ({}), isBinary: () => false, contentOf: (spec) => spec.content,
     fetch: async (url) => live.has(url.split('/')[3]) ? new Response('old') : new Response(null, { status: 404 }),
   });
@@ -50,8 +51,13 @@ test('a batch rechecks names added or deleted in another tab', async () => {
   assert.deepEqual(sent, ['late']);
   assert.equal(reads, 2);
   live.delete('gone');
-  assert.match((await drop('gone')).data.slug, /^gone-[a-z0-9]+$/);
+  assert.equal((await drop('gone')).data.slug, 'gone');
+  assert.deepEqual(sent, ['late', 'gone']);
   assert.equal(reads, 3);
+  live.set('changed', { slug: 'changed', type: 'md', updatedAt: 'after', contentUpdatedAt: 'after' });
+  const spec = { slug: 'changed', type: 'md', content: 'edited', autoSlug: true };
+  await publishSpec(spec, null, false);
+  assert.equal(spec.seen, 'after');
 });
 
 // The noter of server errors once dropped the sixth argument, the upload's id, and every retry made a second file.
@@ -95,8 +101,11 @@ test('a full batch notices a slot freed during a name check and keeps unconfirme
     return { ok: false, status: 409, data: { code: 'no_room_files' } };
   };
   const api = async () => ({ data: { limits: { files, limitFiles: 100 } } });
-  const drain = new Function('RUN', 'document', 'api', 'sendJob', 'bySlug', 'PUBLISHED_NOW', 'showFailure', 'finishRun', `${code}; return drainRun;`)(
-    { jobs }, { body: { dataset: { state: 'app' } } }, api, sendJob, slug => slug === 'live', new Set(), () => {}, () => {});
+  // Another tab filled the last slot with "live" after the dashboard read the list.
+  let refreshed = false;
+  const loadData = async () => (refreshed = true);
+  const drain = new Function('RUN', 'document', 'api', 'sendJob', 'bySlug', 'PUBLISHED_NOW', 'showFailure', 'finishRun', 'loadData', 'renderAll', `${code}; return drainRun;`)(
+    { jobs }, { body: { dataset: { state: 'app' } } }, api, sendJob, slug => refreshed && slug === 'live', new Set(), () => {}, () => {}, loadData, () => {});
   await drain(false);
   assert.deepEqual(sent, ['first', 'live', 'second', 'unconfirmed']);
   assert.equal(jobs[1].state, 'err');

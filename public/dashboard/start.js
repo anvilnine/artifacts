@@ -337,13 +337,21 @@ async function drainRun(fromForm) {
     const job = RUN.jobs[i];
     if (job.state !== 'wait') continue;
     const { spec } = job;
-    const needsSlot = i < checkThrough && spec.file && spec.autoSlug && !spec.sent && !spec.unsure &&
+    let needsSlot = i < checkThrough && spec.file && spec.autoSlug && !spec.sent && !spec.unsure &&
       !spec.choice && !spec.update && !bySlug(spec.slug) && !PUBLISHED_NOW.has(spec.slug);
     // Another tab may have made room during an upload or a name check. Check once per group of new files.
     if (needsSlot && !full && document.body.dataset.state === 'app') {
       const room = (await api('GET', '/api/usage')).data?.limits;
       full = !room || room.files >= room.limitFiles;
       if (!full) checkThrough = 0;
+      else {
+        // A file created in another tab can be updated even when there is no room for a new one.
+        RUN.namesLoaded = await loadData(true);
+        if (RUN.namesLoaded) {
+          renderAll();
+          needsSlot = !bySlug(spec.slug);
+        }
+      }
     }
     let r;
     // After the session ended nothing more is sent. The files wait for the sign-in.

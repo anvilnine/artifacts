@@ -913,18 +913,24 @@ async function publishSpec(spec, onProgress, single) {
   if (r.data.code === 'name_taken' && spec.autoSlug) {
     // Two files of one run that have one name are both new.
     if (spec.choice !== 'copy' && !PUBLISHED_NOW.has(slug)) {
-      // Reuse this run's list only when comparing the source confirms the file still exists.
-      // App builds and redirects can compare against the list alone. A server conflict needs a fresh list too.
-      const reuse = known && RUN.namesLoaded && !single && !spec.choice && !spec.sent && !spec.update
-        && known.type === spec.type && spec.type !== 'redirect' && !APP_TYPES.has(spec.type);
-      let same = reuse ? await sameContent(spec, known) : null;
-      if (same == null || bySlug(slug) !== known) {
-        same = null;
+      // A source alone cannot tell us that a file was renamed, retitled or changed to another type.
+      const fromList = known && RUN.namesLoaded && !single && !spec.choice && !spec.sent && !spec.update;
+      let same = null;
+      if (fromList && known.updatedAt && known.type === spec.type && spec.type !== 'redirect' && !APP_TYPES.has(spec.type)) {
+        const [live, match] = await Promise.all([
+          api('GET', '/api/artifacts/' + encodeURIComponent(slug) + '/versions'),
+          sameContent(spec, known),
+        ]);
+        if (live.ok && live.data.type === known.type && live.data.updatedAt === known.updatedAt && bySlug(slug) === known) same = match;
+      }
+      if (same === null) {
         RUN.namesLoaded = await loadData(true);
         if (!RUN.namesLoaded) return { ok: false, status: document.body.dataset.state === 'app' ? 0 : 401, data: {} };
         renderAll();
       }
       const there = bySlug(slug);
+      // The address is free now. With no local match the next try sends the original name to the server.
+      if (!there && fromList) return publishSpec(spec, onProgress, single);
       if (there && canFollow(spec, there)) {
         const chosen = spec.update?.slug === slug;
         if (!chosen && (same ?? await sameContent(spec, there))) return { ok: false, status: 409, conflict: { slug, same: true }, data: { code: 'name_taken' } };
