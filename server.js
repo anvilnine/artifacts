@@ -6771,11 +6771,12 @@ const sweepSetting = Number(process.env.FIRST_SWEEP_MS);
 const FIRST_SWEEP_MS = Number.isInteger(sweepSetting) && sweepSetting >= 1 && sweepSetting <= 2_147_483_647 ? sweepSetting : 2000;
 
 app.listen(PORT, () => {
-  // Give the first library list a head start on the local disk scan.
+  // Give the first library list a head start on the local disk scan. A hosted server never
+  // touches storage from a timer, so there the scan runs once, right after the port opens.
   if (storage.sweepScratch) {
-    setTimeout(() => {
-      storage.sweepScratch().catch(err => console.error('storage: could not sweep scratch files', err));
-    }, 30_000).unref();
+    const sweep = () => storage.sweepScratch().catch(err => console.error('storage: could not sweep scratch files', err));
+    if (HOSTED) sweep();
+    else setTimeout(sweep, 30_000).unref();
   }
   // It reads every record, so it lets whoever woke the server be answered first.
   setTimeout(cleanTrashAndPins, FIRST_SWEEP_MS).unref();

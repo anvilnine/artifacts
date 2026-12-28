@@ -4,7 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { tmpDir } from './helpers/tmp.js';
+import { startServer } from './helpers/server.js';
 
 import { createAt } from '../storage/local.js';
 
@@ -241,6 +243,56 @@ test('the background sweep moves old scratch files to the trash and removes them
   assert.equal(await read(unreadable), 'unreadable');
   assert.equal(await read(invalid), 'invalid');
   assert.equal(await read(replaced), 'by hand');
+});
+
+test('the background sweep leaves scratch files in folders that are not slugs', async (t) => {
+  const root = await tmpDir('artifacts-local-');
+  const store = await createAt(root, { deferSweep: true });
+  // A start a day ahead with no disk clock makes every file look old.
+  Object.defineProperty(performance, 'timeOrigin', { value: Date.now() + 86_400_000, configurable: true });
+  t.after(() => delete performance.timeOrigin);
+  const open = fs.open;
+  t.mock.method(fs, 'open', async (file, ...args) => {
+    if (path.basename(file).startsWith('.sweep.')) throw Object.assign(new Error('read-only'), { code: 'EROFS' });
+    return open(file, ...args);
+  });
+  const stray = '.meta.json.0e4b1c2d-1111-4222-8333-444455556666.tmp';
+  for (const folder of ['race', 'Not_A_Slug']) {
+    await fs.mkdir(path.join(root, folder));
+    await fs.writeFile(path.join(root, folder, stray), SHORT);
+  }
+  await store.sweepScratch();
+  // A move from a folder the purge refuses would stay in the trash for good.
+  assert.deepEqual(await fs.readdir(path.join(root, 'race')), []);
+  assert.deepEqual(await fs.readdir(path.join(root, 'Not_A_Slug')), [stray]);
+  assert.equal((await fs.readdir(path.join(root, '.scratch-trash'))).length, 1);
+});
+
+test('a hosted server sweeps right after the port opens instead of on a timer', async (t) => {
+  // An expired move the purge removes, so the test can see when the sweep ran.
+  const expiredMove = async () => {
+    const dataDir = await tmpDir('artifacts-hosted-');
+    const move = { time: Date.now() - 8 * 86_400_000, id: randomUUID(), file: '.meta.json.0e4b1c2d-1111-4222-8333-444455556666.tmp' };
+    const dir = path.join(dataDir, 'artifacts', '.scratch-trash', `${move.time}-${move.id}`);
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, move.file), SHORT);
+    await fs.writeFile(path.join(dir, '.move.json'), JSON.stringify({ ...move, ino: (await fs.stat(path.join(dir, move.file))).ino }));
+    return { dataDir, dir };
+  };
+  const hosted = await expiredMove();
+  const selfHosted = await expiredMove();
+  const servers = await Promise.all([
+    startServer({ DATA_DIR: hosted.dataDir, HOSTED: '1' }),
+    startServer({ DATA_DIR: selfHosted.dataDir }),
+  ]);
+  t.after(() => Promise.all(servers.map((srv) => srv.stop())));
+  const deadline = Date.now() + 10_000;
+  while (await fs.stat(hosted.dir).then(() => true, () => false)) {
+    assert.ok(Date.now() < deadline, 'the hosted server waited for a timer');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  // Without HOSTED the sweep waits 30 s, so the move is still there.
+  assert.ok((await fs.stat(selfHosted.dir)).isDirectory());
 });
 
 test('the purge keeps records the sweep could not have made and never cleans through a link', async () => {

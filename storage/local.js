@@ -42,6 +42,8 @@ export function isScratchFile(name) {
 export const TRASH_DIR = '.scratch-trash';
 const TRASH_KEEP_MS = 7 * 86_400_000;
 const MOVE_MARKER = '.move.json';
+// The slug rule from server.js. The sweep and the purge both use it, so they agree.
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
 // Milliseconds since 1970 and the lowercase version 4 UUID from randomUUID().
 const TRASH_ENTRY_RE = /^[1-9]\d{12}-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -116,8 +118,13 @@ async function sweepScratch(root, { background = false } = {}) {
     throw err;
   }
   await clear(root, top);
-  // Several folders at a time: the git backend's start waits for this.
-  const folders = top.filter((entry) => entry.isDirectory() && entry.name !== TRASH_DIR).map((entry) => path.join(root, entry.name)).values();
+  // Several folders at a time: the git backend's start waits for this. The background sweep
+  // visits slug folders only, because the purge removes only what lies under a slug name.
+  // Scratch files in any other folder stay where they are.
+  const folders = top
+    .filter((entry) => entry.isDirectory() && entry.name !== TRASH_DIR && (!background || SLUG_RE.test(entry.name)))
+    .map((entry) => path.join(root, entry.name))
+    .values();
   await Promise.all(Array.from({ length: 16 }, async () => {
     for (const dir of folders) {
       const inner = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
@@ -214,7 +221,7 @@ async function purgeMove(dir, file, ino) {
   const folders = file.split(path.sep);
   const name = folders.pop();
   if (!isScratchFile(name) || name.includes('\\')) return;
-  if (folders.length && !/^[a-z0-9][a-z0-9-]{2,63}$/.test(folders[0])) return;
+  if (folders.length && !SLUG_RE.test(folders[0])) return;
   if (folders.length > 1 && (folders.length !== 3 || folders[1] !== 'versions' || folders[2] !== 'pins')) return;
   const target = path.join(dir, file);
   try {
