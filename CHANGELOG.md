@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Dashboard QR codes can load faster on slow connections. The server compresses SVG images of 1 KiB or more when the browser accepts gzip.
 - HTML review links can load faster on slow connections. The server can compress pinned HTML pages of 1 KiB or more when the browser accepts gzip.
 - When your library reaches its file limit during a batch upload, the dashboard stops sending new files. You can still update existing files and retry the rest after making room.
 - Large Markdown files publish faster and use less memory when the server can take the title from a short heading on the first line.

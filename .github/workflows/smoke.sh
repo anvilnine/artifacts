@@ -2549,6 +2549,13 @@ grep -qi '^Content-Type: image/svg+xml' "$qr_headers" || fail "qr svg content-ty
 grep -qi '^Content-Disposition: inline; filename="ci-qr.svg"' "$qr_headers" || fail "qr svg filename"
 head -c 4 "$qr_body" | grepq '<svg' || fail "qr svg body is not an svg"
 diff <(qr_local "$BASE/a/ci-qr") "$qr_body" > /dev/null || fail "qr does not encode $BASE/a/ci-qr"
+qr_tag=$(tr -d '\r' < "$qr_headers" | awk 'tolower($1) == "etag:" {print $2}')
+[[ "$qr_tag" == W/* ]] || fail "qr svg needs a weak ETag"
+curl -sf --compressed -H 'Accept-Encoding: gzip' -H "$AUTH" -D "$qr_headers" "$BASE/api/artifacts/ci-qr/qr" \
+  | cmp -s "$qr_body" - || fail "gzip changed the qr svg"
+grepq -i '^Content-Encoding: gzip' "$qr_headers" || fail "qr svg was not gzipped"
+grepq -i '^Vary: .*Accept-Encoding' "$qr_headers" || fail "qr svg does not vary by encoding"
+grepq -F "$qr_tag" "$qr_headers" || fail "gzip changed the qr ETag"
 rm "$qr_headers"
 echo "ok: qr svg encodes the canonical url"
 
