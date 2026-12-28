@@ -291,13 +291,14 @@ const widens = (files, to) => (isShared(to) && files.some((a) => locks(a.visibil
 const folderIcon = (p) => (isShared(p) ? 'folder-shared' : 'folder');
 const projectName = (p) => pathLabel(p) + (isShared(p) ? ' (shared)' : '');
 
-// The last full list loadData took in, as sent, with its tag. A 304 says that list is still the
+// The last full list the dashboard took in, as sent, with its tag. A 304 says that list is still the
 // server's, so its text is read again into new rows, as if it had been sent once more.
 let lastList = null;
 let listGeneration = 0;
 // `quiet` leaves a failed read to the caller, which has its own words for it.
 async function loadData(quiet) {
-  const sent = lastList;
+  // Signing in again starts a new load in the same page.
+  const sent = S.loaded ? lastList : null;
   const [list, projs, trash] = await Promise.all([
     api('GET', '/api/artifacts', undefined, { keep: true, headers: sent ? { 'If-None-Match': sent.tag } : {} }),
     S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
@@ -1550,14 +1551,18 @@ async function lookAgain(asked) {
   if (!S.cfg) loadConfig().then(() => { if (S.cfg) renderAll(); });
   if (!asked && (Date.now() - FRESH.at < 5000 || changeQueue || qs('dialog[open]') || !$('menu').hidden || qs('.inline-title'))) return;
   FRESH.busy = true;
-  const generation = listGeneration;
-  let res = null, rows = null, registry = null;
+  const generation = listGeneration, sent = lastList;
+  let res = null, rows = null, registry = null, text;
   try {
-    // 'no-cache' asks every time; an unchanged list costs a 304. X-Refresh lets the server answer every
-    // open dashboard from one list made in the last few seconds; a retry the person asked for skips it.
+    // X-Refresh lets open dashboards share a recent list. A manual retry asks for a fresh one.
     const headers = asked ? csrfHeader() : { ...csrfHeader(), 'X-Refresh': '1' };
-    res = await fetch('/api/artifacts', { headers, credentials: 'same-origin', cache: 'no-cache' });
-    if (res.ok) rows = await res.json();
+    const listHeaders = sent ? { ...headers, 'If-None-Match': sent.tag } : headers;
+    res = await fetch('/api/artifacts', { headers: listHeaders, credentials: 'same-origin', cache: 'no-store' });
+    if (res.status === 304 && sent) rows = JSON.parse(sent.text);
+    else if (res.ok) {
+      text = await res.text();
+      rows = JSON.parse(text);
+    }
     if (rows && S.projectsApi) {
       const p = await fetch('/api/projects', { headers, credentials: 'same-origin', cache: 'no-cache' });
       if (p.ok) registry = await p.json();
@@ -1566,7 +1571,7 @@ async function lookAgain(asked) {
   FRESH.busy = false;
   if (res && res.status === 401) return sessionLost();
   // Returning to a file tab also loads the list directly. Keep that newer list and its project access.
-  if (generation !== listGeneration) return;
+  if (generation !== listGeneration || !S.loaded || document.body.dataset.state !== 'app') return;
   if (!Array.isArray(rows)) {
     return offline((res ? 'The server did not answer.' : 'No connection.') + ' These are the files as of ' + new Date(FRESH.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.');
   }
@@ -1574,6 +1579,10 @@ async function lookAgain(asked) {
   offline('');
   // Something the person did meanwhile is newer than this answer.
   if (changeQueue) return;
+  if (res.status === 200) {
+    const tag = res.headers.get('ETag');
+    lastList = tag ? { tag, text } : null;
+  }
   if (Array.isArray(registry)) takeRegistry(registry);
   mergeRows(rows);
 }
