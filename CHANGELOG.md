@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Repeat previews of public image links on S3 can load faster. When the original has the same strong ETag and size, the viewer frame skips downloading it again.
 - HTML review links can load faster on slow connections. The server can compress pinned HTML pages of 1 KiB or more when the browser accepts gzip.
 - When your library reaches its file limit during a batch upload, the dashboard stops sending new files. You can still update existing files and retry the rest after making room.
 - Large Markdown files publish faster and use less memory when the server can take the title from a short heading on the first line.
