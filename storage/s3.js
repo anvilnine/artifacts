@@ -66,7 +66,12 @@ function normalizePrefix(raw) {
   return p;
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms, signal) => new Promise((resolve, reject) => {
+  if (signal?.aborted) return reject(signal.reason);
+  const done = () => { clearTimeout(timer); reject(signal.reason); };
+  const timer = setTimeout(() => { signal?.removeEventListener('abort', done); resolve(); }, ms);
+  signal?.addEventListener('abort', done, { once: true });
+});
 
 // Run a fetch with a deadline on the response headers only. The serve path reads objects through
 // get(), outside the write queue, so an endpoint that accepted the connection and then went
@@ -146,7 +151,8 @@ export async function create() {
       const res = await fetch(await client.sign(url, init));
       if ((res.status < 500 && res.status !== 429) || res.status === 507 || i === 10) return res;
       await drain(res);
-      await sleep(Math.random() * 50 * 2 ** i);
+      // An aborted request stops waiting too: a usage report drops its listing once HEADs are done.
+      await sleep(Math.random() * 50 * 2 ** i, init.signal);
     }
   }
 
@@ -335,6 +341,49 @@ export async function create() {
     return keys;
   }
 
+  // For a usage report's walk: read records from the last slug down, as wide as a full read, until
+  // the reads reach the folder the walk is in. So a walk that slows down, as when a site gains
+  // thousands of assets, costs no more than reading every record. Folders sort as the listing does:
+  // "a-b/" before "a/". `passed(folder)` says each folder before this one is complete, and whether
+  // the two have met. `finish()` gives the lowest folder read from the end and those records.
+  function raceFromEnd(store, width, unreadable, signal) {
+    let through = '';
+    let low;
+    let listed = false;
+    const records = [];
+    const stop = new AbortController();
+    const reading = (async () => {
+      const slugs = await listSlugs(false, signal ? AbortSignal.any([signal, stop.signal]) : stop.signal);
+      listed = true;
+      let next = slugs.length;
+      await Promise.all(Array.from({ length: Math.min(width, slugs.length) }, async () => {
+        while (next > 0 && `${slugs[next - 1]}/` >= through) {
+          const i = --next;
+          low = `${slugs[i]}/`;
+          try {
+            const read = await store.readRecord(`${slugs[i]}/meta.json`, { signal });
+            records[i] = read && { slug: slugs[i], ...read };
+          } catch {
+            signal?.throwIfAborted();
+            unreadable?.(slugs[i]);
+          }
+        }
+      }));
+    })();
+    reading.catch(() => {});
+    return {
+      passed(folder) {
+        through = folder;
+        return low !== undefined && through >= low;
+      },
+      async finish() {
+        if (!listed) stop.abort();
+        await reading.catch(err => { if (listed || !stop.signal.aborted) throw err; });
+        return { low, records: records.filter(Boolean) };
+      },
+    };
+  }
+
   // The code says to storage/index.js which answers are a refusal.
   const failed = (message, res) => Object.assign(new Error(message), { code: `S3_${res.status}` });
 
@@ -465,6 +514,7 @@ export async function create() {
       const began = performance.now();
       fastSizeList = false;
       let assets = 0;
+      let tagged = true;
       for await (const xml of listPages(prefix, undefined, true, signal)) {
         const sizes = new Map();
         let through;
@@ -473,6 +523,8 @@ export async function create() {
           if (!key.startsWith(prefix)) continue;
           const relative = key.slice(prefix.length);
           through = own(relative);
+          // A walk reuses a record only under a strong ETag from the listing.
+          if (/^[^/]+\/meta\.json$/.test(relative) && !/<ETag>(?!W\/|&quot;W\/)[^<]+<\/ETag>/.test(block)) tagged = false;
           if (!keys.has(relative)) {
             // Thousands of site assets make the listing dear: leave the rest to HEADs.
             if (/^[^/]+\/site(?:-|\/)/.test(relative) && ++assets > 1000) return;
@@ -483,8 +535,8 @@ export async function create() {
         }
         const done = !/<IsTruncated>\s*true\s*<\/IsTruncated>/.test(xml);
         // A warm report can use the record validators in LIST, but only when a whole listing costs
-        // less than reading the records. Many versions can make the listing much slower.
-        if (done) fastSizeList = performance.now() - began < readAllMs;
+        // less than reading the records and gives them. Many versions can make it much slower.
+        if (done) fastSizeList = tagged && performance.now() - began < readAllMs;
         yield { sizes, through, done };
       }
     },
@@ -514,7 +566,9 @@ export async function create() {
       if (!strict && walkMs > fullMs && ++sinceWalk < walkAgain) return readAll();
       const began = performance.now();
       // A walk that takes longer than reading every record did stops there and reads them instead.
-      const deadline = strict || fullMs === undefined ? Infinity : began + fullMs;
+      // A report's walk races record reads from the end instead, so it needs no deadline.
+      const deadline = strict || withSizes || fullMs === undefined ? Infinity : began + fullMs;
+      const race = withSizes ? raceFromEnd(this, readers, unreadable, signal) : null;
       // A walk that had to stop counts as the dearer way until it is tried again.
       const walked = (stopped = false) => {
         if (strict) return;
@@ -528,17 +582,20 @@ export async function create() {
       const rows = new Map();
       let assets = 0;
       let pages = 0;
+      let complete = true;
       for await (const xml of listPages(prefix, undefined, true)) {
         if (performance.now() > deadline) {
           walked(true);
           return readAll();
         }
         pages++;
+        let folder;
         for (const [, block] of xml.matchAll(/<Contents>(.*?)<\/Contents>/gs)) {
           const key = decodeXml(block.match(/<Key>(.*?)<\/Key>/s)?.[1] ?? '');
           if (!key || !key.startsWith(prefix)) throw new Error('Missing storage key');
           const relative = key.slice(prefix.length);
           const [slug, file] = relative.split('/', 2);
+          folder = `${slug}/`;
           if (!SLUG_LIKE.test(slug) || !file) continue;
           const size = Number(block.match(/<Size>(\d+)<\/Size>/)?.[1]);
           if (!Number.isSafeInteger(size)) throw new Error('Missing storage size');
@@ -573,10 +630,16 @@ export async function create() {
             row.stamp = stamps.get(slug);
           }
         }
+        if (race && folder && race.passed(folder)) {
+          complete = false;
+          break;
+        }
       }
-      manyAssets = assets > 1000;
-      for (const slug of stamps.keys()) if (!rows.has(slug)) stamps.delete(slug);
-      const records = await readRecords([...rows.values()].filter(row => row.size !== undefined), async row => {
+      const fromEnd = race ? await race.finish() : null;
+      if (complete || assets > 1000) manyAssets = assets > 1000;
+      if (complete) for (const slug of stamps.keys()) if (!rows.has(slug)) stamps.delete(slug);
+      const walkedRows = [...rows.values()].filter(row => row.size !== undefined && (!fromEnd?.low || `${row.slug}/` < fromEnd.low));
+      const records = await readRecords(walkedRows, async row => {
         const cached = reuseRecord(row, previous.get(row.slug));
         if (cached.buffer) return cached;
         const read = await this.readRecord(`${row.slug}/meta.json`);
@@ -590,6 +653,7 @@ export async function create() {
         if (withSizes) return { slug: fresh.slug, buffer: fresh.buffer, stamp: fresh.stamp, changing: fresh.changing };
         return fresh.changing ? fresh : reuseRecord(fresh, previous.get(row.slug));
       }, strict, readers, unreadable);
+      if (race) return Object.assign(records.concat(fromEnd.records), { paged: pages > 1 });
       walked();
       return Object.assign(records, { paged: pages > 1 });
     },

@@ -239,7 +239,7 @@ One container, a single admin account, and no database by default. Pick a backen
 
 The optional backends load their dependency only when selected.
 
-The [usage report](docs/deploy.md#usage-reports) in Settings counts source files. Without file or storage limits, it can read many source sizes from one S3 listing. It checks single sizes from the other end at the same time and stops the listing where the two meet, so earlier versions, Trash or slow listing pages cannot make a report slower than the single checks alone. If a whole listing takes longer than reading file records, later reports reuse sizes for unchanged records. On local and git storage it checks source sizes on disk each time.
+The [usage report](docs/deploy.md#usage-reports) in Settings counts source files. Without file or storage limits, it can read many source sizes from one S3 listing. It checks single sizes from the other end at the same time and stops the listing where the two meet, so earlier versions, Trash or slow listing pages cannot make a report slower than the single checks alone. When a whole listing cost less than reading file records and showed their ETags, later reports walk the listing to reuse unchanged records, while reading records from the other end until the two meet. Records read that way use the sizes saved for them, as before this change. On local and git storage it checks source sizes on disk each time.
 
 On SQLite, an unchanged dashboard refresh skips reading file records. The server keeps the project list and checks for writes from any connection before reusing it.
 

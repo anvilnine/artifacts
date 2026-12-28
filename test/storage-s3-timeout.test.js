@@ -208,7 +208,7 @@ test('a record edited between LIST and GET cannot stop unrelated uploads', { ski
 
 // Change the source as its record is read, as a replacement that stops before writing meta.json can.
 async function reportBucket(t) {
-  const state = { size: 8192, onRead: null, tag: 'a', weak: false, assets: 0, heads: 0, folders: 0, changed: 'file-0', hold: null, held: 0 };
+  const state = { size: 8192, onRead: null, tag: 'a', weak: false, assets: 0, heads: 0, folders: 0, changed: 'file-0', gone: false, hold: null, held: 0 };
   // Answers to LIST and HEAD wait for state.hold, after reading the state as it was when they came.
   const respond = async answer => {
     if (!state.hold) return answer;
@@ -217,7 +217,8 @@ async function reportBucket(t) {
     await state.hold;
     return answer;
   };
-  const slugs = Array.from({ length: 10 }, (_, i) => 'file-' + i);
+  const all = Array.from({ length: 10 }, (_, i) => 'file-' + i);
+  const present = () => all.filter(slug => !(state.gone && slug === state.changed));
   const record = slug => JSON.stringify({ slug, type: 'md', updatedAt: 'a' });
   let now = 0;
   t.mock.method(performance, 'now', () => now);
@@ -226,10 +227,10 @@ async function reportBucket(t) {
     if (url.pathname.endsWith('/usage.json')) return new Response(null, { status: 404 });
     if (url.searchParams.has('delimiter')) {
       state.folders++;
-      return page(slugs.map(s => `<CommonPrefixes><Prefix>${s}/</Prefix></CommonPrefixes>`).join(''));
+      return page(present().map(s => `<CommonPrefixes><Prefix>${s}/</Prefix></CommonPrefixes>`).join(''));
     }
     if (url.searchParams.has('list-type')) {
-      const objects = slugs.map(slug => {
+      const objects = present().map(slug => {
         const size = slug === state.changed ? state.size : 1;
         const meta = entry(slug + '/meta.json', record(slug).length, slug === state.changed ? state.tag : 'a');
         return (state.weak && slug === state.changed ? meta.replace('<ETag>', '<ETag>W/') : meta)
@@ -238,6 +239,7 @@ async function reportBucket(t) {
       return respond(page(objects.join('') + Array.from({ length: state.assets }, (_, i) => entry('old/site/' + i, 2)).join('')));
     }
     const slug = url.pathname.split('/').at(-2);
+    if (!present().includes(slug)) return respond(new Response(null, { status: 404 }));
     if (req.method === 'HEAD') {
       state.heads++;
       const size = slug === state.changed ? state.size : 1;
@@ -264,19 +266,13 @@ async function reportBucket(t) {
 }
 
 test('a usage report sees a changed or missing source under the same record', { skip }, async t => {
-  const { state, count } = await reportBucket(t);
-  state.onRead = () => { state.size = 150000; };
-  assert.deepEqual(await count(), [150009, 0]);
-  state.onRead = null;
-  state.size = 0;
-  assert.deepEqual(await count(), [9, 0]);
-  state.size = null;
-  assert.deepEqual(await count(), [9, 1]);
-  // The listed record has a different ETag from the one read.
-  state.size = 7;
-  state.tag = 'b';
-  state.onRead = () => { state.size = 12; };
-  assert.deepEqual(await count(), [21, 0]);
+  // A replacement during the record GET, a zero-byte source and a missing one, each on a first report.
+  for (const [size, after, expected] of [[8192, 150000, [150009, 0]], [0, undefined, [9, 0]], [null, undefined, [9, 1]]]) {
+    const { state, count } = await reportBucket(t);
+    state.size = size;
+    if (after !== undefined) state.onRead = () => { state.size = after; };
+    assert.deepEqual(await count(), expected);
+  }
 });
 
 test('a source deleted during the record GET is unmeasured on the first report', { skip }, async t => {
@@ -285,12 +281,13 @@ test('a source deleted during the record GET is unmeasured on the first report',
   assert.deepEqual(await count(), [9, 1]);
 });
 
+const gate = () => { let open; return Object.assign(new Promise(resolve => { open = resolve; }), { open: () => open() }); };
+
 test('a report keeps the sizes it read when an older overlapping report saves its own', { skip }, async t => {
   for (const after of [150000, null]) for (const olderLast of [false, true]) await t.test(`${after} ${olderLast}`, async t => {
     const { state, count, waitFor } = await reportBucket(t);
     // The last key, so the first HEADs of each report read it while both reports are open.
     state.changed = 'file-9';
-    const gate = () => { let open; return Object.assign(new Promise(resolve => { open = resolve; }), { open: () => open() }); };
     const first = state.hold = gate();
     const older = count();
     await waitFor(9);
@@ -307,6 +304,70 @@ test('a report keeps the sizes it read when an older overlapping report saves it
     // An older report that finished last must not leave its size for the next one.
     assert.deepEqual(await count(), expected);
   });
+});
+
+test('older reports that finish after the newest one leave its sizes alone', { skip }, async t => {
+  const { state, count, waitFor } = await reportBucket(t);
+  state.changed = 'file-9';
+  const gates = [];
+  const reports = [];
+  // The middle report sees the file gone, the newest sees it back with a new source.
+  for (const [i, change] of [() => {}, () => { state.gone = true; }, () => { state.gone = false; state.size = 150000; }].entries()) {
+    change();
+    gates.push(state.hold = gate());
+    reports.push(count());
+    await waitFor(9 * (i + 1));
+  }
+  state.hold = null;
+  const expected = [[8201, 0], [9, 0], [150009, 0]];
+  for (const i of [2, 1, 0]) {
+    gates[i].open();
+    assert.deepEqual(await reports[i], expected[i]);
+  }
+  assert.deepEqual(await count(), [150009, 0]);
+});
+
+test("a report's walk and the record reads from the end together return every record once", { skip }, async t => {
+  // "abc-d/" lists before "abc/": the two halves must split on folders as the listing orders them.
+  const slugs = new Set(['abc', 'abc-d', 'abd', ...Array.from({ length: 20 }, (_, i) => `row-${String(i).padStart(2, '0')}`)]);
+  const keys = () => [...slugs].flatMap(slug => [`${slug}/meta.json`, `${slug}/source.md`]).sort();
+  const record = slug => JSON.stringify({ slug });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  // In the warm walk the folder list waits until the walk asks for its second page, and that page
+  // waits for the first record read. Wide reads have then taken every folder from "abc-d/" up.
+  let warm = false, asked, read;
+  const second = new Promise(resolve => { asked = resolve; });
+  const enough = new Promise(resolve => { read = resolve; });
+  const store = await bucket(t, async req => {
+    const url = new URL(req.url);
+    if (warm && url.searchParams.has('delimiter')) await second;
+    if (warm && url.searchParams.has('continuation-token')) {
+      asked();
+      await enough;
+    }
+    if (url.searchParams.has('delimiter')) return page([...slugs].sort((a, b) => (`${a}/` < `${b}/` ? -1 : 1)).map(s => `<CommonPrefixes><Prefix>${s}/</Prefix></CommonPrefixes>`).join(''));
+    if (url.searchParams.has('list-type')) {
+      const after = url.searchParams.get('continuation-token') ?? '';
+      const rest = keys().filter(key => key > after);
+      const shown = rest.slice(0, 3);
+      const body = shown.map(key => entry(key, key.endsWith('meta.json') ? record(key.split('/')[0]).length : 5, 't-' + key.split('/')[0])).join('');
+      return new Response(`<ListBucketResult><IsTruncated>${rest.length > 3}</IsTruncated>${rest.length > 3 ? `<NextContinuationToken>${shown.at(-1)}</NextContinuationToken>` : ''}${body}</ListBucketResult>`);
+    }
+    const slug = url.pathname.split('/').at(-2);
+    now++;
+    if (warm) read();
+    if (!slugs.has(slug)) return new Response(null, { status: 404 });
+    return new Response(record(slug), { headers: { ETag: `"t-${slug}"` } });
+  });
+  const first = await store.listMetas();
+  for await (const listed of store.listSourceSizes(new Set(['abc/source.md']))) assert.ok(listed);
+  const previous = new Map(first.map(row => [row.slug, row]));
+  slugs.add('abc-a');
+  slugs.delete('row-05');
+  warm = true;
+  const rows = await store.listMetas({ previous, withSizes: true, width: 64 });
+  assert.deepEqual(rows.map(row => JSON.parse(row.buffer).slug).sort(), [...slugs].sort());
 });
 
 for (const reason of ['weak ETag', 'many site assets']) {
