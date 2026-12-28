@@ -1431,6 +1431,8 @@ curl -sf -X DELETE "$version_item" -H "$AUTH" > /dev/null
 # Pin cookies, signed URLs and live grants must never substitute for one another.
 BASE="$BASE" KEY="$KEY" PUBLISH="$HOPAUTH" node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { withStorageShim } from './lib/pin-frame.js';
 const root = process.env.BASE + '/api/artifacts';
 const slug = 'ci-pin', item = root + '/' + slug, pins = item + '/pins';
 const call = (method, url, body, auth = 'Bearer ' + process.env.KEY) => fetch(url, {
@@ -1491,6 +1493,43 @@ try {
   const pub = await (await call('PUT', item, { type: 'md', content: 'public', visibility: 'public' })).json();
   const privatePin = await (await call('POST', pins, { expectedRevision: pub.revision })).json();
   assert.equal((await view(privatePin.url.split('?')[0])).status, 404);
+
+  const htmlPin = async content => {
+    const { revision } = await (await call('PUT', item, { type: 'html', content })).json();
+    const { url } = await (await call('POST', pins, { expectedRevision: revision, feedback: true })).json();
+    const cookie = await unlock(url), frame = url.split('?')[0];
+    const headers = { cookie, 'Accept-Encoding': 'gzip' };
+    assert.equal((await fetch(frame, { headers })).headers.get('content-encoding'), null);
+    return (extra, method = 'GET') => fetch(frame + '/view', { method, headers: { ...headers, ...extra } });
+  };
+  const tiny = await htmlPin('<p>small</p>');
+  assert.equal((await tiny()).headers.get('content-encoding'), null);
+  const html = '<!doctype html><p>café</p>' + randomBytes(96000).toString('base64');
+  const expected = withStorageShim(html), open = await htmlPin(html);
+  // Drop the connection mid-stream, then read the same page again.
+  const reader = (await open()).body.getReader();
+  assert.equal((await reader.read()).done, false);
+  await reader.cancel();
+  const zipped = await open(), tag = zipped.headers.get('etag');
+  assert.equal(zipped.headers.get('content-encoding'), 'gzip');
+  assert.match(tag, /^W\//);
+  assert.equal(await zipped.text(), expected);
+  const fresh = await open({ 'If-None-Match': tag, 'Cache-Control': 'max-age=0' });
+  assert.equal(fresh.status, 304);
+  for (const r of [zipped, fresh]) {
+    assert.match(r.headers.get('vary'), /Cookie/i);
+    assert.match(r.headers.get('vary'), /Accept-Encoding/i);
+    assert.equal(r.headers.get('cache-control'), 'private, no-store');
+  }
+  for (const [headers, method] of [[{ Range: 'bytes=0-9' }], [{ 'Accept-Encoding': 'gzip;q=0' }], [{}, 'HEAD']]) {
+    const r = await open(headers, method);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('etag'), tag);
+    assert.equal(r.headers.get('content-encoding'), null);
+    assert.equal(Number(r.headers.get('content-length')), Buffer.byteLength(expected));
+    assert.equal(await r.text(), method === 'HEAD' ? '' : expected);
+  }
+
   const pdf = (text) => Buffer.from(`%PDF-1.4\n${text}\n%%EOF\n`).toString('base64');
   const paper = await (await call('PUT', item, { type: 'pdf', content: pdf('pinned') })).json();
   const paperPin = new URL((await (await call('POST', pins, { expectedRevision: paper.revision })).json()).url);
@@ -2112,11 +2151,15 @@ else
   echo "note: this host is already branded, skipping the built-in-look assertions"
 fi
 
-curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"# brand smoke\n\nhi","type":"md","slug":"ci-brand-md","visibility":"public"}' > /dev/null
+# Make the page large enough to cache its gzip copy.
+node -e 'process.stdout.write(JSON.stringify({ content: "# brand smoke\n\n" + "hi ".repeat(24000), type: "md", slug: "ci-brand-md", visibility: "public" }))' |
+  curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" --data-binary @- > /dev/null
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
   -d '{"content":"export default function A(){ return <div>brand</div>; }","type":"jsx","slug":"ci-brand-jsx","visibility":"public"}' > /dev/null
-curl -sf --compressed -D "$cache_headers" -o /dev/null "$BASE/a/ci-brand-md?raw=1"
+curl -sf --compressed -D "$cache_headers" -o "$cache_headers.md" "$BASE/a/ci-brand-md?raw=1"
+curl -sf --compressed "$BASE/a/ci-brand-md?raw=1" | cmp -s "$cache_headers.md" - || fail "cached Markdown gzip changed the page"
+curl -sf -H 'Accept-Encoding: identity' "$BASE/a/ci-brand-md?raw=1" | cmp -s "$cache_headers.md" - || fail "Markdown gzip differs from identity"
+rm "$cache_headers.md"
 grepq -i '^Content-Encoding: gzip' "$cache_headers" || fail "the Markdown viewer was not gzipped"
 md_etag=$(read_etag "$cache_headers")
 code=$(curl -s --compressed -H "If-None-Match: $md_etag" -o /dev/null -w '%{http_code} %{size_download}' "$BASE/a/ci-brand-md?raw=1")

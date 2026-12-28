@@ -2,8 +2,7 @@
 // first steps and MCP. Each of those read and parsed every meta.json again. This keeps the last list
 // and hands it to the store as `previous`, so a record whose validator has not changed (a fingerprint
 // on local disk, a strong ETag that the S3 listing and the read agree on) is not read again. The
-// store still checks every record on every list, so a change made by another process or another
-// server shows on the next one.
+// store checks every record on each new list. Background refreshes can share a recent list.
 //
 // Writes, the limits count and the hourly cleanup keep their own reads (limits.records and
 // limits.forCleanup in lib/limits.js), so nothing here decides what is deleted or whether a file
@@ -15,6 +14,8 @@
 // every meta.json together (50 to 60 MB at 50,000 files of 1 KB each).
 
 const WRITES = ['put', 'move', 'copySlug', 'delete', 'deleteSlug', 'flush'];
+// How old a list the dashboard's background refresh may share, from when that list began. See records().
+const REFRESH_REUSE_MS = 5000;
 
 // `width` says how many records a list may read at once, as for any other list on this server.
 export function createLibraryReader(storage, { width = () => undefined } = {}) {
@@ -91,19 +92,40 @@ export function createLibraryReader(storage, { width = () => undefined } = {}) {
   // gets a list that starts on the next turn of the event loop, shared by every request that comes
   // before then. Waiting for the running list to end instead measured slower on S3. Without `since` a
   // list starts at once.
+  //
+  // Only background refreshes may reuse a running or finished list that started less than
+  // 5 seconds ago. Any write on this server invalidates it at both the start and end of the write.
   let pending;
   let next;
+  let done;
+  let expiry;
+  // Drop both references on idle. The timer never calls storage.
+  function forgetList() {
+    done = undefined;
+    expiry = undefined;
+  }
+  const reusable = (entry) => entry?.writes === writes && performance.now() - entry.began < REFRESH_REUSE_MS;
   function start() {
     const entry = { writes, began: performance.now(), read: read() };
     pending = entry;
-    entry.read.catch(() => {}).finally(() => {
+    entry.read.then(() => {
+      if (pending !== entry) return;
+      pending = undefined;
+      const remaining = REFRESH_REUSE_MS - (performance.now() - entry.began);
+      if (remaining <= 0 || entry.writes !== writes) return;
+      clearTimeout(expiry);
+      done = entry;
+      expiry = setTimeout(forgetList, Math.ceil(remaining)).unref();
+    }, () => {
       if (pending === entry) pending = undefined;
     });
     return entry.read;
   }
-  function records(since) {
+  function records(since, { refresh = false } = {}) {
+    if (refresh && reusable(pending)) return pending.read;
+    if (refresh && reusable(done)) return done.read;
     if (since === undefined || !pending) return start();
-    if (pending.began >= since && pending.writes === writes) return pending.read;
+    if (!refresh && pending.began >= since && pending.writes === writes) return pending.read;
     next ??= new Promise((resolve) => setImmediate(() => {
       next = undefined;
       resolve(start());
