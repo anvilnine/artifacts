@@ -161,6 +161,69 @@ test('the background sweep keeps a write in flight and removes old scratch files
   assert.deepEqual((await readdir(path.join(root, 'race'))).sort(), [stray, 'meta.json']);
 });
 
+// The sweep moves old scratch files into the trash folder instead of removing them. The move
+// time is in the folder's name, because the rename keeps the file's old mtime.
+test('the background sweep moves old scratch files to the trash and removes them 7 days after the move', async (t) => {
+  const root = await tmpDir('artifacts-local-');
+  const store = await createAt(root, { deferSweep: true });
+  await store.put('race/meta.json', SHORT);
+  // A start a day ahead with no disk clock makes every file look old.
+  Object.defineProperty(performance, 'timeOrigin', { value: Date.now() + 86_400_000, configurable: true });
+  t.after(() => delete performance.timeOrigin);
+  const open = fs.open;
+  t.mock.method(fs, 'open', async (file, ...args) => {
+    if (path.basename(file).startsWith('.sweep.')) throw Object.assign(new Error('read-only'), { code: 'EROFS' });
+    return open(file, ...args);
+  });
+  const trash = path.join(root, '.scratch-trash');
+  const uuid = '0e4b1c2d-1111-4222-8333-444455556666';
+  const stray = `.meta.json.${uuid}.tmp`;
+  const day = 86_400_000;
+  // Two earlier moves: one 8 days ago, and one 6 days ago whose file says 30 days old.
+  const expired = `${Date.now() - 8 * day}-${uuid}`;
+  await fs.mkdir(path.join(trash, expired, 'race'), { recursive: true });
+  await fs.writeFile(path.join(trash, expired, 'race', stray), 'old');
+  const recent = `${Date.now() - 6 * day}-${uuid}`;
+  await fs.mkdir(path.join(trash, recent, 'race'), { recursive: true });
+  await fs.writeFile(path.join(trash, recent, 'race', stray), 'recent');
+  const month = new Date(Date.now() - 30 * day);
+  await fs.utimes(path.join(trash, recent, 'race', stray), month, month);
+  // A name the sweep did not make is never removed.
+  await fs.mkdir(path.join(trash, 'by-hand'));
+
+  // The same scratch name twice: each move gets its own folder and nothing is replaced.
+  await fs.writeFile(path.join(root, 'race', stray), 'first');
+  await store.sweepScratch();
+  await fs.writeFile(path.join(root, 'race', stray), 'second');
+  await store.sweepScratch();
+
+  assert.deepEqual(await fs.readdir(path.join(root, 'race')), ['meta.json']);
+  const entries = (await fs.readdir(trash)).sort();
+  assert.equal(entries.length, 4);
+  assert.ok(entries.includes(recent) && entries.includes('by-hand'));
+  const moved = entries.filter((name) => name !== recent && name !== 'by-hand');
+  const kept = await Promise.all(moved.map((name) => fs.readFile(path.join(trash, name, 'race', stray), 'utf8')));
+  assert.deepEqual(kept.sort(), ['first', 'second']);
+  for (const name of moved) assert.ok(Math.abs(Number(name.split('-')[0]) - Date.now()) < 60_000);
+  assert.equal(await fs.readFile(path.join(trash, recent, 'race', stray), 'utf8'), 'recent');
+});
+
+test('listings and counts skip the trash folder', async () => {
+  const root = await tmpDir('artifacts-local-');
+  const store = await createAt(root, { deferSweep: true });
+  await store.put('real/meta.json', SHORT);
+  const uuid = '0e4b1c2d-1111-4222-8333-444455556666';
+  const moved = path.join(root, '.scratch-trash', `${Date.now()}-${uuid}`, 'gone');
+  await fs.mkdir(moved, { recursive: true });
+  await fs.writeFile(path.join(moved, 'meta.json'), SHORT);
+  await fs.writeFile(path.join(root, '.scratch-trash', 'meta.json'), SHORT);
+  const slugs = (list) => list.map(({ slug }) => slug);
+  assert.deepEqual(slugs(await store.listMetas()), ['real']);
+  assert.deepEqual(slugs(await store.listMetas({ strict: true })), ['real']);
+  assert.deepEqual(slugs(await store.listMetas({ previous: new Map() })), ['real']);
+  assert.deepEqual(slugs(await store.listMetas({ strict: true, previous: new Map() })), ['real']);
+});
+
 // A slug directory that is really a symlink to a directory outside the store. Reads already
 // refuse to follow it. A write and a delete used to walk straight through it: the delete
 // removed the outside file and the write planted a new one out there.

@@ -17,7 +17,7 @@ import path from 'node:path';
 import git from 'isomorphic-git';
 import http from 'isomorphic-git/http/node';
 
-import { createAt, isScratchFile } from './local.js';
+import { createAt, isScratchFile, TRASH_DIR } from './local.js';
 
 function requireEnv(name) {
   const v = process.env[name];
@@ -189,12 +189,13 @@ export async function create() {
   // Stage every add/modify/delete under artifacts/ (git.add alone does not stage deletes).
   // A put that is still in flight has a scratch file on disk holding the whole record it is
   // writing; committing that would push a second copy of a view-password hash to the remote and
-  // leave it in history after the artifact itself is deleted.
+  // leave it in history after the artifact itself is deleted. The same goes for the scratch
+  // files the local backend moved to TRASH_DIR, if this folder was used with it before.
   async function stageAll() {
     const matrix = await git.statusMatrix({
       fs,
       dir: workDir,
-      filter: (f) => f.startsWith('artifacts/') && !isScratchFile(f.slice(f.lastIndexOf('/') + 1)),
+      filter: (f) => f.startsWith('artifacts/') && !f.startsWith(`artifacts/${TRASH_DIR}/`) && !isScratchFile(f.slice(f.lastIndexOf('/') + 1)),
     });
     let changes = 0;
     for (const [filepath, head, workdir, stage] of matrix) {
