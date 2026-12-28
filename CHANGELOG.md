@@ -7,6 +7,7 @@
 - HTML review links can load faster on slow connections. The server can compress pinned HTML pages of 1 KiB or more when the browser accepts gzip.
 - When your library reaches its file limit during a batch upload, the dashboard stops sending new files. You can still update existing files and retry the rest after making room.
 - Large Markdown files publish faster and use less memory when the server can take the title from a short heading on the first line.
+- Open dashboards share a file list when they refresh in the background every 30 seconds. A refresh can reuse a running or finished list that started less than 5 seconds ago, so it may miss a recent change made on disk or through another server. Changes made through this server show on the next refresh.
 - On SQLite, the dashboard refreshes faster when nothing has changed. It checks for writes instead of reading every file record twice.
 - `artifacts publish` checks for a file with the same name without downloading the whole library. This speeds up publishing over slow connections.
 - **React pages open faster, mostly on phones.** A JSX or TSX publish now builds the page's Tailwind stylesheet once, and the viewer sends it with the page. Readers' browsers no longer download and run Tailwind for classes written in the file, and React's files load at the same time. On a phone-speed processor the page is styled 2 to 3 times sooner. Pages whose code names `tailwind` or puts class names together while it runs, such as `` `bg-${color}-500` ``, and pages published before this release, use Tailwind in the browser as before. An element with a class the file does not spell out stays hidden until Tailwind has styled it, for at most 3 seconds. A publish takes about 45 ms longer. See [JSX/TSX artifacts](docs/formats.md#jsxtsx-artifacts).
@@ -21,6 +22,7 @@
 
 ### Fixed
 
+- With automatic previews on, **Draw one** and **Draw again** give your picture priority during a large upload. Requested pictures take turns with background previews. In a test with 200 HTML uploads, the last file's picture took under a second instead of about a minute.
 - Opening a large S3 library or checking Trash uses less memory. Each list now limits how many records it reads at once.
 - Typing in the Library search box no longer freezes the page in a big library. With 10,000 files one letter could take about 6 seconds.
 - Returning to the dashboard's tab is faster in a big library. When no file changed, the server answers that the list is the same instead of sending it again: with 10,000 files that saves about 400 KB. A file's versions, links and answers now arrive gzipped.
