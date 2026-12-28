@@ -5,6 +5,23 @@
 ### Changed
 
 - With local storage, the server starts answering requests before it scans for files left by interrupted writes. This shortens restarts for large libraries. That scan removes a file only once it is about an hour older than the start, so a file left in the last hour stays until a later start. How long depends on the host's and the disk's clocks.
+- Large Markdown files publish faster and use less memory when the server can take the title from a short heading on the first line.
+- On SQLite, the dashboard refreshes faster when nothing has changed. It checks for writes instead of reading every file record twice.
+- **React pages open faster, mostly on phones.** A JSX or TSX publish now builds the page's Tailwind stylesheet once, and the viewer sends it with the page. Readers' browsers no longer download and run Tailwind for classes written in the file, and React's files load at the same time. On a phone-speed processor the page is styled 2 to 3 times sooner. Pages whose code names `tailwind` or puts class names together while it runs, such as `` `bg-${color}-500` ``, and pages published before this release, use Tailwind in the browser as before. An element with a class the file does not spell out stays hidden until Tailwind has styled it, for at most 3 seconds. A publish takes about 45 ms longer. See [JSX/TSX artifacts](docs/formats.md#jsxtsx-artifacts).
+- Download everything reads several files at once, so large libraries download faster on S3. If you cancel, the server stops asking storage for files.
+- Sending an answer is faster when the owner has many unread answers on the same file.
+- **See it on a large older version opens much sooner on a slow link.** When the dashboard cannot rebuild the whole version, it no longer downloads the current file first. It shows the same first 4 KB as before. A large HTML file's miniature no longer downloads a source over 1.5 MiB that it cannot draw. The dashboard asks the source download with `?preview=1` and gets an empty 204 answer above that size. Downloads without the flag, one-time download links, Trash and visitors get the file as before. If the file changes while See it is loading, it shows the first 4 KB instead of mixing in the new text.
+- Waiting in **Connect** for a tool's first file, and waiting for an automatic preview after a publish, no longer download your whole library every few seconds. Most checks read only the newest few files. On a slow line with a big library, the dashboard stays usable while it waits.
+- **Large libraries open faster.** The library, Trash, folders and first steps read a file's record again only when it changed, also when another server or process changed it. A refresh with nothing new is answered before the list is built. On S3 this needs a store whose listing and reads send the same strong ETag for a record. A store that sends none, or weak ones, reads every record on each list, as before.
+- Repeat visits to large HTML pages in the viewer load faster on local, git and S3 storage. The server can confirm that the browser has the current page without reading the whole file again.
+- Publishing several JSX or TSX revisions in a row is faster. The server reuses the React compiler for up to 200 pages and stops it after 30 seconds of inactivity. A new JSX or TSX publish whose syntax tree is nested more than 256 levels deep, parentheses included, returns a `react_compiler_limit` error, whatever pages the compiler handled before. Real pages stay far below that. Pages already stored, and their pins, open as before.
+
+### Fixed
+
+- Opening a large S3 library or checking Trash uses less memory. Each list now limits how many records it reads at once.
+- Typing in the Library search box no longer freezes the page in a big library. With 10,000 files one letter could take about 6 seconds.
+- Returning to the dashboard's tab is faster in a big library. When no file changed, the server answers that the list is the same instead of sending it again: with 10,000 files that saves about 400 KB. A file's versions, links and answers now arrive gzipped.
+- A big library opens, refreshes and searches without freezing the page. The Library draws the first 240 files and more as you scroll, so with 30,000 files the page no longer stops for about 9 seconds every 30 seconds. Your browser's find in page sees only the files drawn so far: use the Library search box for the rest.
 
 ## 1.11.1
 

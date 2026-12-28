@@ -534,6 +534,9 @@ The `aws4fetch` dependency is optional and only loaded when `STORAGE_BACKEND=s3`
 at startup and **refuses to boot** if it is unreachable or misconfigured, rather than coming
 up empty.
 
+Each S3 list reads up to 256 artifact records at once. This keeps a large library from opening
+one connection per artifact. Separate lists can run at the same time.
+
 > **Security — the bucket MUST be private.** Artifacts are always served *through* this app,
 > so their hardening headers, `noindex`, and expiry/disable checks apply. A public bucket (or a
 > browser-facing CDN/presigned URL) would bypass all of that and expose every artifact — see

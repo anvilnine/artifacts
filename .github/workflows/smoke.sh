@@ -198,6 +198,51 @@ curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" -d "$stamp_body" >/
 curl -sf -X DELETE "$item" -H "$AUTH" >/dev/null
 echo "ok: PATCH, Trash and DELETE accept matching or omitted timestamps"
 
+# A labelled iframe must follow a new draft and respect access changes even with a matching ETag.
+BASE="$BASE" KEY="$KEY" node --input-type=module <<'JS'
+import assert from 'node:assert/strict';
+const slug = 'ci-html-revision';
+const root = process.env.BASE + '/api/artifacts';
+const write = async (method, data) => {
+  const r = await fetch(method === 'POST' ? root : root + '/' + slug, {
+    method, headers: { Authorization: 'Bearer ' + process.env.KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  assert.ok(r.ok, method + ' ' + r.status);
+  return r;
+};
+const view = (revision, tag) => fetch(process.env.BASE + '/a/' + slug + '?raw=1&dk-revision=' + revision, {
+  redirect: 'manual', headers: tag ? { 'If-None-Match': tag } : {},
+});
+const html = value => ({ type: 'html', content: value.repeat(70000) });
+const first = await (await write('POST', { slug, visibility: 'public', ...html('A') })).json();
+try {
+  const old = await view(first.revision);
+  const tag = old.headers.get('etag');
+  assert.equal(await old.text(), html('A').content);
+  assert.equal((await view(first.revision, tag)).status, 304);
+  const { revision } = await (await write('PUT', html('B'))).json();
+  const stale = await view(first.revision, tag);
+  assert.equal(stale.status, 302);
+  assert.ok(stale.headers.get('location').endsWith('dk-revision=' + revision));
+  const current = await view(revision, tag);
+  assert.equal(await current.text(), html('B').content);
+  const nextTag = current.headers.get('etag');
+  assert.notEqual(nextTag, tag);
+  await write('PATCH', { visibility: 'private' });
+  assert.equal((await view(revision, nextTag)).status, 404);
+  await write('PATCH', { visibility: 'public' });
+  const publicPage = await view(revision);
+  assert.equal(publicPage.status, 200);
+  await publicPage.arrayBuffer();
+  await write('PATCH', { visibility: 'password', password: 'page-password' });
+  assert.equal((await view(revision, publicPage.headers.get('etag'))).status, 401);
+} finally {
+  await write('DELETE');
+}
+JS
+echo "ok: labelled HTML revalidates only the current draft after checking access"
+
 # Two edits of one draft must not silently overwrite each other.
 BASE="$BASE" KEY="$KEY" node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
@@ -3326,5 +3371,27 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/artifacts" -H "
 expect_code 201 "$code" "an ordinary publish after the flood"
 curl -sf -X DELETE "$BASE/api/artifacts/ci-flood" -H "$AUTH" > /dev/null
 rm "$bigbody" "$floodcodes" "$floodheaders" "$floodbody"
+
+# The dashboard's miniature asks with preview=1 and gets an empty 204 for an HTML source it cannot
+# draw (over 1.5 MiB). At the limit, without the flag, and for a visitor the source comes whole.
+bigpage=$(mktemp)
+for n in 1572864 1572865; do
+  node -e 'const n = +process.argv[1]; process.stdout.write(JSON.stringify({ slug: "ci-bigpage-" + n, type: "html", visibility: "public", content: "<p>" + "a".repeat(n - 3) }))' "$n" > "$bigpage"
+  curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" --data-binary @"$bigpage" > /dev/null || fail "could not publish a $n byte page"
+  got=$(curl -sf -o /dev/null -w '%{http_code} %{size_download}' "$BASE/api/artifacts/ci-bigpage-$n/source" -H "$AUTH")
+  expect_code "200 $n" "$got" "owner download of a $n byte page"
+  got=$(curl -sf -o /dev/null -w '%{http_code} %{size_download}' "$BASE/a/ci-bigpage-$n/source?preview=1")
+  expect_code "200 $n" "$got" "visitor download of a $n byte page with preview=1"
+done
+got=$(curl -sf -o /dev/null -w '%{http_code} %{size_download}' "$BASE/api/artifacts/ci-bigpage-1572864/source?preview=1" -H "$AUTH")
+expect_code "200 1572864" "$got" "dashboard preview of a page at the limit"
+got=$(curl -sf -o /dev/null -w '%{http_code} %{size_download}' "$BASE/api/artifacts/ci-bigpage-1572865/source?preview=1" -H "$AUTH")
+expect_code "204 0" "$got" "dashboard preview of a page over the limit"
+curl -sf -X POST "$BASE/api/artifacts/ci-bigpage-1572865/trash" -H "$AUTH" > /dev/null
+got=$(curl -sf -o /dev/null -w '%{http_code} %{size_download}' "$BASE/api/trash/ci-bigpage-1572865/source?preview=1" -H "$AUTH")
+expect_code "200 1572865" "$got" "Trash download of a page over the limit with preview=1"
+curl -sf -X POST "$BASE/api/trash/ci-bigpage-1572865/restore" -H "$AUTH" > /dev/null
+for n in 1572864 1572865; do curl -sf -X DELETE "$BASE/api/artifacts/ci-bigpage-$n" -H "$AUTH" > /dev/null; done
+rm "$bigpage"
 
 done_ok

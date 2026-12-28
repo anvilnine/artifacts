@@ -43,6 +43,10 @@ function decodeXml(s) {
     .replace(/&amp;/g, '&');
 }
 
+// A string cut from a listing page can keep the whole page in memory. This makes a copy of its own,
+// for one kept after the list: a slug or an ETag.
+const own = (text) => Buffer.from(text).toString();
+
 function requireEnv(name) {
   const v = process.env[name];
   if (!v) throw new Error(`storage backend "s3" requires ${name}`);
@@ -103,16 +107,27 @@ export async function create() {
   // later PATCH, PUT, DELETE and duplicate on that slug parked behind it while reads kept
   // working, so the artifact looked healthy and could not be managed.
   //
-  // get() is the one call this does not wrap. Its body is piped straight to the viewer, so a
-  // slow reader holds the response open and a deadline here would cut a healthy download in
-  // half. It gets sendForStream below, which puts the same deadline on the wait for the
-  // response headers and none on the body.
+  // A download piped straight to the viewer gets a deadline on headers only, so a slow
+  // reader can finish. A buffered read needs the deadline through the last byte.
   // Older hosted stores have no ETags in LIST. A failed write can still land
   // after the next GET, so that slug needs fresh reads for the rest of this run.
   const hosted = process.env.HOSTED === '1';
   const stamps = new Map();
   const uncertain = new Set();
   let manyAssets = false;
+  // What an ordinary list took the last time it read every record, and the last time it walked every
+  // object instead. Walking skips the record reads but pages through every version and preview, so
+  // with many of those, or a slow store, it costs more. See listMetas.
+  let readAllMs;
+  let readAllRows = 0;
+  let walkMs;
+  let sinceWalk = 0;
+  // Lists between two tries of the walk while it is the dearer way: 20, then 40 and 80 while it stays so.
+  let walkAgain = 20;
+  let walkMisses = 0;
+  // False once a listing showed a record without a strong ETag. Then no list can tell an unchanged
+  // record from a changed one, so ordinary lists read every record and reuse nothing.
+  let listTags;
   // `response` is missing when no answer came, and then the write can still land. A 412 or a 501 wrote
   // nothing.
   function noteWrite(key, method, response) {
@@ -126,6 +141,7 @@ export async function create() {
   // Asks again as client.fetch does, but not a store that says it is full: that took half a minute.
   async function ask(url, init) {
     for (let i = 0; ; i++) {
+      init.signal.throwIfAborted();
       const res = await fetch(await client.sign(url, init));
       if ((res.status < 500 && res.status !== 429) || res.status === 507 || i === 10) return res;
       await drain(res);
@@ -136,7 +152,8 @@ export async function create() {
   async function send(url, init = {}, changedKey) {
     let response;
     try {
-      response = await ask(url, { ...init, signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS) });
+      const timeout = AbortSignal.timeout(STORAGE_TIMEOUT_MS);
+      response = await ask(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout });
       return response;
     } catch (err) {
       err.unanswered = true; // the store may still carry it out
@@ -244,7 +261,7 @@ export async function create() {
 
   // Paginated ListObjectsV2. `delimiter` groups by "folder" (returns CommonPrefixes);
   // without it, returns every Key under the prefix. Handles >1000 keys via continuation.
-  async function* listPages(fullPrefix, delimiter, strict = false) {
+  async function* listPages(fullPrefix, delimiter, strict = false, signal) {
     let token;
     do {
       const u = new URL(`${endpoint}/${bucket}`);
@@ -252,7 +269,7 @@ export async function create() {
       u.searchParams.set('prefix', fullPrefix);
       if (delimiter) u.searchParams.set('delimiter', delimiter);
       if (token) u.searchParams.set('continuation-token', token);
-      const res = await send(u.toString());
+      const res = await send(u.toString(), { signal });
       if (!res.ok) {
         await drain(res);
         throw new Error(`s3 list failed: ${res.status}`);
@@ -274,24 +291,40 @@ export async function create() {
     } while (token);
   }
 
+  // An object and the ETag that came with it. A listing shows the same ETag for the same object, so a
+  // record read here can be reused by the next list without another GET. A weak tag names no bytes.
+  async function readStamped(key, { signal } = {}) {
+    const res = await send(objectUrl(key), { signal });
+    if (res.status === 404) {
+      await drain(res);
+      return null;
+    }
+    if (!res.ok) {
+      await drain(res);
+      throw new Error(`s3 get ${key}: ${res.status}`);
+    }
+    const tag = res.headers.get('etag');
+    return { buffer: Buffer.from(await res.arrayBuffer()), stamp: tag && !tag.startsWith('W/') ? tag : undefined };
+  }
+
   // Top-level artifact namespaces (slugs), via delimiter grouping.
-  async function listSlugs(strict = false) {
+  async function listSlugs(strict = false, signal) {
     const slugs = [];
-    for await (const xml of listPages(prefix, '/', strict)) {
+    for await (const xml of listPages(prefix, '/', strict, signal)) {
       for (const block of xml.matchAll(/<CommonPrefixes>(.*?)<\/CommonPrefixes>/gs)) {
         const p = block[1].match(/<Prefix>(.*?)<\/Prefix>/s)?.[1];
         if (p == null) continue;
         const slug = decodeXml(p).slice(prefix.length).replace(/\/$/, '');
-        if (SLUG_LIKE.test(slug)) slugs.push(slug); // skip probe/junk objects
+        if (SLUG_LIKE.test(slug)) slugs.push(own(slug)); // skip probe/junk objects
       }
     }
     return slugs;
   }
 
   // Every storage key (slug/relpath) under one slug namespace.
-  async function listKeys(slug, { strict = false } = {}) {
+  async function listKeys(slug, { strict = false, signal } = {}) {
     const keys = [];
-    for await (const xml of listPages(`${prefix}${slug}/`, undefined, strict)) {
+    for await (const xml of listPages(`${prefix}${slug}/`, undefined, strict, signal)) {
       for (const block of xml.matchAll(/<Contents>(.*?)<\/Contents>/gs)) {
         const k = block[1].match(/<Key>(.*?)<\/Key>/s)?.[1];
         if (strict && !k) throw new Error('Missing storage key');
@@ -353,18 +386,12 @@ export async function create() {
     kind: 's3',
     streams: true,
 
-    async getBuffer(key) {
-      const res = await send(objectUrl(key));
-      if (res.status === 404) {
-        await drain(res);
-        return null;
-      }
-      if (!res.ok) {
-        await drain(res);
-        throw new Error(`s3 get ${key}: ${res.status}`);
-      }
-      return Buffer.from(await res.arrayBuffer());
+    async getBuffer(key, options) {
+      return (await readStamped(key, options))?.buffer ?? null;
     },
+
+    // A record with the ETag of the bytes read: { buffer, stamp } or null.
+    readRecord: readStamped,
 
     async head(key) {
       const res = await send(objectUrl(key), { method: 'HEAD' });
@@ -383,11 +410,11 @@ export async function create() {
       };
     },
 
-    async get(key, { range, ifMatch } = {}) {
+    async get(key, { range, ifMatch, buffered } = {}) {
       const headers = {};
       if (range) headers.Range = `bytes=${range.start}-${range.end}`;
       if (ifMatch !== undefined) headers['If-Match'] = ifMatch;
-      const res = await sendForStream(objectUrl(key), { headers });
+      const res = await (buffered ? send : sendForStream)(objectUrl(key), { headers });
       if (res.status === 404) {
         await drain(res);
         return null;
@@ -397,16 +424,16 @@ export async function create() {
         await res.body?.cancel();
         return { changed: true };
       }
-      if (res.status !== (range ? 206 : 200) || !fingerprint || fingerprint.startsWith('W/')) {
+      // A buffered reader can hash the bytes itself when the store has no strong ETag.
+      const missingTag = !fingerprint || fingerprint.startsWith('W/');
+      if (res.status !== (range ? 206 : 200) || (!buffered && missingTag)) {
         await drain(res);
         throw new Error(`s3 get ${key}: ${res.status}`);
       }
       const len = res.headers.get('content-length');
-      return {
-        stream: Readable.fromWeb(res.body),
-        size: len == null ? undefined : Number(len),
-        fingerprint,
-      };
+      const size = len == null ? undefined : Number(len);
+      if (buffered) return { bytes: Buffer.from(await res.arrayBuffer()), size, fingerprint };
+      return { stream: Readable.fromWeb(res.body), size, fingerprint };
     },
 
     async put(key, data, { contentType, onlyIf } = {}) {
@@ -430,22 +457,49 @@ export async function create() {
       if (onlyIf && guards) return res.headers.get('etag') || true;
     },
 
-    async listMetas({ strict = false, previous, width, unreadable } = {}) {
-      // Keep the original one-round list without limits. For an asset-heavy
-      // store, a normal list can also skip walking every site directory.
-      if (!previous || (!strict && (!previous.size || manyAssets))) {
-        const slugs = await listSlugs(strict);
-        return readRecords(slugs, async slug => {
-          const buffer = await this.getBuffer(`${slug}/meta.json`);
-          return buffer && { slug, buffer };
-        }, strict, width ?? (previous ? 128 : slugs.length), unreadable);
-      }
+    async listMetas({ strict = false, previous, width, unreadable, signal } = {}) {
+      // The dashboard passes Infinity when limits are off. Starting a signed GET for every
+      // record at once can exhaust memory and sockets before the first one finishes.
+      const readers = Math.min(width ?? (previous ? 128 : Infinity), 256);
+      const readAll = async () => {
+        const began = performance.now();
+        const slugs = await listSlugs(strict, signal);
+        const records = await readRecords(slugs, async slug => {
+          const read = await this.readRecord(`${slug}/meta.json`, { signal });
+          return read && { slug, ...read };
+        }, strict, readers, unreadable, signal);
+        if (!strict) [readAllMs, readAllRows] = [performance.now() - began, slugs.length];
+        return records;
+      };
+      // A first list or a list in an asset-heavy store can skip walking every site directory.
+      if (!previous || (!strict && (!previous.size || manyAssets || listTags === false))) return readAll();
+      // An ordinary list walks only while that was the cheaper way, and tries it again now and then.
+      // A count always walks: it needs every object's size.
+      // What reading every record would take now: the last full read, scaled up to this many records.
+      // One of an empty store says nothing: its time would stop the first walk at once.
+      const fullMs = readAllRows ? readAllMs * Math.max(1, previous.size / readAllRows) : undefined;
+      if (!strict && walkMs > fullMs && ++sinceWalk < walkAgain) return readAll();
+      const began = performance.now();
+      // A walk that takes longer than reading every record did stops there and reads them instead.
+      const deadline = strict || fullMs === undefined ? Infinity : began + fullMs;
+      // A walk that had to stop counts as the dearer way until it is tried again.
+      const walked = (stopped = false) => {
+        if (strict) return;
+        walkMs = stopped ? Infinity : performance.now() - began;
+        sinceWalk = 0;
+        walkMisses = walkMs > fullMs ? walkMisses + 1 : 0;
+        walkAgain = walkMisses > 1 ? Math.min(walkAgain * 2, 80) : 20;
+      };
       // One paged LIST supplies both record validators and content lengths.
       // Keep only the keys needed for counting, even on a site with many assets.
       const rows = new Map();
       let assets = 0;
       let pages = 0;
       for await (const xml of listPages(prefix, undefined, true)) {
+        if (performance.now() > deadline) {
+          walked(true);
+          return readAll();
+        }
         pages++;
         for (const [, block] of xml.matchAll(/<Contents>(.*?)<\/Contents>/gs)) {
           const key = decodeXml(block.match(/<Key>(.*?)<\/Key>/s)?.[1] ?? '');
@@ -455,7 +509,7 @@ export async function create() {
           if (!SLUG_LIKE.test(slug) || !file) continue;
           const size = Number(block.match(/<Size>(\d+)<\/Size>/)?.[1]);
           if (!Number.isSafeInteger(size)) throw new Error('Missing storage size');
-          if (!rows.has(slug)) rows.set(slug, { slug, sizes: new Map(), sites: new Map(), total: 0, objects: 0 });
+          if (!rows.has(slug)) rows.set(slug, { slug: own(slug), sizes: new Map(), sites: new Map(), total: 0, objects: 0 });
           const row = rows.get(slug);
           row.total += size;
           row.objects++;
@@ -472,8 +526,15 @@ export async function create() {
           row.sizes.set(relative, size);
           if (relative !== `${slug}/meta.json`) continue;
           row.size = size;
-          row.stamp = block.match(/<ETag>(.+?)<\/ETag>/s)?.[1];
-          if (!row.stamp && hosted && !uncertain.has(slug)) {
+          // Decoded, so it reads as the ETag header of a GET: AWS sends the quotes as &quot;. A weak
+          // tag names no bytes, so it is no validator.
+          const tag = block.match(/<ETag>(.+?)<\/ETag>/s)?.[1];
+          const decoded = tag && decodeXml(tag);
+          row.stamp = decoded && !decoded.startsWith('W/') ? own(decoded) : undefined;
+          if (!row.stamp) listTags = false;
+          // Older hosted stores send no ETag. A count there trusts a stamp only this server's writes
+          // replace (see noteWrite). An ordinary list never does: another server's write would not.
+          if (!tag && strict && hosted && !uncertain.has(slug)) {
             if (!stamps.has(slug)) stamps.set(slug, {});
             row.stamp = stamps.get(slug);
           }
@@ -484,10 +545,16 @@ export async function create() {
       const records = await readRecords([...rows.values()].filter(row => row.size !== undefined), async row => {
         const cached = reuseRecord(row, previous.get(row.slug));
         if (cached.buffer) return cached;
-        row.buffer = await this.getBuffer(`${row.slug}/meta.json`);
+        const read = await this.readRecord(`${row.slug}/meta.json`);
+        row.buffer = read?.buffer ?? null;
+        // The record can change between the listing and this read. Only bytes the read names with the
+        // same strong ETag as the listing keep it, so a later list may reuse them. Other bytes are
+        // used once: a change back would hide them.
+        if (typeof row.stamp === 'string' && read?.stamp !== row.stamp) row.stamp = undefined;
         const fresh = checkRecord(row, row.size);
         return fresh.changing ? fresh : reuseRecord(fresh, previous.get(row.slug));
-      }, strict, width ?? 128, unreadable);
+      }, strict, readers, unreadable);
+      walked();
       return Object.assign(records, { paged: pages > 1 });
     },
 

@@ -58,7 +58,7 @@ It runs as one container with a single admin account and, by default, no databas
 - **QR code per artifact.** Every artifact has a QR of its permanent URL, from the file's page in the dashboard, `GET /api/artifacts/:slug/qr`, or `artifacts qr <slug>`. SVG or PNG, generated in-process: no QR library, no third-party image service, nothing about your artifacts leaves the box. See [the API reference](docs/api.md).
 - **Preview images.** Give each artifact a picture for its dashboard card: upload a PNG, JPEG or WebP, or set `PREVIEW_CHROMIUM` and the server screenshots html, jsx, tsx, md, bpmn and zip artifacts itself after each publish, private ones included. See [preview images](docs/api.md#preview-images).
 - **Organize by project.** Browse nested projects in the sidebar or use **+** to search by path. Projects and views you open share one tab; **+** or **Open in a new tab** keeps one more, each with its own search and filters. Drag tabs to reorder them within the pinned or unpinned group. **All files** stays open and first. Closing a tab leaves the project and its files intact. On desktop, press Cmd+B or Ctrl+B to toggle the sidebar. The sidebar remembers when you collapse it.
-- **Find a draft.** Search puts exact titles and file names first, then words found in the title, the file name and the project. From the terminal, use `artifacts list --query "launch plan" --project Acme --descendants` or pass `query` to `list_artifacts` over MCP.
+- **Find a draft.** Search puts exact titles and file names first, then words found in the title, the file name and the project. A big library draws its first 240 files and more as you scroll, so your browser's find in page sees only the files drawn so far: use the Library search box for the rest. From the terminal, use `artifacts list --query "launch plan" --project Acme --descendants` or pass `query` to `list_artifacts` over MCP.
 - **Library views.** Recent lists the last 50 files you opened or previewed in this browser. Use the file menu to star a file. The sidebar shows Recent, Starred, No project, Ends soon (30 days), Turned off and Trash once they hold something. The Projects picker lists them all. **Answers** stands under Library while a client's answer is unread. Ends soon also shows a private link you sent that is in its last week.
 - **One page per file.** The link comes first, with Copy live link, Copy review link, who can open it and until when, and the page itself drawn small. Drop a file on that page, or press New version, to replace the content at the same address. The page of an HTML or Markdown file is drawn in a sandboxed frame that runs no scripts and loads nothing.
 - **[Review links](docs/api.md#private-pins).** The live link shows the latest version and takes no answers. **Copy review link** pins the current version and copies a link that takes answers for a week, in one press. A password file asks first, because that link opens without the password. Your client can say "Looks good" or "Needs changes" and write a few words, with no account. Each link has a name only you see, its own end date, and you can end it. A client can copy their answer after sending it. A new version or trimmed history leaves it in place. Read the [answers](docs/api.md#answers) on the file's page or over MCP. A new answer is marked until you open it.
@@ -70,7 +70,7 @@ It runs as one container with a single admin account and, by default, no databas
 - **Quick preview.** Press the eye on a card, choose Preview in the file menu, or press Space on a file title. Use the arrow keys to browse filtered files and Escape to close. The inspector shows a preview image, source excerpt or file summary without running the file. Choose Small in the View control to fit more cards.
 - **Open a file.** In Cards or List, select the Open icon next to the copy button to open the published file in a new tab. On a phone, Open is in the file menu. Select the title for details.
 - **Lifecycle controls.** Custom slugs, rename, tags, disable without deleting, auto-expire, delete.
-- **Take your files with you.** `GET /api/export` sends one zip with the original of every file, turned off, expired and trashed ones included. See [docs/api.md](docs/api.md#getting-your-files-back).
+- **Take your files with you.** `GET /api/export` sends one zip with the original of every file, turned off, expired and trashed ones included. The server reads a few files ahead as it sends the zip. If you cancel, it stops requesting files. See [docs/api.md](docs/api.md#getting-your-files-back).
 - **Abuse-resistant.** Login and unlock endpoints are rate-limited per client IP (failures only), and password hashing runs off the event loop, so a burst of guesses slows those two routes instead of stalling the server. Set `TRUST_PROXY` for the real client IP behind Cloudflare or a reverse proxy. See [deploying](docs/deploy.md#rate-limiting-and-the-edge).
 
 ## Ways to publish
@@ -185,6 +185,8 @@ curl -sS -X POST http://localhost:3000/api/artifacts \
 
 If the response says `unauthorized`, [check the key](docs/deploy.md#unauthorized). The [CLI](docs/cli.md) does the same with one command.
 
+For Markdown, use `"type": "md"`. If you omit `title`, a short first line like `# Report` lets the server name the page without parsing the rest of the file.
+
 ### 4. Let an agent publish
 
 On macOS and Linux, one command sets up Claude Code, Codex and OpenCode:
@@ -236,6 +238,10 @@ One container, a single admin account, and no database by default. Pick a backen
 | `sqlite` | One SQLite file, through Node's built-in `node:sqlite` | [SQLite](docs/deploy.md#sqlite) |
 
 The optional backends load their dependency only when selected.
+
+On SQLite, an unchanged dashboard refresh skips reading file records. The server keeps the project list and checks for writes from any connection before reusing it.
+
+For framed HTML on local, git and S3 storage, each server remembers revisions and ETags for up to 512 pages. It checks access and the file fingerprint or S3 ETag before reusing them. The cache keeps no page content.
 
 ## FAQ
 

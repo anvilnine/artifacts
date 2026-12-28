@@ -114,3 +114,100 @@ test('a file that goes while the download runs is named', async () => {
   assert.deepEqual(files.map((file) => file.slug), ['kept']);
   assert.deepEqual(JSON.parse(entries.get('files.json')).notIncluded.map((file) => file.slug).sort(), ['renamed', 'reused']);
 });
+
+test('a later source that finishes first cannot take the earlier name or manifest position', async () => {
+  const second = Promise.withResolvers();
+  const storage = {
+    async getBuffer(key) {
+      if (key === 'a/source.md') {
+        await second.promise;
+        return Buffer.from('first');
+      }
+      if (key === 'b/source.md') {
+        second.resolve();
+        return Buffer.from('second');
+      }
+      return null;
+    },
+  };
+  const { entries, files } = await exported([record('b'), record('a')], {}, { storage });
+  assert.deepEqual([...entries].slice(0, 2), [['plan.md', 'first'], ['plan (2).md', 'second']]);
+  assert.deepEqual(files.map(({ slug, path }) => [slug, path]), [['a', 'plan.md'], ['b', 'plan (2).md']]);
+});
+
+test('leaving during the first empty answer file stops the remaining reads', async () => {
+  const controller = new AbortController();
+  const reads = [];
+  const storage = {
+    async getBuffer(key) {
+      if (key.endsWith('/source.md')) return Buffer.from('text');
+      reads.push(key);
+      controller.abort();
+      return null;
+    },
+  };
+  await assert.rejects(exported([record('a'), record('b')], {}, { storage, signal: controller.signal }), { name: 'AbortError' });
+  assert.deepEqual(reads, ['a/versions/pins/feedback.json']);
+});
+
+test('a rename and reuse of a queued address cannot put new bytes under the old name', async () => {
+  const metas = Array.from({ length: 21 }, (_, i) => record(`f${String(i).padStart(3, '0')}`));
+  const last = metas.at(-1);
+  const records = new Map(metas.map((meta) => [meta.slug, meta]));
+  const readMeta = async (slug) => records.get(slug);
+  const storage = {
+    async getBuffer(key) {
+      if (key === 'f000/source.md') {
+        records.set('moved', { ...last, slug: 'moved' });
+        records.set(last.slug, record(last.slug, { createdAt: '2026-02-01T00:00:00.000Z' }));
+      }
+      if (key === `${last.slug}/source.md`) return Buffer.from('replacement');
+      return key.endsWith('/source.md') ? Buffer.from(key) : null;
+    },
+  };
+  const { entries, files } = await exported(metas, {}, { storage, readMeta });
+  assert.ok(![...entries.values()].includes('replacement'));
+  assert.ok(!files.some((file) => file.slug === last.slug));
+  assert.deepEqual(JSON.parse(entries.get('files.json')).notIncluded.map((file) => file.slug), [last.slug]);
+});
+
+test('an edit while the source is read packs the new bytes under the new name and time', async () => {
+  let meta = record('a', { title: 'Original', updatedAt: '2026-01-01T00:00:00.000Z' });
+  let source = 'old';
+  const storage = {
+    async getBuffer(key) {
+      if (key !== 'a/source.md') return null;
+      if (source === 'old') [meta, source] = [{ ...meta, title: 'Replacement', updatedAt: '2026-01-02T00:00:00.000Z' }, 'new'];
+      return Buffer.from(source);
+    },
+  };
+  const { entries, files } = await exported([meta], {}, { storage, readMeta: async () => meta });
+  assert.equal(entries.get('Replacement.md'), 'new');
+  assert.deepEqual(files.map(({ path, updatedAt }) => [path, updatedAt]), [['Replacement.md', '2026-01-02T00:00:00.000Z']]);
+});
+
+test('a queued text file that becomes a binary is read at the writer turn, not ahead of it', async () => {
+  const records = new Map([['a', record('a')], ['b', record('b', { type: 'html', title: 'build', createdAt: '2026-01-02T00:00:00.000Z' })]]);
+  const first = Promise.withResolvers();
+  const reads = [];
+  const storage = {
+    async getBuffer(key) {
+      reads.push(key);
+      if (key === 'a/source.md') {
+        await first.promise;
+        return Buffer.from('first');
+      }
+      if (key === 'b/source.html') {
+        records.set('b', { ...records.get('b'), type: 'ipa', updatedAt: '2026-01-03T00:00:00.000Z' });
+        setTimeout(() => first.resolve(reads.includes('b/source.ipa')));
+        return Buffer.from('<p>old</p>');
+      }
+      return key === 'b/source.ipa' ? Buffer.from('build') : null;
+    },
+  };
+  const { entries, files } = await exported([...records.values()], {}, { storage, readMeta: async (slug) => records.get(slug) });
+  assert.equal(await first.promise, false); // no binary bytes queued while the writer waits
+  assert.equal(reads.filter((key) => key === 'b/source.ipa').length, 1);
+  assert.deepEqual(files.map(({ slug, type }) => [slug, type]), [['a', 'md'], ['b', 'ipa']]);
+  assert.equal(entries.get('build.ipa'), 'build');
+});

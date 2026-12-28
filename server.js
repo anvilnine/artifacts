@@ -12,6 +12,7 @@ import express from 'express';
 import { customAlphabet } from 'nanoid';
 
 import { assertSafeKey, createStorage, UnsafeKeyError } from './storage/index.js';
+import { createLibraryReader } from './storage/library.js';
 import { createRateLimiter } from './ratelimit.js';
 import {
   createAuthStore,
@@ -32,6 +33,7 @@ import {
   parseKeyInput,
 } from './lib/auth.js';
 import { SOURCE_EXT, appBuildFiles, dropOrphanObjects, dropStaleObjects, isBinary, sourceKey } from './lib/artifact-files.js';
+import { createHtmlCache } from './lib/html-cache.js';
 import { artifactGzip, entityTag, notModified, responseEncoding } from './lib/artifact-response.js';
 import {
   APP_MIME,
@@ -110,6 +112,7 @@ import {
 } from './lib/redirect.js';
 import { fillShell } from './lib/shells.js';
 import { getReactPage, reactPageImports, scriptJson } from './lib/react-page.js';
+import { styleText } from './lib/tailwind-css.js';
 import { loadViewerAssets } from './lib/viewer-assets.js';
 import { contentProblem, contentUpdatedAt, newContent, newSettings } from './lib/content-time.js';
 import { loadDashboard, packed } from './lib/dashboard-assets.js';
@@ -191,6 +194,10 @@ if (!API_KEY) {
 // The pluggable storage backend (default `local`). Instantiated once at boot; every
 // artifact read/write flows through it. Fail-fast here, like the API-key check above.
 const storage = await createStorage();
+// Records for read-only lists, checked against the store on every list. See storage/library.js.
+// As wide as any other list: all records at once, or 128 with limits, as in projectGrant.
+const library = createLibraryReader(storage, { width: () => (limits?.limited ? 128 : Infinity) });
+const htmlCache = createHtmlCache(storage);
 const zipSites = createZipSites(storage);
 const readStart = createStartStore(storage);
 
@@ -316,6 +323,7 @@ const CARD_MIME = 'text/html;profile=mcp-app';
 const CARD_HTML = await fs.readFile(path.join(__dirname, 'shells', 'artifacts.html'), 'utf8');
 const CARD_META = { ui: { resourceUri: CARD_URI }, 'ui/resourceUri': CARD_URI };
 const JSX_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'jsx.html'), 'utf8');
+const JSX_TAILWIND = (await fs.readFile(path.join(__dirname, 'shells', 'jsx-tailwind.html'), 'utf8')).trimEnd();
 const viewerAssets = await loadViewerAssets();
 const MD_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'md.html'), 'utf8');
 const FRAME_SHELL = await fs.readFile(path.join(__dirname, 'shells', 'frame.html'), 'utf8');
@@ -548,17 +556,28 @@ const MAX_TAGS = 10;
 // A project is one grouping label per artifact, optionally a path of up to four segments
 // (`Acme/Website/Q4`). The rule and the registry of empty projects live in lib/projects.js.
 
-function buildJsxHtml(page, title) {
+// `program` is what index.html stores, with the stylesheet a publish built. A view takes the
+// stylesheet out of the program and puts it in the page.
+function buildJsxHtml(page, title, { stored = false } = {}) {
   const { map, warnings, problem, loads } = reactPageImports(page, viewerAssets.reactImports, ARTIFACT_URL);
   const program = scriptJson(page);
+  const { tw, ...shown } = page;
+  const styled = !stored && typeof tw?.css === 'string' && Array.isArray(tw.known);
+  const react = viewerAssets.reactImports;
+  // Without a stored stylesheet, React must not arrive before Tailwind does: no preloads then.
+  const preloads = [react.react, react['react-dom'], react['react-dom/client'],
+    ...page.imports?.some(({ target }) => target === 'react/jsx-runtime') ? [react['react/jsx-runtime']] : []];
   return {
     html: fillShell(JSX_SHELL, {
       ...jsxBrandSlots(config.current.branding),
       TITLE: escapeHtml(title),
       IMPORT_MAP: scriptJson(map),
-      PROGRAM: program,
+      PROGRAM: stored ? program : scriptJson(shown),
       RUNTIME: viewerAssets.jsxRuntime,
-      TAILWIND: viewerAssets.tailwind,
+      STYLES: styled ? `<style id="__tw">${styleText(tw.css)}</style>`
+        : `<script async crossorigin="anonymous" src="${viewerAssets.tailwind}"></script>`,
+      PRELOADS: styled ? preloads.map((href) => `\n<link rel="modulepreload" href="${href}">`).join('') : '',
+      STYLE_CHECK: styled ? '\n' + fillShell(JSX_TAILWIND, { KNOWN: scriptJson(tw.known), TAILWIND: viewerAssets.tailwind }) : '',
     }),
     warnings, problem, loads, program,
   };
@@ -1057,8 +1076,8 @@ function parseRecord(buf) {
   return null;
 }
 
-async function readStoredMeta(slug, { strict = false } = {}) {
-  const buf = await storage.getBuffer(`${slug}/meta.json`);
+async function readStoredMeta(slug, { strict = false, signal } = {}) {
+  const buf = await storage.getBuffer(`${slug}/meta.json`, { signal });
   if (!buf) return null;
   const meta = parseRecord(buf);
   if (strict && meta?.slug !== slug) throw stoppedRename(meta, slug) ? unfinished(slug) : damaged(slug);
@@ -1826,7 +1845,7 @@ async function storeArtifact(finalSlug, input, { replace = false, keyId = null, 
   if (type === 'html') html = content;
   else if (type === 'jsx' || type === 'tsx') {
     const revision = contentRevision(type, content);
-    const page = buildJsxHtml(await getReactPage(content, revision), finalTitle);
+    const page = buildJsxHtml(await getReactPage(content, revision), finalTitle, { stored: true });
     ({ html, warnings, problem, loads } = page);
     programHash = reactProgramHash(revision, page.program);
   }
@@ -2271,8 +2290,8 @@ async function listForLimits(stored) {
   return [...own, ...others];
 }
 
-async function listArtifacts({ tag, project, descendants = false, feedback = false, owner = false, query, limit }) {
-  let items = (await listArtifactMetas()).map((m) => ({ ...publicMeta(m, { feedback, owner }), tags: m.tags || [] }));
+async function listArtifacts({ tag, project, descendants = false, feedback = false, owner = false, query, limit }, rows) {
+  let items = (await listArtifactMetas({}, rows ?? await library.records())).map((m) => ({ ...publicMeta(m, { feedback, owner }), tags: m.tags || [] }));
   if (tag !== undefined) {
     const wanted = String(tag).trim().toLowerCase();
     items = items.filter((a) => a.tags.includes(wanted));
@@ -3015,7 +3034,7 @@ async function checkSettled(slug, meta, { original = false } = {}) {
   }
 }
 
-const listTrash = async () => (await listArtifactMetas({ trash: true })).filter((meta) => !heldAddress(meta.trashedAt));
+const listTrash = async (since) => (await listArtifactMetas({ trash: true }, await library.records(since))).filter((meta) => !heldAddress(meta.trashedAt));
 
 // Deleted for good, or past its last day in Trash, with the folder still to be removed. Nothing may
 // hand it out any more. See endForGood.
@@ -3118,6 +3137,13 @@ for (const method of ['use', 'get', 'post', 'put', 'patch', 'delete']) {
   const add = app[method].bind(app);
   app[method] = (...args) => add(...args.map(caught));
 }
+
+// When the request arrived. A list that is already running is shared only with requests that arrived
+// before it began, so it cannot miss a write that the client finished first. See storage/library.js.
+app.use((req, res, next) => {
+  req.arrivedAt = performance.now();
+  next();
+});
 
 // A request can name a whole address in place of a path. One that is no address is refused before
 // anything reads it.
@@ -3421,23 +3447,99 @@ function setArtifactCache(res, meta, authenticated) {
   else res.set('Cache-Control', 'no-cache');
 }
 
-function sendCachedBody(req, res, type, body, parts) {
+// `seen` hears the tag, so a caller can answer the same request again without building the body.
+function sendCachedBody(req, res, type, body, parts, seen) {
   const bytes = Buffer.from(body);
   const encoding = responseEncoding(req, res, type, bytes.length);
-  if (notModified(req, res, entityTag([type, encoding, parts], bytes))) return;
+  const tag = entityTag([type, encoding, parts], bytes);
+  seen?.({ size: bytes.length, encoding, tag });
+  if (notModified(req, res, tag)) return;
+  return sendBody(req, res, type, bytes, encoding);
+}
+
+// A JSON answer gzipped like the list, for a file's versions, links and answers. 200 answers are
+// about 86 KB as text and under 10 KB gzipped. As with res.json(), the tag is Express's weak one
+// over the plain JSON, and a request that holds it gets a 304. A HEAD answer stays plain.
+const JSON_TYPE = 'application/json; charset=utf-8';
+function sendJson(req, res, data, status = 200) {
+  const bytes = Buffer.from(JSON.stringify(data));
+  res.status(status);
+  const tag = app.settings['etag fn'];
+  if (tag && !res.get('ETag')) res.set('ETag', tag(bytes));
+  if (req.fresh) return res.status(304).end();
+  const encoding = req.method === 'HEAD' ? undefined : responseEncoding(req, res, JSON_TYPE, bytes.length);
+  return sendBody(req, res, JSON_TYPE, bytes, encoding);
+}
+
+function sendBody(req, res, type, bytes, encoding, size = bytes.length) {
   res.set('Content-Type', type);
   if (encoding) {
     res.set('Content-Encoding', 'gzip');
+    if (req.method === 'HEAD') return res.end();
     return pipeStream(req, res, Readable.from(bytes), encoding);
   }
-  res.set('Content-Length', String(bytes.length)).end(req.method === 'HEAD' ? undefined : bytes);
+  res.set('Content-Length', String(size)).end(req.method === 'HEAD' ? undefined : bytes);
+}
+
+const PAGE_TYPE = 'text/html; charset=utf-8';
+function pageParts(meta) {
+  const { branding, frame, md } = config.current;
+  return [VERSION, artifactRevision(meta), branding, frame, meta.frame, meta.pdf, meta.type === 'md' ? md : null];
 }
 
 function sendArtifactPage(req, res, meta, html) {
   setArtifactCache(res, meta);
-  const { branding, frame, md } = config.current;
-  sendCachedBody(req, res, 'text/html; charset=utf-8', html,
-    [VERSION, artifactRevision(meta), branding, frame, meta.frame, meta.pdf, meta.type === 'md' ? md : null]);
+  sendCachedBody(req, res, PAGE_TYPE, html, pageParts(meta));
+}
+
+async function frameRevision(meta) {
+  const page = meta.type === 'html' && await htmlCache(meta.slug);
+  if (page && !page.revision) await page.read();
+  if (page?.revision) return page.revision;
+  const source = await readSource(storage, meta);
+  return source && contentRevision(meta.type, source);
+}
+
+// A changed object falls through to a fresh read. A timed out read has already
+// spent its deadline, so drop the label as for any unavailable source.
+async function sendLabelledHtml(req, res, meta, page, wanted) {
+  async function read() {
+    try {
+      const bytes = await page.read();
+      if (!bytes) res.removeHeader('ETag');
+      return bytes;
+    } catch {
+      res.removeHeader('ETag');
+      res.set('Cache-Control', 'no-store').redirect(302, `/a/${meta.slug}?raw=1`);
+      return null;
+    }
+  }
+  let bytes;
+  if (!page.revision) {
+    bytes = await read();
+    if (!bytes) return res.headersSent;
+  }
+  if (page.revision !== wanted) {
+    res.set('Cache-Control', 'no-store').redirect(302, labelUrl(req, page.revision));
+    return true;
+  }
+  const encoding = responseEncoding(req, res, PAGE_TYPE, page.size);
+  const parts = [PAGE_TYPE, encoding, pageParts(meta)];
+  const variant = encoding ? 'gzipTag' : 'identityTag';
+  const key = entityTag(parts);
+  if (page[variant]?.key !== key) {
+    bytes ??= await read();
+    if (!bytes) return res.headersSent;
+    if (page[variant]?.key !== key) page[variant] = { key, tag: entityTag(parts, bytes) };
+  }
+  setArtifactCache(res, meta);
+  if (notModified(req, res, page[variant].tag)) return true;
+  if (req.method !== 'HEAD') {
+    bytes ??= await read();
+    if (!bytes) return res.headersSent;
+  }
+  sendBody(req, res, PAGE_TYPE, bytes, encoding, page.size);
+  return true;
 }
 
 // A picture is served as what its bytes are, whatever a record says, and as nothing that can run.
@@ -3818,8 +3920,7 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
     if (meta.type === 'zip' && !req.path.endsWith('/')) {
       return res.set('Cache-Control', 'no-store').redirect(301, `/a/${slug}/`);
     }
-    const source = await readSource(storage, meta).catch(() => null);
-    const revision = source && contentRevision(meta.type, source);
+    const revision = await frameRevision(meta).catch(() => null);
     const rawUrl = meta.type === 'zip' ? `/a/${slug}/?raw=1` : `/a/${slug}?raw=1${revision ? `&${REVISION_PARAM}=${revision}` : ''}`;
     res.set({
       'Content-Security-Policy': FRAME_CSP,
@@ -3845,6 +3946,11 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
   const wanted = askedRevision(req);
   const inFrame = frameActive(meta) && req.get('sec-fetch-dest') === 'iframe' && req.get('sec-fetch-site') === 'same-origin';
   const isReact = meta.type === 'jsx' || meta.type === 'tsx';
+  if (wanted && meta.type === 'html') {
+    const bodyRevision = req.method === 'GET' && !req.get('If-None-Match') ? wanted : undefined;
+    const page = await htmlCache(slug, bodyRevision);
+    if (page && await sendLabelledHtml(req, res, meta, page, wanted)) return;
+  }
   const buf = wanted || inFrame || isReact || ['md', 'bpmn', 'pdf', 'image'].includes(meta.type)
     ? await readSource(storage, meta).catch(() => null)
     : null;
@@ -3921,8 +4027,11 @@ app.get('/api/artifacts/:slug/page', requireSession, async (req, res, next) => {
 });
 
 app.get('/a/:slug/source', (req, res, next) => serveSource(req, res, next, false).catch(next));
-app.get('/api/artifacts/:slug/source', downloadAuth('read'), zipSites.track, (req, res, next) =>
-  serveSource(req, res, next, true).catch(next));
+app.get('/api/artifacts/:slug/source', downloadAuth('read'), zipSites.track, (req, res, next) => {
+  // The dashboard's miniature opts in. A one-time download link always gets the file it was spent on.
+  res.locals.previewOnly = req.query.preview === '1' && req.query.ticket === undefined;
+  serveSource(req, res, next, true).catch(next);
+});
 
 async function serveSource(req, res, next, authenticated) {
   const { slug } = req.params;
@@ -3965,6 +4074,11 @@ async function sendOriginal(req, res, meta, authenticated) {
   }
   if (!bytes && authenticated && !wantsHtmlPage(req.headers.accept)) throw new ApiError(404, `slug "${slug}" has no readable source`, 'source_missing');
   if (!bytes) return missing(req, res);
+  // The dashboard's miniature (previewOnly, set by the owner source route) gets an empty answer for an
+  // HTML source it cannot draw.
+  if (res.locals.previewOnly && meta.type === 'html' && bytes.length > PAGE_MAX_BYTES) {
+    return res.set('Cache-Control', 'private, no-store').status(204).end();
+  }
   // Everything but a PDF and a picture is text/plain, so an HTML or JSX source is never executed. A PDF
   // and a picture are attachments, which keeps a plugin from rendering them on the artifact origin.
   let type = 'text/plain; charset=utf-8';
@@ -4442,7 +4556,7 @@ function pinAction(action) {
         throw new ApiError(403, 'Pinning history requires full scope', 'scope_missing');
       }
       const data = await managePins(action, req.params.slug, req.params.id, req.body);
-      res.set('Cache-Control', 'no-store').status(action === 'create' ? 201 : 200).json(data);
+      sendJson(req, res.set('Cache-Control', 'no-store'), data, action === 'create' ? 201 : 200);
     } catch (err) { next(err); }
   };
 }
@@ -4516,7 +4630,7 @@ async function manageFeedback(slug, { remove, seen, owner } = {}) {
 // also get what reviewers wrote.
 app.get('/api/artifacts/:slug/feedback', requireAuth('publish'), async (req, res, next) => {
   try {
-    res.set('Cache-Control', 'no-store').json(await manageFeedback(req.params.slug, { owner: Boolean(req.principal.session) }));
+    sendJson(req, res.set('Cache-Control', 'no-store'), await manageFeedback(req.params.slug, { owner: Boolean(req.principal.session) }));
   } catch (err) { next(err); }
 });
 // The owner opened the answers in the dashboard, or was told about the good ones.
@@ -4528,12 +4642,12 @@ app.post('/api/artifacts/:slug/feedback/seen', requireSession, jsonCredential, a
         throw new ApiError(400, 'read and cheered must be dates');
       }
     }
-    res.json(await manageFeedback(req.params.slug, { seen: { read, cheered } }));
+    sendJson(req, res, await manageFeedback(req.params.slug, { seen: { read, cheered } }));
   } catch (err) { next(err); }
 });
 app.delete('/api/artifacts/:slug/feedback', requireAuth('full'), async (req, res, next) => {
   try {
-    res.json(await manageFeedback(req.params.slug, { remove: req.body || {} }));
+    sendJson(req, res, await manageFeedback(req.params.slug, { remove: req.body || {} }));
   } catch (err) { next(err); }
 });
 
@@ -4582,7 +4696,7 @@ function versionAction(action) {
         return { slug, type };
       };
       const data = action === 'preview' ? await run() : await withMetaChain(slug, run);
-      res.set('Cache-Control', 'no-store').json(data);
+      sendJson(req, res.set('Cache-Control', 'no-store'), data);
     } catch (err) {
       next(err);
     }
@@ -4597,7 +4711,7 @@ app.post('/api/artifacts/:slug/versions/:id/restore', requireAuth('full'), versi
 
 app.get('/api/trash', requireAuth('full'), async (req, res, next) => {
   try {
-    const rows = (await listTrash()).filter(meta => trashDeadline(meta.trashedAt) > Date.now());
+    const rows = (await listTrash(req.arrivedAt)).filter(meta => trashDeadline(meta.trashedAt) > Date.now());
     res.set('Cache-Control', 'no-store').json(rows.map(trashItem));
   } catch (err) {
     next(err);
@@ -4628,11 +4742,12 @@ app.get('/api/trash/:slug/source', downloadAuth('full'), async (req, res, next) 
 
 // Every record for a download of everything, and the ones that cannot be read, so none goes missing
 // without a word.
-async function exportRecords() {
+async function exportRecords(signal) {
   // Strict: an incomplete list ends the download. A record that cannot be read is named below.
   const read = async () => {
+    signal?.throwIfAborted();
     const unread = new Set();
-    const records = (await storage.listMetas({ strict: true, unreadable: (slug) => unread.add(slug) })).map(({ slug, buffer }) => {
+    const records = (await storage.listMetas({ strict: true, signal, unreadable: (slug) => unread.add(slug) })).map(({ slug, buffer }) => {
       let meta = null;
       try {
         meta = JSON.parse(buffer.toString('utf8'));
@@ -4672,9 +4787,8 @@ async function exportRecords() {
   return { metas, skipped };
 }
 
-// One at a time: it reads the whole library. The place is given back when the response closes and not
-// when the reading ends, which can be long after or never: a read of storage cannot be taken back. A
-// reader that stops taking bytes is cut off, or it would hold the only place for good.
+// One at a time: it reads the whole library. Release the place when the response closes, even if
+// the store cannot cancel a pending read. Cut off a stalled reader so it cannot hold the place forever.
 let exporting = false;
 const EXPORT_IDLE_MS = 5 * 60 * 1000;
 
@@ -4693,12 +4807,18 @@ app.get('/api/export', downloadAuth('full'), async (req, res, next) => {
       throw new ApiError(429, ALREADY_PACKING, 'export_running');
     }
     exporting = true;
-    finished(res, () => { exporting = false; });
+    const controller = new AbortController();
+    const { signal } = controller;
+    finished(res, () => {
+      exporting = false;
+      if (!res.writableFinished) controller.abort();
+    });
     res.setTimeout(EXPORT_IDLE_MS, () => res.destroy());
     let records;
     try {
-      records = await exportRecords();
+      records = await exportRecords(signal);
     } catch (err) {
+      if (signal.aborted) return;
       res.removeHeader('Content-Disposition');
       throw err;
     }
@@ -4707,16 +4827,19 @@ app.get('/api/export', downloadAuth('full'), async (req, res, next) => {
     const entries = libraryEntries({
       storage,
       ...records,
+      signal,
       // Trash included, and never a site halfway through a replace.
       readMeta: async (slug) => {
-        const meta = await readStoredMeta(slug);
+        const meta = await readStoredMeta(slug, { signal });
         return goneForGood(meta) ? null : zipSites.visible(slug, meta);
       },
     });
     // pipeline and not pipe: it stops the reading when the caller goes away, and it cuts the
     // connection on an error, so half a download never looks complete.
     pipeline(Readable.from(zipOut(entries, { date: date.getTime() })), res, (err) => {
-      if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('Could not finish a download of everything', err);
+      if (!err || err.code === 'ERR_STREAM_PREMATURE_CLOSE') return;
+      if (signal.aborted && (err === signal.reason || err.cause === signal.reason)) return;
+      console.error('Could not finish a download of everything', err);
     });
   } catch (err) {
     next(err);
@@ -5221,6 +5344,12 @@ app.post('/api/artifacts/:slug/duplicate', requireAuth('publish'), async (req, r
   }
 });
 
+// The last tag of each view of the list, with the version of the records it was built from. The
+// view holds everything the answer depends on, the caller's scope and owner fields included, so a
+// tag is only ever compared with one for the same view. See storage/library.js for the version.
+const listTags = new Map();
+const LIST_TAGS = 64;
+
 app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
   try {
     const bytes = Object.keys(BYTE_KINDS).filter((type) => limits.settings.types?.includes(type) ?? true);
@@ -5241,11 +5370,32 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
       }
       opts.limit = Number(limit);
     }
-    const { items, more } = await listArtifacts(opts);
+    const type = 'application/json; charset=utf-8';
+    // SQLite can check the tag before reading any records. Take its version first so a write
+    // during the read invalidates the tag on the next request. On a miss listArtifacts reads afresh.
+    let version = storage.listVersion?.();
+    let rows;
+    if (version === undefined) {
+      rows = await library.records(req.arrivedAt);
+      if (req.get('If-None-Match')) version = library.version(rows);
+    }
+    const view = JSON.stringify(opts);
+    const known = listTags.get(view);
+    if (req.get('If-None-Match') && version !== undefined && known?.version === version) {
+      if (opts.query || opts.limit) res.set('X-More-Matches', String(known.more));
+      cacheAuthenticatedResponse(res);
+      if (responseEncoding(req, res, type, known.size) === known.encoding && notModified(req, res, known.tag)) return;
+    }
+    const { items, more } = await listArtifacts(opts, rows);
     // Sent as false too, so a client can tell a full answer from a server that cannot search.
     if (opts.query || opts.limit) res.set('X-More-Matches', String(more));
     cacheAuthenticatedResponse(res);
-    sendCachedBody(req, res, 'application/json; charset=utf-8', JSON.stringify(items), ['artifact-list', more]);
+    sendCachedBody(req, res, type, JSON.stringify(items), ['artifact-list', more], (seen) => {
+      if (version === undefined) return;
+      listTags.delete(view);
+      listTags.set(view, { version, more, ...seen });
+      if (listTags.size > LIST_TAGS) listTags.delete(listTags.keys().next().value);
+    });
   } catch (err) {
     next(err);
   }
@@ -5260,6 +5410,7 @@ const registry = createProjectRegistry(storage);
 const projects = createProjects({
   registry,
   artifacts: listArtifactMetas,
+  listed: async (since) => listArtifactMetas({}, await library.records(since)),
   // One artifact's project, moved inside its own write chain and re-read there, so a PATCH that
   // landed since the listing is kept. updatedAt is left alone: the content did not change, and a
   // folder rename should not reshuffle a list sorted by it.
@@ -5273,9 +5424,17 @@ const projects = createProjects({
   }),
 });
 
+let projectList;
 app.get('/api/projects', requireAuth('read'), async (req, res, next) => {
   try {
-    res.json(await projects.list());
+    const version = storage.listVersion?.();
+    if (version === undefined) return res.json(await projects.list(req.arrivedAt));
+    // The version covers both the registry and file records. Start the read after checking it,
+    // so a list already in progress cannot put older data under a newer version.
+    if (projectList?.version !== version) {
+      projectList = { version, body: JSON.stringify(await projects.list()) };
+    }
+    res.type('json').send(projectList.body);
   } catch (err) {
     next(err);
   }
@@ -5370,7 +5529,7 @@ app.post('/api/feedback', requireSession, jsonFeedback, async (req, res, next) =
 // first time it runs a version that has the line.
 async function settleMonth(rows) {
   if ((await readStart()).month) return;
-  const records = await listArtifactMetas({ trash: null }, rows);
+  const records = await listArtifactMetas({ trash: null }, rows ?? await library.records());
   await readStart({ month: { never: tooOld([...records, ...auth.keys].map((record) => record.createdAt)) } });
 }
 
@@ -5400,7 +5559,7 @@ async function startStatus(req, res, next) {
       }
     }
     // The records are read once for both lists: in a store such as S3 each one is a request.
-    const rows = await limits.records();
+    const rows = await library.records(req.arrivedAt);
     const metas = await listArtifactMetas({ own: true }, rows);
     await settleMonth(rows);
     const { month, ...state } = await readStart({ visit: req.method === 'GET', hidden, seen });
@@ -5693,7 +5852,7 @@ app.get('/api/keys', requireAdmin, async (req, res, next) => {
     // the knob a self-hoster asked for. Counted on read rather than kept as a running total on
     // the record: a delete would leave a stored counter high forever, and this is an admin
     // route that already costs a full read of the artifact list one screen over.
-    const redirects = countRedirectsByKey(await listArtifactMetas());
+    const redirects = countRedirectsByKey(await listArtifactMetas({}, await library.records(req.arrivedAt)));
     res.json(rows.map((k) => ({ ...publicKey(k), redirects: redirects.get(k.id) || 0 })));
   } catch (err) {
     next(err);

@@ -57,13 +57,15 @@ async function api(method, url, body, opts) {
   lineBusy++;
   try {
     const res = await (method === 'GET' ? answerOf(url, () => fetch(url, init)) : fetch(url, init));
-    let data = {};
+    let data = {}, text;
     // A good answer cut off halfway is no answer. Taken as one, it reads as "there is nothing".
-    try { data = await res.json(); } catch { if (res.ok) throw new Error('cut'); }
+    // `keep` also returns the text as sent and its tag, for a later 304 (loadData).
+    try { data = opts.keep && res.status === 200 ? JSON.parse(text = await res.text()) : await res.json(); } catch { if (res.ok) throw new Error('cut'); }
     if (res.status === 413 && !data.error) data.error = 'Too large for the server or a proxy in front of it.';
     // Any 401 from the API means the session is gone, reads included (a key list or the
     // settings that fail to load); the wrong current password is the one 401 that is not.
     if (res.status === 401 && url !== '/api/auth/password') sessionLost();
+    if (text !== undefined) return { ok: res.ok, status: res.status, data, text, tag: res.headers.get('ETag') };
     return { ok: res.ok, status: res.status, data };
   } catch {
     return { ok: false, status: 0, data: { error: NO_CONNECTION } };

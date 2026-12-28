@@ -6,6 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createLimits } from '../lib/limits.js';
+import { createHtmlCache } from '../lib/html-cache.js';
+import { contentRevision } from '../lib/revision.js';
 
 // aws4fetch is an optional dependency, and storage/s3.js imports it at the top.
 const s3 = await import('../storage/s3.js').catch(() => null);
@@ -70,22 +72,92 @@ async function bucket(t, fetch, hosted = false) {
   return s3.create();
 }
 
+test('an HTML read without a usable S3 marker uses one GET and keeps no revision', { skip }, async t => {
+  const headers = [
+    { etag: 'W/"report"', 'content-length': '2' },
+    { 'content-length': '2' },
+    { etag: '"report"' },
+  ];
+  const calls = [];
+  const store = await bucket(t, async req => {
+    calls.push(req.method);
+    return new Response('ab', { headers: headers[calls.length - 1] });
+  });
+  const lookup = createHtmlCache(store);
+  for (let i = 0; i < headers.length; i++) {
+    const page = await lookup('report');
+    assert.equal((await page.read()).toString(), 'ab');
+    assert.equal(page.revision, contentRevision('html', 'ab'));
+    assert.equal(page.size, 2);
+    assert.equal((await lookup('report')).revision, undefined);
+    assert.equal(calls.length, i + 1);
+    assert.equal(calls[i], 'GET');
+  }
+});
+
+async function stalledHtml(t, etag) {
+  const headers = { etag, 'content-length': '2' };
+  let reads = 0;
+  const closed = Promise.withResolvers();
+  const upstream = await serve((req, res) => {
+    res.writeHead(200, headers);
+    if (req.method === 'HEAD') return res.end();
+    if (++reads === 1) {
+      res.once('close', closed.resolve);
+      res.write('a');
+    } else res.end('ab');
+  });
+  t.after(() => upstream.close());
+  const request = globalThis.fetch;
+  const deadline = new AbortController();
+  const store = await bucket(t, async req => {
+    const response = await request(upstream.url, { method: req.method, signal: req.signal });
+    // Expire the injected deadline only after the first byte has arrived.
+    if (reads === 1) setImmediate(() => deadline.abort(new DOMException('Timed out', 'TimeoutError')));
+    return response;
+  });
+  const page = await createHtmlCache(store)('report');
+  const clock = t.mock.method(AbortSignal, 'timeout', () => deadline.signal);
+  const first = page.read();
+  const second = page.read();
+  await Promise.all([first, second].map(read => assert.rejects(read, { name: /^(Timeout|Abort)Error$/ })));
+  await closed.promise;
+  assert.equal(reads, 1);
+  clock.mock.restore();
+  assert.equal((await page.read()).toString(), 'ab');
+  assert.equal(reads, 2);
+}
+
+test('a stalled HTML body releases all readers and the next request can retry',
+  { skip, timeout: 2000 }, t => stalledHtml(t, '"report"'));
+
+test('a stalled HTML body with a weak ETag fails at the first deadline',
+  { skip, timeout: 2000 }, t => stalledHtml(t, 'W/"report"'));
+
 const page = body => new Response(`<ListBucketResult><IsTruncated>false</IsTruncated>${body}</ListBucketResult>`);
 const entry = (key, size, tag = '') =>
   `<Contents><Key>${key}</Key><Size>${size}</Size>${tag && `<ETag>"${tag}"</ETag>`}</Contents>`;
 
-test('an unlimited list starts all record reads in one round', { skip }, async t => {
+test('small S3 lists read in one round and large lists keep reads bounded', { skip }, async t => {
   const slugs = Array.from({ length: 40 }, (_, i) => 'row-' + i);
   let pending = 0, peak = 0;
   const store = await bucket(t, async () => page(slugs.map(s => `<CommonPrefixes><Prefix>${s}/</Prefix></CommonPrefixes>`).join('')));
-  store.getBuffer = async () => {
+  store.readRecord = async () => {
     peak = Math.max(peak, ++pending);
     await Promise.resolve();
     pending--;
-    return Buffer.from('{}');
+    return { buffer: Buffer.from('{}') };
   };
   assert.equal((await store.listMetas()).length, slugs.length);
   assert.equal(peak, slugs.length);
+
+  slugs.push(...Array.from({ length: 1000 }, (_, i) => 'more-' + i));
+  for (const width of [undefined, Infinity]) {
+    peak = 0;
+    const rows = await store.listMetas({ width });
+    assert.ok(peak > 1 && peak < slugs.length);
+    assert.deepEqual(rows.map(row => row.slug), slugs);
+  }
 });
 
 test('a write with a lost reply can land after the next hosted count', { skip }, async t => {
@@ -119,7 +191,7 @@ test('a record edited between LIST and GET cannot stop unrelated uploads', { ski
       + entry('stable/meta.json', stable.length, 'fixed') + entry('stable/source.md', 50));
     if (req.url.endsWith('/stable/meta.json')) {
       stableReads++;
-      return new Response(stable);
+      return new Response(stable, { headers: { ETag: '"fixed"' } });
     }
     changes++;
     return new Response(body());
@@ -190,4 +262,57 @@ test('a count looks once more when a file is on no page of the listing', { skip 
   [home, hidden, lists] = ['new', true, 0];
   assert.equal((await limits.snapshot()).room.files, 2);
   assert.equal(lists, 2);
+});
+
+test('a record is reused only under one strong ETag from the listing and the read', { skip }, async t => {
+  const { createLibraryReader } = await import('../storage/library.js');
+  // The ETag the listing sends, the one a read sends, and whether the store is hosted.
+  const cases = [[undefined, '"r"', true], ['W/"r"', 'W/"r"', false], ['"r"', undefined, false], ['"r"', 'W/"r"', false], ['"r"', '"r"', false]];
+  for (const [listed, sent, hosted] of cases) await t.test(`${listed} ${sent} ${hosted}`, async t => {
+    let title = 'aaaa', gets = 0;
+    const record = () => JSON.stringify({ slug: 'one', title });
+    const tag = value => value?.replace('r', title);
+    const store = await bucket(t, async req => {
+      const query = new URL(req.url).searchParams;
+      if (query.has('delimiter')) return page('<CommonPrefixes><Prefix>one/</Prefix></CommonPrefixes>');
+      const etag = listed ? `<ETag>${tag(listed).replaceAll('"', '&quot;')}</ETag>` : '';
+      if (query.has('list-type')) return page(`<Contents><Key>one/meta.json</Key><Size>${record().length}</Size>${etag}</Contents>`);
+      gets++;
+      return new Response(record(), { headers: sent ? { ETag: tag(sent) } : {} });
+    }, hosted);
+    const reuse = listed === '"r"' && sent === '"r"';
+    // A held clock: a slow machine must not make the walk lose to reading every record.
+    t.mock.method(performance, 'now', () => 0);
+    const library = createLibraryReader(store);
+    const list = async () => {
+      gets = 0;
+      const [row] = await library.records();
+      return { gets, title: JSON.parse(row.buffer).title };
+    };
+    await list();
+    assert.equal((await list()).gets, reuse ? 0 : 1);
+    // Another writer changes the record and keeps its size.
+    title = 'bbbb';
+    assert.deepEqual(await list(), { gets: 1, title: 'bbbb' });
+    // A count reuses as well, except a hosted store's own stamps (see noteWrite).
+    const first = await store.listMetas({ strict: true, previous: new Map() });
+    gets = 0;
+    await store.listMetas({ strict: true, previous: new Map(first.map(row => [row.slug, row])) });
+    assert.equal(gets, reuse || (hosted && !listed) ? 0 : 1);
+  });
+});
+
+test('a record read under another ETag than the listing showed is read again', { skip }, async t => {
+  // Listed as A, changed to B of the same size before the GET, and back to A by the next listing.
+  const [a, b] = [JSON.stringify({ slug: 'one', title: 'a' }), JSON.stringify({ slug: 'one', title: 'b' })];
+  let gets = 0;
+  const store = await bucket(t, async req => {
+    if (req.url.includes('list-type')) return page(entry('one/meta.json', a.length, 'ea'));
+    gets++;
+    return new Response(gets === 1 ? b : a, { headers: { ETag: gets === 1 ? '"eb"' : '"ea"' } });
+  });
+  const first = await store.listMetas({ strict: true, previous: new Map() });
+  const [row] = await store.listMetas({ strict: true, previous: new Map(first.map(r => [r.slug, r])) });
+  assert.equal(JSON.parse(row.buffer).title, 'a');
+  assert.equal(gets, 2);
 });
