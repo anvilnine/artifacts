@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { hash } from 'node:crypto';
 import { writeSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -459,12 +460,20 @@ async function warnUnreachablePreview(slug) {
   } catch {}
 }
 
-async function uploadList(full = false) {
+function fileSlug(file) {
+  return path.basename(file, path.extname(file)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+async function uploadList(file, type) {
   let headers;
-  const body = await api('GET', full ? '/api/artifacts' : '/api/artifacts?limit=1', {
+  const hint = file && !opts.json && !opts.slug;
+  const title = hint && (opts.title || guessArtifactTitle(type, '', path.basename(file)));
+  // A custom title can be too long for a URL. Check the actual title before printing the hint.
+  const query = hint ? new URLSearchParams({ fileSlug: fileSlug(file), fileType: type, titleHash: hash('sha256', title) }) : 'limit=1';
+  const body = await api('GET', `/api/artifacts?${query}`, {
     onHeaders: (value) => { headers = value; },
   });
-  return { headers, items: full ? parse(body) : undefined };
+  return { headers, type, title, items: hint ? parse(body) : undefined };
 }
 
 async function sendFile(method, route, file, bytes, fields, headers) {
@@ -475,18 +484,18 @@ async function sendFile(method, route, file, bytes, fields, headers) {
 
 // Publishing a file a second time makes a second file. Say so, with the command that would have
 // replaced the first. The dashboard takes the address from the file name, so that counts as well.
-async function tellSameFile(made, file, items) {
+async function tellSameFile(made, file, { items, type, title }) {
   try {
+    const named = fileSlug(file);
     // Not through api(), which ends the command on an error. The file is published already.
     if (!items) {
-      const res = await fetch(`${url}/api/artifacts`, { headers: { authorization: `Bearer ${key}` }, redirect: 'manual', signal: AbortSignal.timeout(5000) });
+      const query = new URLSearchParams({ fileSlug: named, sameAs: made.slug });
+      const res = await fetch(`${url}/api/artifacts?${query}`, { headers: { authorization: `Bearer ${key}` }, redirect: 'manual', signal: AbortSignal.timeout(5000) });
       items = await res.json();
       made = items.find((item) => item.slug === made.slug);
     } else {
-      const type = inferType(file);
-      made = { ...made, type, title: opts.title || guessArtifactTitle(type, '', path.basename(file)) || made.slug };
+      made = { ...made, type, title: title || made.slug };
     }
-    const named = path.basename(file, path.extname(file)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     const same = items.find((item) => item.slug !== made.slug && item.type === made.type && (item.slug === named || item.title === made.title)
       && /^[a-z0-9][a-z0-9-]{2,63}$/.test(item.slug));
     if (same) console.error(`This is a second file: "${same.slug}" has the same name. To change that one instead, use: artifacts update ${same.slug} ${inShell(file)}`);
@@ -579,7 +588,7 @@ switch (command) {
     }
     if (opts.notes) fail('--notes only applies to app builds');
     if (opts['require-installable']) fail('--require-installable only applies to app builds');
-    const list = isBinary(publishType) ? await uploadList(!opts.json && !opts.slug) : {};
+    const list = isBinary(publishType) ? await uploadList(args[0], publishType) : {};
     const out = confirmUpload(await sendFile('POST', '/api/artifacts', args[0], bytes, {
       type: publishType,
       ttl: opts.ttl,
@@ -600,7 +609,7 @@ switch (command) {
     if (!opts.json && out.revision) console.error('revision:', out.revision);
     if (!opts.json && out.note) console.error(out.note);
     if (!opts.json) for (const warning of out.warnings ?? []) console.error(warning);
-    if (!opts.json && !opts.slug) await tellSameFile(out, args[0], list.items);
+    if (!opts.json && !opts.slug) await tellSameFile(out, args[0], list);
     if (opts.preview) await uploadPreviewImage(out.slug, opts.preview);
     if (!isBinary(publishType) && (opts.description || opts['og-image'])) await warnUnreachablePreview(out.slug);
     break;
