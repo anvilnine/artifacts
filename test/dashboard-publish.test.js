@@ -179,7 +179,9 @@ function delayedList(jobs) {
       return { ok: true, status: 200, tag: String(reads), data, text: JSON.stringify(data) };
     },
     renderAll() { cards = S.items.map((a) => a.slug); },
-    $: () => ({ open: true }), runTitle: (t) => titles.push(t), setFoot() {}, qs() {},
+    $: () => ({ open: !S.closed, insertAdjacentHTML() {} }), runTitle: (t) => titles.push(t), setFoot() {}, qs() {},
+    land() {}, flameSvg: '', nounOf: () => 'file', labelOf: (a) => a.title, liveWords: (_, url) => url,
+    readyToast: (_, url) => { S.toastLink = url; },
     saySeveral() {}, loadsLine() {}, ic() {}, copyAllWords() {}, markSeen() {}, AUTO_PREVIEW_TYPES: new Set(),
     START: {}, staysBehind: async () => null, fillRow: (_, a, url) => rows.push([a.visibility, shareUrlFor(a, url)]),
     busy: () => () => {}, UNSURE: new Map(), keep() {}, showFailure(j, r) { j.absent = r.absent; j.unsure = r.unsure; },
@@ -328,6 +330,38 @@ test('a local access change can be newer than a cached response or a completed r
     await t.finishRun();
     assert.deepEqual(t.rows[0], newer ? ['password', 'a'] : ['private', 'a?k=key']);
   }
+});
+
+test('canceling a second upload uses current access for the first file’s notification', async () => {
+  for (const failed of [false, true]) {
+    const jobs = [{ spec: { type: 'md' } }, { state: 'err', signedOut: true, spec: {} }];
+    const t = delayedList(jobs);
+    const data = { slug: 'a', visibility: 'private', url: 'a?k=key', updatedAt: '2026-01-02T12:00:00Z' };
+    t.arrived(jobs[0], { data });
+    t.S.reply = [data];
+    t.release();
+    await t.finishRun();
+    assert.equal(jobs[0].filled, true);
+    jobs.pop();
+    t.S.closed = true;
+    t.S.failed = failed;
+    t.S.reply = [{ slug: 'a', visibility: 'password', updatedAt: '2026-01-03T12:00:00Z' }];
+    await t.finishRun();
+    assert.equal(t.S.toastLink, failed ? 'a?k=key' : 'a');
+  }
+});
+
+test('reusing an address does not inherit the title, type or expiry of a waiting file', async () => {
+  const jobs = [{ spec: { type: 'md', fields: { title: 'New report' } } }, { state: 'err', spec: {} }];
+  const t = delayedList(jobs);
+  t.S.holdArrivals = true;
+  t.S.reply = [{ slug: 'a', type: 'zip', title: 'Old site', visibility: 'private', expiresAt: '2026-04-01T00:00:00Z', updatedAt: '2026-01-01T12:00:00Z' }];
+  await t.lookAgain(true);
+  t.arrived(jobs[0], { data: { slug: 'a', visibility: 'private', url: 'a?k=key', updatedAt: '2026-01-02T12:00:00Z' } });
+  t.S.failed = true;
+  t.release();
+  await t.finishRun();
+  assert.deepEqual(jobs[0].result, { slug: 'a', type: 'md', title: 'New report', visibility: 'private' });
 });
 
 test('a successful independent refresh clears the need to read after a later failed batch', async () => {

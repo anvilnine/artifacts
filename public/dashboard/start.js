@@ -648,17 +648,18 @@ async function finishRun() {
   const broken = done.filter((j) => j.problem);
   const first = RUN.first && done.length === 1 && !done[0].replaced && !broken.length;
   for (const job of done) {
-    if (job.filled) continue;
-    job.filled = true;
-    // A local edit can be newer than the upload. A cached background list can be older.
+    // A waiting row can belong to a previous file at this address, even with the same access.
     const live = bySlug(job.slug) || FRESH.waiting.get(job.slug);
-    const uploaded = ts(job.updatedAt), listed = ts(live?.updatedAt);
-    const confirmed = uploaded && listed && uploaded !== listed ? listed > uploaded : FRESH.rowsRequest > job.listAtUpload;
-    const a = live && (confirmed || live.visibility === job.visibility) ? live : {
-      slug: job.slug, type: job.spec.type, title: live?.title || job.spec.fields?.title,
+    const known = ts(job.result?.updatedAt) || ts(job.updatedAt), listed = ts(live?.updatedAt);
+    const confirmed = known && listed ? listed >= known : FRESH.rowsRequest > job.listAtUpload;
+    const a = live && confirmed ? live : job.result || {
+      slug: job.slug, type: job.spec.type, title: job.spec.fields?.title,
       visibility: job.visibility || job.spec.fields?.visibility,
     };
+    // Canceling another upload can leave one file to announce, even if its row was already drawn.
     job.result = a;
+    if (job.filled) continue;
+    job.filled = true;
     const alone = RUN.jobs.length === 1;
     if (job.problem) fillBroken(job.el, a, job.url, job.problem, alone);
     else if (alone) fillTicket(job.el, a, job.url, job.replaced, { source: job.spec.content ?? job.spec.file, moment: first ? 'first' : 'done', password: job.warn ? '' : job.spec.fields.password, stays: job.stays });
