@@ -807,9 +807,16 @@ function openDlg(d, focusEl) {
   closeMenu();
   // A message never covers a dialog: one without a button goes, one with Undo moves to the top.
   hideToast();
-  d.showModal();
-  holdBack();
-  placeToasts();
+  // Moving the empty stack after showModal makes the browser restyle every line of a long draft.
+  // Leave visible actions in place until the browser has moved focus into the dialog.
+  const messages = $('toasts');
+  if (d === $('dNew') && messages.parentElement === document.body && !qs('.toast.on', messages)) d.appendChild(messages);
+  try {
+    d.showModal();
+    holdBack();
+  } finally {
+    placeToasts();
+  }
   if (focusEl) setTimeout(() => focusEl.focus(), 30);
 }
 qsa('dialog').forEach((d) => {
