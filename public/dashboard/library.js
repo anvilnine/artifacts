@@ -1059,13 +1059,18 @@ function whichOf(a, list) {
 const labelOf = (a) => { const which = whichOf(a); return titleOf(a) + (which ? ', ' + which : ''); };
 // Its line under the title. A screen reader hears it with the title's link instead.
 const whichHtml = (which) => (which ? `<p class="which" dir="auto" aria-hidden="true">${esc(which)}</p>` : '');
-// A file that got or lost a namesake is drawn again.
-function syncWhich() {
+// Draw changed files and any that gained or lost a namesake using the same title index.
+function syncRows(changed) {
   twins = null;
+  let replaced = false;
   for (const a of S.items) {
     const el = fileElements.get(a.slug);
-    if (el && el.dataset.which !== whichOf(a)) redraw(a);
+    if (el && (changed?.has(a) || el.dataset.which !== whichOf(a))) {
+      if (replaceRow(a, el)) replaced = true;
+    }
   }
+  // A filter can move the Tab stop even when no row changed.
+  if (!changed || replaced) syncStop();
 }
 // Picture, title, file name, then who can open it and when it changed. One mark at most.
 function cardHtml(a) {
@@ -1432,8 +1437,7 @@ function applyFilter() {
   S.shown = shown;
   placeGone(files);
   syncMore();
-  syncWhich();
-  syncStop();
+  syncRows();
   const folders = r.name === 'project' && !filt ? childrenOf(r.path) : [];
   const showSec = (n, on) => { const el = qs(`[data-sec="${n}"]`, box); if (el) el.hidden = !on; };
   qsa('tr[data-fold]', box).forEach((tr) => { tr.hidden = !folders.length; });
@@ -1580,6 +1584,7 @@ async function lookAgain(asked) {
 function mergeRows(rows) {
   const incoming = new Map(rows.filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug)).map((a) => [a.slug, a]));
   const desk = isDesk(S.route) && $('items').dataset.built === deskKey();
+  const changed = new Set();
   let gone = 0, answered = false, onPage = false;
   for (const a of S.items) {
     const next = incoming.get(a.slug);
@@ -1590,8 +1595,9 @@ function mergeRows(rows) {
     if (S.route.name === 'file' && S.route.slug === a.slug) onPage = true;
     for (const key of Object.keys(a)) if (!(key in next)) delete a[key];
     Object.assign(a, next);
-    if (desk) redraw(a);
+    if (desk && fileElements.has(a.slug)) changed.add(a);
   }
+  if (desk) twins = null;
   if (gone) {
     const here = new Set(rows.map((a) => a.slug));
     const under_ = held();
@@ -1614,7 +1620,6 @@ function mergeRows(rows) {
   // An empty library has nothing to keep still: its first files show at once.
   if (!S.items.length && incoming.size) return firstArrivals([...incoming.values()]);
   FRESH.waiting = incoming;
-  if (desk) syncWhich();
   deriveProjects();
   renderTree();
   syncViews();
@@ -1626,14 +1631,18 @@ function mergeRows(rows) {
   // Nothing on screen to keep still: the whole page can say what is true now.
   if (!S.items.length || (gone && !S.shown?.length) || onPage) return renderAll();
   // A new answer moves its file to the front, unless someone is pointing at the files.
-  if (answered && desk && !held()) renderLibrary();
+  if (answered && desk && !held() && !qs('#items .inline-title')) renderLibrary();
+  else if (desk) syncRows(changed);
   syncAnswers();
   renderStart();
 }
 function redraw(a) {
   twins = null;
   const el = fileElements.get(a.slug);
-  if (!el || qs('.inline-title', el)) return;
+  if (el && replaceRow(a, el)) syncStop();
+}
+function replaceRow(a, el) {
+  if (qs('.inline-title', el)) return false;
   const t = document.createElement('template');
   t.innerHTML = listShown() ? rowHtml(a) : cardHtml(a);
   const next = t.content.firstElementChild;
@@ -1644,8 +1653,8 @@ function redraw(a) {
   wirePreviews(t.content);
   el.replaceWith(next);
   fileElements.set(a.slug, next);
-  syncStop();
   if (focus) (mark ? qs(`[${mark}="${CSS.escape(focus.getAttribute(mark))}"]`, next) : qs('.ttl, .t a', next))?.focus({ preventScroll: true });
+  return true;
 }
 // A new file shows as a button until it is asked for, so nothing jumps.
 function syncArrivals() {

@@ -1,0 +1,49 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const source = await readFile(new URL('../public/dashboard/library.js', import.meta.url), 'utf8');
+const titles = source.slice(source.indexOf('let twins = null;'), source.indexOf('function cardHtml('));
+const refresh = source.slice(source.indexOf('function mergeRows('), source.indexOf('function syncArrivals('));
+
+function desk(items, held) {
+  const S = { items, route: { name: 'answers' }, pendingDeletes: new Set() };
+  const calls = [];
+  const row = () => ({ dataset: { which: '' }, hasAttribute: () => false, contains: () => false, replaceWith() {} });
+  const fileElements = new Map(items.map((a) => [a.slug, row()]));
+  const noop = () => {};
+  const stubs = {
+    S, FRESH: {}, fileElements, held: () => held, isDesk: () => true, deskKey: () => 'answers',
+    $: () => ({ dataset: { built: 'answers' } }), qs: (_, el) => el?.editing,
+    document: { createElement: () => ({ content: { firstElementChild: row() } }) },
+    titleOf: (a) => a.title, unreadOf: (a) => a.unread, listShown: () => true,
+    rowHtml: (a) => calls.push(a.slug), wirePreviews: noop, syncStop: () => calls.push('tab'),
+    renderLibrary: () => calls.push('library'), deriveProjects: noop, renderTree: noop, syncViews: noop,
+    renderTabs: noop, renderHead: noop, syncArrivals: noop, syncBulk: noop, syncAnswers: noop, renderStart: noop,
+  };
+  const merge = new Function(...Object.keys(stubs), `${titles}\n${refresh}\nreturn mergeRows;`)(...Object.values(stubs));
+  return { calls, fileElements, merge };
+}
+
+test('a held list updates changed rows and their new namesakes before restoring Tab once', () => {
+  const files = [
+    { slug: 'a', title: 'Draft', project: 'West' },
+    { slug: 'b', title: 'Report', project: 'East' },
+    { slug: 'c', title: 'Plan' },
+    { slug: 'd', title: 'Editing' },
+  ];
+  const { calls, fileElements, merge } = desk(files, true);
+  const editor = fileElements.get('d');
+  editor.editing = true;
+  merge([{ ...files[0], title: 'Report' }, files[1], { ...files[2], unread: 1 }, { ...files[3], unread: 2 }]);
+  assert.deepEqual(calls, ['a', 'b', 'c', 'tab']);
+  assert.equal(fileElements.get('d'), editor);
+});
+
+test('a new answer that reorders the library skips replacements of the old rows', () => {
+  const files = [{ slug: 'a', title: 'Draft' }, { slug: 'b', title: 'Report' }];
+  const { calls, merge } = desk(files, false);
+  merge([{ ...files[0], title: 'Final' }, { ...files[1], unread: 1 }]);
+  assert.deepEqual(calls, ['library']);
+  assert.equal(files[0].title, 'Final');
+});
