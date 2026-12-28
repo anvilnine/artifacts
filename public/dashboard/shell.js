@@ -312,11 +312,11 @@ function treeBranch(parent) {
       </div>${kids.length && open ? `<ul>${treeBranch(p)}</ul>` : ''}</li>`;
   }).join('');
 }
-// deriveProjects and takeRegistry replace these collections when counts, order or sharing change.
-let treeProjects, treeShared;
+// A new project list, sharing registry or set of renamed paths invalidates the old rows.
+let treeProjects, treeShared, treeExpanded;
 function renderTree(projectDestination) {
   const tree = $('tree');
-  if (projectDestination && S.loaded && treeProjects === S.projects && treeShared === S.shared) {
+  if (projectDestination && S.loaded && treeProjects === S.projects && treeShared === S.shared && treeExpanded === S.expanded) {
     const link = qs(`a[data-drop="${CSS.escape(projectDestination)}"]`, tree);
     const toggle = link?.previousElementSibling;
     // A hidden destination or a closed branch needs the newly expanded rows.
@@ -335,13 +335,15 @@ function renderTree(projectDestination) {
   tree.innerHTML = html;
   treeProjects = S.loaded ? S.projects : null;
   treeShared = S.shared;
+  treeExpanded = S.expanded;
   if (focused) qsa('a', tree).find(a => a.hash === focused)?.focus({ preventScroll: true });
 }
 $('tree').addEventListener('click', (e) => {
   const t = e.target.closest('[data-tog]');
   if (!t || t.classList.contains('leaf')) return;
   const p = t.dataset.tog;
-  const open = !S.expanded.has(p);
+  // During a rename the visible row can still have its old path.
+  const open = t.getAttribute('aria-expanded') !== 'true';
   const row = t.closest('.trow');
   if (open) {
     S.expanded.add(p);

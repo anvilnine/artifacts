@@ -1987,9 +1987,9 @@ async function renameProject(from, to, opts) {
     if (!(await changeMany(list, { patch: (a) => ({ project: to + a.project.slice(from.length) }), doing: 'Renaming the project' }))) return false;
     for (const p of [...S.localFolders]) if (under(p, from)) { S.localFolders.delete(p); S.localFolders.add(to + p.slice(from.length)); }
   }
-  // The old tree can still be opened or closed while the refresh is pending.
+  // A new set tells the sidebar to rebuild on navigation while the refresh is pending.
+  S.expanded = new Set([...S.expanded].map((p) => under(p, from) ? to + p.slice(from.length) : p));
   await loadData();
-  for (const p of [...S.expanded]) if (under(p, from)) { S.expanded.delete(p); S.expanded.add(to + p.slice(from.length)); }
   moveTabs(from, to);
   saveExpanded();
   renderAll();
