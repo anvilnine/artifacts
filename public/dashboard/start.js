@@ -330,19 +330,31 @@ async function sendJob(job) {
 }
 async function drainRun(fromForm) {
   RUN.busy = true;
+  // A file limit applies to the files already waiting. Later drops and retries get a fresh try.
+  let fullThrough = 0;
   for (let i = 0; i < RUN.jobs.length; i++) {
     const job = RUN.jobs[i];
     if (job.state !== 'wait') continue;
+    const { spec } = job;
     let r;
     // After the session ended nothing more is sent. The files wait for the sign-in.
     if (document.body.dataset.state !== 'app') r = { ok: false, status: 401, data: {} };
-    else {
+    else if (i < fullThrough && spec.file && spec.autoSlug && !spec.sent && !spec.unsure &&
+        !spec.choice && !spec.update && !bySlug(spec.slug) && !PUBLISHED_NOW.has(spec.slug)) {
+      r = { ok: false, held: true, data: {} };
+    } else {
       try {
         r = await sendJob(job);
       } catch (err) {
         noteError('Reading a file failed: ' + err.message);
         r = { ok: false, status: -1, data: { error: 'This file could not be read. Choose it again.' } };
       }
+    }
+    // A delete in another tab may already have freed a slot while the refusal was on its way.
+    if (r.status === 409 && r.data?.code === 'no_room_files' && i >= fullThrough && i + 1 < RUN.jobs.length) {
+      const end = RUN.jobs.length;
+      const room = (await api('GET', '/api/usage')).data?.limits;
+      if (!room || room.files >= room.limitFiles) fullThrough = end;
     }
     // A way to what takes the room is offered only when something does.
     if (r.data?.code === 'no_room_storage') r.parts = await api('GET', '/api/usage').then((u) => u.data?.limits?.parts);
@@ -363,6 +375,8 @@ async function drainRun(fromForm) {
       if (r.conflict?.same) dropDraft(job.spec.draft);
     }
   }
+  // A retry can put an earlier file back in the queue while another upload is in progress.
+  if (RUN.jobs.some((job) => job.state === 'wait')) return drainRun(false);
   RUN.busy = false;
   await finishRun();
 }
@@ -447,9 +461,11 @@ function problemOf(r, spec) {
   if (r.status === 401) return { text: `${spec.name} wasn’t uploaded. Try again.`, actions: [retry, { label: 'Cancel', cancel: true }] };
   if (r.data.code === 'react_compiler_limit' || r.status === 429) return { text: publishWhy(r), actions: r.status === 429 ? [retry] : [] };
   if (r.status === 0) return { text: NO_CONNECTION, actions: [retry] };
-  if (r.data.code === 'no_room_files') {
+  if (r.held || r.data.code === 'no_room_files') {
+    const actions = [retry, { label: 'Make room', href: '#room' }, ...account];
+    if (r.held) return { text: 'This file wasn’t uploaded because your library was full.', actions };
     const max = /holds (\d+) files/.exec(text);
-    return { text: `Your library is full${max ? ': it holds ' + plural(+max[1], 'file') : ''}. Move one to Trash to make room.`, actions: [{ label: 'Make room', hash: '#room' }, ...account] };
+    return { text: `Your library is full${max ? ': it holds ' + plural(+max[1], 'file') : ''}. Move one to Trash to make room.`, actions };
   }
   if (r.data.code === 'no_room_storage') {
     const room = noRoomSays(r, spec);
@@ -542,7 +558,8 @@ function forgetUploads() {
 function retryJob(job) {
   if (job.state !== 'err') return;
   // A try with no answer is looked for first, which works also where nothing new may be sent.
-  const blocked = publishBlock();
+  // Another tab may have made room, and an update needs no new file.
+  const blocked = publishBlock({ checkFiles: false });
   if (blocked && !job.spec.unsure) return toast(blocked, { error: true });
   job.state = 'wait';
   job.el.className = 'slip';

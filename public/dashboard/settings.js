@@ -381,14 +381,14 @@ $('roomBody').addEventListener('click', (e) => {
 // Notices on every screen, and what cannot work right now
 // ---------------------------------------------------------------------------------------------
 // Why a new file cannot be published now, in the owner's words, or '' when it can.
-function publishBlock() {
+function publishBlock({ checkFiles = true } = {}) {
   const { mode } = S.limits;
   const hosted = S.cfg && S.cfg.hosted;
   if (mode === 'closed') return (hosted ? 'Your Dropkiln is closed' : 'This server is closed') + ', so nothing new can be published.';
   if (mode === 'no_uploads') return 'Uploads are paused, so nothing new can be published.';
   const room = usageData && usageData.limits;
   const state = roomState(room);
-  if (state.files === 'full') return 'You have reached your limit of ' + plural(room.limitFiles, 'file') + '. Move one to Trash first.';
+  if (checkFiles && state.files === 'full') return 'You have reached your limit of ' + plural(room.limitFiles, 'file') + '. Move one to Trash first.';
   if (state.storage === 'full') return 'Your storage is full. Make room in Settings first.';
   return '';
 }
