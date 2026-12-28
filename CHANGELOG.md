@@ -5,6 +5,8 @@
 ### Changed
 
 - The dashboard draws the sharing summary once when a batch finishes, so large uploads block the tab for less time. A previous batch can no longer replace the new batch’s copy buttons or links while the library refreshes.
+- Sorting a large library by title is faster in List and Cards.
+- Repeat visits to large public Markdown pages load faster when the server still has the compressed page in memory.
 - HTML review links can load faster on slow connections. The server can compress pinned HTML pages of 1 KiB or more when the browser accepts gzip.
 - When your library reaches its file limit during a batch upload, the dashboard stops sending new files. You can still update existing files and retry the rest after making room.
 - Large Markdown files publish faster and use less memory when the server can take the title from a short heading on the first line.
@@ -21,6 +23,8 @@
 - **Large libraries open faster.** The library, Trash, folders and first steps read a file's record again only when it changed, also when another server or process changed it. A refresh with nothing new is answered before the list is built. On S3 this needs a store whose listing and reads send the same strong ETag for a record. A store that sends none, or weak ones, reads every record on each list, as before.
 - Repeat visits to large HTML pages in the viewer load faster on local, git and S3 storage. The server can confirm that the browser has the current page without reading the whole file again.
 - Publishing several JSX or TSX revisions in a row is faster. The server reuses the React compiler for up to 200 pages and stops it after 30 seconds of inactivity. A new JSX or TSX publish whose syntax tree is nested more than 256 levels deep, parentheses included, returns a `react_compiler_limit` error, whatever pages the compiler handled before. Real pages stay far below that. Pages already stored, and their pins, open as before.
+- Switching between projects is faster when the sidebar lists thousands of projects.
+- In Chromium, **New file** opens faster when you paste or resume a draft with thousands of lines and no notifications are showing.
 
 ### Fixed
 
