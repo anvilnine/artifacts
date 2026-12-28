@@ -914,7 +914,9 @@ async function publishSpec(spec, onProgress, single) {
     // Two files of one run that have one name are both new.
     if (spec.choice !== 'copy' && !PUBLISHED_NOW.has(slug)) {
       // A source alone cannot tell us that a file was renamed, retitled or changed to another type.
-      const fromList = known && RUN.namesLoaded && !single && !spec.choice && !spec.sent && !spec.update;
+      // Only the list refused this name. The server never saw it, so a failed list read leaves it worth a try.
+      const listOnly = known && !single && !spec.choice && !spec.sent && !spec.update;
+      const fromList = listOnly && RUN.namesLoaded;
       let same = null;
       if (fromList && known.updatedAt && known.type === spec.type && spec.type !== 'redirect' && !APP_TYPES.has(spec.type)) {
         const [live, match] = await Promise.all([
@@ -930,7 +932,7 @@ async function publishSpec(spec, onProgress, single) {
       }
       const there = bySlug(slug);
       // The address is free now. With no local match the next try sends the original name to the server.
-      if (!there && fromList) return publishSpec(spec, onProgress, single);
+      if (!there && listOnly) return publishSpec(spec, onProgress, single);
       if (there && canFollow(spec, there)) {
         const chosen = spec.update?.slug === slug;
         if (!chosen && (same ?? await sameContent(spec, there))) return { ok: false, status: 409, conflict: { slug, same: true }, data: { code: 'name_taken' } };

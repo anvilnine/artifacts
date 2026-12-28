@@ -60,6 +60,35 @@ test('a batch rechecks names added or deleted in another tab', async () => {
   assert.equal(spec.seen, 'after');
 });
 
+// A failed list read once made the next file skip its freed address and publish under a random name.
+test('a batch tries a freed name after a failed list read', async () => {
+  const live = new Map(['first', 'second', 'retitled', 'freed'].map((slug) => [slug, { slug, type: 'md', updatedAt: 'before' }]));
+  let list = new Map(live), offline = false;
+  const sent = [];
+  const sendSpec = async (_, slug) => {
+    sent.push(slug);
+    return live.has(slug) ? { ok: false, status: 409, data: { code: 'name_taken' } } : { ok: true, data: { slug } };
+  };
+  const loadData = async () => { if (offline) return false; list = new Map(live); return true; };
+  const publishSpec = publisher({
+    bySlug: (slug) => list.get(slug), sendSpec, loadData, renderAll() {}, canFollow: () => true, sentLinks: () => 0,
+    api: async (_, url) => ({ ok: live.has(url.split('/')[3]), data: live.get(url.split('/')[3]) }),
+    csrfHeader: () => ({}), isBinary: () => false, contentOf: (spec) => spec.content,
+    fetch: async (url) => live.has(url.split('/')[3]) ? new Response('old') : new Response(null, { status: 404 }),
+    document: { body: { dataset: { state: 'app' } } },
+  });
+  const drop = (slug) => publishSpec({ slug, type: 'md', content: 'edited', autoSlug: true }, null, false);
+  assert.equal((await drop('first')).conflict.slug, 'first');
+  // After the first question another tab deletes "freed" and retitles "retitled".
+  live.delete('freed');
+  live.set('retitled', { slug: 'retitled', type: 'md', updatedAt: 'after' });
+  offline = true;
+  assert.equal((await drop('retitled')).status, 0);
+  offline = false;
+  assert.equal((await drop('freed')).data.slug, 'freed');
+  assert.deepEqual(sent, ['freed']);
+});
+
 // The noter of server errors once dropped the sixth argument, the upload's id, and every retry made a second file.
 test('the noter of server errors hands an upload every argument', async () => {
   const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
