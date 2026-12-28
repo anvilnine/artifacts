@@ -1324,7 +1324,7 @@ async function storeZipArtifact(buffer, finalSlug, input, replace, { handsOut = 
   await limits.write({ bytes: meta.bytes, files: files.length + (existing ? 0 : 1), record, isNew: !existing }, () => (address ? address.take(store) : store()));
   if (stalePreview) await dropPreviewObject(finalSlug, stalePreview);
   queueAutoPreview(finalSlug, meta);
-  return { slug: finalSlug, url: tokenedUrl(meta, ttlMs), files: files.length, visibility: meta.visibility || 'public', ...hiddenState(meta) };
+  return { slug: finalSlug, url: tokenedUrl(meta, ttlMs), files: files.length, visibility: meta.visibility || 'public', updatedAt: meta.updatedAt, ...hiddenState(meta) };
 }
 
 // ---------------------------------------------------------------------------
@@ -1481,6 +1481,7 @@ async function storeAppArtifact(buffer, finalSlug, type, app, input, { replace, 
     url: tokenedUrl(meta, ttlMs),
     type,
     visibility: meta.visibility || 'public',
+    updatedAt: meta.updatedAt,
     ...hiddenState(meta),
     app: appAnswer(app),
     ...(installCheck && { installCheck }),
@@ -2815,20 +2816,20 @@ async function firstAnswer(slug, mark, ttl, { anywhere = false } = {}) {
   // link is said.
   if (state === 'newer') return { slug, url, visibility, ...hiddenState(meta), newer: true };
   const { revision, note, warnings, loads, installCheck, version, previous } = meta.upload;
-  if (meta.type === 'zip') return { slug, url, files: meta.files, visibility, ...hiddenState(meta) };
+  const current = { slug, url, visibility, updatedAt: meta.updatedAt, ...hiddenState(meta) };
+  if (meta.type === 'zip') return { ...current, files: meta.files };
   if (isAppType(meta.type)) {
-    return { slug, url, type: meta.type, visibility, ...hiddenState(meta), app: appAnswer(meta.app || {}), ...(installCheck && { installCheck }) };
+    return { ...current, type: meta.type, app: appAnswer(meta.app || {}), ...(installCheck && { installCheck }) };
   }
   const problem = contentProblem(meta);
   return {
-    slug, url, visibility, ...hiddenState(meta),
+    ...current,
     ...(meta.target !== undefined && { target: meta.target }),
     ...(note && { note }),
     ...(warnings && { warnings }),
     ...(problem && { shows: false, problem }),
     ...(loads && { loads }),
     ...(revision && { revision }),
-    updatedAt: meta.updatedAt,
     ...(version && { previousUpdatedAt: previous }),
   };
 }

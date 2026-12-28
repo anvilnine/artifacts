@@ -299,6 +299,22 @@ test('returning to the tab can confirm new access while the next upload is still
   }
 });
 
+test('a delayed upload reply and a background list keep the newer access in either order', async () => {
+  for (const replyFirst of [true, false]) {
+    const jobs = [{ spec: { type: 'zip' } }, { state: 'err', spec: {} }];
+    const t = delayedList(jobs);
+    const reply = () => t.arrived(jobs[0], { data: { slug: 'a', visibility: 'private', url: 'a?k=key', updatedAt: '2026-01-02T12:00:00Z' } });
+    if (replyFirst) reply();
+    t.S.reply = [{ slug: 'a', visibility: 'password', updatedAt: '2026-01-03T12:00:00Z' }];
+    await t.lookAgain(true);
+    if (!replyFirst) reply();
+    t.S.failed = true;
+    t.release();
+    await t.finishRun();
+    assert.deepEqual(t.rows[0], ['password', 'a']);
+  }
+});
+
 test('a local access change can be newer than a cached response or a completed replacement', async () => {
   for (const newer of [true, false]) {
     const jobs = [{ spec: {} }, { state: 'err', spec: {} }];

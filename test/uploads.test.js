@@ -79,6 +79,7 @@ for (const [name, make] of Object.entries(STORES)) {
       const first = await put(server, id, request);
       assert.equal(first.status, 200, `${kind}: ${first.error}`);
       const at = await contentAt(server, slug);
+      assert.equal(first.updatedAt, at, `${kind} version timestamp`);
       // The revision in the request is the old one by now.
       assert.deepEqual(bare(await put(server, id, request)), bare(first), `${kind} again`);
       assert.deepEqual(bare(await lookVersion(server, id, slug)), bare(first), `${kind} looked up`);
@@ -207,6 +208,7 @@ describe('uploads that are tried again', { concurrency: 4 }, () => {
         assert.deepEqual(await look(server, id, slug), { state: 'absent' });
         const first = await send(server, id, request);
         assert.equal(first.status, 201, `${kind}: ${first.error}`);
+        assert.equal(first.updatedAt, await contentAt(server, first.slug), `${kind} upload timestamp`);
         if (slug) assert.equal(first.slug, slug);
         const again = await send(server, id, request);
         assert.deepEqual(bare(again), bare(first), `${kind} again`);

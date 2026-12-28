@@ -17,10 +17,10 @@ Both hold the address from `BASE_URL`, the accepted formats (`ALLOWED_TYPES`) an
 
 ```
 POST   /api/artifacts        {ttl?, content, type: html|jsx|tsx|md|bpmn|pdf|image|redirect, slug?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → 201 {slug, url, visibility, revision}   [publish]
-POST   /api/artifacts/zip    raw zip body (?ttl=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=) → 201 {slug, url, files, visibility}   [publish]
-POST   /api/artifacts/app    raw .apk/.aab/.ipa/.dmg/.pkg/.msix/.deb body (?ttl=&type=&slug=&filename=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&releaseNotes=) → 201 {slug, url, type, visibility, app, installCheck?}   [publish]
-PUT    /api/artifacts/:slug/zip  raw zip body (?ttl=&filename=) → 200 {slug, url, files, visibility}   [publish]
-PUT    /api/artifacts/:slug/app  raw build body, same query fields except slug: swaps the build, keeps the link → {slug, url, type, visibility, app, installCheck?}   [publish]
+POST   /api/artifacts/zip    raw zip body (?ttl=&slug=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=) → 201 {slug, url, files, visibility, updatedAt}   [publish]
+POST   /api/artifacts/app    raw .apk/.aab/.ipa/.dmg/.pkg/.msix/.deb body (?ttl=&type=&slug=&filename=&title=&description=&ogImage=&tags=&project=&expiresAt=&visibility=&releaseNotes=) → 201 {slug, url, type, visibility, updatedAt, app, installCheck?}   [publish]
+PUT    /api/artifacts/:slug/zip  raw zip body (?ttl=&filename=) → 200 {slug, url, files, visibility, updatedAt}   [publish]
+PUT    /api/artifacts/:slug/app  raw build body, same query fields except slug: swaps the build, keeps the link → {slug, url, type, visibility, updatedAt, app, installCheck?}   [publish]
 POST   /api/artifacts/app/installable, PUT /api/artifacts/:slug/app/installable  the same, but an IPA or AAB that cannot install is a 422 and stores nothing   [publish]
 PUT    /api/artifacts/:slug  {content, type, expectedRevision?, title?, description?, ogImage?, tags?, project?, expiresAt?, frame?, pdf?, visibility?, password?} → {slug, url, visibility, revision, updatedAt, previousUpdatedAt}   [publish]
 PATCH  /api/artifacts/:slug  {slug?, title?, disabled?, expiresAt?, description?, ogImage?, tags?, project?, frame?, pdf?, alt?, releaseNotes?, visibility?, password?, rotateToken?, undo?, ttl?} → {slug, url, visibility, updatedAt, previousUpdatedAt, note?, linksRestored?}   [publish]
