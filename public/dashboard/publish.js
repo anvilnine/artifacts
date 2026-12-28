@@ -832,7 +832,7 @@ async function replaceInstead(spec, slug, onProgress) {
     if (Object.keys(rest).length) {
       const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), rest);
       if (!p.ok) r.warn = 'Updated, but what you set could not be saved (' + errText(p) + '). Set it on the file’s page.';
-      else if (rest.visibility) Object.assign(r.data, { visibility: p.data.visibility, url: p.data.url });
+      else if (rest.visibility) Object.assign(r.data, { visibility: p.data.visibility, url: p.data.url, updatedAt: p.data.updatedAt });
     }
     if (spec.kind === 'app') await sendNotes(r, slug, f.releaseNotes);
   };

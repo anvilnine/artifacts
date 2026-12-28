@@ -423,6 +423,7 @@ function settleDraft(id) {
 function arrived(job, r, lastRequest = listRequest) {
   PUBLISHED_NOW.add(r.data.slug);
   job.listAtUpload = lastRequest;
+  job.updatedAt = r.data.updatedAt;
   const blank = job.spec.type === 'html' && looksBlank(job.spec.content) ? BLANK_SAYS : '';
   Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, visibility: r.data.visibility, replaced: r.replaced, warn: r.warn, note: [job.spec.said, r.data.note, blank].filter(Boolean).join(' '), problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
   // Keep the file for the preview, but release its decoded text after a successful upload.
@@ -649,9 +650,10 @@ async function finishRun() {
   for (const job of done) {
     if (job.filled) continue;
     job.filled = true;
-    // A read started after this upload can confirm new access even if a later retry lost its reply.
-    const live = bySlug(job.slug);
-    const confirmed = appliedRequest > job.listAtUpload;
+    // A local edit can be newer than the upload. A cached background list can be older.
+    const live = bySlug(job.slug) || FRESH.waiting.get(job.slug);
+    const uploaded = ts(job.updatedAt), listed = ts(live?.updatedAt);
+    const confirmed = uploaded && listed && uploaded !== listed ? listed > uploaded : FRESH.rowsRequest > job.listAtUpload;
     const a = live && (confirmed || live.visibility === job.visibility) ? live : {
       slug: job.slug, type: job.spec.type, title: live?.title || job.spec.fields?.title,
       visibility: job.visibility || job.spec.fields?.visibility,

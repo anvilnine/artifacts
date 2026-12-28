@@ -151,7 +151,7 @@ const finishScript = /async function finishRun\([^]*?\n\}\n/.exec(startScript)[0
 // Hold the last HTTP response so the older list has not touched the cache yet.
 function delayedList(jobs) {
   const RUN = { jobs, revision: 0, landing: [] };
-  const S = { user: 'one', loaded: true, items: [], pendingDeletes: new Set(), rank: new Map(), rankSeq: 0, sel: new Set() };
+  const S = { user: 'one', loaded: true, cfg: {}, items: [], pendingDeletes: new Set(), rank: new Map(), rankSeq: 0, sel: new Set() };
   const held = Promise.withResolvers(), started = Promise.withResolvers();
   const rows = [], titles = [];
   let reads = 0, cards = [];
@@ -159,6 +159,11 @@ function delayedList(jobs) {
     RUN, S, document: { body: { dataset: { state: 'app' } } },
     PUBLISHED_NOW: new Set(), settleDraft() {},
     FRESH: { waiting: new Map() }, deriveProjects() {}, offline() {}, toast() {},
+    changeQueue: null, csrfHeader: () => ({}), fetch: async () => Response.json(S.reply), ts: Date.parse,
+    mergeRows(rows) {
+      if (S.holdArrivals) helpers.FRESH.waiting = new Map(rows.map((a) => [a.slug, a]));
+      else S.items = rows;
+    },
     bySlug: (slug) => S.items.find((a) => a.slug === slug),
     takeRegistry(data) { S.registry = data; },
     async api(_, path) {
@@ -184,9 +189,12 @@ function delayedList(jobs) {
   const look = /async function lookForUpload\([^]*?\n\}\n/.exec(publish)[0];
   const share = /function shareUrlFor\([^]*?\n\}\n/.exec(startScript)[0];
   const arrival = /function arrived\([^]*?\n\}\n/.exec(startScript)[0];
-  const { finishRun, loadData, checkUpload, shareUrlFor, arrived, tag } = new Function(...Object.keys(helpers),
-    [loadScript, finishScript, check, look, share, arrival, 'return { finishRun, loadData, checkUpload, shareUrlFor, arrived, tag: () => lastList?.tag };'].join('\n'))(...Object.values(helpers));
-  return { RUN, S, body: helpers.document.body, rows, titles, finishRun, loadData, checkUpload, arrived, tag, started: started.promise,
+  const background = /async function lookAgain\([^]*?\n\}\n/.exec(libraryScript)[0];
+  const actions = new Function(...Object.keys(helpers),
+    [loadScript, finishScript, check, look, share, arrival, background,
+      'return { finishRun, loadData, lookAgain, checkUpload, shareUrlFor, arrived, tag: () => lastList?.tag };'].join('\n'))(...Object.values(helpers));
+  const { shareUrlFor } = actions;
+  return { RUN, S, body: helpers.document.body, rows, titles, ...actions, started: started.promise,
     cards: () => cards, reads: () => reads, release: () => held.resolve({ ok: true, data: [{ slug: 'old' }] }) };
 }
 
@@ -272,6 +280,37 @@ test('a failed refresh keeps access confirmed after each upload, including chang
     await t.finishRun();
     assert.deepEqual(t.rows, [[after, 'a'], ['private', 'b?k=new']]);
     assert.equal(jobs[0].result, t.S.items[0]);
+  }
+});
+
+test('returning to the tab can confirm new access while the next upload is still running', async () => {
+  for (const when of ['after', 'waiting to appear', 'before']) {
+    const jobs = [{ spec: {} }, { state: 'err', spec: {} }];
+    const t = delayedList(jobs);
+    t.S.reply = [{ slug: 'a', visibility: 'password' }];
+    t.S.holdArrivals = when === 'waiting to appear';
+    const earlier = when === 'before' && t.lookAgain(true);
+    t.arrived(jobs[0], { data: { slug: 'a', visibility: 'private', url: 'a?k=key' } });
+    await (earlier || t.lookAgain(true));
+    t.S.failed = true;
+    t.release();
+    await t.finishRun();
+    assert.deepEqual(t.rows[0], earlier ? ['private', 'a?k=key'] : ['password', 'a'], when);
+  }
+});
+
+test('a local access change can be newer than a cached response or a completed replacement', async () => {
+  for (const newer of [true, false]) {
+    const jobs = [{ spec: {} }, { state: 'err', spec: {} }];
+    const t = delayedList(jobs);
+    t.arrived(jobs[0], { replaced: true, data: { slug: 'a', visibility: 'private', url: 'a?k=key', updatedAt: '2026-01-02T12:00:00Z' } });
+    const row = { slug: 'a', visibility: 'password', updatedAt: newer ? '2026-01-03T12:00:00Z' : '2026-01-01T12:00:00Z' };
+    if (newer) t.S.items = [row];
+    else { t.S.reply = [row]; await t.lookAgain(true); }
+    t.S.failed = true;
+    t.release();
+    await t.finishRun();
+    assert.deepEqual(t.rows[0], newer ? ['password', 'a'] : ['private', 'a?k=key']);
   }
 });
 
@@ -372,7 +411,7 @@ for (const first of ['retry', 'original']) {
     let second;
     const helpers = {
       RUN: { jobs, revision: 0, landing: [] }, document: { body: { dataset: { state: 'app' } } },
-      S: { rank: new Map(), rankSeq: 0 }, listRequest: 0, appliedRequest: 0,
+      S: { rank: new Map(), rankSeq: 0 }, listRequest: 0, appliedRequest: 0, FRESH: { waiting: new Map() }, ts: Date.parse,
       loadData: () => refreshes.shift().promise, renderAll() {},
       $: () => ({ open: true, focus() {} }), guard: () => () => false, publishBlock() {},
       bySlug: (slug) => ({ slug }), shareUrlFor: (_, url) => url,

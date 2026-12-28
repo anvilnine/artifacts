@@ -317,6 +317,7 @@ async function loadData(quiet, stillCurrent) {
     return false;
   }
   appliedRequest = request;
+  FRESH.rowsRequest = request;
   lastList = list.status === 304 ? sent : list.tag ? { user, tag: list.tag, text: list.text } : null;
   // Only the sidebar asks: without an answer, Trash stays in view rather than hiding files.
   S.trashCount = trash.ok && Array.isArray(trash.data) ? trash.data.length : 1;
@@ -1560,7 +1561,7 @@ async function lookAgain(asked) {
   if (!S.cfg) loadConfig().then(() => { if (S.cfg) renderAll(); });
   if (!asked && (Date.now() - FRESH.at < 5000 || changeQueue || qs('dialog[open]') || !$('menu').hidden || qs('.inline-title'))) return;
   FRESH.busy = true;
-  const generation = listGeneration;
+  const generation = listGeneration, request = ++listRequest;
   let res = null, rows = null, registry = null;
   try {
     // 'no-cache' asks every time; an unchanged list costs a 304. X-Refresh lets the server answer every
@@ -1584,6 +1585,8 @@ async function lookAgain(asked) {
   offline('');
   // Something the person did meanwhile is newer than this answer.
   if (changeQueue) return;
+  // A focus refresh confirms access too, but does not replace a full read of projects and Trash.
+  FRESH.rowsRequest = request;
   if (Array.isArray(registry)) takeRegistry(registry);
   mergeRows(rows);
 }
