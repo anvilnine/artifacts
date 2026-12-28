@@ -133,3 +133,13 @@ test('a click never makes a waiting preview render later', async () => {
   await Promise.all([busy, ...jobs]);
   assert.deepEqual(calls, ['D', 'A', 'E', 'B', 'F', 'C']);
 });
+
+test('an update keeps its background turn even if the file was clicked first', async () => {
+  const q = createSerialQueue();
+  const calls = [];
+  const add = (key, requested = false) => q.push(key, () => calls.push(key), { requested });
+  const clicks = ['D', 'E', 'F', 'A'].map(key => add(key, true));
+  assert.equal(add('A'), clicks[3]);
+  await Promise.all([...clicks, add('B'), add('C')]);
+  assert.deepEqual(calls, ['D', 'A', 'E', 'B', 'F', 'C']);
+});
