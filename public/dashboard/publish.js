@@ -741,7 +741,7 @@ function zipList(buffer) {
   return JSON.stringify(kept.map(([name, ...rest]) => [name.slice(cut), ...rest]).sort());
 }
 const sameBytes = (x, y) => { const a = new Uint8Array(x), b = new Uint8Array(y); return a.length === b.length && a.every((v, i) => v === b[i]); };
-// Whether the live file holds what this upload would send. Not knowing counts as different.
+// A failed source read leaves the name in doubt. Another tab may have deleted the file.
 async function sameContent(spec, a) {
   if (a.type !== spec.type) return false;
   try {
@@ -754,12 +754,12 @@ async function sameContent(spec, a) {
       }
     }
     const res = await fetch('/api/artifacts/' + encodeURIComponent(a.slug) + '/source', { headers: csrfHeader(), credentials: 'same-origin' });
-    if (!res.ok) return false;
+    if (!res.ok) return null;
     if (a.type === 'zip') { const list = zipList(await spec.file.arrayBuffer()); return !!list && zipList(await res.arrayBuffer()) === list; }
     if (isBinary(a.type) || APP_TYPES.has(a.type)) return sameBytes(await res.arrayBuffer(), await spec.file.arrayBuffer());
     return (await res.text()) === (await contentOf(spec));
   } catch {
-    return false;
+    return null;
   }
 }
 // A file of one kind cannot be the next version of another: a site, an app build, or a single page.
@@ -906,19 +906,28 @@ async function publishSpec(spec, onProgress, single) {
   // The address of the last try is asked again, so the server can tell that it is the same upload.
   let slug = spec.sent ? spec.sent.slug : spec.slug;
   // A name already on the desk is known here, so ask before sending rather than after a 409.
-  const taken = spec.autoSlug && (!!bySlug(slug) || PUBLISHED_NOW.has(slug));
+  const known = spec.autoSlug && bySlug(slug);
+  const taken = known || (spec.autoSlug && PUBLISHED_NOW.has(slug));
   let r = taken ? { ok: false, status: 409, data: { code: 'name_taken' } } : await sendSpec(spec, slug, onProgress);
   // Another name helps only when the name is the trouble.
   if (r.data.code === 'name_taken' && spec.autoSlug) {
     // Two files of one run that have one name are both new.
     if (spec.choice !== 'copy' && !PUBLISHED_NOW.has(slug)) {
-      // The list on screen can be old: another tab, a tool or an agent may have made the file.
-      if (!await loadData(true)) return { ok: false, status: document.body.dataset.state === 'app' ? 0 : 401, data: {} };
-      renderAll(); // the list was read anew, and its new files belong on the page
+      // Reuse this run's list only when comparing the source confirms the file still exists.
+      // App builds and redirects can compare against the list alone. A server conflict needs a fresh list too.
+      const reuse = known && RUN.namesLoaded && !single && !spec.choice && !spec.sent && !spec.update
+        && known.type === spec.type && spec.type !== 'redirect' && !APP_TYPES.has(spec.type);
+      let same = reuse ? await sameContent(spec, known) : null;
+      if (same == null || bySlug(slug) !== known) {
+        same = null;
+        RUN.namesLoaded = await loadData(true);
+        if (!RUN.namesLoaded) return { ok: false, status: document.body.dataset.state === 'app' ? 0 : 401, data: {} };
+        renderAll();
+      }
       const there = bySlug(slug);
       if (there && canFollow(spec, there)) {
         const chosen = spec.update?.slug === slug;
-        if (!chosen && await sameContent(spec, there)) return { ok: false, status: 409, conflict: { slug, same: true }, data: { code: 'name_taken' } };
+        if (!chosen && (same ?? await sameContent(spec, there))) return { ok: false, status: 409, conflict: { slug, same: true }, data: { code: 'name_taken' } };
         // Many at once: this one waits in the list, and the others go on.
         if (!chosen && !single && spec.choice !== 'update') {
           spec.seen = there.contentUpdatedAt;

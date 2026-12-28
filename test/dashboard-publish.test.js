@@ -3,13 +3,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
+const publish = await readFile(new URL('../public/dashboard/publish.js', import.meta.url), 'utf8');
+function publisher(globals) {
+  const code = /async function publishSpec\([^]*?\n\}\n/.exec(publish)[0];
+  const compare = /async function sameContent\([^]*?\n\}\n/.exec(publish)[0];
+  return new Function('RUN', 'PUBLISHED_NOW', 'APP_TYPES', ...Object.keys(globals),
+    `${compare}\n${code}; return publishSpec;`)({}, new Set(), new Set(), ...Object.values(globals));
+}
+
 test('an upload is sent again under another name only when its name is taken', async () => {
-  const script = await readFile(new URL('../public/dashboard/publish.js', import.meta.url), 'utf8');
-  const code = /async function publishSpec\([^]*?\n\}\n/.exec(script)[0];
   async function slugsSent(refusal) {
     const sent = [];
     const sendSpec = async (spec, slug) => (sent.push(slug), sent.length > 1 ? { ok: true, status: 201, data: {} } : { ok: false, status: 409, data: refusal });
-    const publishSpec = new Function('sendSpec', 'bySlug', 'PUBLISHED_NOW', 'replaceInstead', 'loadData', 'renderAll', `${code}; return publishSpec;`)(sendSpec, () => undefined, new Set(), assert.fail, async () => true, () => {});
+    const publishSpec = publisher({ sendSpec, bySlug: () => undefined, replaceInstead: assert.fail, loadData: async () => true, renderAll() {} });
     await publishSpec({ slug: 'plan', autoSlug: true });
     return sent;
   }
@@ -19,6 +25,33 @@ test('an upload is sent again under another name only when its name is taken', a
   const [first, second, ...more] = await slugsSent({ code: 'name_taken' });
   assert.deepEqual([first, more], ['plan', []]);
   assert.match(second, /^plan-[a-z0-9]+$/);
+});
+
+// A stale list can silently publish a copy or ask to update a file that was deleted.
+test('a batch rechecks names added or deleted in another tab', async () => {
+  const live = new Map(['first', 'second', 'gone'].map((slug) => [slug, { slug, type: 'md' }]));
+  let list = new Map(live), reads = 0;
+  const sent = [];
+  const sendSpec = async (_, slug) => {
+    sent.push(slug);
+    return live.has(slug) ? { ok: false, status: 409, data: { code: 'name_taken' } } : { ok: true, data: { slug } };
+  };
+  const loadData = async () => { reads++; list = new Map(live); return true; };
+  const publishSpec = publisher({
+    bySlug: (slug) => list.get(slug), sendSpec, loadData, renderAll() {}, canFollow: () => true, sentLinks: () => 0,
+    csrfHeader: () => ({}), isBinary: () => false, contentOf: (spec) => spec.content,
+    fetch: async (url) => live.has(url.split('/')[3]) ? new Response('old') : new Response(null, { status: 404 }),
+  });
+  const drop = (slug) => publishSpec({ slug, type: 'md', content: 'edited', autoSlug: true }, null, false);
+  for (const slug of ['first', 'second']) assert.equal((await drop(slug)).conflict.slug, slug);
+  assert.equal(reads, 1);
+  live.set('late', { slug: 'late', type: 'md' });
+  assert.equal((await drop('late')).conflict.slug, 'late');
+  assert.deepEqual(sent, ['late']);
+  assert.equal(reads, 2);
+  live.delete('gone');
+  assert.match((await drop('gone')).data.slug, /^gone-[a-z0-9]+$/);
+  assert.equal(reads, 3);
 });
 
 // The noter of server errors once dropped the sixth argument, the upload's id, and every retry made a second file.

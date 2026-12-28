@@ -330,6 +330,7 @@ async function sendJob(job) {
 }
 async function drainRun(fromForm) {
   RUN.busy = true;
+  RUN.namesLoaded = false;
   // A refusal covers only the jobs already queued when it arrived.
   let checkThrough = 0, full = false;
   for (let i = 0; i < RUN.jobs.length; i++) {
