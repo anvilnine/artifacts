@@ -196,7 +196,7 @@ function route(initial) {
   if (r.name === 'trash' && document.body.dataset.state === 'app') loadTrash();
   if (r.name === 'file' && bySlug(r.slug)) remember(r.slug);
   closeMenu(true);
-  renderAll();
+  renderAll(r.name === 'project' ? r.path : null);
   const navName = isDesk(r) || r.name === 'file' ? 'library' : r.name;
   // In the rail, Library is lit only for the whole library (a project lights its tree row); on
   // the bottom nav, where there is no tree, Library stays lit anywhere on the desk.
@@ -251,9 +251,9 @@ addEventListener('beforeunload', (e) => {
   if (unsavedHere() || brandDirty()) { e.preventDefault(); e.returnValue = ''; }
 });
 
-function renderAll() {
+function renderAll(projectDestination) {
   if (document.body.dataset.state !== 'app') return;
-  renderTree();
+  renderTree(projectDestination);
   syncViews();
   $('nLib').textContent = S.loaded && S.items.length ? S.items.length : '';
   const r = S.route;
@@ -312,13 +312,30 @@ function treeBranch(parent) {
       </div>${kids.length && open ? `<ul>${treeBranch(p)}</ul>` : ''}</li>`;
   }).join('');
 }
-function renderTree() {
+// deriveProjects and takeRegistry replace these collections when counts, order or sharing change.
+let treeProjects, treeShared;
+function renderTree(projectDestination) {
+  const tree = $('tree');
+  if (projectDestination && S.loaded && treeProjects === S.projects && treeShared === S.shared) {
+    const link = qs(`a[data-drop="${CSS.escape(projectDestination)}"]`, tree);
+    const toggle = link?.previousElementSibling;
+    // A hidden destination or a closed branch needs the newly expanded rows.
+    if (toggle?.matches('.leaf, [aria-expanded="true"]') && !qs('.dragging, .drop-on', tree)) {
+      qs('[aria-current]', tree)?.removeAttribute('aria-current');
+      link.setAttribute('aria-current', 'page');
+      toggle.setAttribute('aria-expanded', 'true');
+      toggle.setAttribute('aria-label', 'Collapse ' + leafOf(projectDestination));
+      return;
+    }
+  }
   let html = treeBranch('');
   if (!S.loaded) html = S.loadError ? '' : '<li aria-hidden="true"><span class="skel-line"></span><span class="skel-line"></span><span class="skel-line"></span></li>';
   else if (!S.projects.size) html = `<li class="tree-empty">No projects yet.</li>`;
-  const focused = $('tree').contains(document.activeElement) && document.activeElement.hash;
-  $('tree').innerHTML = html;
-  if (focused) qsa('a', $('tree')).find(a => a.hash === focused)?.focus({ preventScroll: true });
+  const focused = tree.contains(document.activeElement) && document.activeElement.hash;
+  tree.innerHTML = html;
+  treeProjects = S.loaded ? S.projects : null;
+  treeShared = S.shared;
+  if (focused) qsa('a', tree).find(a => a.hash === focused)?.focus({ preventScroll: true });
 }
 $('tree').addEventListener('click', (e) => {
   const t = e.target.closest('[data-tog]');
