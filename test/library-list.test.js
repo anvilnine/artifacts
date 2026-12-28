@@ -109,6 +109,28 @@ test('a dashboard refresh shares a list, but never across a write of this server
   await before;
 });
 
+test('a refresh measures the age of running and finished lists from the start', async (t) => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const held = Promise.withResolvers();
+  let reads = 0;
+  const library = createLibraryReader({ listMetas: async () => ++reads === 1 ? held.promise : [] });
+  const refresh = () => library.records(0, { refresh: true });
+
+  const slow = refresh();
+  now = 1100;
+  held.resolve([]);
+  const rows = await slow;
+  now = 4900;
+  assert.equal(await refresh(), rows);
+  now = 5000;
+  const running = refresh();
+  now += 5000;
+  const later = refresh();
+  assert.notEqual(await running, rows);
+  assert.notEqual(await later, await running);
+});
+
 test('a record read while its folder was swapped is not kept under the real one\'s fingerprint', async (t) => {
   const root = await tmpDir('artifacts-library-');
   const store = await createAt(root, { settleMs: 0 });

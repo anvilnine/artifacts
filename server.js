@@ -5364,12 +5364,14 @@ app.post('/api/artifacts/:slug/duplicate', requireAuth('publish'), async (req, r
 // tag is only ever compared with one for the same view. See storage/library.js for the version.
 const listTags = new Map();
 const LIST_TAGS = 64;
-// The built answer of each view for its newest version: the JSON bytes, a tag per encoding and the
-// gzipped bytes, made once for every dashboard that asks for that version. A request that comes while
-// it is being built waits for the same build. Searches (q=) are not kept, so typing in the palette
-// cannot push out the main view. Capped by the bytes held, the view used longest ago going first.
+// Share the JSON, tags and gzip for each view and version, including builds in progress.
+// Skip searches and evict filtered views first to keep the main dashboard list hot.
+// Count the key and allow 2 KiB per entry for promises, tags and other metadata.
+// The entry cap also bounds the number of views when most results are empty.
 const listAnswers = new Map();
+const LIST_ANSWERS = 64;
 const LIST_ANSWER_BYTES = 32 * 1024 * 1024;
+const LIST_ANSWER_COST = 2048;
 let listAnswerBytes = 0;
 
 function dropListAnswer(view) {
@@ -5383,9 +5385,11 @@ function holdListAnswer(view, answer, size) {
   if (listAnswers.get(view) !== answer) return;
   answer.bytes += size;
   listAnswerBytes += size;
-  for (const [old] of listAnswers) {
-    if (listAnswerBytes <= LIST_ANSWER_BYTES) break;
-    dropListAnswer(old);
+  for (const plain of [false, true]) {
+    for (const [old, kept] of listAnswers) {
+      if (listAnswerBytes <= LIST_ANSWER_BYTES && listAnswers.size <= LIST_ANSWERS) return;
+      if (kept.plain === plain) dropListAnswer(old);
+    }
   }
 }
 
@@ -5398,10 +5402,11 @@ function listAnswer(view, version, opts, rows) {
     return known;
   }
   const built = listArtifacts(opts, rows).then(({ items, more }) => ({ more, body: Buffer.from(JSON.stringify(items)) }));
-  const answer = { version, bytes: 0, tags: {}, built };
+  const answer = { version, bytes: 0, tags: {}, built, plain: !opts.tag && !opts.project && !opts.limit };
   if (!keep) return answer;
   dropListAnswer(view);
   listAnswers.set(view, answer);
+  holdListAnswer(view, answer, LIST_ANSWER_COST + 2 * view.length);
   built.then(({ body }) => holdListAnswer(view, answer, body.length), () => {
     if (listAnswers.get(view) === answer) dropListAnswer(view);
   });
@@ -5467,6 +5472,9 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
     answer.gzip ??= gzipBytes(body).then((zipped) => {
       holdListAnswer(view, answer, zipped.length);
       return zipped;
+    }, (err) => {
+      answer.gzip = undefined; // the next request tries again
+      throw err;
     });
     const zipped = await answer.gzip;
     res.set('Content-Type', type).set('Content-Encoding', 'gzip').set('Content-Length', String(zipped.length)).end(zipped);
