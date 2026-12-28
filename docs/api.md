@@ -399,6 +399,9 @@ Press **Copy review link** on a file in the dashboard, use the routes below or t
 [MCP tool](mcp.md). The signed link opens a pinned copy that says which day's version it is and until
 when it is open.
 
+For HTML pins, the server can send the inner page with gzip when it is at least 1 KiB.
+The frame around it, including the answer form, stays uncompressed.
+
 A pinned HTML, JSX, TSX or Markdown copy runs apart from the page around it, in a sandbox. It cannot
 reach the server with the reader's cookie, and its `localStorage` and `sessionStorage` last until the page is
 closed. It cannot go full screen or move the window it is in. Links that open a new tab still work.
