@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
 
 import {
-  RENDER_TIMEOUT_MS, chromiumArgs, cleanPreview, isFlatPng, parseAllowHosts, renderWithFallback, sniffImageType,
+  RENDER_TIMEOUT_MS, chromiumArgs, cleanPreview, createSerialQueue, isFlatPng, parseAllowHosts, renderWithFallback, sniffImageType,
 } from '../lib/preview.js';
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
@@ -96,4 +96,25 @@ test('a stuck virtual clock gets one normal capture, other failures stop immedia
     assert.ok(virtualTime);
     throw Object.assign(new Error('viewer timeout'), { code: 'ETIMEDOUT' });
   }), /viewer timeout/);
+});
+
+test('a requested preview jumps the queue, runs once and keeps background renders moving', async () => {
+  const q = createSerialQueue();
+  const calls = [];
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const busy = q.push('busy', async () => { calls.push('busy'); started.resolve(); await release.promise; });
+  await started.promise;
+  const add = (key, requested = false) => q.push(key, async () => { calls.push(key); return key; }, { requested });
+  const a = add('a'), b = add('b'), c = add('c'), again = add('busy');
+  // Repeated clicks must share the waiting job, never start a second render.
+  assert.equal(add('c', true), c);
+  assert.equal(add('c'), c);
+  assert.equal(add('c', true), c);
+  const failed = assert.rejects(q.push('fail', () => { calls.push('fail'); throw new Error('crash'); }, { requested: true }), /crash/);
+  const d = add('d', true);
+  release.resolve();
+  await Promise.all([busy, a, b, c, again, failed, d]);
+  assert.deepEqual(calls, ['busy', 'c', 'a', 'fail', 'b', 'd', 'busy']);
+  assert.equal(await add('end'), 'end');
 });
