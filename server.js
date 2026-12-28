@@ -3683,6 +3683,19 @@ function pinGrant(token, typ, slug, id) {
 }
 const pinCookie = (req, slug, id) => readCookies(req, 'pin').map((value) => pinGrant(value, 'pin-cookie', slug, id)).find(Boolean);
 
+// Only the saved HTML and the fixed shim go through gzip. The frame can contain an answer token.
+function sendPinnedHtml(req, res, text) {
+  const bytes = Buffer.from(withStorageShim(text));
+  const encoding = responseEncoding(req, res, PAGE_TYPE, bytes.length);
+  if (!encoding || req.method === 'HEAD') return res.send(bytes);
+
+  // Keep Express's weak tag over the plain body across both encodings.
+  const tag = app.settings['etag fn'];
+  if (tag) res.set('ETag', tag(bytes));
+  if (req.fresh) return res.status(304).send();
+  return sendBody(req, res, PAGE_TYPE, bytes, encoding);
+}
+
 // _pins cannot be a slug. Keep the viewer on the artifact origin, outside all live gates.
 app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
   try {
@@ -3746,7 +3759,7 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
     switch (pin.type) {
       case 'md': return res.send(withStorageShim(await renderMd(view, source, null, path)));
       case 'bpmn': return res.send(buildBpmnHtml(view, text, null));
-      case 'html': return res.send(withStorageShim(text));
+      case 'html': return sendPinnedHtml(req, res, text);
       case 'jsx':
       case 'tsx': return res.send(withStorageShim(await renderJsx(view, source)));
       default: return notFound(res);
