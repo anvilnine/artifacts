@@ -380,7 +380,11 @@ document.addEventListener('click', async (e) => {
 const SORTS = {
   updated: (a, b) => contentAt(b) - contentAt(a),
   created: (a, b) => ts(b.createdAt) - ts(a.createdAt),
-  title: (a, b) => titleOf(a).localeCompare(titleOf(b), undefined, { sensitivity: 'base', numeric: true }),
+  // Read the browser locale once per sort, in case it changed while the library was open.
+  get title() {
+    const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+    return (a, b) => collator.compare(titleOf(a), titleOf(b));
+  },
   type: (a, b) => a.type.localeCompare(b.type) || contentAt(b) - contentAt(a),
 };
 function resort() {
