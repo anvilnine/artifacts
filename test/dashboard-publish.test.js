@@ -44,11 +44,16 @@ test('a storage that refused says so, in words for whoever can act on it', async
   for (const hosted of [true, false]) assert.equal(said(hosted).actions[0].label, 'Check the library');
 });
 
+// Use the same project tree and drop targets as the dashboard.
+function libraryCode(script) {
+  return /const parentOf = [^]*?function takeFiles\([^]*?\n\}\n/.exec(script)[0];
+}
+
 // The first upload can move or go to Trash while the rest of the batch is still on the way.
 test('finishing a batch keeps newer library changes', async () => {
   const script = await readFile(new URL('../public/dashboard/library.js', import.meta.url), 'utf8');
-  const code = /function currentPublish\([^]*?function takeFiles\([^]*?\n\}\n/.exec(script)[0];
-  const S = { loaded: true, projectsApi: false, pendingDeletes: new Map(), rank: new Map(), rankSeq: 0, sel: new Set() };
+  const code = libraryCode(script);
+  const S = { loaded: true, projectsApi: true, localFolders: new Set(), pendingDeletes: new Map(), rank: new Map(), rankSeq: 0, sel: new Set() };
   const fresh = { version: 0, waiting: new Map() };
   const first = { slug: 'first', updatedAt: '1', project: 'Old' };
   const second = { slug: 'second', updatedAt: '2', project: 'Old' };
@@ -56,8 +61,8 @@ test('finishing a batch keeps newer library changes', async () => {
   const published = (row) => ({ slug: row.slug, row, libraryVersion: fresh.version });
   let files = [first, second];
   const api = async (_, url) => ({ ok: true, data: url === '/api/artifacts' ? files : [] });
-  const { takeFiles, loadData } = new Function('S', 'FRESH', 'api', 'deriveProjects', 'latestStamp',
-    code + 'return { takeFiles, loadData };')(S, fresh, api, () => {}, (row) => row === first ? moved.updatedAt : row.updatedAt);
+  const { takeFiles, loadData } = new Function('S', 'FRESH', 'api', 'latestStamp',
+    code + 'return { takeFiles, loadData };')(S, fresh, api, (row) => row === first ? moved.updatedAt : row.updatedAt);
 
   takeFiles([first]);
   const saved = published(first);
@@ -76,16 +81,16 @@ test('finishing a batch keeps newer library changes', async () => {
 test('a late publish answer leaves a file moved to Trash meanwhile', async () => {
   const source = (name) => readFile(new URL(`../public/dashboard/${name}`, import.meta.url), 'utf8');
   const [library, publish, start] = await Promise.all(['library.js', 'publish.js', 'start.js'].map(source));
-  const code = /function currentPublish\([^]*?function takeFiles\([^]*?\n\}\n/.exec(library)[0]
+  const code = libraryCode(library)
     + /function sending\([^]*?\n\}\n/.exec(publish)[0] + /function arrived\([^]*?\n\}\n/.exec(start)[0];
-  const S = { loaded: true, projectsApi: false, pendingDeletes: new Map(), rank: new Map(), rankSeq: 0, sel: new Set() };
+  const S = { loaded: true, projectsApi: true, localFolders: new Set(), pendingDeletes: new Map(), rank: new Map(), rankSeq: 0, sel: new Set() };
   const fresh = { version: 0, waiting: new Map() };
   const late = { slug: 'late', updatedAt: '1' };
   const other = { slug: 'other', updatedAt: '1' };
   let files = [other];
   const api = async (_, url) => ({ ok: true, data: url === '/api/artifacts' ? files : [] });
-  const { takeFiles, loadData, sending, arrived } = new Function('S', 'FRESH', 'api', 'deriveProjects', 'latestStamp', 'newUploadId', 'PUBLISHED_NOW', 'looksBlank', 'settleDraft',
-    code + 'return { takeFiles, loadData, sending, arrived };')(S, fresh, api, () => {}, (row) => row.updatedAt, () => 'id', new Set(), () => false, () => {});
+  const { takeFiles, loadData, sending, arrived } = new Function('S', 'FRESH', 'api', 'latestStamp', 'newUploadId', 'PUBLISHED_NOW', 'looksBlank', 'settleDraft',
+    code + 'return { takeFiles, loadData, sending, arrived };')(S, fresh, api, (row) => row.updatedAt, () => 'id', new Set(), () => false, () => {});
 
   takeFiles([other]);
   const job = { spec: { type: 'html', fields: {} } };
@@ -97,4 +102,27 @@ test('a late publish answer leaves a file moved to Trash meanwhile', async () =>
   arrived(job, { data: { slug: 'late', row: late } });
   await loadData(false, { published: [job] });
   assert.deepEqual(S.items, [other]);
+});
+
+// Dropping a file on the old path would create the renamed project again.
+test('a publish removes a project renamed in another tab from the drop targets', async () => {
+  const script = await readFile(new URL('../public/dashboard/library.js', import.meta.url), 'utf8');
+  const code = libraryCode(script);
+  const S = { loaded: true, projectsApi: true, localFolders: new Set(), pendingDeletes: new Map(), rank: new Map(), rankSeq: 0, sel: new Set() };
+  const fresh = { version: 0, waiting: new Map() };
+  const original = { slug: 'report', project: 'Folder' };
+  const row = { slug: 'draft', updatedAt: '1' };
+  const registry = [{ path: 'Renamed', count: 1, descendants: 1 }];
+  const api = async (_, url) => ({ ok: true, data: {
+    '/api/projects': registry,
+    '/api/artifacts': [row, { ...original, project: 'Renamed' }],
+    '/api/trash': [],
+  }[url] });
+  const { takeFiles, loadData, allPaths } = new Function('S', 'FRESH', 'api', 'latestStamp',
+    code + 'return { takeFiles, loadData, allPaths };')(S, fresh, api, (a) => a.updatedAt);
+  S.registry = new Set(['Folder']);
+  takeFiles([original]);
+  await loadData(false, { published: [{ slug: row.slug, row, libraryVersion: fresh.version }] });
+  assert.deepEqual(allPaths(), ['Renamed']);
+  assert.equal(S.projects.get('Renamed').descendants, 1);
 });

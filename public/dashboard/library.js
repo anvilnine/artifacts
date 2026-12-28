@@ -296,6 +296,24 @@ function currentPublish(p) {
   return p.slug && p.row?.slug === p.slug && p.libraryVersion === FRESH.version && latestStamp(p.row) === p.row.updatedAt;
 }
 
+// A stale project is still a drop target. Dropping a file there would recreate it.
+function projectsMatch(rows, projects) {
+  const remaining = new Map(projects.map(({ path, count, descendants }) => [path, { count, descendants }]));
+  for (const row of rows) {
+    if (!row.project) continue;
+    for (let path = row.project; path; path = parentOf(path)) {
+      const project = remaining.get(path);
+      if (!project) return false;
+      if (path === row.project) project.count--;
+      project.descendants--;
+    }
+  }
+  for (const project of remaining.values()) {
+    if (project.count !== 0 || project.descendants !== 0) return false;
+  }
+  return true;
+}
+
 // A publish already has its row. Before an update, check the live file by name.
 // Search can return a title match or cut off the file we need. In doubt, read the full list.
 async function readFiles({ slug, published } = {}) {
@@ -313,11 +331,22 @@ async function readFiles({ slug, published } = {}) {
 
 // `quiet` leaves a failed read to the caller, which has its own words for it.
 async function loadData(quiet, files) {
-  const [list, projs, trash] = await Promise.all([
+  let [list, projs, trash] = await Promise.all([
     readFiles(files),
     S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
     api('GET', '/api/trash'),
   ]);
+  if (list.changes) {
+    // The sidebar requests may have been in flight during another change.
+    if (files.published && !files.published.every(currentPublish)) return loadData(quiet);
+    const changed = new Map(list.changes.map((a) => [a.slug, a]));
+    const rows = [...changed.values(), ...S.items.filter((a) => !changed.has(a.slug))];
+    if (projs?.ok && Array.isArray(projs.data) && projectsMatch(rows, projs.data)) {
+      list.data = rows;
+    } else {
+      list = await api('GET', '/api/artifacts');
+    }
+  }
   if (!list.ok) {
     if (list.status === 401) return sessionLost();
     const why = list.status === 0 ? NO_CONNECTION : 'The server answered with an error. Nothing was changed.';
@@ -325,22 +354,18 @@ async function loadData(quiet, files) {
     else if (quiet !== true) toast('Could not refresh your files. ' + why, { error: true });
     return false;
   }
-  // The sidebar requests may have been in flight during another change.
-  if (list.changes && files.published && !files.published.every(currentPublish)) return loadData(quiet);
   // Only the sidebar asks: without an answer, Trash stays in view rather than hiding files.
   S.trashCount = trash.ok && Array.isArray(trash.data) ? trash.data.length : 1;
   if (projs) {
     if (projs.ok && Array.isArray(projs.data)) { S.projectsApi = true; takeRegistry(projs.data); }
     else if (projs.status === 404) { S.projectsApi = false; takeRegistry([]); }
   }
+  takeFiles(list.data);
   if (list.changes) {
     // Keep other arrivals waiting and let the next refresh check the rest of the library.
-    const changed = new Map(list.changes.map((a) => [a.slug, a]));
-    for (const slug of changed.keys()) FRESH.waiting.delete(slug);
-    takeFiles([...changed.values(), ...S.items.filter((a) => !changed.has(a.slug))]);
+    for (const row of list.changes) FRESH.waiting.delete(row.slug);
     return true;
   }
-  takeFiles(list.data);
   if (!S.loaded && projs?.ok) {
     for (const [key, tab] of S.tabs) {
       if (tab.path && !S.projects.has(tab.path) && key !== locKey(S.route)) S.tabs.delete(key);
