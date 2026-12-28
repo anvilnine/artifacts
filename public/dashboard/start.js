@@ -423,7 +423,7 @@ function settleDraft(id) {
 function arrived(job, r) {
   PUBLISHED_NOW.add(r.data.slug);
   const blank = job.spec.type === 'html' && looksBlank(job.spec.content) ? BLANK_SAYS : '';
-  Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, note: [job.spec.said, r.data.note, blank].filter(Boolean).join(' '), problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
+  Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, visibility: r.data.visibility, replaced: r.replaced, warn: r.warn, note: [job.spec.said, r.data.note, blank].filter(Boolean).join(' '), problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
   // Keep the file for the preview, but release its decoded text after a successful upload.
   if (job.spec.file && RUN.jobs.length > 1) delete job.spec.content;
   settleDraft(job.spec.draft);
@@ -529,10 +529,10 @@ function showFailure(job, r) {
 async function checkUpload(job, button) {
   const done = busy(button, 'Looking…');
   const revision = RUN.revision, sending = RUN.busy;
-  const pending = () => RUN.jobs.includes(job) && job.state === 'err' && job.el.contains(button);
+  const pending = () => document.body.dataset.state === 'app' && RUN.jobs.includes(job) && job.state === 'err' && job.el.contains(button);
   // Another file can finish a retry without changing this row.
   const current = () => pending() && RUN.revision === revision && RUN.busy === sending;
-  const r = await lookForUpload(job.spec, current);
+  const r = await lookForUpload(job.spec, pending);
   if (!pending() || r?.status === 401) return done();
   // The list on screen agrees with what is about to be said.
   if (current() && !r?.unreachable) await loadData(true, current);
@@ -613,12 +613,19 @@ async function finishRun() {
   if (locked() || RUN.busy) return;
   const unsure = failed.filter((j) => j.unsure);
   // A file with no answer may be there, so the list is read for that too.
-  // A later batch takes over the outstanding refresh even if all of its uploads failed.
-  if (done.length || unsure.length || RUN.refreshPending) {
-    RUN.refreshPending = true;
-    await loadData(!done.length, current);
-    if (!current()) return;
-    RUN.refreshPending = false;
+  // A failed batch can finish the previous read. A new upload needs its own snapshot.
+  if (done.length || unsure.length) RUN.refreshPending = {};
+  const pending = RUN.refreshPending;
+  if (pending) {
+    const owner = RUN.owner;
+    const read = await loadData(!done.length && !!unsure.length, () => !locked() && RUN.owner === owner);
+    if (locked()) return;
+    const waiting = RUN.refreshPending;
+    if (read && pending === waiting) RUN.refreshPending = false;
+    if (!current()) {
+      if (read && waiting) renderAll();
+      return;
+    }
     for (const job of done) S.rank.set(job.slug, -(++S.rankSeq));
     if (done.some((j) => j.replaced) && START.info) START.info.steps.versioned = true;
     renderAll();
@@ -639,7 +646,13 @@ async function finishRun() {
   for (const job of done) {
     if (job.filled) continue;
     job.filled = true;
-    const a = bySlug(job.slug) || { slug: job.slug, type: job.spec.type, title: job.spec.fields.title, visibility: job.spec.fields.visibility };
+    // A failed read can leave the previous version's access in the library.
+    const live = bySlug(job.slug);
+    const a = live && (!RUN.refreshPending || live.visibility === job.visibility) ? live : {
+      slug: job.slug, type: job.spec.type, title: live?.title || job.spec.fields?.title,
+      visibility: job.visibility || job.spec.fields?.visibility,
+    };
+    job.result = a;
     const alone = RUN.jobs.length === 1;
     if (job.problem) fillBroken(job.el, a, job.url, job.problem, alone);
     else if (alone) fillTicket(job.el, a, job.url, job.replaced, { source: job.spec.content ?? job.spec.file, moment: first ? 'first' : 'done', password: job.warn ? '' : job.spec.fields.password, stays: job.stays });
@@ -703,7 +716,7 @@ async function finishRun() {
   if (done.length > 1) return readyToast(done.length + ' files are ready.', 'Show', () => openDlg($('dDone'), $('dDoneT')));
   if (broken.length) return readyToast(broken.length === 1 ? '“' + broken[0].spec.name + '” was published, but it cannot be shown yet.' : broken.length + ' pages cannot be shown yet.', 'Show', () => openDlg($('dDone'), $('dDoneT')));
   if (done.length) {
-    const a = bySlug(done[0].slug) || { slug: done[0].slug }, url = shareUrlFor(a, done[0].url);
+    const a = done[0].result, url = shareUrlFor(a, done[0].url);
     readyToast('“' + labelOf(a) + '” is ready.' + (done[0].note ? ' ' + done[0].note : ''), liveWords(a, url), (button) => { const ready = lasting(a, url); ready.then(noteCopied); copyInto(button, ready, liveWords(a, url)).then((ok) => { if (ok) ready.then((got) => offerFirst(a, got)); }); });
   }
 }

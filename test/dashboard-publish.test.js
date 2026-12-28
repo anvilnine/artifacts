@@ -143,115 +143,161 @@ test('a full batch notices a slot freed during a name check and keeps unconfirme
   assert.deepEqual(sent, ['first', 'live', 'second', 'unconfirmed', 'new']);
 });
 
-test('a delayed batch refresh cannot replace newer links or clear the selection after a retry', async () => {
-  const library = await readFile(new URL('../public/dashboard/library.js', import.meta.url), 'utf8');
-  const load = library.slice(library.indexOf('let lastList = null;'), library.indexOf('// Where the person was'));
-  const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
-  const finish = /async function finishRun\([^]*?\n\}\n/.exec(script)[0];
-  for (const action of ['new batch', 'retry']) {
-    const first = [{ state: 'done', slug: 'a', url: 'a', spec: { fields: {} } }];
-    const RUN = { jobs: first, revision: 0 }, held = Promise.withResolvers();
-    const S = { loaded: true, pendingDeletes: new Set(), rank: new Map(), rankSeq: 0, sel: new Set() };
-    const bySlug = (slug) => S.items.find((a) => a.slug === slug);
-    let old = true;
-    const helpers = {
-      RUN, S, bySlug, document: { body: { dataset: { state: 'app' } } },
-      FRESH: { waiting: new Map() }, deriveProjects() {}, offline() {}, renderAll() {},
-      takeRegistry(rows) { S.registry = rows; },
-      async api(_, path) {
-        if (path === '/api/trash') return old ? held.promise : { ok: true, data: [] };
-        if (path === '/api/projects') return { ok: true, data: old ? [] : [{ path: 'Team' }] };
-        const data = old ? [{ slug: 'a', visibility: 'public' }] : [{ slug: 'a', visibility: 'private' }, { slug: 'c' }];
-        return { ok: true, status: 200, tag: old ? 'previous' : 'current', data, text: JSON.stringify(data) };
-      },
-      fillTicket: () => assert.fail('the older batch tried to draw a result in the newer dialog'),
-    };
-    const { finishRun, loadData, tag } = new Function(...Object.keys(helpers),
-      `${load}\n${finish}\nreturn { finishRun, loadData, tag: () => lastList.tag };`)(...Object.values(helpers));
-    const refresh = finishRun();
-    if (action === 'retry') RUN.revision++;
-    else RUN.jobs = [{ state: 'done', slug: 'c' }];
-    old = false;
-    await loadData();
-    S.sel.add('c');
-    held.resolve({ ok: true, data: [{ slug: 'old' }] });
-    await refresh;
-    assert.equal(bySlug('a').visibility, 'private', action);
-    assert.ok(bySlug('c') && S.sel.has('c'), action);
-    assert.equal(S.registry[0].path, 'Team');
-    assert.equal(S.trashCount, 0);
-    assert.equal(tag(), 'current');
-    assert.ok(!first[0].filled);
+const startScript = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
+const libraryScript = await readFile(new URL('../public/dashboard/library.js', import.meta.url), 'utf8');
+const loadScript = libraryScript.slice(libraryScript.indexOf('let lastList = null;'), libraryScript.indexOf('// Where the person was'));
+const finishScript = /async function finishRun\([^]*?\n\}\n/.exec(startScript)[0];
+
+// Hold the last HTTP response so the older list has not touched the cache yet.
+function delayedList(jobs) {
+  const RUN = { jobs, revision: 0, landing: [] };
+  const S = { user: 'one', loaded: true, items: [], pendingDeletes: new Set(), rank: new Map(), rankSeq: 0, sel: new Set() };
+  const held = Promise.withResolvers(), started = Promise.withResolvers();
+  const rows = [], titles = [];
+  let reads = 0, cards = [];
+  const helpers = {
+    RUN, S, document: { body: { dataset: { state: 'app' } } },
+    FRESH: { waiting: new Map() }, deriveProjects() {}, offline() {}, toast() {},
+    bySlug: (slug) => S.items.find((a) => a.slug === slug),
+    takeRegistry(data) { S.registry = data; },
+    async api(_, path) {
+      if (path.startsWith('/api/uploads?')) return { ok: true, status: 200, data: { state: 'absent' } };
+      if (path === '/api/trash') {
+        if (reads === 1) { started.resolve(); return held.promise; }
+        return { ok: true, data: [] };
+      }
+      if (path === '/api/projects') return { ok: true, data: [{ path: 'Team', access: S.access }] };
+      reads++;
+      if (S.failed) return { ok: false, status: 503 };
+      const data = S.reply;
+      return { ok: true, status: 200, tag: String(reads), data, text: JSON.stringify(data) };
+    },
+    renderAll() { cards = S.items.map((a) => a.slug); },
+    $: () => ({ open: true }), runTitle: (t) => titles.push(t), setFoot() {}, qs() {},
+    saySeveral() {}, loadsLine() {}, ic() {}, copyAllWords() {}, markSeen() {}, AUTO_PREVIEW_TYPES: new Set(),
+    START: {}, staysBehind: async () => null, fillRow: (_, a, url) => rows.push([a.visibility, shareUrlFor(a, url)]),
+    busy: () => () => {}, UNSURE: new Map(), keep() {}, showFailure(j, r) { j.absent = r.absent; j.unsure = r.unsure; },
+    canonicalLink: (a) => a.slug, untouched: (a, sent) => a.contentUpdatedAt === sent.was,
+  };
+  const check = /async function checkUpload\([^]*?\n\}\n/.exec(startScript)[0];
+  const look = /async function lookForUpload\([^]*?\n\}\n/.exec(publish)[0];
+  const share = /function shareUrlFor\([^]*?\n\}\n/.exec(startScript)[0];
+  const { finishRun, loadData, checkUpload, shareUrlFor, tag } = new Function(...Object.keys(helpers),
+    [loadScript, finishScript, check, look, share, 'return { finishRun, loadData, checkUpload, shareUrlFor, tag: () => lastList?.tag };'].join('\n'))(...Object.values(helpers));
+  return { RUN, S, body: helpers.document.body, rows, titles, finishRun, loadData, checkUpload, tag, started: started.promise,
+    cards: () => cards, reads: () => reads, release: () => held.resolve({ ok: true, data: [{ slug: 'old' }] }) };
+}
+
+test('a late batch or replacement check cannot undo a newer selection, project access or cached list', async () => {
+  for (const action of ['new batch', 'retry', 'replacement check', 'check during retry']) {
+    const job = { state: 'err', spec: { sent: { id: 'test', slug: 'a', replacing: action === 'replacement check' && { was: 1 } } }, el: { contains: () => true } };
+    const t = delayedList(action.includes('check') ? [job] : [{ state: 'done', slug: 'a' }]);
+    t.S.reply = [{ slug: 'a', visibility: 'public', contentUpdatedAt: 1 }];
+    const earlier = action.includes('check') ? t.checkUpload(job, {}) : t.finishRun();
+    await t.started;
+    if (action.includes('retry')) t.RUN.revision++;
+    else t.RUN.jobs = [];
+    t.S.reply = [{ slug: 'a', visibility: 'private', contentUpdatedAt: 1 }, { slug: 'c' }];
+    t.S.access = 'shared';
+    await t.loadData();
+    const selected = t.S.items[1];
+    t.S.sel.add('c');
+    t.release();
+    await earlier;
+    assert.equal(t.S.items[0].visibility, 'private', action);
+    assert.ok(t.S.sel.has('c'), action);
+    assert.equal(t.S.items[1], selected, action);
+    assert.equal(t.S.registry[0].access, 'shared');
+    assert.equal(t.S.trashCount, 0);
+    assert.equal(t.tag(), '2');
+    assert.deepEqual(t.rows, []);
   }
 });
 
-test('a failed batch still refreshes files published by the preceding batch', async () => {
-  const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
-  const finish = /async function finishRun\([^]*?\n\}\n/.exec(script)[0];
-  const RUN = { jobs: [{ state: 'done', slug: 'a' }], revision: 0 };
-  const held = Promise.withResolvers(), shown = [], titles = [];
-  let reads = 0, items = [];
-  const helpers = {
-    RUN, document: { body: { dataset: { state: 'app' } } },
-    async loadData(_, current) {
-      if (++reads === 1) await held.promise;
-      if (current && !current()) return false;
-      items = ['a'];
-      return true;
-    },
-    renderAll() { shown.push(...items); },
-    runTitle: (t) => titles.push(t), setFoot() {}, saySeveral() {}, qs() {},
-    $: () => ({ open: true }),
-  };
-  const finishRun = new Function(...Object.keys(helpers), finish + ';return finishRun;')(...Object.values(helpers));
-  const previous = finishRun();
-  RUN.jobs = [{ state: 'err' }, { state: 'err' }];
-  await finishRun();
-  held.resolve();
-  await previous;
-  assert.deepEqual(shown, ['a']);
-  assert.deepEqual(titles, ['Nothing was published']);
-  await finishRun();
-  assert.equal(reads, 2, 'a failure alone needs no extra read');
+test('a failed batch keeps the previous uploads if its own refresh fails', async () => {
+  for (const [failed, form] of [[true, true], [true, false], [false, false]]) {
+    const t = delayedList([{ state: 'done', slug: 'a' }]);
+    t.S.reply = [{ slug: 'a' }];
+    const previous = t.finishRun();
+    t.RUN.jobs = form ? [] : [{ state: 'err' }, { state: 'err' }];
+    t.S.failed = failed;
+    await t.finishRun();
+    t.release();
+    await previous;
+    assert.deepEqual(t.cards(), ['a']);
+    assert.equal(t.tag(), failed ? '1' : '2');
+    assert.deepEqual(t.titles, form ? [] : ['Nothing was published']);
+    await t.finishRun();
+    assert.equal(t.reads(), 2, 'a failure alone needs no extra read');
+  }
 });
 
-for (const replacing of [true, false]) {
-  test(replacing ? 'an old replacement check cannot change a newer batch' : 'checking one upload cannot clear a selection after another retries', async () => {
-    const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
-    const check = /async function checkUpload\([^]*?\n\}\n/.exec(script)[0];
-    const look = /async function lookForUpload\([^]*?\n\}\n/.exec(publish)[0];
-    const job = { state: 'err', spec: { sent: { id: 'test', slug: 'a', replacing } }, el: { contains: () => true } };
-    const RUN = { jobs: [job], revision: 0 };
-    const started = Promise.withResolvers(), delayed = Promise.withResolvers();
-    const selected = new Set();
-    const helpers = {
-      RUN, busy: () => () => {}, UNSURE: new Map(),
-      api: async () => ({ ok: true, data: { state: 'absent' } }),
-      async loadData(_, current) {
-        started.resolve();
-        await delayed.promise;
-        if (current && !current()) return false;
-        selected.clear();
-        return true;
-      },
-      keep() {}, showFailure() {}, bySlug: () => ({}), untouched: () => true, finishRun() {}, qs() {},
-    };
-    const checkUpload = new Function(...Object.keys(helpers), [look, check, 'return checkUpload;'].join('\n'))(...Object.values(helpers));
-    const pending = checkUpload(job, {});
-    await started.promise;
-    if (replacing) RUN.jobs = [];
-    else RUN.revision++;
-    selected.add('c');
-    delayed.resolve();
-    await pending;
-    assert.ok(selected.has('c'));
-  });
-}
+test('a retry with a failed list read keeps the private link in either completion order', async () => {
+  for (const earlierFirst of [true, false]) {
+    const jobs = [
+      { state: 'done', slug: 'a', spec: { fields: { visibility: 'public' } }, replaced: true, visibility: 'private', url: 'a?k=key' },
+      { state: 'err', slug: 'b', spec: { fields: { visibility: 'public' } }, url: 'b' },
+    ];
+    const t = delayedList(jobs);
+    t.S.items = [{ slug: 'a', visibility: 'public' }];
+    t.S.reply = [{ slug: 'a', visibility: 'private' }];
+    const earlier = t.finishRun();
+    t.RUN.revision++;
+    if (earlierFirst) { t.release(); await earlier; }
+    jobs[1].state = 'done';
+    t.S.failed = true;
+    await t.finishRun();
+    if (!earlierFirst) { t.release(); await earlier; }
+    assert.deepEqual(t.rows, [['private', 'a?k=key'], ['public', 'b']]);
+    assert.deepEqual(t.cards(), ['a']);
+    assert.ok(t.RUN.refreshPending);
+  }
+});
+
+test('concurrent absent replacement checks both offer retry, a lost read stays unconfirmed', async () => {
+  const jobs = ['a', 'b', 'c'].map((slug) => ({
+    state: 'err', unsure: true, el: { contains: () => true }, spec: { sent: { slug, id: slug, replacing: { was: 1 } } },
+  }));
+  const t = delayedList(jobs);
+  t.S.reply = jobs.map((j) => ({ slug: j.spec.sent.slug, contentUpdatedAt: 1 }));
+  const earlier = t.checkUpload(jobs[0], {});
+  await t.started;
+  await t.checkUpload(jobs[1], {});
+  t.release();
+  await earlier;
+  t.S.failed = true;
+  await t.checkUpload(jobs[2], {});
+  assert.ok(jobs[0].absent && jobs[1].absent);
+  assert.ok(jobs[2].unsure && !jobs[2].absent);
+});
+
+test('a result waits for sign-in if the session ends during its refresh', async () => {
+  const t = delayedList([{ state: 'done', slug: 'a' }]);
+  t.S.reply = [{ slug: 'a' }];
+  const earlier = t.finishRun();
+  t.body.dataset.state = 'lock';
+  t.release();
+  await earlier;
+  assert.deepEqual(t.S.items, []);
+  assert.deepEqual(t.titles, []);
+  assert.ok(t.RUN.refreshPending);
+});
+
+test('an earlier user cannot supply the next library or its cache', async () => {
+  const t = delayedList([]);
+  t.S.reply = [{ slug: 'a' }];
+  const earlier = t.loadData();
+  t.S.user = 'two';
+  t.release();
+  assert.equal(await earlier, false);
+  assert.deepEqual(t.S.items, []);
+  assert.equal(t.tag(), undefined);
+});
 
 test('a palette upload cannot copy links over a newer batch while the list refreshes', async () => {
   const palette = await readFile(new URL('../public/dashboard/palette.js', import.meta.url), 'utf8');
   const send = /async function send\(specs\) \{[^]*?\n\}\n/.exec(palette)[0];
-  const first = ['a', 'b'].map((slug) => ({ state: 'done', slug, url: slug }));
+  const first = ['a', 'b'].map((slug) => ({ state: 'done', slug, url: slug, result: { slug } }));
   const next = [{ state: 'done', slug: 'c' }];
   const RUN = { jobs: first };
   const writes = [];

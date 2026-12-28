@@ -295,18 +295,20 @@ const projectName = (p) => pathLabel(p) + (isShared(p) ? ' (shared)' : '');
 // server's, so its text is read again into new rows, as if it had been sent once more.
 let lastList = null;
 let listGeneration = 0;
+let listRequest = 0, appliedRequest = 0;
 // `quiet` leaves a failed read to the caller, which has its own words for it.
 async function loadData(quiet, stillCurrent) {
-  const sent = lastList;
+  const request = ++listRequest, user = S.user;
+  const sent = lastList?.user === user ? lastList : null;
   const [list, projs, trash] = await Promise.all([
     api('GET', '/api/artifacts', undefined, { keep: true, headers: sent ? { 'If-None-Match': sent.tag } : {} }),
     S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
     api('GET', '/api/trash'),
   ]);
-  // An upload retry can finish first. Keep its list, selection and project access together.
-  if (stillCurrent && !stillCurrent()) return false;
+  if (user !== S.user || (stillCurrent && !stillCurrent())) return false;
+  // A newer successful read already supplied the list. A failed one leaves this answer useful.
+  if (request < appliedRequest) return true;
   if (list.status === 304 && sent) Object.assign(list, { ok: true, data: JSON.parse(sent.text) });
-  else if (list.status === 200) lastList = list.tag ? { tag: list.tag, text: list.text } : null;
   if (!list.ok) {
     if (list.status === 401) return sessionLost();
     const why = list.status === 0 ? NO_CONNECTION : 'The server answered with an error. Nothing was changed.';
@@ -314,6 +316,8 @@ async function loadData(quiet, stillCurrent) {
     else if (quiet !== true) toast('Could not refresh your files. ' + why, { error: true });
     return false;
   }
+  appliedRequest = request;
+  lastList = list.status === 304 ? sent : list.tag ? { user, tag: list.tag, text: list.text } : null;
   // Only the sidebar asks: without an answer, Trash stays in view rather than hiding files.
   S.trashCount = trash.ok && Array.isArray(trash.data) ? trash.data.length : 1;
   if (projs) {

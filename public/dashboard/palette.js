@@ -1237,11 +1237,11 @@ async function send(specs) {
   const current = () => RUN.jobs === batch && RUN.revision === revision;
   const jobs = batch.slice(-specs.length);
   const done = () => jobs.filter((j) => j.state === 'done');
-  const urlOf = (j) => shareUrlFor(bySlug(j.slug) || { slug: j.slug, type: j.spec.type, visibility: j.spec.fields.visibility }, j.url);
   const links = Promise.resolve(run).then(() => {
     // A newer upload can take over while the library refreshes. Leave its clipboard alone.
-    if (!current() || !done().length) throw new Error('no current links');
-    return done().map(urlOf).join('\n');
+    const published = done();
+    if (!current() || !published.length || published.some((j) => !j.result)) throw new Error('no current links');
+    return published.map((j) => shareUrlFor(j.result, j.url)).join('\n');
   });
   // Asked for inside the press, so the browser still lets the link be copied when it arrives.
   const copied = joined ? null : copyText(links, true);
@@ -1266,7 +1266,7 @@ async function send(specs) {
     if (!current()) return;
     const first = done()[0];
     if (!ok) return copyByHand(text, 'Link');
-    const message = done().length > 1 ? 'Links copied.' : copyMessage(bySlug(first.slug) || { visibility: first.spec.fields.visibility }, text);
+    const message = done().length > 1 ? 'Links copied.' : copyMessage(first.result, text);
     // The result on screen says it in its own button; a message over it would hide the rest.
     const button = $('dDone').open && qs('#dDone [data-tcopy], #dDone [data-copyall]');
     if (!button) return toast(message);
