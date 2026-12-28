@@ -20,6 +20,31 @@ test('gzip chunks and UTF-8 HTML share the render budget in least-recently-used 
   assert.equal(cache.render('b|1', assert.fail).html, 'b');
 });
 
+test('one render larger than the budget stays until another page replaces it', () => {
+  const cache = createMdCache(10);
+  const report = cache.render('report|1', () => 'large report');
+  assert.equal(cache.render('report|1', assert.fail), report);
+  cache.render('note|1', () => 'note');
+  assert.notEqual(cache.render('report|1', () => 'new report'), report);
+});
+
+test('a gzip copy too large for the budget cannot interfere with a later capture', () => {
+  const cache = createMdCache(10);
+  const page = cache.render('a|1', () => 'aaaa');
+  const large = new EventEmitter();
+  cache.capture(page, large);
+  large.emit('data', Buffer.from('1234'));
+  large.emit('data', Buffer.from('5678'));
+  const retry = new EventEmitter();
+  cache.capture(page, retry);
+  large.emit('data', Buffer.from('9'));
+  large.emit('end');
+  large.emit('close');
+  retry.emit('data', Buffer.from('ok'));
+  retry.emit('end');
+  assert.deepEqual(cache.render('a|1', assert.fail).gzip, Buffer.from('ok'));
+});
+
 test('a late gzip cannot repopulate an evicted or replaced render, even for the same key', () => {
   for (const evict of [true, false]) {
     const cache = createMdCache(10);
