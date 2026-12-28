@@ -143,29 +143,35 @@ test('a full batch notices a slot freed during a name check and keeps unconfirme
   assert.deepEqual(sent, ['first', 'live', 'second', 'unconfirmed', 'new']);
 });
 
-test('a late library refresh cannot put the previous batch on the clipboard or in the dialog', async () => {
+test('a late library refresh cannot draw results over a newer batch', async () => {
   const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
-  const palette = await readFile(new URL('../public/dashboard/palette.js', import.meta.url), 'utf8');
   const finish = /async function finishRun\([^]*?\n\}\n/.exec(script)[0];
+  const first = ['a', 'b'].map((slug) => ({ state: 'done', slug, url: slug, spec: { fields: {} } }));
+  const RUN = { jobs: first };
+  const helpers = {
+    RUN, document: { body: { dataset: { state: 'app' } } }, bySlug: (slug) => ({ slug }),
+    S: { rank: new Map(), rankSeq: 0 }, loadData: async () => {}, renderAll() {},
+    fillTicket: () => assert.fail('the older batch tried to draw a result in the newer dialog'),
+  };
+  const finishRun = new Function(...Object.keys(helpers), `${finish}; return finishRun;`)(...Object.values(helpers));
+  const refresh = finishRun();
+  RUN.jobs = [{ state: 'done', slug: 'c' }];
+  await refresh;
+  assert.ok(first.every((job) => !job.filled));
+});
+
+test('a palette upload cannot copy links over a newer batch while the list refreshes', async () => {
+  const palette = await readFile(new URL('../public/dashboard/palette.js', import.meta.url), 'utf8');
   const send = /async function send\(specs\) \{[^]*?\n\}\n/.exec(palette)[0];
   const first = ['a', 'b'].map((slug) => ({ state: 'done', slug, url: slug }));
+  const next = [{ state: 'done', slug: 'c' }];
   const RUN = { jobs: first };
   const writes = [];
   const helpers = {
-    RUN, document: { body: { dataset: { state: 'app' } } }, $: () => ({ open: false }),
-    S: { rank: new Map(), rankSeq: 0 }, loadData: async () => {}, renderAll() {},
-    fillTicket: () => assert.fail('the older batch tried to draw a result in the newer dialog'),
-    guard: () => () => false, publishBlock() {}, bySlug: (slug) => ({ slug }), shareUrlFor: (_, url) => url,
+    RUN, $: () => ({ open: false }), guard: () => () => false, publishBlock() {},
+    bySlug: (slug) => ({ slug }), shareUrlFor: (_, url) => url,
     copyText: (links) => links.then((text) => writes.push(text), () => false),
   };
-  const finishRun = new Function(...Object.keys(helpers), `${finish}; return finishRun;`)(...Object.values(helpers));
-  const next = [{ state: 'done', slug: 'c' }];
-  const refresh = finishRun();
-  RUN.jobs = next;
-  await refresh;
-  assert.ok(first.every((job) => !job.filled));
-
-  RUN.jobs = first;
   const publish = new Function(...Object.keys(helpers), 'runPublishes', `${send}; return send;`);
   const sendBatch = publish(...Object.values(helpers), async () => {});
   const pending = sendBatch(first);
