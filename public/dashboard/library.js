@@ -293,9 +293,10 @@ const projectName = (p) => pathLabel(p) + (isShared(p) ? ' (shared)' : '');
 
 // `quiet` leaves a failed read to the caller, which has its own words for it.
 async function loadData(quiet) {
+  const read = ++FRESH.sequence;
   const [list, projs, trash] = await Promise.all([
     api('GET', '/api/artifacts'),
-    S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
+    readProjects(read),
     api('GET', '/api/trash'),
   ]);
   if (!list.ok) {
@@ -305,11 +306,9 @@ async function loadData(quiet) {
     else if (quiet !== true) toast('Could not refresh your files. ' + why, { error: true });
     return false;
   }
+  if (read < FRESH.list) return true;
   takeTrash(trash);
-  if (projs) {
-    if (projs.ok && Array.isArray(projs.data)) { S.projectsApi = true; takeRegistry(projs.data); }
-    else if (projs.status === 404) { S.projectsApi = false; takeRegistry([]); }
-  }
+  FRESH.list = read;
   takeFiles(list.data);
   if (!S.loaded && projs?.ok) {
     for (const [key, tab] of S.tabs) {
@@ -336,6 +335,7 @@ async function countTrash() {
 }
 // A list from the server replaces what the page holds. Order stays; new files land first.
 function takeFiles(rows) {
+  S.listTag = null;
   S.items = (Array.isArray(rows) ? rows : []).filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug));
   deriveProjects();
   if (!S.loaded) resort();
@@ -1523,7 +1523,7 @@ $('projMenuBtn').addEventListener('click', () => projectMenu($('projMenuBtn'), S
 // at. What changed is redrawn where it is. A new file waits behind a button, and nothing moves
 // under the pointer.
 // ---------------------------------------------------------------------------------------------
-const FRESH = { at: 0, started: 0, busy: null, waiting: new Map(), arrived: new Set() };
+const FRESH = { at: 0, sequence: 0, list: 0, projects: 0, busy: null, waiting: new Map(), arrived: new Set() };
 const EVERY = 30000;
 const held = () => $('items').matches(':hover') || ($('items').contains(document.activeElement) && document.activeElement.matches(':focus-visible'));
 function offline(text) {
@@ -1543,14 +1543,9 @@ for (const event of ['pointermove', 'pointerdown', 'keydown', 'scroll']) {
     if (back) lookAgain();
   }, { passive: true, capture: true });
 }
-// True when the server answered with the list. A call while a read is on its way shares that read,
-// unless the read began before `after` (a performance.now() time): its answer may be older than what
-// the caller needs, so it is waited for and the list is asked again.
-async function lookAgain(asked, after) {
-  while (FRESH.busy) {
-    if (!(FRESH.started < after)) return FRESH.busy;
-    await FRESH.busy;
-  }
+// On return start a new read, even if a poll has yet to answer.
+async function lookAgain(asked, returning) {
+  if (FRESH.busy && !returning) return FRESH.busy;
   if (document.body.dataset.state !== 'app' || !S.loaded) return false;
   if (!asked && unattended()) return false;
   // A hidden tab looks too, less often: its title is where an answer shows.
@@ -1558,37 +1553,57 @@ async function lookAgain(asked, after) {
   // Settings that did not arrive are asked for again: links are built from them.
   if (!S.cfg) loadConfig().then(() => { if (S.cfg) renderAll(); });
   if (!asked && (Date.now() - FRESH.at < 5000 || changeQueue || qs('dialog[open]') || !$('menu').hidden || qs('.inline-title'))) return false;
-  FRESH.started = performance.now();
-  FRESH.busy = readAgain();
-  try { return await FRESH.busy; } finally { FRESH.busy = null; }
+  const read = ++FRESH.sequence;
+  const work = Promise.all([readProjects(read, true), readList(read)])
+    .then(([, ok]) => ok && read === FRESH.list && document.body.dataset.state === 'app');
+  FRESH.busy = work;
+  try { return await work; } finally { if (FRESH.busy === work) FRESH.busy = null; }
 }
-async function readAgain() {
-  let res = null, rows = null, registry = null;
-  // 'no-cache' asks every time; an unchanged list costs a 304. Both are asked at once, and a read
-  // that never answers gives up like any other.
-  const ask = (url) => fetch(url, { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache', signal: AbortSignal.timeout(READ_WAIT) });
-  // Asked again until it answers: a project shared since, or missed at load, warns before a move.
-  const projects = S.projectsApi === false ? null : ask('/api/projects').then((p) => (p.ok ? p.json() : { status: p.status })).catch(() => null);
-  try {
-    res = await ask('/api/artifacts');
-    if (res.ok) rows = await res.json();
-  } catch {}
-  if (rows) {
-    const p = await projects;
-    if (Array.isArray(p)) { S.projectsApi = true; registry = p; }
-    else if (p?.status === 404) { S.projectsApi = false; registry = []; }
+// Even during a file edit, a newly shared project must warn before the next move.
+// Keep the newest successful answer, including when a full reload overlaps a poll.
+async function readProjects(read, refresh) {
+  if (S.projectsApi === false) return;
+  const r = await api('GET', '/api/projects', undefined, refresh ? { cache: 'no-cache' } : {});
+  if (read < FRESH.projects) return;
+  if (r.status !== 404 && !(r.ok && Array.isArray(r.data))) return;
+  FRESH.projects = read;
+  S.projectsApi = r.ok;
+  const rows = r.ok ? r.data : [];
+  const changed = rows.length !== S.registry.size || rows.some((p) => !S.registry.has(p.path) || isShared(p.path) !== (p.access === 'shared'));
+  takeRegistry(rows);
+  if (refresh && changed) {
+    deriveProjects();
+    renderTree();
+    renderTabs();
+    renderHead();
   }
-  if (res && res.status === 401) { sessionLost(); return false; }
-  if (!Array.isArray(rows)) {
+  return r;
+}
+async function readList(read) {
+  let res, rows, tag, unchanged;
+  try {
+    res = await fetch('/api/artifacts', { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache', signal: AbortSignal.timeout(READ_WAIT) });
+    if (res.status === 401) { sessionLost(); return false; }
+    if (res.ok) {
+      tag = res.headers.get('ETag');
+      // A browser can serve the whole cached body on a 304. Skip it only for a list we took in full.
+      unchanged = tag && tag === S.listTag;
+      if (!unchanged) rows = await res.json();
+    }
+  } catch {}
+  if (read < FRESH.list || document.body.dataset.state !== 'app') return false;
+  if (!unchanged && !Array.isArray(rows)) {
     offline((res ? 'The server did not answer.' : 'No connection.') + ' These are the files as of ' + new Date(FRESH.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.');
     return false;
   }
-  FRESH.at = Date.now();
   offline('');
-  // Something the person did meanwhile is newer than this answer.
-  if (changeQueue) return true;
-  if (Array.isArray(registry)) takeRegistry(registry);
-  mergeRows(rows);
+  if (changeQueue) return false;
+  FRESH.list = read;
+  FRESH.at = Date.now();
+  if (rows) {
+    mergeRows(rows);
+    S.listTag = FRESH.waiting.size || S.pendingDeletes.size ? null : tag;
+  }
   return true;
 }
 function mergeRows(rows) {
@@ -1725,7 +1740,11 @@ $('offlineRetry').addEventListener('click', async (e) => {
 setInterval(() => lookAgain(), EVERY);
 addEventListener('focus', () => { lastUse = Date.now(); lookAgain(); });
 addEventListener('online', () => lookAgain());
-document.addEventListener('visibilitychange', () => { if (!document.hidden) lastUse = Date.now(); lookAgain(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) lastUse = Date.now();
+  // The file page handles its own return, including its versions, links and answers.
+  if (document.hidden || S.route.name !== 'file') lookAgain();
+});
 
 // ---------------------------------------------------------------------------------------------
 // Selection and the bulk bar

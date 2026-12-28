@@ -19,7 +19,7 @@
 
 - Opening a large S3 library or checking Trash uses less memory. Each list now limits how many records it reads at once.
 - Typing in the Library search box no longer freezes the page in a big library. With 10,000 files one letter could take about 6 seconds.
-- Coming back to a browser tab that shows a file's page no longer downloads your whole library again. The dashboard asks whether the list changed, which costs a few hundred bytes when nothing did, then reads the file's versions, links and answers. A file's versions, links and answers are also sent gzipped. A file deleted, trashed or renamed in another tab or by a tool now shows as gone on its open page at the next refresh, and shows again if it is brought back. Files published elsewhere reach the sidebar, search and the command palette at once while you are away from the Library.
+- When you return to a file's tab, the dashboard checks for changes to the library and project sharing, even while an edit is saving. It reuses an unchanged list and reads the file's versions, links and answers with gzip. The page shows when the file was deleted, trashed, renamed or restored elsewhere.
 - A big library opens, refreshes and searches without freezing the page. The Library draws the first 240 files and more as you scroll, so with 30,000 files the page no longer stops for about 9 seconds every 30 seconds. Your browser's find in page sees only the files drawn so far: use the Library search box for the rest.
 
 ## 1.11.1

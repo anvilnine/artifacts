@@ -930,12 +930,12 @@ addEventListener('hashchange', () => { const r = parseRoute(); if (r.name !== 'f
 // taken as the answer. The file's versions, links and answers are then read again, unless that
 // redraw already did. A list that does not arrive leaves the page as it was. Trash is counted again
 // while the sidebar hides it, or when the last count failed.
-document.addEventListener('visibilitychange', async (e) => {
+document.addEventListener('visibilitychange', async () => {
   // A page that says its file is missing looks too: the file may be back.
   if (document.hidden || document.body.dataset.state !== 'app' || S.route.name !== 'file') return;
   const { slug, key } = FILE;
   if (!S.trashCount || S.trashUnsure) countTrash();
-  if (!await lookAgain(true, e.timeStamp)) return;
+  if (!await lookAgain(true, true)) return;
   if (S.route.name === 'file' && FILE.slug === slug && FILE.key === key && current()) { FILE.key = ''; renderAll(); }
 });
 

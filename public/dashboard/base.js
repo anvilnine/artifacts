@@ -41,7 +41,7 @@ const UNCONFIRMED = 'We could not confirm the upload.';
 // so callers branch on one thing.
 async function api(method, url, body, opts) {
   opts = opts || {};
-  const init = { method, headers: { ...csrfHeader() }, cache: 'no-store' };
+  const init = { method, headers: { ...csrfHeader() }, cache: opts.cache || 'no-store' };
   if (opts.raw !== undefined) {
     init.body = opts.raw;
     init.headers['Content-Type'] = opts.type || 'application/octet-stream';
@@ -68,6 +68,8 @@ async function api(method, url, body, opts) {
   } catch {
     return { ok: false, status: 0, data: { error: NO_CONNECTION } };
   } finally {
+    // After a local edit the rows may differ from the last list, even if the server tag matches.
+    if (method !== 'GET') S.listTag = null;
     lineBusy--;
   }
 }
