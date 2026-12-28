@@ -37,3 +37,43 @@ test('a 304 gives back the list it names, a changed list replaces it', async () 
   assert.deepEqual(server.asked.slice(2), ['W/"a"', 'W/"b"'], 'a changed list would not replace the tag');
   assert.equal(S.items[0].title, 'Renamed elsewhere', 'a 304 would give back the list from before the change');
 });
+
+test('a late background refresh cannot replace a fresh file or its project access on tab return', async () => {
+  const script = await readFile(new URL('../public/dashboard/library.js', import.meta.url), 'utf8');
+  const load = script.slice(script.indexOf('let lastList = null;'), script.indexOf('// Where the person was'));
+  const look = /async function lookAgain\([^]*?\n\}/.exec(script)[0];
+  const S = { items: [], loaded: true, cfg: {}, projectsApi: true, pendingDeletes: new Set(), rank: new Map(), rankSeq: 0, sel: new Set() };
+  const FRESH = { at: 0, busy: false, waiting: new Map() };
+  const held = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  let registry, title = 'Old';
+  const stubs = {
+    S, FRESH, document: { body: { dataset: { state: 'app' } } },
+    api: async (_, path) => ({ ok: true, status: 200, data: path === '/api/artifacts'
+      ? [{ slug: 'plan', title: 'New' }] : path === '/api/projects' ? [{ path: 'Team', access: 'shared' }] : [] }),
+    fetch: async (path) => {
+      if (path === '/api/artifacts') return Response.json([{ slug: 'plan', title }]);
+      started.resolve();
+      await held.promise;
+      return Response.json([{ path: 'Team' }]);
+    },
+    takeRegistry: (rows) => { registry = rows; }, deriveProjects: () => {},
+    mergeRows: (rows) => { S.items = rows; }, changeQueue: null, csrfHeader: () => ({}),
+    unattended: () => false, qs: () => null, $: () => ({ hidden: true }), offline: () => {},
+  };
+  const { loadData, lookAgain } = new Function(...Object.keys(stubs),
+    `${load}\n${look}\nreturn { loadData, lookAgain };`)(...Object.values(stubs));
+  const refresh = lookAgain();
+  await started.promise;
+  assert.equal(await loadData(), true);
+  held.resolve();
+  await refresh;
+  assert.equal(S.items[0].title, 'New');
+  assert.equal(registry[0].access, 'shared');
+  assert.equal(FRESH.busy, false);
+  title = 'Newer';
+  FRESH.at = 0;
+  await lookAgain();
+  assert.equal(S.items[0].title, 'Newer', 'the next refresh still applies a change');
+  assert.equal(registry[0].access, undefined);
+});
