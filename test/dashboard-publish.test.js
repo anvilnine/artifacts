@@ -157,6 +157,7 @@ function delayedList(jobs) {
   let reads = 0, cards = [];
   const helpers = {
     RUN, S, document: { body: { dataset: { state: 'app' } } },
+    PUBLISHED_NOW: new Set(), settleDraft() {},
     FRESH: { waiting: new Map() }, deriveProjects() {}, offline() {}, toast() {},
     bySlug: (slug) => S.items.find((a) => a.slug === slug),
     takeRegistry(data) { S.registry = data; },
@@ -182,9 +183,10 @@ function delayedList(jobs) {
   const check = /async function checkUpload\([^]*?\n\}\n/.exec(startScript)[0];
   const look = /async function lookForUpload\([^]*?\n\}\n/.exec(publish)[0];
   const share = /function shareUrlFor\([^]*?\n\}\n/.exec(startScript)[0];
-  const { finishRun, loadData, checkUpload, shareUrlFor, tag } = new Function(...Object.keys(helpers),
-    [loadScript, finishScript, check, look, share, 'return { finishRun, loadData, checkUpload, shareUrlFor, tag: () => lastList?.tag };'].join('\n'))(...Object.values(helpers));
-  return { RUN, S, body: helpers.document.body, rows, titles, finishRun, loadData, checkUpload, tag, started: started.promise,
+  const arrival = /function arrived\([^]*?\n\}\n/.exec(startScript)[0];
+  const { finishRun, loadData, checkUpload, shareUrlFor, arrived, tag } = new Function(...Object.keys(helpers),
+    [loadScript, finishScript, check, look, share, arrival, 'return { finishRun, loadData, checkUpload, shareUrlFor, arrived, tag: () => lastList?.tag };'].join('\n'))(...Object.values(helpers));
+  return { RUN, S, body: helpers.document.body, rows, titles, finishRun, loadData, checkUpload, arrived, tag, started: started.promise,
     cards: () => cards, reads: () => reads, release: () => held.resolve({ ok: true, data: [{ slug: 'old' }] }) };
 }
 
@@ -252,6 +254,38 @@ test('a retry with a failed list read keeps the private link in either completio
     assert.deepEqual(t.cards(), ['a']);
     assert.ok(t.RUN.refreshPending);
   }
+});
+
+test('a failed refresh keeps access confirmed after each upload, including changes from another tab', async () => {
+  for (const [before, after] of [['public', 'password'], ['private', 'password'], ['password', 'public']]) {
+    const jobs = [{ spec: {} }, { state: 'err', spec: {} }];
+    const t = delayedList(jobs);
+    t.arrived(jobs[0], { data: { slug: 'a', visibility: before, url: 'a?k=old' } });
+    t.S.reply = [{ slug: 'a', visibility: after }, { slug: 'b', visibility: 'public' }];
+    const first = t.finishRun();
+    await t.started;
+    t.RUN.revision++;
+    t.release();
+    await first;
+    t.arrived(jobs[1], { data: { slug: 'b', visibility: 'private', url: 'b?k=new' }, replaced: true });
+    t.S.failed = true;
+    await t.finishRun();
+    assert.deepEqual(t.rows, [[after, 'a'], ['private', 'b?k=new']]);
+    assert.equal(jobs[0].result, t.S.items[0]);
+  }
+});
+
+test('a successful independent refresh clears the need to read after a later failed batch', async () => {
+  const t = delayedList(['a', 'b'].map((slug) => ({ state: 'done', slug, spec: {}, visibility: 'public' })));
+  t.S.failed = true;
+  t.release();
+  await t.finishRun();
+  t.S.failed = false;
+  t.S.reply = [{ slug: 'a' }, { slug: 'b' }];
+  await t.loadData();
+  t.RUN.jobs = [{ state: 'err' }, { state: 'err' }];
+  await t.finishRun();
+  assert.equal(t.reads(), 2);
 });
 
 test('concurrent absent replacement checks both offer retry, a lost read stays unconfirmed', async () => {
@@ -338,7 +372,8 @@ for (const first of ['retry', 'original']) {
     let second;
     const helpers = {
       RUN: { jobs, revision: 0, landing: [] }, document: { body: { dataset: { state: 'app' } } },
-      S: { rank: new Map(), rankSeq: 0 }, loadData: () => refreshes.shift().promise, renderAll() {},
+      S: { rank: new Map(), rankSeq: 0 }, listRequest: 0, appliedRequest: 0,
+      loadData: () => refreshes.shift().promise, renderAll() {},
       $: () => ({ open: true, focus() {} }), guard: () => () => false, publishBlock() {},
       bySlug: (slug) => ({ slug }), shareUrlFor: (_, url) => url,
       copyText: (links) => links.then((text) => writes.push(text), () => false),

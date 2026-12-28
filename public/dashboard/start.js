@@ -420,8 +420,9 @@ function settleDraft(id) {
   const d = rawDraft(id);
   if (d?.src === 'file') keepDraft(id, { ...d, files: left.map((j) => j.spec.name), sent: false });
 }
-function arrived(job, r) {
+function arrived(job, r, lastRequest = listRequest) {
   PUBLISHED_NOW.add(r.data.slug);
+  job.listAtUpload = lastRequest;
   const blank = job.spec.type === 'html' && looksBlank(job.spec.content) ? BLANK_SAYS : '';
   Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, visibility: r.data.visibility, replaced: r.replaced, warn: r.warn, note: [job.spec.said, r.data.note, blank].filter(Boolean).join(' '), problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
   // Keep the file for the preview, but release its decoded text after a successful upload.
@@ -534,6 +535,7 @@ async function checkUpload(job, button) {
   const current = () => pending() && RUN.revision === revision && RUN.busy === sending;
   const r = await lookForUpload(job.spec, pending);
   if (!pending() || r?.status === 401) return done();
+  const lastRequest = listRequest;
   // The list on screen agrees with what is about to be said.
   if (current() && !r?.unreachable) await loadData(true, current);
   done();
@@ -541,7 +543,7 @@ async function checkUpload(job, button) {
   if (r) keep(job.spec, r);
   else { job.spec.unsure = false; UNSURE.delete(job.spec.key); }
   if (!RUN.busy) RUN.revision++;
-  if (r && r.ok) arrived(job, r);
+  if (r && r.ok) arrived(job, r, lastRequest);
   else showFailure(job, r || { ok: false, status: 0, absent: true, data: {} });
   await finishRun();
   if (!r || !r.ok) qs('.slip-acts .btn', job.el)?.focus({ preventScroll: true });
@@ -613,8 +615,9 @@ async function finishRun() {
   if (locked() || RUN.busy) return;
   const unsure = failed.filter((j) => j.unsure);
   // A file with no answer may be there, so the list is read for that too.
-  // A failed batch can finish the previous read. A new upload needs its own snapshot.
-  if (done.length || unsure.length) RUN.refreshPending = {};
+  // A failed batch can finish a pending read unless another refresh already did.
+  if (done.length || unsure.length) RUN.refreshPending = { after: listRequest };
+  else if (RUN.refreshPending && appliedRequest > RUN.refreshPending.after) RUN.refreshPending = false;
   const pending = RUN.refreshPending;
   if (pending) {
     const owner = RUN.owner;
@@ -646,9 +649,10 @@ async function finishRun() {
   for (const job of done) {
     if (job.filled) continue;
     job.filled = true;
-    // A failed read can leave the previous version's access in the library.
+    // A read started after this upload can confirm new access even if a later retry lost its reply.
     const live = bySlug(job.slug);
-    const a = live && (!RUN.refreshPending || live.visibility === job.visibility) ? live : {
+    const confirmed = appliedRequest > job.listAtUpload;
+    const a = live && (confirmed || live.visibility === job.visibility) ? live : {
       slug: job.slug, type: job.spec.type, title: live?.title || job.spec.fields?.title,
       visibility: job.visibility || job.spec.fields?.visibility,
     };
