@@ -164,6 +164,8 @@ If you drop several files and reach your file limit, the dashboard shows which f
 
 A `localhost` link opens only on this computer. To share with other people, set `BASE_URL` to an address they can reach. See [Deploying](docs/deploy.md).
 
+If you edit several files and drop them again, the dashboard asks which ones to update at the same link and which to publish as separate copies.
+
 To get a newer version later, follow [Update](docs/deploy.md#update).
 
 To publish from your terminal, open **Connect**, make a key and copy it. Run this command, then paste the key and press Enter. Nothing appears while you paste.
