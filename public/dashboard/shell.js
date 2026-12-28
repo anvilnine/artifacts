@@ -356,11 +356,19 @@ function openProjectsSheet(adding) {
       <ul class="plist flat"></ul>
       <button class="btn" type="button" data-newproj="" data-close>${ic('folder-plus')}New project</button>`;
   const input = qs('input', box), list = qs('ul', box);
+  let shown = [], shownFor;
   function filter() {
     const query = input.value.trim().toLowerCase().replace(/\s*\/\s*/g, '/');
-    list.innerHTML = rows.filter(([, name]) => name.toLowerCase().replaceAll(' / ', '/').includes(query))
-      .map(([href, name, n, icon = 'files']) => `<li><a class="mi" title="${esc(name)}" href="${esc(href)}"${href === locKey(S.route) ? ' aria-current="page"' : ''} data-close>${ic(icon)}<span class="nm">${esc(name)}</span>${icon === 'folder-shared' ? '<span class="badge">Shared</span>' : ''}<span class="n">${n}</span></a></li>`).join('')
-      || '<li role="status">No matches</li>';
+    const current = locKey(S.route);
+    const matches = rows.filter(([, name]) => name.toLowerCase().replaceAll(' / ', '/').includes(query));
+    // Rows stay fixed while the picker is open. Only the current link can change independently.
+    if (current !== shownFor || matches.length !== shown.length || matches.some((row, i) => row !== shown[i])) {
+      shown = matches;
+      shownFor = current;
+      list.innerHTML = matches
+        .map(([href, name, n, icon = 'files']) => `<li><a class="mi" title="${esc(name)}" href="${esc(href)}"${href === current ? ' aria-current="page"' : ''} data-close>${ic(icon)}<span class="nm">${esc(name)}</span>${icon === 'folder-shared' ? '<span class="badge">Shared</span>' : ''}<span class="n">${n}</span></a></li>`).join('')
+        || '<li role="status">No matches</li>';
+    }
     list.scrollTop = 0;
   }
   filter();
