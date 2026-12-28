@@ -82,10 +82,16 @@ export async function create() {
 
   const common = { fs, http, dir: workDir, url: remoteUrl, onAuth, onAuthFailure };
   const artifactsRoot = path.join(workDir, 'artifacts');
+  const trashKey = `artifacts/${TRASH_DIR}`;
+  const trashDir = path.join(workDir, trashKey);
   // isomorphic-git reads each directory before applying the status filter.
   const checkoutFs = {
     ...fsp,
-    readdir: (dir, ...args) => path.basename(dir) === TRASH_DIR ? Promise.resolve([]) : fsp.readdir(dir, ...args),
+    async readdir(dir, ...args) {
+      const full = path.resolve(dir);
+      if (full === trashDir || full.startsWith(trashDir + path.sep)) return [];
+      return fsp.readdir(dir, ...args);
+    },
   };
   // A commit the remote does not have yet. A retry of a write whose push failed changes no file,
   // so without this it would be reported saved and never pushed.
@@ -169,8 +175,8 @@ export async function create() {
         return;
       }
       for (const e of entries) {
-        if (e.name === '.git' || (e.name === TRASH_DIR && e.isDirectory())) continue;
         const full = path.join(dir, e.name);
+        if (e.name === '.git' || (full === trashDir && e.isDirectory())) continue;
         if (e.isSymbolicLink()) {
           throw new Error(`refusing to serve: symlink in rehydrated repo at ${path.relative(workDir, full)}`);
         }
@@ -200,7 +206,8 @@ export async function create() {
     const matrix = await git.statusMatrix({
       fs: checkoutFs,
       dir: workDir,
-      filter: (f) => f.startsWith('artifacts/') && !f.split('/').includes(TRASH_DIR) && !isScratchFile(f.slice(f.lastIndexOf('/') + 1)),
+      filter: (f) => f.startsWith('artifacts/') && f !== trashKey && !f.startsWith(trashKey + '/')
+        && !isScratchFile(f.slice(f.lastIndexOf('/') + 1)),
     });
     let changes = 0;
     for (const [filepath, head, workdir, stage] of matrix) {

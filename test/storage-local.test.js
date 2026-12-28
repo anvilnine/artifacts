@@ -180,9 +180,9 @@ test('the background sweep moves old scratch files to the trash and removes them
   const now = Date.now();
   let clock = now;
   t.mock.method(Date, 'now', () => clock);
-  const move = async (text) => {
+  const move = async (text, folder = 'race') => {
     const before = await fs.readdir(trash).catch(() => []);
-    await fs.writeFile(path.join(root, 'race', stray), text);
+    await fs.writeFile(path.join(root, folder, stray), text);
     await store.sweepScratch();
     const added = (await fs.readdir(trash)).filter((name) => !before.includes(name));
     assert.equal(added.length, 1);
@@ -200,6 +200,12 @@ test('the background sweep moves old scratch files to the trash and removes them
     await fs.mkdir(path.join(trash, name));
     await fs.writeFile(path.join(trash, name, stray), 'keep');
   }
+  const top = await move('root', '');
+  await fs.mkdir(path.join(root, 'race', 'versions', 'pins'), { recursive: true });
+  const pin = await move('pin', path.join('race', 'versions', 'pins'));
+  // A crash before the rename leaves a marker and empty folders.
+  const interrupted = await move('interrupted');
+  await fs.unlink(path.join(interrupted, 'race', stray));
   const missing = await move('missing');
   await fs.unlink(path.join(missing, '.move.json'));
   const invalid = await move('invalid');
@@ -223,8 +229,10 @@ test('the background sweep moves old scratch files to the trash and removes them
   clock += day;
   await store.sweepScratch();
   assert.equal(await read(first), 'first');
+  assert.ok((await fs.stat(interrupted)).isDirectory());
   clock++;
   await store.sweepScratch();
+  for (const dir of [top, pin, interrupted]) await assert.rejects(fs.stat(dir), { code: 'ENOENT' });
   await assert.rejects(fs.stat(first), { code: 'ENOENT' });
   await assert.rejects(read(second), { code: 'ENOENT' });
   assert.equal(await fs.readFile(extra, 'utf8'), 'by hand');
@@ -233,6 +241,40 @@ test('the background sweep moves old scratch files to the trash and removes them
   assert.equal(await read(unreadable), 'unreadable');
   assert.equal(await read(invalid), 'invalid');
   assert.equal(await read(replaced), 'by hand');
+});
+
+test('the purge keeps records the sweep could not have made and never cleans through a link', async () => {
+  const root = await tmpDir('artifacts-local-');
+  const store = await createAt(root, { deferSweep: true });
+  const trash = path.join(root, '.scratch-trash');
+  const id = '0e4b1c2d-1111-4222-8333-444455556666';
+  const stray = `.meta.json.${id}.tmp`;
+  const time = 1600000000000;
+  const kept = [];
+  for (const move of [
+    { time, id: id.replace('4222', '1222'), file: stray },
+    { time, id: id.replace('8333', '0333'), file: stray },
+    { time: 1, id, file: stray },
+    { time, id, file: path.join('bad_slug', stray) },
+    { time: time + 1, id, file: path.join('page', 'site', stray) },
+  ]) {
+    const dir = path.join(trash, `${move.time}-${move.id}`);
+    const target = path.join(dir, move.file);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, 'keep');
+    await fs.writeFile(path.join(dir, '.move.json'), JSON.stringify({ ...move, ino: (await fs.stat(target)).ino }));
+    kept.push(target);
+  }
+  const outside = await tmpDir('artifacts-outside-');
+  const dir = path.join(trash, `${time + 2}-${id}`);
+  await fs.mkdir(dir);
+  await fs.mkdir(path.join(outside, 'versions', 'pins'), { recursive: true });
+  await fs.symlink(outside, path.join(dir, 'page'));
+  const file = path.join('page', 'versions', 'pins', stray);
+  await fs.writeFile(path.join(dir, '.move.json'), JSON.stringify({ time: time + 2, id, file, ino: 1 }));
+  await store.sweepScratch();
+  for (const target of kept) assert.equal(await fs.readFile(target, 'utf8'), 'keep');
+  assert.ok((await fs.stat(path.join(outside, 'versions', 'pins'))).isDirectory());
 });
 
 test('listings and counts skip the trash folder', async () => {

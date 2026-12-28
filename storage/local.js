@@ -42,7 +42,8 @@ export function isScratchFile(name) {
 export const TRASH_DIR = '.scratch-trash';
 const TRASH_KEEP_MS = 7 * 86_400_000;
 const MOVE_MARKER = '.move.json';
-const TRASH_ENTRY_RE = /^\d{1,16}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// Milliseconds since 1970 and the lowercase version 4 UUID from randomUUID().
+const TRASH_ENTRY_RE = /^[1-9]\d{12}-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 // The local backend sweeps after the port opens, so a write can start while the sweep runs.
 // The sweep never removes a name in this set: the scratch files this process is writing now.
@@ -194,19 +195,43 @@ async function purgeTrash(root) {
     const marker = path.join(dir, MOVE_MARKER);
     try {
       if (!(await fs.lstat(marker)).isFile()) continue;
-      const { time, id, file, ino } = JSON.parse(await fs.readFile(marker, 'utf8'));
-      if (!Number.isSafeInteger(time) || now - time <= TRASH_KEEP_MS || entry.name !== `${time}-${id}`) continue;
-      const target = path.resolve(dir, file);
-      if (!target.startsWith(dir + path.sep) || path.relative(dir, target) !== file || !isScratchFile(path.basename(target))) continue;
-      if (await fs.realpath(target) !== target) continue;
-      const st = await fs.lstat(target);
-      if (!st.isFile() || st.ino !== ino) continue;
-      await fs.unlink(target);
-      await removeMoveFolders(dir, target);
+      const record = await fs.readFile(marker, 'utf8');
+      const { time, id, file, ino } = JSON.parse(record);
+      if (record !== JSON.stringify({ time, id, file, ino })) continue;
+      if (!Number.isSafeInteger(time) || now - time <= TRASH_KEEP_MS) continue;
+      if (typeof id !== 'string' || entry.name !== `${time}-${id}`) continue;
+      if (typeof file !== 'string' || !Number.isInteger(ino) || ino <= 0) continue;
+      if (await fs.realpath(dir) !== dir) continue;
+      await purgeMove(dir, file, ino);
     } catch {
-      // Missing or unreadable marker, invalid record or missing file. Keep the folder.
+      // Keep the folder if the marker or the recorded path cannot be read.
     }
   }
+}
+
+// The scan only visits the root, a slug and its versions/pins folder.
+async function purgeMove(dir, file, ino) {
+  const folders = file.split(path.sep);
+  const name = folders.pop();
+  if (!isScratchFile(name) || name.includes('\\')) return;
+  if (folders.length && !/^[a-z0-9][a-z0-9-]{2,63}$/.test(folders[0])) return;
+  if (folders.length > 1 && (folders.length !== 3 || folders[1] !== 'versions' || folders[2] !== 'pins')) return;
+  const target = path.join(dir, file);
+  try {
+    // Check every parent even if the file is missing. Cleanup must never follow a link.
+    let parent = dir;
+    for (const folder of folders) {
+      parent = path.join(parent, folder);
+      if (!(await fs.lstat(parent)).isDirectory()) return;
+    }
+    const st = await fs.lstat(target);
+    if (!st.isFile() || st.ino !== ino) return;
+    await fs.unlink(target);
+  } catch (err) {
+    // A crash between writing the marker and renaming the file leaves only empty folders.
+    if (err.code !== 'ENOENT') throw err;
+  }
+  await removeMoveFolders(dir, target);
 }
 
 export async function create() {
