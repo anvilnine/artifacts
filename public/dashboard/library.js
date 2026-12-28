@@ -374,13 +374,13 @@ document.addEventListener('click', async (e) => {
 
 // Order is decided when the list loads or the sort changes, never by an edit: changing a tag
 // does not send the card to the top under the pointer. New files land first.
-let titleCollator;
 const SORTS = {
   updated: (a, b) => contentAt(b) - contentAt(a),
   created: (a, b) => ts(b.createdAt) - ts(a.createdAt),
-  title: (a, b) => {
-    titleCollator ??= new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
-    return titleCollator.compare(titleOf(a), titleOf(b));
+  // Read the browser locale once per sort, in case it changed while the library was open.
+  get title() {
+    const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+    return (a, b) => collator.compare(titleOf(a), titleOf(b));
   },
   type: (a, b) => a.type.localeCompare(b.type) || contentAt(b) - contentAt(a),
 };
