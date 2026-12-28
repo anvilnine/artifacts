@@ -40,3 +40,29 @@ test('a project merge invalidates the old tree and keeps a folder closed during 
   assert.equal(await done, true);
   assert.deepEqual(S.expanded, new Set(['B/Reports', 'Archive']));
 });
+
+test('closing a project menu restores the link or button that opened it', async () => {
+  const script = await readFile(new URL('../public/dashboard/base.js', import.meta.url), 'utf8');
+  const menus = /let menuOpener = null;[^]*?function closeMenu\([^]*?\n\}/.exec(script)[0];
+  const menu = { hidden: true, setAttribute() {}, style: {}, offsetWidth: 80, offsetHeight: 50 };
+  const stubs = {
+    $: () => menu, phone: { matches: false }, releaseBack() {}, qs: () => null,
+    innerWidth: 800, innerHeight: 600,
+  };
+  const { openMenu, closeMenu } = new Function(...Object.keys(stubs),
+    `${menus}\nreturn { openMenu, closeMenu };`)(...Object.values(stubs));
+
+  for (const initial of [null, 'false']) {
+    const attrs = new Map(initial === null ? [] : [['aria-expanded', initial]]);
+    const opener = {
+      getAttribute: (key) => attrs.get(key) ?? null,
+      setAttribute: (key, value) => attrs.set(key, value),
+      removeAttribute: (key) => attrs.delete(key),
+      getBoundingClientRect: () => ({ left: 10, bottom: 30 }),
+    };
+    openMenu(opener, []);
+    assert.equal(opener.getAttribute('aria-expanded'), 'true');
+    closeMenu(true);
+    assert.equal(opener.getAttribute('aria-expanded'), initial);
+  }
+});
