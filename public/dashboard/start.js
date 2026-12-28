@@ -532,9 +532,10 @@ async function checkUpload(job, button) {
   if (r) keep(job.spec, r);
   else { job.spec.unsure = false; UNSURE.delete(job.spec.key); }
   // The list on screen agrees with what is about to be said.
-  if (!r || !r.unreachable) await loadData(true);
+  const pending = () => RUN.jobs.includes(job) && job.state === 'err';
+  if (!r || !r.unreachable) await loadData(true, pending);
   done();
-  if (!RUN.jobs.includes(job) || job.state !== 'err') return;
+  if (!pending()) return;
   if (!RUN.busy) RUN.revision++;
   if (r && r.ok) arrived(job, r);
   else showFailure(job, r || { ok: false, status: 0, absent: true, data: {} });
@@ -609,8 +610,8 @@ async function finishRun() {
   const unsure = failed.filter((j) => j.unsure);
   // A file with no answer may be there, so the list is read for that too.
   if (done.length || unsure.length) {
-    await loadData(!done.length);
-    if (RUN.revision !== revision) return;
+    await loadData(!done.length, current);
+    if (!current()) return;
     for (const job of done) S.rank.set(job.slug, -(++S.rankSeq));
     if (done.some((j) => j.replaced) && START.info) START.info.steps.versioned = true;
     renderAll();

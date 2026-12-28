@@ -143,21 +143,46 @@ test('a full batch notices a slot freed during a name check and keeps unconfirme
   assert.deepEqual(sent, ['first', 'live', 'second', 'unconfirmed', 'new']);
 });
 
-test('a late library refresh cannot draw results over a newer batch', async () => {
+test('a delayed batch refresh cannot replace newer links or clear the selection after a retry', async () => {
+  const library = await readFile(new URL('../public/dashboard/library.js', import.meta.url), 'utf8');
+  const load = library.slice(library.indexOf('let lastList = null;'), library.indexOf('// Where the person was'));
   const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
   const finish = /async function finishRun\([^]*?\n\}\n/.exec(script)[0];
-  const first = ['a', 'b'].map((slug) => ({ state: 'done', slug, url: slug, spec: { fields: {} } }));
-  const RUN = { jobs: first };
-  const helpers = {
-    RUN, document: { body: { dataset: { state: 'app' } } }, bySlug: (slug) => ({ slug }),
-    S: { rank: new Map(), rankSeq: 0 }, loadData: async () => {}, renderAll() {},
-    fillTicket: () => assert.fail('the older batch tried to draw a result in the newer dialog'),
-  };
-  const finishRun = new Function(...Object.keys(helpers), `${finish}; return finishRun;`)(...Object.values(helpers));
-  const refresh = finishRun();
-  RUN.jobs = [{ state: 'done', slug: 'c' }];
-  await refresh;
-  assert.ok(first.every((job) => !job.filled));
+  for (const action of ['new batch', 'retry']) {
+    const first = [{ state: 'done', slug: 'a', url: 'a', spec: { fields: {} } }];
+    const RUN = { jobs: first, revision: 0 }, held = Promise.withResolvers();
+    const S = { loaded: true, pendingDeletes: new Set(), rank: new Map(), rankSeq: 0, sel: new Set() };
+    const bySlug = (slug) => S.items.find((a) => a.slug === slug);
+    let old = true;
+    const helpers = {
+      RUN, S, bySlug, document: { body: { dataset: { state: 'app' } } },
+      FRESH: { waiting: new Map() }, deriveProjects() {}, offline() {}, renderAll() {},
+      takeRegistry(rows) { S.registry = rows; },
+      async api(_, path) {
+        if (path === '/api/trash') return old ? held.promise : { ok: true, data: [] };
+        if (path === '/api/projects') return { ok: true, data: old ? [] : [{ path: 'Team' }] };
+        const data = old ? [{ slug: 'a', visibility: 'public' }] : [{ slug: 'a', visibility: 'private' }, { slug: 'c' }];
+        return { ok: true, status: 200, tag: old ? 'previous' : 'current', data, text: JSON.stringify(data) };
+      },
+      fillTicket: () => assert.fail('the older batch tried to draw a result in the newer dialog'),
+    };
+    const { finishRun, loadData, tag } = new Function(...Object.keys(helpers),
+      `${load}\n${finish}\nreturn { finishRun, loadData, tag: () => lastList.tag };`)(...Object.values(helpers));
+    const refresh = finishRun();
+    if (action === 'retry') RUN.revision++;
+    else RUN.jobs = [{ state: 'done', slug: 'c' }];
+    old = false;
+    await loadData();
+    S.sel.add('c');
+    held.resolve({ ok: true, data: [{ slug: 'old' }] });
+    await refresh;
+    assert.equal(bySlug('a').visibility, 'private', action);
+    assert.ok(bySlug('c') && S.sel.has('c'), action);
+    assert.equal(S.registry[0].path, 'Team');
+    assert.equal(S.trashCount, 0);
+    assert.equal(tag(), 'current');
+    assert.ok(!first[0].filled);
+  }
 });
 
 test('a palette upload cannot copy links over a newer batch while the list refreshes', async () => {

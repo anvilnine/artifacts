@@ -296,13 +296,15 @@ const projectName = (p) => pathLabel(p) + (isShared(p) ? ' (shared)' : '');
 let lastList = null;
 let listGeneration = 0;
 // `quiet` leaves a failed read to the caller, which has its own words for it.
-async function loadData(quiet) {
+async function loadData(quiet, stillCurrent) {
   const sent = lastList;
   const [list, projs, trash] = await Promise.all([
     api('GET', '/api/artifacts', undefined, { keep: true, headers: sent ? { 'If-None-Match': sent.tag } : {} }),
     S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
     api('GET', '/api/trash'),
   ]);
+  // An upload retry can finish first. Keep its list, selection and project access together.
+  if (stillCurrent && !stillCurrent()) return false;
   if (list.status === 304 && sent) Object.assign(list, { ok: true, data: JSON.parse(sent.text) });
   else if (list.status === 200) lastList = list.tag ? { tag: list.tag, text: list.text } : null;
   if (!list.ok) {
