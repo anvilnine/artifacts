@@ -327,6 +327,7 @@ async function loadData(quiet) {
   S.loaded = true;
   S.loadError = '';
   FRESH.at = Date.now();
+  offline('');
   FRESH.waiting.clear();
   return true;
 }

@@ -20,7 +20,7 @@ test('a 304 gives back the list it names, a changed list replaces it', async () 
   const stubs = {
     S, fetch, csrfHeader: () => ({}), answerOf: (_, ask) => ask(), READ_WAIT: 45000, NO_CONNECTION: '',
     sessionLost: () => {}, toast: () => {}, takeRegistry: () => {}, locKey: () => '', FRESH: { waiting: new Set() },
-    takeFiles: (rows) => { S.items = rows; },
+    takeFiles: (rows) => { S.items = rows; }, offline: () => {},
   };
   const loadData = new Function(...Object.keys(stubs), `let lineBusy = 0; ${api}; ${load}; return loadData;`)(...Object.values(stubs));
 
@@ -46,7 +46,7 @@ test('a late background refresh cannot replace a fresh file or its project acces
   const FRESH = { at: 0, busy: false, waiting: new Map() };
   const held = Promise.withResolvers();
   const started = Promise.withResolvers();
-  let registry, title = 'Old';
+  let registry, title = 'Old', warning = 'No connection.';
   const stubs = {
     S, FRESH, document: { body: { dataset: { state: 'app' } } },
     api: async (_, path) => ({ ok: true, status: 200, data: path === '/api/artifacts'
@@ -59,15 +59,17 @@ test('a late background refresh cannot replace a fresh file or its project acces
     },
     takeRegistry: (rows) => { registry = rows; }, deriveProjects: () => {},
     mergeRows: (rows) => { S.items = rows; }, changeQueue: null, csrfHeader: () => ({}),
-    unattended: () => false, qs: () => null, $: () => ({ hidden: true }), offline: () => {},
+    unattended: () => false, qs: () => null, $: () => ({ hidden: true }), offline: (text) => { warning = text; },
   };
   const { loadData, lookAgain } = new Function(...Object.keys(stubs),
     `${load}\n${look}\nreturn { loadData, lookAgain };`)(...Object.values(stubs));
   const refresh = lookAgain();
   await started.promise;
   assert.equal(await loadData(), true);
+  assert.equal(warning, '');
   held.resolve();
   await refresh;
+  assert.equal(warning, '');
   assert.equal(S.items[0].title, 'New');
   assert.equal(registry[0].access, 'shared');
   assert.equal(FRESH.busy, false);
