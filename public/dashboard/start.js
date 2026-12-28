@@ -373,6 +373,7 @@ async function drainRun(fromForm) {
       arrived(job, r);
       const bar = qs('.prog i', job.el);
       if (bar) bar.style.width = '100%';
+      if (RUN.jobs.length > 1) showArrived(job, r);
     } else if (fromForm && RUN.jobs.length === 1 && !r.unsure && !r.conflict && !r.changed && r.status !== 401) {
       // The form still holds everything that was typed; it says what went wrong.
       RUN.busy = false;
@@ -390,6 +391,15 @@ async function drainRun(fromForm) {
   if (RUN.jobs.some((job) => job.state === 'wait')) return drainRun(false);
   RUN.busy = false;
   await finishRun();
+}
+// Offer the live link for a new file. Project access, review links and updates wait for the library.
+function showArrived(job, { data }) {
+  const { file, type, fields } = job.spec;
+  if (!file || job.replaced || job.found || job.problem || job.note || job.warn || job.loads?.length ||
+      type === 'image' || !fields.title || fields.project || fields.expiresAt || data.disabled || data.expired ||
+      data.shows === false || !job.url || !['private', 'public'].includes(data.visibility) || data.visibility !== fields.visibility) return;
+  job.early = { slug: job.slug, type, title: fields.title, visibility: data.visibility };
+  fillRow(job.el, job.early, job.url, false, null, true);
 }
 // The session ended before this one went: what can be kept of it is kept (drafts.js).
 function keepUnsent(job) {
@@ -418,6 +428,8 @@ function arrived(job, r) {
   PUBLISHED_NOW.add(r.data.slug);
   const blank = job.spec.type === 'html' && looksBlank(job.spec.content) ? BLANK_SAYS : '';
   Object.assign(job, { state: 'done', unsure: false, signedOut: false, absent: false, trash: false, found: !!r.found, slug: r.data.slug, url: r.data.url, replaced: r.replaced, warn: r.warn, note: [job.spec.said, r.data.note, blank].filter(Boolean).join(' '), problem: r.data.shows === false ? r.data.problem : '', loads: r.data.loads });
+  // Keep the file for the preview, but release its decoded text after a successful upload.
+  if (job.spec.file && RUN.jobs.length > 1) delete job.spec.content;
   settleDraft(job.spec.draft);
 }
 
@@ -613,9 +625,19 @@ async function finishRun() {
     job.filled = true;
     const a = bySlug(job.slug) || { slug: job.slug, type: job.spec.type, title: job.spec.fields.title, visibility: job.spec.fields.visibility };
     const alone = RUN.jobs.length === 1;
+    // Keep the buttons under the pointer and keyboard unless the library changed the row.
+    const early = job.early;
+    const answer = early && qs('[data-tanswer]', job.el);
+    if (!alone && early && early.type === a.type && early.title === a.title && early.visibility === a.visibility &&
+        !a.disabled && !a.expiresAt && !a.project && a.shows !== false && !!answer === canAsk(a)) {
+      if (answer) answer.hidden = false;
+      continue;
+    }
+    const held = early && job.el.contains(document.activeElement) && (document.activeElement.hasAttribute('data-topen') ? '[data-topen]' : '[data-tcopy]');
     if (job.problem) fillBroken(job.el, a, job.url, job.problem, alone);
     else if (alone) fillTicket(job.el, a, job.url, job.replaced, { source: job.spec.content ?? job.spec.file, moment: first ? 'first' : 'done', password: job.warn ? '' : job.spec.fields.password, stays: job.stays });
     else fillRow(job.el, a, job.url, job.replaced, job.stays);
+    if (held) qs(held, job.el)?.focus({ preventScroll: true });
     const loads = !job.problem && loadsLine(job.loads);
     if (loads) job.el.insertAdjacentHTML('beforeend', `<p class="result-loads">${esc(loads)}</p>`);
     // Before the link is copied: what the server did to a picture.
@@ -661,7 +683,9 @@ async function finishRun() {
     if (first && !reduced()) $('dDone').classList.add('flare');
     // After the dialog has placed its own first focus, which a quick publish can still be waiting for.
     const copy = qs('[data-tfix], [data-act=send-review], [data-tcopy], [data-check]', $('tickets'));
-    if (copy) setTimeout(() => { if ($('dDone').contains(document.activeElement)) copy.focus({ preventScroll: true }); }, 60);
+    if (copy) setTimeout(() => {
+      if ($('dDone').contains(document.activeElement) && !$('tickets').contains(document.activeElement)) copy.focus({ preventScroll: true });
+    }, 60);
     return;
   }
   // The dialog was put away while this ran: the result is not lost.
@@ -876,9 +900,16 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
   qs('[data-tmessage]', el)?.addEventListener('click', () => copyMessageFor(bySlug(a.slug) || a));
   paintPage(qs('.page', el), a, opts.source);
 }
-function fillRow(el, a, mintedUrl, replaced, stays) {
+function fillRow(el, a, mintedUrl, replaced, stays, early = false) {
   let url = shareUrlFor(a, mintedUrl);
-  const ready = lasting(a, url).then((u) => (el.dataset.url = url = u));
+  const ready = lasting(a, url).then((u) => {
+    if (url !== u && el.isConnected) {
+      el.dataset.url = u;
+      saySeveralSoon();
+    }
+    url = u;
+    return u;
+  });
   el.className = 'slip done';
   // A file whose earlier links stay behind says its two links in its own block.
   el.says = () => {
@@ -895,9 +926,21 @@ function fillRow(el, a, mintedUrl, replaced, stays) {
   const answer = qs('[data-tanswer]', el);
   if (answer) answer.addEventListener('click', () => askForAnswer(bySlug(a.slug) || a, answer));
   openWithKey(qs('[data-topen]', el), a);
-  ready.then(() => { if (el.isConnected) saySeveral(); });
+  if (early) {
+    if (answer) answer.hidden = true;
+    const line = qs('.result-who', el);
+    line.textContent = whoLine(a, url, false) + (answer ? ' ' + liveSays(a, url) : '');
+    line.hidden = false;
+  }
   // A file that was here before may already have a review link for this version, with its own end.
-  if (replaced && canAsk(a) && !stays) lookReviewEnds(a, () => saySeveral());
+  if (replaced && canAsk(a) && !stays) lookReviewEnds(a, saySeveralSoon);
+}
+// Refresh the summary once when several links change together.
+let sayingSoon = false;
+function saySeveralSoon() {
+  if (sayingSoon || RUN.busy) return;
+  sayingSoon = true;
+  queueMicrotask(() => { sayingSoon = false; saySeveral(); });
 }
 function saySeveral() {
   qs('#tickets > .result-shared')?.remove();

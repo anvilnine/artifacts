@@ -142,3 +142,21 @@ test('a full batch notices a slot freed during a name check and keeps unconfirme
   await drain(false);
   assert.deepEqual(sent, ['first', 'live', 'second', 'unconfirmed', 'new']);
 });
+
+test('a batch only offers early links when the upload confirms access for a new file', async () => {
+  const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
+  const code = /function showArrived\([^]*?\n\}\n/.exec(script)[0];
+  const links = [];
+  const show = new Function('fillRow', `${code}; return showArrived;`)((el, a, url) => links.push(url));
+  const fields = { title: 'Plan', visibility: 'private' };
+  const spec = { file: {}, type: 'md', fields };
+  const job = { spec, slug: 'plan', url: '/a/plan?k=example' };
+  const result = { data: { visibility: 'private' } };
+  show({ ...job, replaced: true }, result);
+  show({ ...job, spec: { ...spec, fields: { ...fields, project: 'Shared' } } }, result);
+  show(job, { data: { visibility: 'password' } });
+  show(job, { data: { visibility: 'private', disabled: true } });
+  assert.deepEqual(links, []);
+  show(job, result);
+  assert.deepEqual(links, [job.url]);
+});

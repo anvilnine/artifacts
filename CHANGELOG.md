@@ -4,6 +4,7 @@
 
 ### Changed
 
+- The dashboard shows live links for new files while the rest of a batch uploads. It draws the sharing summary once when the batch finishes, so large drops spend less time blocking the tab.
 - When your library reaches its file limit during a batch upload, the dashboard stops sending new files. You can still update existing files and retry the rest after making room.
 - Large Markdown files publish faster and use less memory when the server can take the title from a short heading on the first line.
 - On SQLite, the dashboard refreshes faster when nothing has changed. It checks for writes instead of reading every file record twice.
