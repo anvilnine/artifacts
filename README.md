@@ -160,6 +160,8 @@ printf '<h1>Hello</h1>\n' > hello.html
 
 Click **Choose a file** in the dashboard, select `hello.html`, and click **Publish**. Open the link shown after the upload. Share that whole link. The browser drops `?k=…` from the address bar, and the short address opens only for you. The link works for 30 days unless you [choose another lifetime](docs/api.md#visibility).
 
+If you drop several files and reach your file limit, the dashboard shows which files it did not upload. Choose **Make room** to move a file to Trash in another tab. Return to the upload list and choose **Try again** beside the file you want to publish.
+
 A `localhost` link opens only on this computer. To share with other people, set `BASE_URL` to an address they can reach. See [Deploying](docs/deploy.md).
 
 To get a newer version later, follow [Update](docs/deploy.md#update).

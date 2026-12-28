@@ -43,3 +43,31 @@ test('a storage that refused says so, in words for whoever can act on it', async
   assert.match(said(true).text, /^Too much was saved in one day/);
   for (const hosted of [true, false]) assert.equal(said(hosted).actions[0].label, 'Check the library');
 });
+
+test('a full batch notices a slot freed during a name check and keeps unconfirmed uploads and retries', async () => {
+  const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
+  const code = /async function drainRun\([^]*?\n\}\n/.exec(script)[0];
+  const jobs = ['first', 'new', 'live', 'second', 'unconfirmed'].map(slug => ({
+    spec: { slug, file: {}, autoSlug: true }, state: 'wait',
+  }));
+  jobs[4].spec.unsure = true;
+  let files = 100;
+  const sent = [];
+  const sendJob = async ({ spec }) => {
+    sent.push(spec.slug);
+    if (spec.slug === 'live') {
+      files--;
+      return { ok: false, status: 409, data: { code: 'name_taken' } };
+    }
+    return { ok: false, status: 409, data: { code: 'no_room_files' } };
+  };
+  const api = async () => ({ data: { limits: { files, limitFiles: 100 } } });
+  const drain = new Function('RUN', 'document', 'api', 'sendJob', 'bySlug', 'PUBLISHED_NOW', 'showFailure', 'finishRun', `${code}; return drainRun;`)(
+    { jobs }, { body: { dataset: { state: 'app' } } }, api, sendJob, slug => slug === 'live', new Set(), () => {}, () => {});
+  await drain(false);
+  assert.deepEqual(sent, ['first', 'live', 'second', 'unconfirmed']);
+  assert.equal(jobs[1].state, 'err');
+  jobs[1].state = 'wait';
+  await drain(false);
+  assert.deepEqual(sent, ['first', 'live', 'second', 'unconfirmed', 'new']);
+});

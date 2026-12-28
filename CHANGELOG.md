@@ -4,6 +4,7 @@
 
 ### Changed
 
+- When your library reaches its file limit during a batch upload, the dashboard stops sending new files. You can still update existing files and retry the rest after making room.
 - Large Markdown files publish faster and use less memory when the server can take the title from a short heading on the first line.
 - **Many open dashboards no longer slow the server down.** On local disk and S3, the dashboard's refresh every 30 seconds now shares one file list with the other open dashboards, and the server builds each list answer once per change instead of once per dashboard. Your own changes still show at once. A change made through another server, or by hand on disk, can take up to 5 seconds longer to show on a refresh.
 - On SQLite, the dashboard refreshes faster when nothing has changed. It checks for writes instead of reading every file record twice.
