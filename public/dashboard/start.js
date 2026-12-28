@@ -257,7 +257,7 @@ addEventListener('paste', (e) => {
 // ---------------------------------------------------------------------------------------------
 // One run of publishes, one dialog, whatever the way in. Files dropped meanwhile join the run.
 // ---------------------------------------------------------------------------------------------
-const RUN = { jobs: [], revision: 0, busy: false, landing: [], first: false };
+const RUN = { jobs: [], revision: 0, busy: false, refreshPending: false, landing: [], first: false };
 
 function slipHtmlFor(name) {
   return `<p class="fname">${esc(name)}</p><p class="slip-state" role="status">Publishing…</p><div class="prog" aria-hidden="true"><i></i></div>`;
@@ -382,6 +382,7 @@ async function drainRun(fromForm) {
       // The form still holds everything that was typed; it says what went wrong.
       RUN.busy = false;
       RUN.jobs = [];
+      if (RUN.refreshPending) finishRun();
       return r;
     } else {
       job.state = 'err';
@@ -527,15 +528,18 @@ function showFailure(job, r) {
 // Looks, and then says what is there.
 async function checkUpload(job, button) {
   const done = busy(button, 'Looking…');
-  const r = await lookForUpload(job.spec);
-  if (r && r.status === 401) return done();
-  if (r) keep(job.spec, r);
-  else { job.spec.unsure = false; UNSURE.delete(job.spec.key); }
+  const revision = RUN.revision, sending = RUN.busy;
+  const pending = () => RUN.jobs.includes(job) && job.state === 'err' && job.el.contains(button);
+  // Another file can finish a retry without changing this row.
+  const current = () => pending() && RUN.revision === revision && RUN.busy === sending;
+  const r = await lookForUpload(job.spec, current);
+  if (!pending() || r?.status === 401) return done();
   // The list on screen agrees with what is about to be said.
-  const pending = () => RUN.jobs.includes(job) && job.state === 'err';
-  if (!r || !r.unreachable) await loadData(true, pending);
+  if (current() && !r?.unreachable) await loadData(true, current);
   done();
   if (!pending()) return;
+  if (r) keep(job.spec, r);
+  else { job.spec.unsure = false; UNSURE.delete(job.spec.key); }
   if (!RUN.busy) RUN.revision++;
   if (r && r.ok) arrived(job, r);
   else showFailure(job, r || { ok: false, status: 0, absent: true, data: {} });
@@ -573,7 +577,7 @@ function resumeRun() {
   finishRun();
 }
 function forgetUploads() {
-  Object.assign(RUN, { jobs: [], landing: [], owner: '' });
+  Object.assign(RUN, { jobs: [], landing: [], owner: '', refreshPending: false });
   $('tickets').innerHTML = '';
   UNSURE.clear();
   UNSURE_VERSIONS.clear();
@@ -609,13 +613,17 @@ async function finishRun() {
   if (locked() || RUN.busy) return;
   const unsure = failed.filter((j) => j.unsure);
   // A file with no answer may be there, so the list is read for that too.
-  if (done.length || unsure.length) {
+  // A later batch takes over the outstanding refresh even if all of its uploads failed.
+  if (done.length || unsure.length || RUN.refreshPending) {
+    RUN.refreshPending = true;
     await loadData(!done.length, current);
     if (!current()) return;
+    RUN.refreshPending = false;
     for (const job of done) S.rank.set(job.slug, -(++S.rankSeq));
     if (done.some((j) => j.replaced) && START.info) START.info.steps.versioned = true;
     renderAll();
   }
+  if (!batch.length) return; // The form shows its own error.
   // Links that were sent for an earlier version do not move, so a new version says what they show.
   for (const job of done) {
     if (!job.filled && job.replaced && !job.problem) {

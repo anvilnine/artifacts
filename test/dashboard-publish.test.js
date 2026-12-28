@@ -185,6 +185,69 @@ test('a delayed batch refresh cannot replace newer links or clear the selection 
   }
 });
 
+test('a failed batch still refreshes files published by the preceding batch', async () => {
+  const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
+  const finish = /async function finishRun\([^]*?\n\}\n/.exec(script)[0];
+  const RUN = { jobs: [{ state: 'done', slug: 'a' }], revision: 0 };
+  const held = Promise.withResolvers(), shown = [], titles = [];
+  let reads = 0, items = [];
+  const helpers = {
+    RUN, document: { body: { dataset: { state: 'app' } } },
+    async loadData(_, current) {
+      if (++reads === 1) await held.promise;
+      if (current && !current()) return false;
+      items = ['a'];
+      return true;
+    },
+    renderAll() { shown.push(...items); },
+    runTitle: (t) => titles.push(t), setFoot() {}, saySeveral() {}, qs() {},
+    $: () => ({ open: true }),
+  };
+  const finishRun = new Function(...Object.keys(helpers), finish + ';return finishRun;')(...Object.values(helpers));
+  const previous = finishRun();
+  RUN.jobs = [{ state: 'err' }, { state: 'err' }];
+  await finishRun();
+  held.resolve();
+  await previous;
+  assert.deepEqual(shown, ['a']);
+  assert.deepEqual(titles, ['Nothing was published']);
+  await finishRun();
+  assert.equal(reads, 2, 'a failure alone needs no extra read');
+});
+
+for (const replacing of [true, false]) {
+  test(replacing ? 'an old replacement check cannot change a newer batch' : 'checking one upload cannot clear a selection after another retries', async () => {
+    const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
+    const check = /async function checkUpload\([^]*?\n\}\n/.exec(script)[0];
+    const look = /async function lookForUpload\([^]*?\n\}\n/.exec(publish)[0];
+    const job = { state: 'err', spec: { sent: { id: 'test', slug: 'a', replacing } }, el: { contains: () => true } };
+    const RUN = { jobs: [job], revision: 0 };
+    const started = Promise.withResolvers(), delayed = Promise.withResolvers();
+    const selected = new Set();
+    const helpers = {
+      RUN, busy: () => () => {}, UNSURE: new Map(),
+      api: async () => ({ ok: true, data: { state: 'absent' } }),
+      async loadData(_, current) {
+        started.resolve();
+        await delayed.promise;
+        if (current && !current()) return false;
+        selected.clear();
+        return true;
+      },
+      keep() {}, showFailure() {}, bySlug: () => ({}), untouched: () => true, finishRun() {}, qs() {},
+    };
+    const checkUpload = new Function(...Object.keys(helpers), [look, check, 'return checkUpload;'].join('\n'))(...Object.values(helpers));
+    const pending = checkUpload(job, {});
+    await started.promise;
+    if (replacing) RUN.jobs = [];
+    else RUN.revision++;
+    selected.add('c');
+    delayed.resolve();
+    await pending;
+    assert.ok(selected.has('c'));
+  });
+}
+
 test('a palette upload cannot copy links over a newer batch while the list refreshes', async () => {
   const palette = await readFile(new URL('../public/dashboard/palette.js', import.meta.url), 'utf8');
   const send = /async function send\(specs\) \{[^]*?\n\}\n/.exec(palette)[0];
