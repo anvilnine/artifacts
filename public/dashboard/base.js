@@ -41,7 +41,7 @@ const UNCONFIRMED = 'We could not confirm the upload.';
 // so callers branch on one thing.
 async function api(method, url, body, opts) {
   opts = opts || {};
-  const init = { method, headers: { ...csrfHeader() }, cache: opts.cache || 'no-store' };
+  const init = { method, headers: { ...csrfHeader() }, cache: 'no-store' };
   if (opts.raw !== undefined) {
     init.body = opts.raw;
     init.headers['Content-Type'] = opts.type || 'application/octet-stream';
@@ -57,19 +57,19 @@ async function api(method, url, body, opts) {
   lineBusy++;
   try {
     const res = await (method === 'GET' ? answerOf(url, () => fetch(url, init)) : fetch(url, init));
-    let data = {};
+    let data = {}, text;
     // A good answer cut off halfway is no answer. Taken as one, it reads as "there is nothing".
-    try { data = await res.json(); } catch { if (res.ok) throw new Error('cut'); }
+    // `keep` also returns the text as sent and its tag, for a later 304 (loadData).
+    try { data = opts.keep && res.status === 200 ? JSON.parse(text = await res.text()) : await res.json(); } catch { if (res.ok) throw new Error('cut'); }
     if (res.status === 413 && !data.error) data.error = 'Too large for the server or a proxy in front of it.';
     // Any 401 from the API means the session is gone, reads included (a key list or the
     // settings that fail to load); the wrong current password is the one 401 that is not.
     if (res.status === 401 && url !== '/api/auth/password') sessionLost();
+    if (text !== undefined) return { ok: res.ok, status: res.status, data, text, tag: res.headers.get('ETag') };
     return { ok: res.ok, status: res.status, data };
   } catch {
     return { ok: false, status: 0, data: { error: NO_CONNECTION } };
   } finally {
-    // After a local edit the rows may differ from the last list, even if the server tag matches.
-    if (method !== 'GET') S.listTag = null;
     lineBusy--;
   }
 }
@@ -384,7 +384,7 @@ const S = {
   sel: new Set(), rank: new Map(), rankSeq: 0, landed: new Set(),
   route: { name: 'library' },
   expanded: (() => { try { const v = JSON.parse(store.get('dk-tree', '[]')); return new Set(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []); } catch { return new Set(); } })(),
-  pendingDeletes: new Map(), trashCount: 0, trashUnsure: false,
+  pendingDeletes: new Map(), trashCount: 0,
   shown: [], tabs: new Map(), lastDesk: '', hash: '', forceNav: false, detailDirty: false,
 };
 if (!['updated', 'created', 'title', 'type'].includes(S.sort)) S.sort = 'updated';

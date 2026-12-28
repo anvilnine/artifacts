@@ -291,14 +291,19 @@ const widens = (files, to) => (isShared(to) && files.some((a) => locks(a.visibil
 const folderIcon = (p) => (isShared(p) ? 'folder-shared' : 'folder');
 const projectName = (p) => pathLabel(p) + (isShared(p) ? ' (shared)' : '');
 
+// The last full list loadData took in, as sent, with its tag. A 304 says that list is still the
+// server's, so its text is read again into new rows, as if it had been sent once more.
+let lastList = null;
 // `quiet` leaves a failed read to the caller, which has its own words for it.
 async function loadData(quiet) {
-  const read = ++FRESH.sequence;
+  const sent = lastList;
   const [list, projs, trash] = await Promise.all([
-    api('GET', '/api/artifacts'),
-    readProjects(read),
+    api('GET', '/api/artifacts', undefined, { keep: true, headers: sent ? { 'If-None-Match': sent.tag } : {} }),
+    S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
     api('GET', '/api/trash'),
   ]);
+  if (list.status === 304 && sent) Object.assign(list, { ok: true, data: JSON.parse(sent.text) });
+  else if (list.status === 200) lastList = list.tag ? { tag: list.tag, text: list.text } : null;
   if (!list.ok) {
     if (list.status === 401) return sessionLost();
     const why = list.status === 0 ? NO_CONNECTION : 'The server answered with an error. Nothing was changed.';
@@ -306,9 +311,12 @@ async function loadData(quiet) {
     else if (quiet !== true) toast('Could not refresh your files. ' + why, { error: true });
     return false;
   }
-  if (read < FRESH.list) return true;
-  takeTrash(trash);
-  FRESH.list = read;
+  // Only the sidebar asks: without an answer, Trash stays in view rather than hiding files.
+  S.trashCount = trash.ok && Array.isArray(trash.data) ? trash.data.length : 1;
+  if (projs) {
+    if (projs.ok && Array.isArray(projs.data)) { S.projectsApi = true; takeRegistry(projs.data); }
+    else if (projs.status === 404) { S.projectsApi = false; takeRegistry([]); }
+  }
   takeFiles(list.data);
   if (!S.loaded && projs?.ok) {
     for (const [key, tab] of S.tabs) {
@@ -321,21 +329,8 @@ async function loadData(quiet) {
   FRESH.waiting.clear();
   return true;
 }
-// Only the sidebar asks: without an answer, Trash stays in view rather than hiding files, and is
-// asked again when the tab comes back.
-function takeTrash(r) {
-  const ok = r.ok && Array.isArray(r.data);
-  S.trashUnsure = !ok;
-  S.trashCount = ok ? r.data.length : 1;
-}
-async function countTrash() {
-  const was = S.trashCount;
-  takeTrash(await api('GET', '/api/trash'));
-  if (S.trashCount !== was) syncViews();
-}
 // A list from the server replaces what the page holds. Order stays; new files land first.
 function takeFiles(rows) {
-  S.listTag = null;
   S.items = (Array.isArray(rows) ? rows : []).filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug));
   deriveProjects();
   if (!S.loaded) resort();
@@ -1523,7 +1518,7 @@ $('projMenuBtn').addEventListener('click', () => projectMenu($('projMenuBtn'), S
 // at. What changed is redrawn where it is. A new file waits behind a button, and nothing moves
 // under the pointer.
 // ---------------------------------------------------------------------------------------------
-const FRESH = { at: 0, sequence: 0, list: 0, projects: 0, busy: null, waiting: new Map(), arrived: new Set() };
+const FRESH = { at: 0, busy: false, waiting: new Map(), arrived: new Set() };
 const EVERY = 30000;
 const held = () => $('items').matches(':hover') || ($('items').contains(document.activeElement) && document.activeElement.matches(':focus-visible'));
 function offline(text) {
@@ -1543,68 +1538,36 @@ for (const event of ['pointermove', 'pointerdown', 'keydown', 'scroll']) {
     if (back) lookAgain();
   }, { passive: true, capture: true });
 }
-// On return start a new read, even if a poll has yet to answer.
-async function lookAgain(asked, returning) {
-  if (FRESH.busy && !returning) return FRESH.busy;
-  if (document.body.dataset.state !== 'app' || !S.loaded) return false;
-  if (!asked && unattended()) return false;
+async function lookAgain(asked) {
+  if (FRESH.busy || document.body.dataset.state !== 'app' || !S.loaded) return;
+  if (!asked && unattended()) return;
   // A hidden tab looks too, less often: its title is where an answer shows.
-  if (document.hidden && Date.now() - FRESH.at < 55000) return false;
+  if (document.hidden && Date.now() - FRESH.at < 55000) return;
   // Settings that did not arrive are asked for again: links are built from them.
   if (!S.cfg) loadConfig().then(() => { if (S.cfg) renderAll(); });
-  if (!asked && (Date.now() - FRESH.at < 5000 || changeQueue || qs('dialog[open]') || !$('menu').hidden || qs('.inline-title'))) return false;
-  const read = ++FRESH.sequence;
-  const work = Promise.all([readProjects(read, true), readList(read)])
-    .then(([, ok]) => ok && read === FRESH.list && document.body.dataset.state === 'app');
-  FRESH.busy = work;
-  try { return await work; } finally { if (FRESH.busy === work) FRESH.busy = null; }
-}
-// Even during a file edit, a newly shared project must warn before the next move.
-// Keep the newest successful answer, including when a full reload overlaps a poll.
-async function readProjects(read, refresh) {
-  if (S.projectsApi === false) return;
-  const r = await api('GET', '/api/projects', undefined, refresh ? { cache: 'no-cache' } : {});
-  if (read < FRESH.projects) return;
-  if (r.status !== 404 && !(r.ok && Array.isArray(r.data))) return;
-  FRESH.projects = read;
-  S.projectsApi = r.ok;
-  const rows = r.ok ? r.data : [];
-  const changed = rows.length !== S.registry.size || rows.some((p) => !S.registry.has(p.path) || isShared(p.path) !== (p.access === 'shared'));
-  takeRegistry(rows);
-  if (refresh && changed) {
-    deriveProjects();
-    renderTree();
-    renderTabs();
-    renderHead();
-  }
-  return r;
-}
-async function readList(read) {
-  let res, rows, tag, unchanged;
+  if (!asked && (Date.now() - FRESH.at < 5000 || changeQueue || qs('dialog[open]') || !$('menu').hidden || qs('.inline-title'))) return;
+  FRESH.busy = true;
+  let res = null, rows = null, registry = null;
   try {
-    res = await fetch('/api/artifacts', { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache', signal: AbortSignal.timeout(READ_WAIT) });
-    if (res.status === 401) { sessionLost(); return false; }
-    if (res.ok) {
-      tag = res.headers.get('ETag');
-      // A browser can serve the whole cached body on a 304. Skip it only for a list we took in full.
-      unchanged = tag && tag === S.listTag;
-      if (!unchanged) rows = await res.json();
+    // 'no-cache' asks every time; an unchanged list costs a 304.
+    res = await fetch('/api/artifacts', { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache' });
+    if (res.ok) rows = await res.json();
+    if (rows && S.projectsApi) {
+      const p = await fetch('/api/projects', { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache' });
+      if (p.ok) registry = await p.json();
     }
   } catch {}
-  if (read < FRESH.list || document.body.dataset.state !== 'app') return false;
-  if (!unchanged && !Array.isArray(rows)) {
-    offline((res ? 'The server did not answer.' : 'No connection.') + ' These are the files as of ' + new Date(FRESH.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.');
-    return false;
+  FRESH.busy = false;
+  if (res && res.status === 401) return sessionLost();
+  if (!Array.isArray(rows)) {
+    return offline((res ? 'The server did not answer.' : 'No connection.') + ' These are the files as of ' + new Date(FRESH.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.');
   }
-  offline('');
-  if (changeQueue) return false;
-  FRESH.list = read;
   FRESH.at = Date.now();
-  if (rows) {
-    mergeRows(rows);
-    S.listTag = FRESH.waiting.size || S.pendingDeletes.size ? null : tag;
-  }
-  return true;
+  offline('');
+  // Something the person did meanwhile is newer than this answer.
+  if (changeQueue) return;
+  if (Array.isArray(registry)) takeRegistry(registry);
+  mergeRows(rows);
 }
 function mergeRows(rows) {
   const incoming = new Map(rows.filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug)).map((a) => [a.slug, a]));
@@ -1612,13 +1575,7 @@ function mergeRows(rows) {
   let gone = 0, answered = false, onPage = false;
   for (const a of S.items) {
     const next = incoming.get(a.slug);
-    // The open file deleted, trashed or renamed elsewhere: its page says so at once. This list is
-    // the answer the page would ask the server for, so it does not ask again.
-    if (!next) {
-      gone++;
-      if (S.route.name === 'file' && S.route.slug === a.slug) { onPage = true; Object.assign(SOUGHT, { slug: a.slug, busy: false, at: Date.now() }); }
-      continue;
-    }
+    if (!next) { gone++; continue; }
     incoming.delete(a.slug);
     if (JSON.stringify(a) === JSON.stringify(next)) continue;
     if (unreadOf(a) !== unreadOf(next)) answered = true;
@@ -1648,16 +1605,6 @@ function mergeRows(rows) {
   }
   // An empty library has nothing to keep still: its first files show at once.
   if (!S.items.length && incoming.size) return firstArrivals([...incoming.values()]);
-  // Away from the Library nothing moves under the pointer, so new files join at once: the sidebar,
-  // search and the palette know them. A file brought back while its page is open shows again.
-  if (!isDesk(S.route)) {
-    for (const a of incoming.values()) {
-      S.items.push(a);
-      S.rank.set(a.slug, -(++S.rankSeq));
-      if (S.route.name === 'file' && S.route.slug === a.slug) onPage = true;
-    }
-    incoming.clear();
-  }
   FRESH.waiting = incoming;
   if (desk) syncWhich();
   deriveProjects();
@@ -1740,11 +1687,7 @@ $('offlineRetry').addEventListener('click', async (e) => {
 setInterval(() => lookAgain(), EVERY);
 addEventListener('focus', () => { lastUse = Date.now(); lookAgain(); });
 addEventListener('online', () => lookAgain());
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) lastUse = Date.now();
-  // The file page handles its own return, including its versions, links and answers.
-  if (document.hidden || S.route.name !== 'file') lookAgain();
-});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) lastUse = Date.now(); lookAgain(); });
 
 // ---------------------------------------------------------------------------------------------
 // Selection and the bulk bar

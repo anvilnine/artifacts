@@ -925,18 +925,9 @@ function renderDetail(slug) {
 }
 addEventListener('hashchange', () => { const r = parseRoute(); if (r.name !== 'file' || r.slug !== FILE.slug) FILE.slug = ''; });
 // Coming back to the tab: another browser, a tool or a reviewer may have been here.
-// lookAgain() asks for the list with no-cache, so an unchanged one costs a 304, and redraws this page
-// when the file changed or left. A read begun before this moment, such as a hidden tab's, is not
-// taken as the answer. The file's versions, links and answers are then read again, unless that
-// redraw already did. A list that does not arrive leaves the page as it was. Trash is counted again
-// while the sidebar hides it, or when the last count failed.
 document.addEventListener('visibilitychange', async () => {
-  // A page that says its file is missing looks too: the file may be back.
-  if (document.hidden || document.body.dataset.state !== 'app' || S.route.name !== 'file') return;
-  const { slug, key } = FILE;
-  if (!S.trashCount || S.trashUnsure) countTrash();
-  if (!await lookAgain(true, true)) return;
-  if (S.route.name === 'file' && FILE.slug === slug && FILE.key === key && current()) { FILE.key = ''; renderAll(); }
+  if (document.hidden || document.body.dataset.state !== 'app' || S.route.name !== 'file' || !current()) return;
+  if (await loadData()) { FILE.key = ''; renderAll(); }
 });
 
 // ---------------------------------------------------------------------------------------------
