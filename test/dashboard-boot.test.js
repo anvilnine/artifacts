@@ -38,3 +38,17 @@ test('arriving at the answers opens the file of the one that waits, and only of 
   assert.equal(arrive('answers', 0, 1), '#a/file-1');
   assert.deepEqual([arrive('answers'), arrive('answers', 1, 1), arrive('answers', 2), arrive('library', 1)], ['#answers', '#answers', '#answers', '#library']);
 });
+
+test('only failed dashboard assets block sign-in when a proxy adds scripts', async () => {
+  const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+  const code = /addEventListener\('error', function[^]*?(?=<\/script>)/.exec(html)[0];
+  const box = { hidden: true };
+  const origin = 'https://example.org';
+  const doc = { readyState: 'complete', baseURI: origin, getElementById: () => box };
+  let fail;
+  new Function('addEventListener', 'document', 'location', code)((_, fn) => { fail = fn; }, doc, { origin });
+  fail({ target: { tagName: 'SCRIPT', src: 'https://stats.example.org/beacon.js', dataset: {} } });
+  assert.equal(box.hidden, true);
+  fail({ target: { tagName: 'SCRIPT', src: origin + '/dashboard/base.js', dataset: {} } });
+  assert.equal(box.hidden, false);
+});

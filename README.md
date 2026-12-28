@@ -278,6 +278,8 @@ Yes, for an <code>.apk</code>, and for an <code>.ipa</code> signed with an Ad Ho
 <details>
 <summary><b>It sits behind Cloudflare. Does rate limiting still see the real client IP?</b></summary>
 <br>
+The dashboard works even if the browser blocks analytics scripts added by Cloudflare.
+
 Set <code>TRUST_PROXY=cloudflare</code> to read <code>CF-Connecting-IP</code>, or <code>TRUST_PROXY=xff</code> behind another reverse proxy. See <a href="docs/deploy.md#rate-limiting-and-the-edge">rate limiting and the edge</a>.
 </details>
 

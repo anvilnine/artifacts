@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed a dashboard error when browsers block analytics scripts added by a proxy.
+
 ## 1.11.0
 
 Pictures are a format of their own, agents publish from disk, and a client's yes comes first. Read "Before you upgrade" first.
