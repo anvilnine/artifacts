@@ -24,6 +24,7 @@
 
 ### Fixed
 
+- After you close a file preview and switch projects, the dashboard releases the old file grid so your browser can reclaim its memory.
 - With automatic previews on, **Draw one** and **Draw again** give your picture priority during a large upload. Requested pictures take turns with background previews. In a test with 200 HTML uploads, the last file's picture took under a second instead of about a minute.
 - Opening a large S3 library or checking Trash uses less memory. Each list now limits how many records it reads at once.
 - Typing in the Library search box no longer freezes the page in a big library. With 10,000 files one letter could take about 6 seconds.
