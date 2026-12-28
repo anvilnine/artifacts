@@ -6770,8 +6770,8 @@ async function scanTrashAndPins() {
 const sweepSetting = Number(process.env.FIRST_SWEEP_MS);
 const FIRST_SWEEP_MS = Number.isInteger(sweepSetting) && sweepSetting >= 1 && sweepSetting <= 2_147_483_647 ? sweepSetting : 2000;
 
+await scheduleScratchSweep(storage, HOSTED);
 app.listen(PORT, () => {
-  scheduleScratchSweep(storage, HOSTED);
   // It reads every record, so it lets whoever woke the server be answered first.
   setTimeout(cleanTrashAndPins, FIRST_SWEEP_MS).unref();
   usage.start();

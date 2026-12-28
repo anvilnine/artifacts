@@ -28,7 +28,7 @@ const DEFAULT_FILE_MODE = 0o666 & ~process.umask();
 // Matched rather than guessed at, so a published file that happens to end in `.tmp` is never
 // mistaken for one. A killed process leaves one behind holding the whole record it was writing,
 // which for meta.json includes the view-password hash, so sweepScratch clears them (git: removed
-// before the first write; local: moved to TRASH_DIR after listen, once they are over an hour old)
+// before the first write; local: moved to TRASH_DIR once they are over an hour old)
 // and copySlug and the git backend refuse to carry them anywhere.
 const SCRATCH_RE = /^\..+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
 
@@ -47,7 +47,7 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
 // Milliseconds since 1970 and the lowercase version 4 UUID from randomUUID().
 const TRASH_ENTRY_RE = /^[1-9]\d{12}-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-// The local backend sweeps after the port opens, so a write can start while the sweep runs.
+// A self-hosted local store can accept writes while the sweep runs.
 // The sweep never removes a name in this set: the scratch files this process is writing now.
 // The names hold a random uuid, so they stay unique across stores, symlinked roots and renames.
 const writing = new Set();
@@ -249,9 +249,9 @@ export async function create() {
 
 // Build a filesystem-backed store rooted at an arbitrary directory. Exported so other
 // backends (e.g. git, whose working copy is a local tree) can reuse the hardened read/
-// write/serve logic — streaming range reads, symlink refusal, realpath containment — and
-// layer their own durability on top. With deferSweep the caller runs sweepScratch() itself,
-// after the port opens; otherwise every scratch file is removed before the first write.
+// write/serve logic (streaming range reads, symlink refusal, realpath containment) and
+// layer their own durability on top. With deferSweep the caller runs sweepScratch() itself.
+// Otherwise the store removes every scratch file before the first write.
 // `settleMs`: how long a changed record is read again on every ordinary list. See listMetas.
 export async function createAt(root, { deferSweep = false, settleMs = 2000 } = {}) {
   await fs.mkdir(root, { recursive: true });

@@ -270,22 +270,26 @@ test('the background sweep leaves paths the purge would reject', async (t) => {
   assert.equal((await fs.readdir(path.join(root, '.scratch-trash'))).length, 1);
 });
 
-test('only a self-hosted local store schedules a scratch scan for later', () => {
+test('startup waits for the hosted scratch scan and only delays the self-hosted one', async () => {
   let scans = 0;
-  const store = { async sweepScratch() { scans++; } };
+  const store = { async sweepScratch() { scans++; return 'complete'; } };
   const pending = [];
-  const schedule = fn => {
+  let unreferenced = false;
+  const schedule = (fn, delay) => {
+    assert.equal(delay, 30_000);
     pending.push(fn);
-    return { unref() {} };
+    return { unref() { unreferenced = true; } };
   };
-  scheduleScratchSweep(store, true, schedule);
+  assert.equal(await scheduleScratchSweep(store, true, schedule), 'complete');
+  scheduleScratchSweep({}, true, schedule);
   scheduleScratchSweep({}, false, schedule);
   assert.equal(scans, 1);
   assert.equal(pending.length, 0);
   scheduleScratchSweep(store, false, schedule);
   assert.equal(scans, 1);
   assert.equal(pending.length, 1);
-  pending[0]();
+  assert.ok(unreferenced);
+  await pending[0]();
   assert.equal(scans, 2);
 });
 
