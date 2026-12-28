@@ -626,14 +626,15 @@ with e.g. [Litestream](https://litestream.io)).
 
 ### Migrating local → S3
 
-Because S3 object keys mirror the on-disk layout, no special tooling is needed — copy the
-existing files up, then switch the backend:
+S3 object keys mirror the on-disk layout. Leave the local trash behind when you copy
+the files. It holds interrupted writes that may contain private data.
 
 ```bash
-aws s3 sync ./data/artifacts s3://my-artifacts
+aws s3 sync ./data/artifacts s3://my-artifacts --exclude '.scratch-trash/*'
 ```
 
-For R2 or B2, use `rclone sync`. Then set `STORAGE_BACKEND=s3` and the `S3_*` variables and restart.
+For R2 or B2, use `rclone sync` with `--exclude '/.scratch-trash/**'`. Then set
+`STORAGE_BACKEND=s3` and the `S3_*` variables and restart.
 
 ## Update
 

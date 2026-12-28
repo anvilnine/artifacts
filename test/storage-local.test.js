@@ -161,8 +161,6 @@ test('the background sweep keeps a write in flight and removes old scratch files
   assert.deepEqual((await readdir(path.join(root, 'race'))).sort(), [stray, 'meta.json']);
 });
 
-// The sweep moves old scratch files into the trash folder instead of removing them. The move
-// time is in the folder's name, because the rename keeps the file's old mtime.
 test('the background sweep moves old scratch files to the trash and removes them 7 days after the move', async (t) => {
   const root = await tmpDir('artifacts-local-');
   const store = await createAt(root, { deferSweep: true });
@@ -175,37 +173,66 @@ test('the background sweep moves old scratch files to the trash and removes them
     if (path.basename(file).startsWith('.sweep.')) throw Object.assign(new Error('read-only'), { code: 'EROFS' });
     return open(file, ...args);
   });
-  const trash = path.join(root, '.scratch-trash');
+  const trash = path.join(await fs.realpath(root), '.scratch-trash');
   const uuid = '0e4b1c2d-1111-4222-8333-444455556666';
   const stray = `.meta.json.${uuid}.tmp`;
   const day = 86_400_000;
-  // Two earlier moves: one 8 days ago, and one 6 days ago whose file says 30 days old.
-  const expired = `${Date.now() - 8 * day}-${uuid}`;
-  await fs.mkdir(path.join(trash, expired, 'race'), { recursive: true });
-  await fs.writeFile(path.join(trash, expired, 'race', stray), 'old');
-  const recent = `${Date.now() - 6 * day}-${uuid}`;
-  await fs.mkdir(path.join(trash, recent, 'race'), { recursive: true });
-  await fs.writeFile(path.join(trash, recent, 'race', stray), 'recent');
-  const month = new Date(Date.now() - 30 * day);
-  await fs.utimes(path.join(trash, recent, 'race', stray), month, month);
-  // A name the sweep did not make is never removed.
-  await fs.mkdir(path.join(trash, 'by-hand'));
-
-  // The same scratch name twice: each move gets its own folder and nothing is replaced.
-  await fs.writeFile(path.join(root, 'race', stray), 'first');
-  await store.sweepScratch();
-  await fs.writeFile(path.join(root, 'race', stray), 'second');
-  await store.sweepScratch();
-
+  const now = Date.now();
+  let clock = now;
+  t.mock.method(Date, 'now', () => clock);
+  const move = async (text) => {
+    const before = await fs.readdir(trash).catch(() => []);
+    await fs.writeFile(path.join(root, 'race', stray), text);
+    await store.sweepScratch();
+    const added = (await fs.readdir(trash)).filter((name) => !before.includes(name));
+    assert.equal(added.length, 1);
+    return path.join(trash, added[0]);
+  };
+  const read = (dir) => fs.readFile(path.join(dir, 'race', stray), 'utf8');
+  const first = await move('first');
+  const second = await move('second');
   assert.deepEqual(await fs.readdir(path.join(root, 'race')), ['meta.json']);
-  const entries = (await fs.readdir(trash)).sort();
-  assert.equal(entries.length, 4);
-  assert.ok(entries.includes(recent) && entries.includes('by-hand'));
-  const moved = entries.filter((name) => name !== recent && name !== 'by-hand');
-  const kept = await Promise.all(moved.map((name) => fs.readFile(path.join(trash, name, 'race', stray), 'utf8')));
-  assert.deepEqual(kept.sort(), ['first', 'second']);
-  for (const name of moved) assert.ok(Math.abs(Number(name.split('-')[0]) - Date.now()) < 60_000);
-  assert.equal(await fs.readFile(path.join(trash, recent, 'race', stray), 'utf8'), 'recent');
+  assert.equal(await read(first), 'first');
+  assert.equal(await read(second), 'second');
+
+  const handMade = ['by-hand', '1-00000000-0000-0000-0000-000000000000'];
+  for (const name of handMade) {
+    await fs.mkdir(path.join(trash, name));
+    await fs.writeFile(path.join(trash, name, stray), 'keep');
+  }
+  const missing = await move('missing');
+  await fs.unlink(path.join(missing, '.move.json'));
+  const invalid = await move('invalid');
+  await fs.writeFile(path.join(invalid, '.move.json'), '{');
+  const replaced = await move('replaced');
+  await fs.rename(path.join(replaced, 'race', stray), path.join(replaced, 'original'));
+  await fs.writeFile(path.join(replaced, 'race', stray), 'by hand');
+  const unreadable = await move('unreadable');
+  const readFile = fs.readFile;
+  t.mock.method(fs, 'readFile', async (file, ...args) => {
+    if (file === path.join(unreadable, '.move.json')) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+    return readFile(file, ...args);
+  });
+  const extra = path.join(second, 'race', 'keep');
+  await fs.writeFile(extra, 'by hand');
+  const month = new Date(now - 30 * day);
+  await fs.utimes(path.join(first, 'race', stray), month, month);
+  clock += 6 * day;
+  await store.sweepScratch();
+  assert.equal(await read(first), 'first');
+  clock += day;
+  await store.sweepScratch();
+  assert.equal(await read(first), 'first');
+  clock++;
+  await store.sweepScratch();
+  await assert.rejects(fs.stat(first), { code: 'ENOENT' });
+  await assert.rejects(read(second), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(extra, 'utf8'), 'by hand');
+  for (const name of handMade) assert.equal(await fs.readFile(path.join(trash, name, stray), 'utf8'), 'keep');
+  assert.equal(await read(missing), 'missing');
+  assert.equal(await read(unreadable), 'unreadable');
+  assert.equal(await read(invalid), 'invalid');
+  assert.equal(await read(replaced), 'by hand');
 });
 
 test('listings and counts skip the trash folder', async () => {

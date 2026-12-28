@@ -82,6 +82,11 @@ export async function create() {
 
   const common = { fs, http, dir: workDir, url: remoteUrl, onAuth, onAuthFailure };
   const artifactsRoot = path.join(workDir, 'artifacts');
+  // isomorphic-git reads each directory before applying the status filter.
+  const checkoutFs = {
+    ...fsp,
+    readdir: (dir, ...args) => path.basename(dir) === TRASH_DIR ? Promise.resolve([]) : fsp.readdir(dir, ...args),
+  };
   // A commit the remote does not have yet. A retry of a write whose push failed changes no file,
   // so without this it would be reported saved and never pushed.
   let unpushed = false;
@@ -136,7 +141,7 @@ export async function create() {
             }
           }
         }
-        await git.checkout({ fs, dir: workDir, ref: branch, force: true });
+        await git.checkout({ fs: checkoutFs, dir: workDir, ref: branch, force: true });
       } else {
         // The first push failed.
         unpushed = await git.resolveRef({ fs, dir: workDir, ref: `refs/heads/${branch}` }).then(() => true, () => false);
@@ -144,7 +149,7 @@ export async function create() {
       return;
     }
     if (populated) {
-      await git.clone({ ...common, ref: branch, singleBranch: true, depth: 1 });
+      await git.clone({ ...common, fs: checkoutFs, ref: branch, singleBranch: true, depth: 1 });
     } else {
       // Empty remote: initialize a fresh repo wired to it; the first flush() creates the branch.
       await git.init({ fs, dir: workDir, defaultBranch: branch });
@@ -164,7 +169,7 @@ export async function create() {
         return;
       }
       for (const e of entries) {
-        if (e.name === '.git') continue;
+        if (e.name === '.git' || (e.name === TRASH_DIR && e.isDirectory())) continue;
         const full = path.join(dir, e.name);
         if (e.isSymbolicLink()) {
           throw new Error(`refusing to serve: symlink in rehydrated repo at ${path.relative(workDir, full)}`);
@@ -193,9 +198,9 @@ export async function create() {
   // files the local backend moved to TRASH_DIR, if this folder was used with it before.
   async function stageAll() {
     const matrix = await git.statusMatrix({
-      fs,
+      fs: checkoutFs,
       dir: workDir,
-      filter: (f) => f.startsWith('artifacts/') && !f.startsWith(`artifacts/${TRASH_DIR}/`) && !isScratchFile(f.slice(f.lastIndexOf('/') + 1)),
+      filter: (f) => f.startsWith('artifacts/') && !f.split('/').includes(TRASH_DIR) && !isScratchFile(f.slice(f.lastIndexOf('/') + 1)),
     });
     let changes = 0;
     for (const [filepath, head, workdir, stage] of matrix) {

@@ -41,10 +41,8 @@ export function isScratchFile(name) {
 // starts with a letter or a digit), and listings, counts, copies and git skip it.
 export const TRASH_DIR = '.scratch-trash';
 const TRASH_KEEP_MS = 7 * 86_400_000;
-// One folder per moved file, named `<when it was moved, ms since 1970>-<uuid>`. It holds the file
-// at its old path under the root, so it can be put back by hand. The time is in the name because
-// a rename keeps the file's own mtime. The purge removes only folders named this way.
-const TRASH_ENTRY_RE = /^(\d{1,16})-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const MOVE_MARKER = '.move.json';
+const TRASH_ENTRY_RE = /^\d{1,16}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // The local backend sweeps after the port opens, so a write can start while the sweep runs.
 // The sweep never removes a name in this set: the scratch files this process is writing now.
@@ -102,10 +100,10 @@ async function sweepScratch(root, { background = false } = {}) {
         continue;
       }
       const st = await fs.lstat(file).catch(() => null);
-      if (!st || st.mtimeMs >= before || st.ctimeMs >= before) continue;
+      if (!st?.isFile() || st.mtimeMs >= before || st.ctimeMs >= before) continue;
       // Made on the first file to move, so a store with nothing to move gets no trash folder.
       trash ??= trashFolder(root);
-      if ((await trash) && (await moveToTrash(root, file, entry.name))) swept++;
+      if ((await trash) && (await moveToTrash(root, file, entry.name, st))) swept++;
       else kept++;
     }
   };
@@ -143,25 +141,36 @@ async function sweepScratch(root, { background = false } = {}) {
 // filesystem. The folder is made with a plain mkdir, which fails rather than reuse a folder, so
 // the rename always lands in an empty place and never replaces an earlier trashed file. A slug
 // folder on another filesystem (EXDEV) or any other failure leaves the file where it was.
-async function moveToTrash(root, file, name) {
-  const entry = path.join(root, TRASH_DIR, `${Date.now()}-${randomUUID()}`);
-  const target = path.join(entry, path.relative(root, file));
+async function moveToTrash(root, file, name, st) {
+  const move = { time: Date.now(), id: randomUUID(), file: path.relative(root, file), ino: st.ino };
+  const entry = path.join(root, TRASH_DIR, `${move.time}-${move.id}`);
+  const target = path.join(entry, move.file);
   try {
     await fs.mkdir(entry);
-    await fs.mkdir(path.dirname(target), { recursive: true });
   } catch {
     return false;
   }
   try {
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    // Record the move before the rename. A crash must never leave a file with no record.
+    await fs.writeFile(path.join(entry, MOVE_MARKER), JSON.stringify(move), { flag: 'wx', mode: 0o600 });
     // Checked right before the rename, after the last await.
     if (writing.has(name)) throw new Error('in flight');
     await fs.rename(file, target);
     return true;
   } catch {
-    // The rename did not happen, so the new folder holds only empty folders.
-    await fs.rm(entry, { recursive: true, force: true }).catch(() => {});
+    await removeMoveFolders(entry, target);
     return false;
   }
+}
+
+// Leave anything else put here by hand, even inside a folder the sweep made.
+async function removeMoveFolders(entry, target) {
+  await fs.unlink(path.join(entry, MOVE_MARKER)).catch(() => {});
+  for (let dir = path.dirname(target); dir !== entry; dir = path.dirname(dir)) {
+    await fs.rmdir(dir).catch(() => {});
+  }
+  await fs.rmdir(entry).catch(() => {});
 }
 
 // Make TRASH_DIR if it is missing. True only if it is a real folder: a link in its place could
@@ -172,18 +181,31 @@ async function trashFolder(root) {
   return (await fs.lstat(trash).catch(() => null))?.isDirectory() ?? false;
 }
 
-// Remove the trash folders moved there more than 7 days ago, by the time in each folder's name.
-// It runs at the start of each background sweep, which runs once after each start: a server that
-// runs for weeks removes old trash at its next start. Nothing runs it on a timer.
+// A rename keeps the old mtime. Use the recorded move time, once per start, even if the
+// server runs for weeks. A folder name alone never gives us permission to delete anything.
 async function purgeTrash(root) {
   const trash = path.join(root, TRASH_DIR);
   if (!(await fs.lstat(trash).catch(() => null))?.isDirectory()) return;
   const entries = await fs.readdir(trash, { withFileTypes: true }).catch(() => []);
   const now = Date.now();
   for (const entry of entries) {
-    const match = entry.isDirectory() && TRASH_ENTRY_RE.exec(entry.name);
-    if (!match || now - Number(match[1]) <= TRASH_KEEP_MS) continue;
-    await fs.rm(path.join(trash, entry.name), { recursive: true, force: true }).catch(() => {});
+    if (!entry.isDirectory() || !TRASH_ENTRY_RE.test(entry.name)) continue;
+    const dir = path.join(trash, entry.name);
+    const marker = path.join(dir, MOVE_MARKER);
+    try {
+      if (!(await fs.lstat(marker)).isFile()) continue;
+      const { time, id, file, ino } = JSON.parse(await fs.readFile(marker, 'utf8'));
+      if (!Number.isSafeInteger(time) || now - time <= TRASH_KEEP_MS || entry.name !== `${time}-${id}`) continue;
+      const target = path.resolve(dir, file);
+      if (!target.startsWith(dir + path.sep) || path.relative(dir, target) !== file || !isScratchFile(path.basename(target))) continue;
+      if (await fs.realpath(target) !== target) continue;
+      const st = await fs.lstat(target);
+      if (!st.isFile() || st.ino !== ino) continue;
+      await fs.unlink(target);
+      await removeMoveFolders(dir, target);
+    } catch {
+      // Missing or unreadable marker, invalid record or missing file. Keep the folder.
+    }
   }
 }
 
