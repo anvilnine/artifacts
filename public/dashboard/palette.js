@@ -1233,13 +1233,14 @@ async function send(specs) {
   const still = guard();
   const joined = RUN.busy;
   const run = runPublishes(specs, specs.length === 1);
-  const batch = RUN.jobs;
+  const batch = RUN.jobs, revision = RUN.revision;
+  const current = () => RUN.jobs === batch && RUN.revision === revision;
   const jobs = batch.slice(-specs.length);
   const done = () => jobs.filter((j) => j.state === 'done');
   const urlOf = (j) => shareUrlFor(bySlug(j.slug) || { slug: j.slug, type: j.spec.type, visibility: j.spec.fields.visibility }, j.url);
   const links = Promise.resolve(run).then(() => {
     // A newer upload can take over while the library refreshes. Leave its clipboard alone.
-    if (RUN.jobs !== batch || !done().length) throw new Error('no current links');
+    if (!current() || !done().length) throw new Error('no current links');
     return done().map(urlOf).join('\n');
   });
   // Asked for inside the press, so the browser still lets the link be copied when it arrives.
@@ -1262,7 +1263,7 @@ async function send(specs) {
   // Someone who has moved on is told by the publish itself (start.js): no dialog follows them.
   if (!copied || !stayed) return;
   links.then((text) => copied.then((ok) => {
-    if (RUN.jobs !== batch) return;
+    if (!current()) return;
     const first = done()[0];
     if (!ok) return copyByHand(text, 'Link');
     const message = done().length > 1 ? 'Links copied.' : copyMessage(bySlug(first.slug) || { visibility: first.spec.fields.visibility }, text);

@@ -190,6 +190,53 @@ test('a palette upload cannot copy links over a newer batch while the list refre
   assert.equal(await failed(next), 'Not published.');
 });
 
+for (const first of ['retry', 'original']) {
+  test('a palette retry ignores stale results when the ' + first + ' refresh finishes first', async () => {
+    const start = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
+    const palette = await readFile(new URL('../public/dashboard/palette.js', import.meta.url), 'utf8');
+    const retry = /function retryJob\([^]*?\n\}\n/.exec(start)[0];
+    const finish = /async function finishRun\([^]*?\n\}\n/.exec(start)[0];
+    const send = /async function send\(specs\) \{[^]*?\n\}\n/.exec(palette)[0];
+    const jobs = ['a', 'b', 'c'].map((slug) => ({ slug, url: slug, spec: {}, el: {}, state: 'done' }));
+    jobs[2].state = 'err';
+    const original = Promise.withResolvers(), retried = Promise.withResolvers();
+    const refreshes = [original, retried], writes = [], rows = [], titles = [];
+    let second;
+    const helpers = {
+      RUN: { jobs, revision: 0, landing: [] }, document: { body: { dataset: { state: 'app' } } },
+      S: { rank: new Map(), rankSeq: 0 }, loadData: () => refreshes.shift().promise, renderAll() {},
+      $: () => ({ open: true, focus() {} }), guard: () => () => false, publishBlock() {},
+      bySlug: (slug) => ({ slug }), shareUrlFor: (_, url) => url,
+      copyText: (links) => links.then((text) => writes.push(text), () => false),
+      runPublishes: () => finishRun(),
+      drainRun() { jobs[2].state = 'done'; second = finishRun(); },
+      runTitle: (title) => titles.push(title), slipHtmlFor() {}, setFoot() {}, hideButton: '',
+      fillRow: (_, file) => rows.push(file.slug), loadsLine() {},
+      saySeveral() {}, ic() {}, copyAllWords() {}, markSeen() {}, AUTO_PREVIEW_TYPES: new Set(), qs() {},
+    };
+    const { sendBatch, retryJob, finishRun } = new Function(...Object.keys(helpers),
+      [retry, finish, send, 'return { sendBatch: send, retryJob, finishRun };'].join('\n'))(...Object.values(helpers));
+    const pending = sendBatch(jobs);
+    retryJob(jobs[2]);
+    titles.length = 0;
+    if (first === 'original') {
+      original.resolve();
+      await pending;
+      assert.deepEqual(rows, []);
+    }
+    retried.resolve();
+    await second;
+    assert.deepEqual(rows, ['a', 'b', 'c']);
+    writes.push('c');
+    if (first === 'retry') {
+      original.resolve();
+      await pending;
+    }
+    assert.equal(titles.length, 1);
+    assert.deepEqual(writes, ['c']);
+  });
+}
+
 test('only changed batch links refresh the summary, once for simultaneous changes', async () => {
   const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
   const code = script.slice(script.indexOf('function fillRow('), script.indexOf('function saySeveral()'));

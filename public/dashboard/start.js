@@ -257,7 +257,7 @@ addEventListener('paste', (e) => {
 // ---------------------------------------------------------------------------------------------
 // One run of publishes, one dialog, whatever the way in. Files dropped meanwhile join the run.
 // ---------------------------------------------------------------------------------------------
-const RUN = { jobs: [], busy: false, landing: [], first: false };
+const RUN = { jobs: [], revision: 0, busy: false, landing: [], first: false };
 
 function slipHtmlFor(name) {
   return `<p class="fname">${esc(name)}</p><p class="slip-state" role="status">Publishing…</p><div class="prog" aria-hidden="true"><i></i></div>`;
@@ -535,6 +535,7 @@ async function checkUpload(job, button) {
   if (!r || !r.unreachable) await loadData(true);
   done();
   if (!RUN.jobs.includes(job) || job.state !== 'err') return;
+  if (!RUN.busy) RUN.revision++;
   if (r && r.ok) arrived(job, r);
   else showFailure(job, r || { ok: false, status: 0, absent: true, data: {} });
   await finishRun();
@@ -556,6 +557,7 @@ async function compareJob(job, slug) {
   } else if (document.body.dataset.state === 'app') openDlg($('dDone'), $('dDoneT'));
 }
 function dropJob(job) {
+  if (!RUN.busy) RUN.revision++;
   job.el.remove();
   RUN.jobs.splice(RUN.jobs.indexOf(job), 1);
   settleDraft(job.spec.draft);
@@ -588,31 +590,40 @@ function retryJob(job) {
   runTitle('Publishing…');
   setFoot(hideButton);
   $('dDoneT').focus();
-  if (!RUN.busy) drainRun(false);
+  if (!RUN.busy) {
+    RUN.revision++;
+    drainRun(false);
+  }
 }
 
 async function finishRun() {
-  const batch = RUN.jobs;
+  // A retry, library check or cancellation can change the same batch during a refresh.
+  const batch = RUN.jobs, revision = RUN.revision;
+  const current = () => RUN.jobs === batch && RUN.revision === revision;
   const done = batch.filter((j) => j.state === 'done');
   const failed = batch.filter((j) => j.state === 'err');
   const open = () => $('dDone').open;
   // Signed out meanwhile: the list waits, and resumeRun() shows it after the sign-in.
   const locked = () => document.body.dataset.state !== 'app';
-  if (locked()) return;
+  if (locked() || RUN.busy) return;
   const unsure = failed.filter((j) => j.unsure);
   // A file with no answer may be there, so the list is read for that too.
   if (done.length || unsure.length) {
     await loadData(!done.length);
+    if (RUN.revision !== revision) return;
     for (const job of done) S.rank.set(job.slug, -(++S.rankSeq));
     if (done.some((j) => j.replaced) && START.info) START.info.steps.versioned = true;
     renderAll();
   }
   // Links that were sent for an earlier version do not move, so a new version says what they show.
   for (const job of done) {
-    if (!job.filled && job.replaced && !job.problem) job.stays = await staysBehind(bySlug(job.slug));
+    if (!job.filled && job.replaced && !job.problem) {
+      const stays = await staysBehind(bySlug(job.slug));
+      if (!current()) return;
+      job.stays = stays;
+    }
   }
-  // Another batch may own the dialog by the time the library loads.
-  if (locked() || RUN.jobs !== batch || RUN.busy || batch.some((j) => j.state === 'wait' || j.state === 'up')) return;
+  if (locked() || !current() || RUN.busy || batch.some((j) => j.state === 'wait' || j.state === 'up')) return;
   // A page that cannot be shown gets no "live" and no flame.
   const broken = done.filter((j) => j.problem);
   const first = RUN.first && done.length === 1 && !done[0].replaced && !broken.length;
