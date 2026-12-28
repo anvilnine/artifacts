@@ -5369,6 +5369,7 @@ const LIST_TAGS = 64;
 // Count the key and allow 2 KiB per entry for promises, tags and other metadata.
 // The entry cap also bounds the number of views when most results are empty.
 const listAnswers = new Map();
+const answerKeys = new WeakMap();
 const LIST_ANSWERS = 64;
 const LIST_ANSWER_BYTES = 32 * 1024 * 1024;
 const LIST_ANSWER_COST = 2048;
@@ -5394,9 +5395,15 @@ function holdListAnswer(view, answer, size) {
 }
 
 function listAnswer(view, version, opts, rows) {
+  // An unconditional read has no content version. Give its rows a key shared only by readers of
+  // that list. The answer keeps the key without keeping the records or replacing a conditional tag.
+  if (rows) {
+    if (!answerKeys.has(rows)) answerKeys.set(rows, version ?? Symbol());
+    version = answerKeys.get(rows);
+  }
   const keep = version !== undefined && !opts.query;
   const known = keep && listAnswers.get(view);
-  if (known?.version === version) {
+  if (known && known.version === version) {
     listAnswers.delete(view);
     listAnswers.set(view, known);
     return known;
@@ -5446,7 +5453,8 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
     if (version === undefined) {
       // The dashboard's background refresh says so, and may share a list another request started.
       rows = await library.records(req.arrivedAt, { refresh: req.get('X-Refresh') === '1' });
-      version = library.version(rows, { conditional: Boolean(req.get('If-None-Match')) });
+      if (res.destroyed) return;
+      if (req.get('If-None-Match')) version = library.version(rows);
     }
     const view = JSON.stringify(opts);
     const known = listTags.get(view);
@@ -5457,6 +5465,7 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
     }
     const answer = listAnswer(view, version, opts, rows);
     const { more, body } = await answer.built;
+    if (res.destroyed) return;
     // Sent as false too, so a client can tell a full answer from a server that cannot search.
     if (opts.query || opts.limit) res.set('X-More-Matches', String(more));
     cacheAuthenticatedResponse(res);
@@ -5468,7 +5477,10 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
       if (listTags.size > LIST_TAGS) listTags.delete(listTags.keys().next().value);
     }
     if (notModified(req, res, etag)) return;
-    if (!encoding || req.method === 'HEAD') return sendBody(req, res, type, body, encoding);
+    // Stream searches and evicted answers so a disconnect stops compression.
+    if (!encoding || req.method === 'HEAD' || listAnswers.get(view) !== answer) {
+      return sendBody(req, res, type, body, encoding);
+    }
     answer.gzip ??= gzipBytes(body).then((zipped) => {
       holdListAnswer(view, answer, zipped.length);
       return zipped;
@@ -5477,6 +5489,7 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
       throw err;
     });
     const zipped = await answer.gzip;
+    if (res.destroyed) return;
     res.set('Content-Type', type).set('Content-Encoding', 'gzip').set('Content-Length', String(zipped.length)).end(zipped);
   } catch (err) {
     // A client retrying a failed gzip response must not get a 304 for a body it never received.
