@@ -403,10 +403,9 @@ function trashSays(a) {
   if (left && (a.visibility === 'private' || a.pinsHeld)) return 'Undo brings back the links you sent too. ' + plural(left, 'minute') + ' left.';
   return a.visibility === 'private' ? 'Private links you sent before stay dead after a restore. You can copy a new one.' : '';
 }
-function trashRowHtml(a, i, rows) {
+function trashRowHtml(a, groups) {
   const says = trashSays(a);
-  // Against the other files here and in the library.
-  const which = whichOf(a, [...(rows || []), ...S.items]);
+  const which = whichOf(a, groups);
   const back = undoMinutes(a) ? 'Undo' : 'Restore';
   return `<li class="trash-row" data-at="${esc(trashKey(a))}"><div class="tr-what"><b dir="auto">${esc(titleOf(a))}</b>${which ? `<p class="which" dir="auto">${esc(which)}</p>` : ''}<p class="hint"><code>${esc(fileName(a))}</code><span>Will be deleted for good on ${esc(fmtDate(a.purgeAt, true))}</span></p>${says ? `<p class="hint tr-says">${esc(says)}</p>` : ''}</div>
     <div class="tr-acts"><button class="btn" type="button" data-download aria-label="Download ${esc(nameOf(a))}">${ic('download')}<span>Download</span></button><button class="btn" type="button" data-restore aria-label="${back} ${esc(nameOf(a))}">${ic('rotate')}<span>${back}</span></button><button class="btn btn-danger" type="button" data-purge aria-label="Delete ${esc(nameOf(a))} for good">${ic('trash')}<span>Delete for good</span></button></div></li>`;
@@ -442,7 +441,8 @@ async function loadTrash() {
   trashRows = r.data;
   const focused = document.activeElement?.closest('.trash-row')?.dataset.at;
   const which = ['data-download', 'data-restore', 'data-purge'].find((n) => document.activeElement?.hasAttribute(n));
-  box.innerHTML = r.data.length ? `<ul class="trash-list">${r.data.map(trashRowHtml).join('')}</ul>`
+  const groups = r.data.length && byTitle([...r.data, ...S.items]);
+  box.innerHTML = r.data.length ? `<ul class="trash-list">${r.data.map((a) => trashRowHtml(a, groups)).join('')}</ul>`
     : `<div class="empty-desk"><h2>Trash is empty</h2><p>A file you move here stays for 30 days, so you can have it back.</p><a class="btn" href="#library">${ic('back')}Back to the library</a></div>`;
   if (focused && which) qs(`.trash-row[data-at="${CSS.escape(focused)}"] [${which}]`, box)?.focus();
 }
@@ -1040,10 +1040,10 @@ function byTitle(list) {
   for (const f of list) { const key = titleKey(f); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(f); }
   return groups;
 }
-function whichOf(a, list) {
+function whichOf(a, groups) {
   // Worked out once for each drawing.
-  if (!list && !twins) { twins = byTitle(S.items); queueMicrotask(() => { twins = null; }); }
-  const group = (list ? byTitle(list) : twins).get(titleKey(a)) || [];
+  if (!groups && !twins) { twins = byTitle(S.items); queueMicrotask(() => { twins = null; }); }
+  const group = (groups || twins).get(titleKey(a)) || [];
   const others = group.filter((f) => f.slug !== a.slug);
   if (!others.length) return '';
   const parts = (f) => (f.project ? f.project.split('/') : []);
