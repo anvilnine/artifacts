@@ -505,6 +505,10 @@ The picture a dashboard card shows for an artifact. Not to be confused with the
 [link preview](formats.md#link-previews) (`description` and `ogImage`), which is what a chat app
 shows when the link is pasted.
 
+The dashboard loads visible cards before nearby ones. If both downloads have scrolled out of
+view, it can start one more visible picture of up to 64 KiB. The first two keep downloading
+so you can scroll back without starting them over.
+
 - Stored as `<slug>/preview.png`, `.jpg` or `.webp` next to the artifact's other files, and
   described in the list API: a `GET /api/artifacts` row carries
   `preview: {type, size, updatedAt, source}` when there is one and no `preview` key when there

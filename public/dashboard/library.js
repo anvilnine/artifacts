@@ -88,11 +88,13 @@ function showPreview(img, signal) {
 // sets CARD_PAGE.draw = (holder, file, signal) => promise; until then the drawing of its type stays.
 const CARD_PAGE = { draw: null };
 const PAGE_TYPES = new Set(['html', 'jsx', 'tsx', 'md', 'bpmn', 'zip', 'pdf']);
-// What the cards show is read in the background, two at a time: it gives way to the file the person
-// opens, to their search and to what they publish. A card that leaves the screen leaves the line.
+// Background reads give way to the file the person opens, their search and what they publish.
 // A preview shown elsewhere (the file's page, a sheet) is asked for, so it is read at once.
 const PREVIEWS = { wanted: new Set(), reading: new Map(), heldUntil: 0, timer: 0 };
 const PREVIEWS_AT_ONCE = 2;
+// When both reads are off screen, allow one small picture to share the line. Scrolling back
+// can then use both original reads, even if a sheet or file page has taken one over.
+const EXTRA_PICTURE_MAX = 64 * 1024;
 // Long enough for the next request of the same act, or the next letter of a search.
 const QUIET = 600;
 const pvObserver = 'IntersectionObserver' in window
@@ -104,18 +106,34 @@ const pvObserver = 'IntersectionObserver' in window
     readPreviews();
   }, { rootMargin: '400px 0px' })
   : null;
+function visiblePreview(el) {
+  const box = el.closest('.thumb')?.getBoundingClientRect();
+  if (!box || !box.height) return false;
+  const center = (box.top + box.bottom) / 2;
+  return center >= 0 && center < innerHeight;
+}
+function smallPreview(el) {
+  if (!el.dataset.pv) return false;
+  const a = bySlug(el.dataset.pv);
+  const bytes = a?.preview ? a.preview.size : a?.image?.bytes;
+  return bytes > 0 && bytes <= EXTRA_PICTURE_MAX;
+}
 function readPreviews() {
   clearTimeout(PREVIEWS.timer);
-  for (const el of PREVIEWS.wanted) {
+  const held = lineBusy || Date.now() < PREVIEWS.heldUntil;
+  const visible = held ? [] : [...PREVIEWS.wanted].filter(visiblePreview);
+  const extra = visible.length && PREVIEWS.reading.size === PREVIEWS_AT_ONCE &&
+    ![...PREVIEWS.reading.values()].some(visiblePreview) && visible.find(smallPreview);
+  for (const el of new Set([...visible, ...PREVIEWS.wanted])) {
     const card = !!el.closest('#items');
-    if (el.isConnected && card && (PREVIEWS.reading.size >= PREVIEWS_AT_ONCE || lineBusy || Date.now() < PREVIEWS.heldUntil)) continue;
+    if (el.isConnected && card && (held || (PREVIEWS.reading.size >= PREVIEWS_AT_ONCE && el !== extra))) continue;
     PREVIEWS.wanted.delete(el);
     // A card the search left out is still watched: its picture is read when it comes back.
     if (!el.isConnected && stillDrawn(el)) continue;
     pvObserver.unobserve(el);
     if (!el.isConnected) continue;
     const stop = card ? new AbortController() : null;
-    if (stop) PREVIEWS.reading.set(stop, el.dataset.pv || el.dataset.live);
+    if (stop) PREVIEWS.reading.set(stop, el);
     comeNear(el, stop?.signal).finally(() => { if (PREVIEWS.reading.delete(stop)) readPreviews(); });
   }
   // The line has no bell of its own: look again while anything waits.
@@ -128,7 +146,7 @@ const stillDrawn = (el) => { if (el.isConnected) return true; const row = el.clo
 // `keep`, the file being opened, whose page takes it over. A preview that is there stays.
 function holdPreviews(keep) {
   PREVIEWS.heldUntil = Date.now() + QUIET;
-  for (const [stop, slug] of PREVIEWS.reading) if (slug !== keep) stop.abort();
+  for (const [stop, el] of PREVIEWS.reading) if ((el.dataset.pv || el.dataset.live) !== keep) stop.abort();
 }
 function comeNear(el, signal) {
   if (el.dataset.pv) return showPreview(el, signal);
