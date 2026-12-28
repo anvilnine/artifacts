@@ -176,6 +176,15 @@ export function assertComplete(name, storage) {
   return storage;
 }
 
+// Give the first library list a head start on local disk. Hosted copies run this scan
+// as soon as the port opens so it adds no storage timer there.
+export function scheduleScratchSweep(storage, hosted, schedule = setTimeout) {
+  if (!storage.sweepScratch) return;
+  const sweep = () => storage.sweepScratch().catch(err => console.error('storage: could not sweep scratch files', err));
+  if (hosted) sweep();
+  else schedule(sweep, 30_000).unref();
+}
+
 // Instantiate the configured backend and run its boot check (fail-fast, like the
 // ARTIFACTS_API_KEY check) so a misconfigured store crashes at startup, not first request.
 export async function createStorage() {

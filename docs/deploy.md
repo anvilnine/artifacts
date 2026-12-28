@@ -626,8 +626,14 @@ with e.g. [Litestream](https://litestream.io)).
 
 ### Migrating local → S3
 
-S3 object keys mirror the on-disk layout. Leave the local trash behind when you copy
-the files. It holds interrupted writes that may contain private data.
+Stop every server that writes to this folder and back it up before copying it. A recent
+interrupted write can still sit beside a live file. Look for names of the form
+`.<filename>.<uuid>.tmp` in `artifacts/`, each artifact folder and its `versions/pins/`.
+Move confirmed scratch files outside the folder you plan to sync. Keep the files until
+you have checked the migration. Leave ZIP site contents alone, even if a name matches.
+
+S3 object keys mirror the on-disk layout. Exclude the root trash folder too.
+Interrupted writes there may contain private data.
 
 ```bash
 aws s3 sync ./data/artifacts s3://my-artifacts --exclude '.scratch-trash/*'

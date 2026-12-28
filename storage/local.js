@@ -94,6 +94,7 @@ async function sweepScratch(root, { background = false } = {}) {
   const clear = async (dir, entries) => {
     for (const entry of entries) {
       if (!entry.isFile() || !isScratchFile(entry.name)) continue;
+      if (background && entry.name.includes('\\')) continue; // The purge rejects these names.
       const file = path.join(dir, entry.name);
       if (!background) {
         // Checked right before the removal, after the last await.
