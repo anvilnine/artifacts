@@ -5337,7 +5337,7 @@ app.post('/api/artifacts/:slug/preview/refresh', requireAuth('publish'), async (
     if (isExpired(meta)) throw new ApiError(410, 'artifact expired');
     let preview;
     try {
-      preview = await previewQueue.push(slug, () => runAutoPreview(slug));
+      preview = await previewQueue.push(slug, () => runAutoPreview(slug), { requested: true });
     } catch (err) {
       console.warn(`preview: automatic preview of ${slug} failed: ${err.message}`);
       await dropStaleAutoPreview(slug);
