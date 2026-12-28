@@ -291,13 +291,19 @@ const widens = (files, to) => (isShared(to) && files.some((a) => locks(a.visibil
 const folderIcon = (p) => (isShared(p) ? 'folder-shared' : 'folder');
 const projectName = (p) => pathLabel(p) + (isShared(p) ? ' (shared)' : '');
 
+// The last full list loadData took in, as sent, with its tag. A 304 says that list is still the
+// server's, so its text is read again into new rows, as if it had been sent once more.
+let lastList = null;
 // `quiet` leaves a failed read to the caller, which has its own words for it.
 async function loadData(quiet) {
+  const sent = lastList;
   const [list, projs, trash] = await Promise.all([
-    api('GET', '/api/artifacts'),
+    api('GET', '/api/artifacts', undefined, { keep: true, headers: sent ? { 'If-None-Match': sent.tag } : {} }),
     S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
     api('GET', '/api/trash'),
   ]);
+  if (list.status === 304 && sent) Object.assign(list, { ok: true, data: JSON.parse(sent.text) });
+  else if (list.status === 200) lastList = list.tag ? { tag: list.tag, text: list.text } : null;
   if (!list.ok) {
     if (list.status === 401) return sessionLost();
     const why = list.status === 0 ? NO_CONNECTION : 'The server answered with an error. Nothing was changed.';
