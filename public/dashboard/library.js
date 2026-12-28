@@ -81,6 +81,7 @@ function showPreview(img, signal) {
     if (!img.isConnected) img.addEventListener('error', () => pvFail(img), { once: true });
     img.src = url;
   }, (err) => {
+    if (!stillDrawn(img)) return;
     if (err.name === 'AbortError') pvObserver?.observe(img); else pvFail(img);
   });
 }
@@ -1387,6 +1388,27 @@ function renderLibrary() {
   applyFilter();
   S.landed.clear();
 }
+// Keep the first window for clearing a search and the previous one for Backspace.
+// A title can still be in progress on any number of cards outside those windows.
+function trimSearchCards(filtered) {
+  const keep = new Set();
+  if (filtered) {
+    for (const a of deskFiles) {
+      if (direct(a)) keep.add(a.slug);
+      if (keep.size === WINDOW) break;
+    }
+    for (const slug of S.shown?.slice(0, WINDOW) || []) keep.add(slug);
+  }
+  for (const [slug, row] of fileElements) {
+    if (row.isConnected || keep.has(slug) || qs('.inline-title', row)) continue;
+    fileElements.delete(slug);
+    for (const el of qsa('img[data-pv], [data-live]', row)) {
+      PREVIEWS.wanted.delete(el);
+      pvObserver?.unobserve(el);
+      liveSizer?.unobserve(el);
+    }
+  }
+}
 // Show what the search and filters let through, in place, and keep the selection to it: a bulk
 // action or a drag never reaches a file the person cannot see. A search puts exact names first.
 function applyFilter() {
@@ -1433,6 +1455,7 @@ function applyFilter() {
     if (el === at) at = el.nextElementSibling;
     else files.insertBefore(el, at);
   }
+  if (fileElements.size > drawn.size) trimSearchCards(filt);
   S.shown = shown;
   placeGone(files);
   syncMore();
