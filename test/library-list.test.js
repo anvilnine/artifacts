@@ -68,6 +68,47 @@ test('a list shows a record edited on disk by another process, and a write of th
   await before;
 });
 
+// A shared list that waits on the held one forever fails here rather than hangs.
+test('a dashboard refresh shares a list, but never across a write of this server', { timeout: 10_000 }, async () => {
+  const store = await createAt(await tmpDir('artifacts-library-'), { settleMs: 0 });
+  let hold;
+  const held = Object.create(store);
+  held.listMetas = async (options) => {
+    const rows = await store.listMetas(options);
+    const wait = hold;
+    hold = undefined;
+    wait?.read.resolve();
+    await wait?.go.promise;
+    return rows;
+  };
+  const holdNext = () => (hold = { read: Promise.withResolvers(), go: Promise.withResolvers() });
+  const library = createLibraryReader(held);
+  const title = async (rows) => titles(await rows)['one-file'];
+  await held.put('one-file/meta.json', JSON.stringify({ slug: 'one-file', title: 'aaaa' }));
+  await library.records();
+
+  const first = holdNext();
+  const running = library.records(performance.now());
+  await first.read.promise;
+  const joined = library.records(performance.now(), { refresh: true });
+  first.go.resolve();
+  assert.equal(await joined, await running);
+
+  // Right after that list ended, a write of this server shows on the next refresh.
+  await held.put('one-file/meta.json', JSON.stringify({ slug: 'one-file', title: 'bbbb' }));
+  assert.equal(await title(library.records(performance.now(), { refresh: true })), 'bbbb');
+
+  // A write while a list runs keeps a refresh off that list.
+  const second = holdNext();
+  const before = library.records(performance.now());
+  await second.read.promise;
+  await held.put('one-file/meta.json', JSON.stringify({ slug: 'one-file', title: 'cccc' }));
+  const after = library.records(performance.now(), { refresh: true });
+  second.go.resolve();
+  assert.equal(await title(after), 'cccc');
+  await before;
+});
+
 test('a record read while its folder was swapped is not kept under the real one\'s fingerprint', async (t) => {
   const root = await tmpDir('artifacts-library-');
   const store = await createAt(root, { settleMs: 0 });

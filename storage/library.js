@@ -15,6 +15,8 @@
 // every meta.json together (50 to 60 MB at 50,000 files of 1 KB each).
 
 const WRITES = ['put', 'move', 'copySlug', 'delete', 'deleteSlug', 'flush'];
+// How long the dashboard's background refresh may reuse the newest finished list. See records().
+const REFRESH_REUSE_MS = 5000;
 
 // `width` says how many records a list may read at once, as for any other list on this server.
 export function createLibraryReader(storage, { width = () => undefined } = {}) {
@@ -91,17 +93,30 @@ export function createLibraryReader(storage, { width = () => undefined } = {}) {
   // gets a list that starts on the next turn of the event loop, shared by every request that comes
   // before then. Waiting for the running list to end instead measured slower on S3. Without `since` a
   // list starts at once.
+  //
+  // The dashboard's background refresh (`refresh`, every 30 seconds per open tab) may also take the
+  // list under way, or the one that ended less than REFRESH_REUSE_MS ago, while this server has
+  // started and finished no write since that list began. So this server's own writes show at once,
+  // and a change made by another process or server shows on a refresh at most that much (plus one
+  // list) later. Without it every open dashboard ran a full list of its own.
   let pending;
   let next;
+  let done;
   function start() {
     const entry = { writes, began: performance.now(), read: read() };
     pending = entry;
-    entry.read.catch(() => {}).finally(() => {
+    entry.read.then(() => {
+      entry.ended = performance.now();
+      if (!done || done.began < entry.began) done = entry;
+    }, () => {}).finally(() => {
       if (pending === entry) pending = undefined;
     });
     return entry.read;
   }
-  function records(since) {
+  function records(since, { refresh = false } = {}) {
+    if (done && performance.now() - done.ended >= REFRESH_REUSE_MS) done = undefined;
+    if (refresh && pending?.writes === writes) return pending.read;
+    if (refresh && done?.writes === writes) return done.read;
     if (since === undefined || !pending) return start();
     if (pending.began >= since && pending.writes === writes) return pending.read;
     next ??= new Promise((resolve) => setImmediate(() => {

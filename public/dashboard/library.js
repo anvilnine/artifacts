@@ -1543,11 +1543,13 @@ async function lookAgain(asked) {
   FRESH.busy = true;
   let res = null, rows = null, registry = null;
   try {
-    // 'no-cache' asks every time; an unchanged list costs a 304.
-    res = await fetch('/api/artifacts', { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache' });
+    // 'no-cache' asks every time; an unchanged list costs a 304. X-Refresh lets the server answer every
+    // open dashboard from one list made in the last few seconds; a retry the person asked for skips it.
+    const headers = asked ? csrfHeader() : { ...csrfHeader(), 'X-Refresh': '1' };
+    res = await fetch('/api/artifacts', { headers, credentials: 'same-origin', cache: 'no-cache' });
     if (res.ok) rows = await res.json();
     if (rows && S.projectsApi) {
-      const p = await fetch('/api/projects', { headers: csrfHeader(), credentials: 'same-origin', cache: 'no-cache' });
+      const p = await fetch('/api/projects', { headers, credentials: 'same-origin', cache: 'no-cache' });
       if (p.ok) registry = await p.json();
     }
   } catch {}

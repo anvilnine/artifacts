@@ -34,7 +34,7 @@ import {
 } from './lib/auth.js';
 import { SOURCE_EXT, appBuildFiles, dropOrphanObjects, dropStaleObjects, isBinary, sourceKey } from './lib/artifact-files.js';
 import { createHtmlCache } from './lib/html-cache.js';
-import { artifactGzip, entityTag, notModified, responseEncoding } from './lib/artifact-response.js';
+import { artifactGzip, entityTag, gzipBytes, notModified, responseEncoding } from './lib/artifact-response.js';
 import {
   APP_MIME,
   DESKTOP_PLATFORMS,
@@ -3447,12 +3447,10 @@ function setArtifactCache(res, meta, authenticated) {
   else res.set('Cache-Control', 'no-cache');
 }
 
-// `seen` hears the tag, so a caller can answer the same request again without building the body.
-function sendCachedBody(req, res, type, body, parts, seen) {
+function sendCachedBody(req, res, type, body, parts) {
   const bytes = Buffer.from(body);
   const encoding = responseEncoding(req, res, type, bytes.length);
   const tag = entityTag([type, encoding, parts], bytes);
-  seen?.({ size: bytes.length, encoding, tag });
   if (notModified(req, res, tag)) return;
   return sendBody(req, res, type, bytes, encoding);
 }
@@ -5335,6 +5333,49 @@ app.post('/api/artifacts/:slug/duplicate', requireAuth('publish'), async (req, r
 // tag is only ever compared with one for the same view. See storage/library.js for the version.
 const listTags = new Map();
 const LIST_TAGS = 64;
+// The built answer of each view for its newest version: the JSON bytes, a tag per encoding and the
+// gzipped bytes, made once for every dashboard that asks for that version. A request that comes while
+// it is being built waits for the same build. Searches (q=) are not kept, so typing in the palette
+// cannot push out the main view. Capped by the bytes held, the view used longest ago going first.
+const listAnswers = new Map();
+const LIST_ANSWER_BYTES = 32 * 1024 * 1024;
+let listAnswerBytes = 0;
+
+function dropListAnswer(view) {
+  const answer = listAnswers.get(view);
+  if (!answer) return;
+  listAnswers.delete(view);
+  listAnswerBytes -= answer.bytes;
+}
+
+function holdListAnswer(view, answer, size) {
+  if (listAnswers.get(view) !== answer) return;
+  answer.bytes += size;
+  listAnswerBytes += size;
+  for (const [old] of listAnswers) {
+    if (listAnswerBytes <= LIST_ANSWER_BYTES) break;
+    dropListAnswer(old);
+  }
+}
+
+function listAnswer(view, version, opts, rows) {
+  const keep = version !== undefined && !opts.query;
+  const known = keep && listAnswers.get(view);
+  if (known?.version === version) {
+    listAnswers.delete(view);
+    listAnswers.set(view, known);
+    return known;
+  }
+  const built = listArtifacts(opts, rows).then(({ items, more }) => ({ more, body: Buffer.from(JSON.stringify(items)) }));
+  const answer = { version, bytes: 0, tags: {}, built };
+  if (!keep) return answer;
+  dropListAnswer(view);
+  listAnswers.set(view, answer);
+  built.then(({ body }) => holdListAnswer(view, answer, body.length), () => {
+    if (listAnswers.get(view) === answer) dropListAnswer(view);
+  });
+  return answer;
+}
 
 app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
   try {
@@ -5362,8 +5403,9 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
     let version = storage.listVersion?.();
     let rows;
     if (version === undefined) {
-      rows = await library.records(req.arrivedAt);
-      if (req.get('If-None-Match')) version = library.version(rows);
+      // The dashboard's background refresh says so, and may share a list another request started.
+      rows = await library.records(req.arrivedAt, { refresh: req.get('X-Refresh') === '1' });
+      version = library.version(rows);
     }
     const view = JSON.stringify(opts);
     const known = listTags.get(view);
@@ -5372,16 +5414,26 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
       cacheAuthenticatedResponse(res);
       if (responseEncoding(req, res, type, known.size) === known.encoding && notModified(req, res, known.tag)) return;
     }
-    const { items, more } = await listArtifacts(opts, rows);
+    const answer = listAnswer(view, version, opts, rows);
+    const { more, body } = await answer.built;
     // Sent as false too, so a client can tell a full answer from a server that cannot search.
     if (opts.query || opts.limit) res.set('X-More-Matches', String(more));
     cacheAuthenticatedResponse(res);
-    sendCachedBody(req, res, type, JSON.stringify(items), ['artifact-list', more], (seen) => {
-      if (version === undefined) return;
+    const encoding = responseEncoding(req, res, type, body.length);
+    const etag = (answer.tags[encoding ?? ''] ??= entityTag([type, encoding, ['artifact-list', more]], body));
+    if (version !== undefined) {
       listTags.delete(view);
-      listTags.set(view, { version, more, ...seen });
+      listTags.set(view, { version, more, size: body.length, encoding, tag: etag });
       if (listTags.size > LIST_TAGS) listTags.delete(listTags.keys().next().value);
+    }
+    if (notModified(req, res, etag)) return;
+    if (!encoding || req.method === 'HEAD') return sendBody(req, res, type, body, encoding);
+    answer.gzip ??= gzipBytes(body).then((zipped) => {
+      holdListAnswer(view, answer, zipped.length);
+      return zipped;
     });
+    const zipped = await answer.gzip;
+    res.set('Content-Type', type).set('Content-Encoding', 'gzip').set('Content-Length', String(zipped.length)).end(zipped);
   } catch (err) {
     next(err);
   }
@@ -5392,11 +5444,18 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
 // The rules and the writes live in lib/projects.js; this block only wires them up.
 // ---------------------------------------------------------------------------
 
+const parsedLists = new WeakMap();
 const registry = createProjectRegistry(storage);
 const projects = createProjects({
   registry,
   artifacts: listArtifactMetas,
-  listed: async (since) => listArtifactMetas({}, await library.records(since)),
+  // Parsed once per list, so requests that share a list share the parse too. Read only from here on.
+  listed: async (since, refresh) => {
+    const rows = await library.records(since, { refresh });
+    let metas = parsedLists.get(rows);
+    if (!metas) parsedLists.set(rows, (metas = listArtifactMetas({}, rows)));
+    return metas;
+  },
   // One artifact's project, moved inside its own write chain and re-read there, so a PATCH that
   // landed since the listing is kept. updatedAt is left alone: the content did not change, and a
   // folder rename should not reshuffle a list sorted by it.
@@ -5414,7 +5473,7 @@ let projectList;
 app.get('/api/projects', requireAuth('read'), async (req, res, next) => {
   try {
     const version = storage.listVersion?.();
-    if (version === undefined) return res.json(await projects.list(req.arrivedAt));
+    if (version === undefined) return res.json(await projects.list(req.arrivedAt, req.get('X-Refresh') === '1'));
     // The version covers both the registry and file records. Start the read after checking it,
     // so a list already in progress cannot put older data under a newer version.
     if (projectList?.version !== version) {
