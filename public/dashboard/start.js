@@ -330,19 +330,26 @@ async function sendJob(job) {
 }
 async function drainRun(fromForm) {
   RUN.busy = true;
-  // A file limit applies to the files already waiting. Later drops and retries get a fresh try.
-  let fullThrough = 0;
+  // A refusal covers only the jobs already queued when it arrived.
+  let checkThrough = 0, full = false;
   for (let i = 0; i < RUN.jobs.length; i++) {
     const job = RUN.jobs[i];
     if (job.state !== 'wait') continue;
     const { spec } = job;
+    const needsSlot = i < checkThrough && spec.file && spec.autoSlug && !spec.sent && !spec.unsure &&
+      !spec.choice && !spec.update && !bySlug(spec.slug) && !PUBLISHED_NOW.has(spec.slug);
+    // Another tab may have made room during an upload or a name check. Check once per group of new files.
+    if (needsSlot && !full && document.body.dataset.state === 'app') {
+      const room = (await api('GET', '/api/usage')).data?.limits;
+      full = !room || room.files >= room.limitFiles;
+      if (!full) checkThrough = 0;
+    }
     let r;
     // After the session ended nothing more is sent. The files wait for the sign-in.
     if (document.body.dataset.state !== 'app') r = { ok: false, status: 401, data: {} };
-    else if (i < fullThrough && spec.file && spec.autoSlug && !spec.sent && !spec.unsure &&
-        !spec.choice && !spec.update && !bySlug(spec.slug) && !PUBLISHED_NOW.has(spec.slug)) {
-      r = { ok: false, held: true, data: {} };
-    } else {
+    else if (needsSlot && full) r = { ok: false, held: true, data: {} };
+    else {
+      full = false;
       try {
         r = await sendJob(job);
       } catch (err) {
@@ -350,12 +357,7 @@ async function drainRun(fromForm) {
         r = { ok: false, status: -1, data: { error: 'This file could not be read. Choose it again.' } };
       }
     }
-    // A delete in another tab may already have freed a slot while the refusal was on its way.
-    if (r.status === 409 && r.data?.code === 'no_room_files' && i >= fullThrough && i + 1 < RUN.jobs.length) {
-      const end = RUN.jobs.length;
-      const room = (await api('GET', '/api/usage')).data?.limits;
-      if (!room || room.files >= room.limitFiles) fullThrough = end;
-    }
+    if (r.status === 409 && r.data?.code === 'no_room_files') checkThrough = RUN.jobs.length;
     // A way to what takes the room is offered only when something does.
     if (r.data?.code === 'no_room_storage') r.parts = await api('GET', '/api/usage').then((u) => u.data?.limits?.parts);
     if (r.ok && r.data.slug) {
@@ -489,8 +491,11 @@ function showFailure(job, r) {
     el.className = 'btn sm' + (action === problem.actions[0] && (action.check || action.retry) && RUN.jobs.length === 1 ? ' btn-blue' : '');
     el.textContent = action.label;
     if (action.check) el.dataset.check = '';
-    if (action.href) { el.href = action.href; el.target = '_blank'; el.rel = 'noopener noreferrer'; }
-    else el.type = 'button';
+    if (action.retry) el.setAttribute('aria-label', action.label + ' for ' + job.spec.name);
+    if (action.href) {
+      el.href = action.href; el.target = '_blank'; el.rel = 'noopener noreferrer';
+      el.setAttribute('aria-label', action.label + ' (opens in a new tab)');
+    } else el.type = 'button';
     el.addEventListener('click', () => {
       if (action.hash) { $('dDone').close(); go(action.hash); }
       if (action.report) { $('dDone').close(); reportError(); }
