@@ -1925,24 +1925,29 @@ async function liveSource(a) {
 }
 async function seeVersion(a, id, button) {
   const version = versionOf(id);
+  if (!version) return;
+  const canShow = () => S.route.slug === a.slug && !qs('dialog[open]');
   const done = busy(button, 'Loading…');
-  const r = await api('GET', fileApi(a, '/versions/' + encodeURIComponent(id)));
+  const url = fileApi(a, '/versions/' + encodeURIComponent(id));
+  const preview = api('GET', url);
+  // Start the comparison alongside the excerpt, but only download live text we can use.
+  const comparison = version.size > 4096 && version.type === a.type && TEXT_TYPES.has(version.type)
+    ? api('GET', url + '/compare') : null;
+  const r = await preview;
   let text = null;
   if (r.ok && r.data.excerpt !== null) {
     // The server hands out the first 4 KB. A longer version is put back together from what changed.
     if (version.size <= 4096) text = r.data.excerpt;
-    else if (version.type === a.type) {
-      // A version over the drawing limit can only be rebuilt from a live file under it. Ask the
-      // comparison first so a live file that is too big, or a cut comparison, is never downloaded.
-      const comparison = api('GET', fileApi(a, '/versions/' + encodeURIComponent(id) + '/compare'));
-      const source = version.size <= LIVE_BYTES ? liveSource(a) : comparison.then((c) =>
-        (!c.ok || c.data.cut || !c.data.hunks || c.data.live?.size > LIVE_BYTES ? null : liveSource(a)));
-      const [c, live] = await Promise.all([comparison, source]);
-      text = rebuiltVersion(version.size, c, live);
+    else if (comparison) {
+      const c = await comparison;
+      if (c.ok && c.data?.cut === false && Array.isArray(c.data.hunks)
+          && c.data.revision && c.data.live?.size <= LIVE_BYTES && canShow()) {
+        text = rebuiltVersion(version.size, c, await liveSource(a));
+      }
     }
   }
   done();
-  if (S.route.slug !== a.slug || qs('dialog[open]')) return;
+  if (!canShow()) return;
   if (!r.ok) return toast(errText(r, 'Could not read this version'), { error: true });
   const node = document.createElement('div');
   const hint = (words) => { const p = document.createElement('p'); p.className = 'hint'; p.textContent = words; node.append(p); };

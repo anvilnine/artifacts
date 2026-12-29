@@ -2151,11 +2151,15 @@ else
   echo "note: this host is already branded, skipping the built-in-look assertions"
 fi
 
-curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
-  -d '{"content":"# brand smoke\n\nhi","type":"md","slug":"ci-brand-md","visibility":"public"}' > /dev/null
+# Make the page large enough to cache its gzip copy.
+node -e 'process.stdout.write(JSON.stringify({ content: "# brand smoke\n\n" + "hi ".repeat(24000), type: "md", slug: "ci-brand-md", visibility: "public" }))' |
+  curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" --data-binary @- > /dev/null
 curl -sf -X POST "$BASE/api/artifacts" -H "$AUTH" -H "$JSON" \
   -d '{"content":"export default function A(){ return <div>brand</div>; }","type":"jsx","slug":"ci-brand-jsx","visibility":"public"}' > /dev/null
-curl -sf --compressed -D "$cache_headers" -o /dev/null "$BASE/a/ci-brand-md?raw=1"
+curl -sf --compressed -D "$cache_headers" -o "$cache_headers.md" "$BASE/a/ci-brand-md?raw=1"
+curl -sf --compressed "$BASE/a/ci-brand-md?raw=1" | cmp -s "$cache_headers.md" - || fail "cached Markdown gzip changed the page"
+curl -sf -H 'Accept-Encoding: identity' "$BASE/a/ci-brand-md?raw=1" | cmp -s "$cache_headers.md" - || fail "Markdown gzip differs from identity"
+rm "$cache_headers.md"
 grepq -i '^Content-Encoding: gzip' "$cache_headers" || fail "the Markdown viewer was not gzipped"
 md_etag=$(read_etag "$cache_headers")
 code=$(curl -s --compressed -H "If-None-Match: $md_etag" -o /dev/null -w '%{http_code} %{size_download}' "$BASE/a/ci-brand-md?raw=1")
@@ -2549,6 +2553,13 @@ grep -qi '^Content-Type: image/svg+xml' "$qr_headers" || fail "qr svg content-ty
 grep -qi '^Content-Disposition: inline; filename="ci-qr.svg"' "$qr_headers" || fail "qr svg filename"
 head -c 4 "$qr_body" | grepq '<svg' || fail "qr svg body is not an svg"
 diff <(qr_local "$BASE/a/ci-qr") "$qr_body" > /dev/null || fail "qr does not encode $BASE/a/ci-qr"
+qr_tag=$(tr -d '\r' < "$qr_headers" | awk 'tolower($1) == "etag:" {print $2}')
+[[ "$qr_tag" == W/* ]] || fail "qr svg needs a weak ETag"
+curl -sf --compressed -H 'Accept-Encoding: gzip' -H "$AUTH" -D "$qr_headers" "$BASE/api/artifacts/ci-qr/qr" \
+  | cmp -s "$qr_body" - || fail "gzip changed the qr svg"
+grepq -i '^Content-Encoding: gzip' "$qr_headers" || fail "qr svg was not gzipped"
+grepq -i '^Vary: .*Accept-Encoding' "$qr_headers" || fail "qr svg does not vary by encoding"
+grepq -F "$qr_tag" "$qr_headers" || fail "gzip changed the qr ETag"
 rm "$qr_headers"
 echo "ok: qr svg encodes the canonical url"
 
