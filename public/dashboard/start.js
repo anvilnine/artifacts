@@ -878,7 +878,12 @@ function fillTicket(el, a, mintedUrl, replaced, opts) {
 }
 function fillRow(el, a, mintedUrl, replaced, stays) {
   let url = shareUrlFor(a, mintedUrl);
-  const ready = lasting(a, url).then((u) => (el.dataset.url = url = u));
+  const ready = lasting(a, url).then((u) => {
+    const changed = url !== u;
+    el.dataset.url = url = u;
+    if (changed && el.isConnected) saySeveralSoon();
+    return u;
+  });
   el.className = 'slip done';
   // A file whose earlier links stay behind says its two links in its own block.
   el.says = () => {
@@ -895,9 +900,15 @@ function fillRow(el, a, mintedUrl, replaced, stays) {
   const answer = qs('[data-tanswer]', el);
   if (answer) answer.addEventListener('click', () => askForAnswer(bySlug(a.slug) || a, answer));
   openWithKey(qs('[data-topen]', el), a);
-  ready.then(() => { if (el.isConnected) saySeveral(); });
   // A file that was here before may already have a review link for this version, with its own end.
-  if (replaced && canAsk(a) && !stays) lookReviewEnds(a, () => saySeveral());
+  if (replaced && canAsk(a) && !stays) lookReviewEnds(a, saySeveralSoon);
+}
+// A batch draws its summary once. Several links or review dates may change together afterwards.
+let sayingSoon = false;
+function saySeveralSoon() {
+  if (sayingSoon) return;
+  sayingSoon = true;
+  queueMicrotask(() => { sayingSoon = false; saySeveral(); });
 }
 function saySeveral() {
   qs('#tickets > .result-shared')?.remove();

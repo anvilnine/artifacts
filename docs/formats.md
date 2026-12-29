@@ -61,7 +61,9 @@ it gets a viewer page at `/a/{slug}` that draws the process. Readers can drag to
 zoom. The buttons in the corner fit the diagram to the window, zoom in and out, and download it as
 SVG or as the `.bpmn` file itself. The SVG always comes out in the light theme, because it is
 usually headed for a document or a slide. The diagram follows the reader's theme, and the frame's
-Appearance control works on it the same way it does on Markdown.
+Appearance control works on it the same way it does on Markdown. Changing the theme keeps your
+zoom and position. It clears any selection and returns you to the main process if you opened a
+subprocess. Colours set in the file stay the same.
 
 The original XML stays at `/a/{slug}/source`, so the same file opens in Camunda Modeler, Signavio,
 Bizagi or anything else that reads BPMN 2.0.
