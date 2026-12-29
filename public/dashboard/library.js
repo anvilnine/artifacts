@@ -149,6 +149,7 @@ const pictureObserver = pvObserver && new IntersectionObserver((entries, observe
     if (!isIntersecting || !target.isConnected) continue;
     observer.unobserve(target);
     const img = qs('img[data-pv]', target);
+    if (!img) continue;
     const saved = savedPictures.get(img);
     if (!cachedPicture(img)) pvObserver.observe(img);
     else if (saved) img.replaceWith(saved);

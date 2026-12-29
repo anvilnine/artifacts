@@ -39,7 +39,9 @@ test('a cached card rechecks the picture version when it comes near', () => {
     cache, observer, class { constructor(callback) { return callback; } }, (_, card) => card.img, (img) => shown.push(img));
   const img = { dataset: { pv: 'a', v: '1' } };
   const target = { isConnected: true, img };
-  seen([{ target, isIntersecting: true }], observer);
+  // A card that lost its image must not block the next one in the same batch.
+  const empty = { isConnected: true, img: null };
+  seen([{ target: empty, isIntersecting: true }, { target, isIntersecting: true }], observer);
   assert.deepEqual(shown, [img]);
   cache.set('a', { v: '2', url: 'changed' });
   seen([{ target, isIntersecting: true }], observer);
