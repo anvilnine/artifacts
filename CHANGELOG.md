@@ -27,6 +27,7 @@
 - Publishing several JSX or TSX revisions in a row is faster. The server reuses the React compiler for up to 200 pages and stops it after 30 seconds of inactivity. A new JSX or TSX publish whose syntax tree is nested more than 256 levels deep, parentheses included, returns a `react_compiler_limit` error, whatever pages the compiler handled before. Real pages stay far below that. Pages already stored, and their pins, open as before.
 - Switching between projects is faster when the sidebar lists thousands of projects.
 - In Chromium, **New file** opens faster when you paste or resume a draft with thousands of lines and no notifications are showing.
+- In List, pressing End reaches the last matching file faster in large libraries. The dashboard draws skipped rows as you scroll to them.
 
 ### Fixed
 
