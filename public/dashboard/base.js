@@ -807,9 +807,16 @@ function openDlg(d, focusEl) {
   closeMenu();
   // A message never covers a dialog: one without a button goes, one with Undo moves to the top.
   hideToast();
-  d.showModal();
-  holdBack();
-  placeToasts();
+  // Moving the empty stack after showModal makes the browser restyle every line of a long draft.
+  // Leave visible actions in place until the browser has moved focus into the dialog.
+  const messages = $('toasts');
+  if (d === $('dNew') && messages.parentElement === document.body && !qs('.toast.on', messages)) d.appendChild(messages);
+  try {
+    d.showModal();
+    holdBack();
+  } finally {
+    placeToasts();
+  }
   if (focusEl) setTimeout(() => focusEl.focus(), 30);
 }
 qsa('dialog').forEach((d) => {
@@ -1054,11 +1061,13 @@ const confirmDlg = (title, body, okText, danger) => ask({ title, body, okText, d
 // Menus (account, project actions): a list of buttons, arrow keys move, Esc returns focus.
 // ---------------------------------------------------------------------------------------------
 let menuOpener = null;
+let menuOpenerExpanded = null;
 function openMenu(anchor, items, label) {
   const m = $('menu');
   if (!m.hidden && menuOpener === anchor) { closeMenu(); return; }
   closeMenu();
   menuOpener = anchor;
+  menuOpenerExpanded = anchor.getAttribute('aria-expanded');
   m.setAttribute('aria-label', label || 'Actions');
   m.innerHTML = '';
   for (const it of items) {
@@ -1102,7 +1111,9 @@ function closeMenu(keepFocus) {
   m.hidden = true;
   releaseBack();
   if (menuOpener) {
-    menuOpener.setAttribute('aria-expanded', 'false');
+    // A link that opened a context menu has no expansion state of its own.
+    if (menuOpenerExpanded === null) menuOpener.removeAttribute('aria-expanded');
+    else menuOpener.setAttribute('aria-expanded', menuOpenerExpanded);
     if (!keepFocus) menuOpener.focus();
   }
   menuOpener = null;
