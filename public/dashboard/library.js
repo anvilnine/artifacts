@@ -380,7 +380,11 @@ document.addEventListener('click', async (e) => {
 const SORTS = {
   updated: (a, b) => contentAt(b) - contentAt(a),
   created: (a, b) => ts(b.createdAt) - ts(a.createdAt),
-  title: (a, b) => titleOf(a).localeCompare(titleOf(b), undefined, { sensitivity: 'base', numeric: true }),
+  // Read the browser locale once per sort, in case it changed while the library was open.
+  get title() {
+    const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+    return (a, b) => collator.compare(titleOf(a), titleOf(b));
+  },
   type: (a, b) => a.type.localeCompare(b.type) || contentAt(b) - contentAt(a),
 };
 function resort() {
@@ -1983,7 +1987,8 @@ async function renameProject(from, to, opts) {
     if (!(await changeMany(list, { patch: (a) => ({ project: to + a.project.slice(from.length) }), doing: 'Renaming the project' }))) return false;
     for (const p of [...S.localFolders]) if (under(p, from)) { S.localFolders.delete(p); S.localFolders.add(to + p.slice(from.length)); }
   }
-  for (const p of [...S.expanded]) if (under(p, from)) { S.expanded.delete(p); S.expanded.add(to + p.slice(from.length)); }
+  // A new set tells the sidebar to rebuild on navigation while the refresh is pending.
+  S.expanded = new Set([...S.expanded].map((p) => under(p, from) ? to + p.slice(from.length) : p));
   await loadData();
   moveTabs(from, to);
   saveExpanded();
