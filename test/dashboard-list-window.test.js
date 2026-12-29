@@ -43,7 +43,7 @@ test('a refresh can remove undrawn files while a List jump is waiting', async ()
   const library = await readFile(new URL('../public/dashboard/library.js', import.meta.url), 'utf8');
   const code = library.slice(library.indexOf('const gapObserver ='), library.indexOf('// Rebuild just the spacers.'));
   const shown = ['first', 'removed', 'held', 'last'];
-  const S = { shown, items: [{ slug: 'first' }, { slug: 'last' }] };
+  const S = { shown, items: [{ slug: 'first' }, { slug: 'last' }], sel: new Set(['first', 'removed', 'last']) };
   const row = { isConnected: true };
   const fileElements = new Map([['first', row], ['last', row]]);
   const gap = {
@@ -61,6 +61,11 @@ test('a refresh can remove undrawn files while a List jump is waiting', async ()
   const observer = new Function(...Object.keys(stubs), code + '\nreturn gapObserver;')(...Object.values(stubs));
   observer.trigger([{ target: gap, isIntersecting: true }]);
   assert.deepEqual(S.shown, ['first', 'held', 'last']);
+  assert.deepEqual([...S.sel], ['first', 'last']);
+  // Unchecking Select all clears the rows still shown. A file that comes back must stay unchecked.
+  for (const slug of S.shown) S.sel.delete(slug);
+  S.items.push({ slug: 'removed' });
+  assert.equal(S.sel.size, 0);
 });
 
 test('a gap at the end of filtered results stays before rows marked as gone', async () => {

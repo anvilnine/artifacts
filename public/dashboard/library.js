@@ -1276,6 +1276,8 @@ function pruneMissingRows(slugs) {
   if (!listWindows()) S.cap -= missing;
   const live = new Set(S.items.map((a) => a.slug));
   const keep = (slug) => live.has(slug) || heldGone.has(slug) || fileElements.get(slug)?.isConnected;
+  // Select all may have run against the old list. Its checkbox can only clear the rows left in it.
+  for (const slug of S.sel) if (!keep(slug)) S.sel.delete(slug);
   S.shown = S.shown.filter(keep);
   deskFiles = deskFiles.filter((a) => keep(a.slug));
   syncBulk();
