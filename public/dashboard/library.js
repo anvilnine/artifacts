@@ -1245,9 +1245,10 @@ const gapObserver = moreObserver && new IntersectionObserver((entries) => {
     // from below, or hold the estimated place inside it on a scrollbar jump.
     const below = rect.bottom < innerHeight && target.nextElementSibling;
     const top = below ? below.getBoundingClientRect().top : rect.top + (at - from) * height;
+    const slug = S.shown[at];
     fillGap(target, at);
-    const anchor = below || fileElements.get(S.shown[at]);
-    scrollBy(0, anchor.getBoundingClientRect().top - top);
+    const anchor = below || fileElements.get(slug);
+    if (anchor?.isConnected) scrollBy(0, anchor.getBoundingClientRect().top - top);
     break;
   }
 }, { rootMargin: '1200px 0px' });
@@ -1259,7 +1260,17 @@ function listRange(from, to, at) {
 }
 function fillGap(gap, at) {
   const from = +gap.dataset.from, to = +gap.dataset.to;
-  gap.before(makeFiles(S.shown.slice(...listRange(from, to, at))));
+  const slugs = S.shown.slice(...listRange(from, to, at));
+  gap.before(makeFiles(slugs));
+  // Canceling an edit after a conflict can refresh the files without redrawing the list.
+  // Remove missing rows from the gaps so the observer won't keep asking for them.
+  if (slugs.some((slug) => !fileElements.has(slug))) {
+    const live = new Set(S.items.map((a) => a.slug));
+    const keep = (slug) => live.has(slug) || heldGone.has(slug) || fileElements.get(slug)?.isConnected;
+    S.shown = S.shown.filter(keep);
+    deskFiles = deskFiles.filter((a) => keep(a.slug));
+    syncBulk();
+  }
   syncGaps(gap.parentElement);
   syncSetSize();
   syncStop();

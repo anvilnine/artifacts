@@ -34,3 +34,27 @@ test('a long List jump draws the target and leaves the rest of the gap for scrol
   assert.ok(!fileElements.has(shown[2500]));
   assert.ok(!fileElements.has(shown[7500]));
 });
+
+test('a refresh can remove undrawn files while a List jump is waiting', async () => {
+  const library = await readFile(new URL('../public/dashboard/library.js', import.meta.url), 'utf8');
+  const code = library.slice(library.indexOf('const gapObserver ='), library.indexOf('// Rebuild just the spacers.'));
+  const shown = ['first', 'removed', 'held', 'last'];
+  const S = { shown, items: [{ slug: 'first' }, { slug: 'last' }] };
+  const row = { isConnected: true };
+  const fileElements = new Map([['first', row], ['last', row]]);
+  const gap = {
+    isConnected: true, dataset: { from: 1, to: 3 },
+    getBoundingClientRect: () => ({ top: 0, bottom: 120, height: 120 }),
+    before(slugs) { for (const slug of slugs) if (slug === 'held') fileElements.set(slug, row); },
+  };
+  const stubs = {
+    S, fileElements, heldGone: new Map([['held', {}]]), deskFiles: shown.map((slug) => ({ slug })),
+    moreObserver: {}, IntersectionObserver: class { constructor(callback) { this.trigger = callback; } },
+    innerHeight: 70, $: () => ({}), listWindows: () => ({}), makeFiles: (slugs) => slugs,
+    syncGaps() {}, syncSetSize() {}, syncStop() {}, syncBulk() {},
+    scrollBy() { assert.fail('tried to scroll to a missing anchor'); },
+  };
+  const observer = new Function(...Object.keys(stubs), code + '\nreturn gapObserver;')(...Object.values(stubs));
+  observer.trigger([{ target: gap, isIntersecting: true }]);
+  assert.deepEqual(S.shown, ['first', 'held', 'last']);
+});
