@@ -9,6 +9,7 @@
 - Repeat visits to large public Markdown pages load faster when the server still has the compressed page in memory.
 - Repeat previews of public image links on S3 can load faster. When the original has the same strong ETag and size, the viewer frame skips downloading it again.
 - Dashboard QR codes can load faster on slow connections. The server compresses SVG images of 1 KiB or more when the browser accepts gzip.
+- The library refreshes faster when answers arrive for many files at once, especially when you use the keyboard in List view.
 - HTML review links can load faster on slow connections. The server can compress pinned HTML pages of 1 KiB or more when the browser accepts gzip.
 - When your library reaches its file limit during a batch upload, the dashboard stops sending new files. You can still update existing files and retry the rest after making room.
 - Large Markdown files publish faster and use less memory when the server can take the title from a short heading on the first line.
