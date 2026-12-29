@@ -18,6 +18,7 @@
 - HTML review links can load faster on slow connections. The server can compress pinned HTML pages of 1 KiB or more when the browser accepts gzip.
 - When your library reaches its file limit during a batch upload, the dashboard stops sending new files. You can still update existing files and retry the rest after making room.
 - Large Markdown files publish faster and use less memory when the server can take the title from a short heading on the first line.
+- When you return to the Library tab, the dashboard checks for changes without downloading the file list again if it is unchanged.
 - Open dashboards share a file list when they refresh in the background every 30 seconds. A refresh can reuse a running or finished list that started less than 5 seconds ago, so it may miss a recent change made on disk or through another server. Changes made through this server show on the next refresh.
 - On SQLite, the dashboard refreshes faster when nothing has changed. It checks for writes instead of reading every file record twice.
 - `artifacts publish` checks for a file with the same name without downloading the whole library. This speeds up publishing over slow connections.
