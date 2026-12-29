@@ -73,6 +73,48 @@ test('tab returns and direct reads share only the confirmed list from this sign-
   assert.equal(server.asked.at(-1), undefined);
 });
 
+test('a response without a file list cannot supply a tag for a tab refresh', async () => {
+  const { S, server, loadData, lookAgain } = await dashboard();
+  await loadData();
+  server.tag = 'W/"b"';
+  server.rows = {};
+  await loadData();
+  server.rows = [{ slug: 'report', title: 'Report' }];
+  await lookAgain(true);
+  assert.equal(server.asked.at(-1), undefined);
+  assert.equal(S.items[0].title, 'Report');
+});
+
+test('a tab refresh belongs to the account that requested it', async () => {
+  const { S, server, loadData, lookAgain } = await dashboard();
+  S.user = 'first';
+  await loadData();
+  const oldRead = lookAgain(true);
+  S.user = 'second';
+  S.items = [{ slug: 'draft', title: 'Second' }];
+  await oldRead;
+  assert.equal(S.items[0].title, 'Second');
+  server.rows = [{ slug: 'other', title: 'Other' }];
+  await lookAgain(true);
+  assert.equal(server.asked.at(-1), undefined);
+  assert.equal(S.items[0].title, 'Other');
+});
+
+test('a direct refresh cannot replace the current list after the viewer changes', async () => {
+  const { S, server, loadData } = await dashboard();
+  S.user = 'first';
+  await loadData();
+  const oldRead = loadData();
+  S.user = 'second';
+  S.items = [{ slug: 'draft', title: 'Second' }];
+  assert.equal(await oldRead, false);
+  assert.equal(S.items[0].title, 'Second');
+  server.rows = [{ slug: 'other', title: 'Other' }];
+  await loadData();
+  assert.equal(server.asked.at(-1), undefined);
+  assert.equal(S.items[0].title, 'Other');
+});
+
 test('a late background refresh cannot replace a fresh file or its project access on tab return', async () => {
   const script = await readFile(new URL('../public/dashboard/library.js', import.meta.url), 'utf8');
   const load = script.slice(script.indexOf('let lastList = null;'), script.indexOf('// Where the person was'));

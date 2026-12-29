@@ -324,14 +324,16 @@ let listGeneration = 0;
 // `quiet` leaves a failed read to the caller, which has its own words for it.
 async function loadData(quiet) {
   // Signing in again starts a new load in the same page.
-  const sent = S.loaded ? lastList : null;
+  const user = S.user;
+  const sent = S.loaded && lastList?.user === user ? lastList : null;
   const [list, projs, trash] = await Promise.all([
     api('GET', '/api/artifacts', undefined, { keep: true, headers: sent ? { 'If-None-Match': sent.tag } : {} }),
     S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
     api('GET', '/api/trash'),
   ]);
+  if (user !== S.user && list.status !== 401) return false;
   if (list.status === 304 && sent) Object.assign(list, { ok: true, data: JSON.parse(sent.text) });
-  else if (list.status === 200) lastList = list.tag ? { tag: list.tag, text: list.text } : null;
+  else if (list.status === 200) lastList = list.tag && Array.isArray(list.data) ? { user, tag: list.tag, text: list.text } : null;
   if (!list.ok) {
     if (list.status === 401) return sessionLost();
     const why = list.status === 0 ? NO_CONNECTION : 'The server answered with an error. Nothing was changed.';
@@ -1760,7 +1762,8 @@ async function lookAgain(asked) {
   if (!S.cfg) loadConfig().then(() => { if (S.cfg) renderAll(); });
   if (!asked && (Date.now() - FRESH.at < 5000 || changeQueue || qs('dialog[open]') || !$('menu').hidden || qs('.inline-title'))) return;
   FRESH.busy = true;
-  const generation = listGeneration, sent = lastList;
+  const generation = listGeneration, user = S.user;
+  const sent = lastList?.user === user ? lastList : null;
   let res = null, rows = null, registry = null, text;
   try {
     // X-Refresh lets open dashboards share a recent list. A manual retry asks for a fresh one.
@@ -1780,7 +1783,7 @@ async function lookAgain(asked) {
   FRESH.busy = false;
   if (res && res.status === 401) return sessionLost();
   // Returning to a file tab also loads the list directly. Keep that newer list and its project access.
-  if (generation !== listGeneration || !S.loaded || document.body.dataset.state !== 'app') return;
+  if (user !== S.user || generation !== listGeneration || !S.loaded || document.body.dataset.state !== 'app') return;
   if (!Array.isArray(rows)) {
     return offline((res ? 'The server did not answer.' : 'No connection.') + ' These are the files as of ' + new Date(FRESH.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.');
   }
@@ -1790,7 +1793,7 @@ async function lookAgain(asked) {
   if (changeQueue) return;
   if (res.status === 200) {
     const tag = res.headers.get('ETag');
-    lastList = tag ? { tag, text } : null;
+    lastList = tag ? { user, tag, text } : null;
   }
   if (Array.isArray(registry)) takeRegistry(registry);
   mergeRows(rows);
