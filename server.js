@@ -35,6 +35,7 @@ import {
 import { SOURCE_EXT, appBuildFiles, dropOrphanObjects, dropStaleObjects, isBinary, sourceKey } from './lib/artifact-files.js';
 import { createHtmlCache } from './lib/html-cache.js';
 import { createMdCache } from './lib/md-cache.js';
+import { createImageFrameRevision } from './lib/image-revision.js';
 import { artifactGzip, entityTag, gzipBytes, notModified, responseEncoding } from './lib/artifact-response.js';
 import {
   APP_MIME,
@@ -199,6 +200,7 @@ const storage = await createStorage();
 // As wide as any other list: all records at once, or 128 with limits, as in projectGrant.
 const library = createLibraryReader(storage, { width: () => (limits?.limited ? 128 : Infinity) });
 const htmlCache = createHtmlCache(storage);
+const imageFrameRevision = createImageFrameRevision(storage);
 const zipSites = createZipSites(storage);
 const readStart = createStartStore(storage);
 
@@ -3509,6 +3511,9 @@ function sendMdPage(req, res, meta, page) {
 }
 
 async function frameRevision(meta) {
+  if (storage.kind === 's3' && meta.type === 'image' && (meta.visibility === undefined || meta.visibility === 'public')) {
+    return imageFrameRevision(meta);
+  }
   const page = meta.type === 'html' && await htmlCache(meta.slug);
   if (page && !page.revision) await page.read();
   if (page?.revision) return page.revision;
@@ -3682,17 +3687,17 @@ function pinGrant(token, typ, slug, id) {
 }
 const pinCookie = (req, slug, id) => readCookies(req, 'pin').map((value) => pinGrant(value, 'pin-cookie', slug, id)).find(Boolean);
 
-// Only the saved HTML and the fixed shim go through gzip. The frame can contain an answer token.
-function sendPinnedHtml(req, res, text) {
-  const bytes = Buffer.from(withStorageShim(text));
-  const encoding = responseEncoding(req, res, PAGE_TYPE, bytes.length);
+function sendCompressibleText(req, res, text) {
+  const bytes = Buffer.from(text);
+  const type = res.get('Content-Type');
+  const encoding = responseEncoding(req, res, type, bytes.length);
   if (!encoding || req.method === 'HEAD') return res.send(bytes);
 
   // Keep Express's weak tag over the plain body across both encodings.
   const tag = app.settings['etag fn'];
   if (tag) res.set('ETag', tag(bytes));
   if (req.fresh) return res.status(304).send();
-  return sendBody(req, res, PAGE_TYPE, bytes, encoding);
+  return sendBody(req, res, type, bytes, encoding);
 }
 
 // _pins cannot be a slug. Keep the viewer on the artifact origin, outside all live gates.
@@ -3758,7 +3763,8 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
     switch (pin.type) {
       case 'md': return res.send(withStorageShim(renderMd(view, source, null, path).html));
       case 'bpmn': return res.send(buildBpmnHtml(view, text, null));
-      case 'html': return sendPinnedHtml(req, res, text);
+      // Only the saved HTML and the fixed shim go through gzip. The frame can contain an answer token.
+      case 'html': return sendCompressibleText(req, res, withStorageShim(text));
       case 'jsx':
       case 'tsx': return res.send(withStorageShim(await renderJsx(view, source)));
       default: return notFound(res);
@@ -4992,7 +4998,7 @@ app.get('/api/artifacts/:slug/qr', requireAuth('read', { csrf: false }), async (
       return res.send(png);
     }
     res.set({ 'Content-Type': 'image/svg+xml; charset=utf-8', 'Content-Disposition': `inline; filename="${slug}.svg"` });
-    return res.send(qrSvg(url, { scale, margin }));
+    return sendCompressibleText(req, res, qrSvg(url, { scale, margin }));
   } catch (err) {
     next(err);
   }
