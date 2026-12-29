@@ -1233,16 +1233,10 @@ async function send(specs) {
   const still = guard();
   const joined = RUN.busy;
   const run = runPublishes(specs, specs.length === 1);
-  const batch = RUN.jobs, revision = RUN.revision;
-  const current = () => RUN.jobs === batch && RUN.revision === revision;
-  const jobs = batch.slice(-specs.length);
+  const jobs = RUN.jobs.slice(-specs.length);
   const done = () => jobs.filter((j) => j.state === 'done');
-  const links = Promise.resolve(run).then(() => {
-    // A newer upload can take over while the library refreshes. Leave its clipboard alone.
-    const published = done();
-    if (!current() || !published.length || published.some((j) => !j.result)) throw new Error('no current links');
-    return published.map((j) => shareUrlFor(j.result, j.url)).join('\n');
-  });
+  const urlOf = (j) => shareUrlFor(bySlug(j.slug) || { slug: j.slug, type: j.spec.type, visibility: j.spec.fields.visibility }, j.url);
+  const links = Promise.resolve(run).then(() => { if (!done().length) throw new Error('nothing published'); return done().map(urlOf).join('\n'); });
   // Asked for inside the press, so the browser still lets the link be copied when it arrives.
   const copied = joined ? null : copyText(links, true);
   if (!copied) links.catch(() => {});
@@ -1252,7 +1246,6 @@ async function send(specs) {
     if (failure.cancelled) return 'Not published.';
     return failure.data.code === 'name_taken' ? 'Another file’s link already ends like that.' : 'Not published. ' + errText(failure, 'The server did not answer');
   }
-  if (RUN.jobs !== batch) return;
   // The result stays; this closes under it, and focus later goes where it came from.
   const stayed = still();
   if (stayed) {
@@ -1263,10 +1256,9 @@ async function send(specs) {
   // Someone who has moved on is told by the publish itself (start.js): no dialog follows them.
   if (!copied || !stayed) return;
   links.then((text) => copied.then((ok) => {
-    if (!current()) return;
     const first = done()[0];
     if (!ok) return copyByHand(text, 'Link');
-    const message = done().length > 1 ? 'Links copied.' : copyMessage(first.result, text);
+    const message = done().length > 1 ? 'Links copied.' : copyMessage(bySlug(first.slug) || { visibility: first.spec.fields.visibility }, text);
     // The result on screen says it in its own button; a message over it would hide the rest.
     const button = $('dDone').open && qs('#dDone [data-tcopy], #dDone [data-copyall]');
     if (!button) return toast(message);

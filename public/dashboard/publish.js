@@ -685,7 +685,7 @@ const UNSURE_VERSIONS = new Map();
 const untouched = (live, was) => live.contentUpdatedAt === was.was && live.createdAt === was.createdAt;
 // Asks what became of an upload that got no answer. Answers as a publish does, or null when it is
 // not there, so that sending it again is safe.
-async function lookForUpload(spec, stillCurrent) {
+async function lookForUpload(spec) {
   const { id, slug, replacing, after } = spec.sent;
   const unreachable = { ok: false, status: 0, unsure: true, unreachable: true, data: { code: 'answer_lost' } };
   const query = new URLSearchParams({ ...(slug && { slug }), ...(replacing && { of: 'version' }) });
@@ -699,7 +699,7 @@ async function lookForUpload(spec, stillCurrent) {
   if (state !== 'published') {
     if (!replacing) return null;
     // Only a file that nothing touched is known to hold the old version still.
-    if (!await loadData(true, stillCurrent)) return unreachable;
+    if (!await loadData(true)) return unreachable;
     const live = bySlug(slug);
     return live && untouched(live, replacing) ? null : liveChanged(slug);
   }
@@ -832,7 +832,6 @@ async function replaceInstead(spec, slug, onProgress) {
     if (Object.keys(rest).length) {
       const p = await api('PATCH', '/api/artifacts/' + encodeURIComponent(slug), rest);
       if (!p.ok) r.warn = 'Updated, but what you set could not be saved (' + errText(p) + '). Set it on the file’s page.';
-      else Object.assign(r.data, { visibility: p.data.visibility, url: p.data.url, updatedAt: p.data.updatedAt });
     }
     if (spec.kind === 'app') await sendNotes(r, slug, f.releaseNotes);
   };

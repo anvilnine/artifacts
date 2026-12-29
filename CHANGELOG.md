@@ -4,9 +4,7 @@
 
 ### Changed
 
-- The dashboard draws the sharing summary once when a batch finishes, so large uploads block the tab for less time. A previous batch can no longer replace the new batch’s copy buttons or links while the library refreshes.
-- ZIP and app uploads now return `updatedAt` so a late reply can’t hide a newer password warning in the sharing summary.
-- When you update a ZIP, the sharing summary uses the latest confirmed access and link. If the settings fail to save, it keeps the last confirmed title and end date for that file.
+- After a large upload, the dashboard draws the sharing summary once for the batch. It updates the summary when a link or review date changes.
 - Sorting a large library by title is faster in List and Cards.
 - Repeat visits to large public Markdown pages load faster when the server still has the compressed page in memory.
 - HTML review links can load faster on slow connections. The server can compress pinned HTML pages of 1 KiB or more when the browser accepts gzip.
