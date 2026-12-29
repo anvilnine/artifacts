@@ -68,8 +68,9 @@ async function keepSmall(a, file) {
 const shotWrap = (a, img) => `<div class="shotwrap${a.type === 'image' ? ' whole' : ''}">${img}</div>`;
 // A JPEG is never clear. The other kinds can be, and then white lies behind the picture and nowhere else.
 const wholeClass = (a) => (a.type !== 'image' ? '' : a.image && a.image.kind === 'jpg' ? ' whole' : ' whole clear');
-function pvImg(a, cls, alt) {
-  const e = PV.get(a.slug);
+function pvImg(a, cls, alt, card = false) {
+  // On Back, keep large data URLs out of the grid until their cards come near.
+  const e = card && pvObserver ? null : PV.get(a.slug);
   const cached = e && e.v === pvVer(a) && e.url;
   // A picture is shown whole. A page is cut to the card from its top.
   return `<img class="${cls}${wholeClass(a)}" alt="${esc(alt || '')}" decoding="async" data-pv="${esc(a.slug)}" data-v="${esc(pvVer(a))}"${cached ? ` src="${cached}"` : ''}>`;
@@ -136,8 +137,32 @@ function comeNear(el, signal) {
   const a = bySlug(el.dataset.live);
   return Promise.resolve(a && CARD_PAGE.draw?.(el, a, signal));
 }
+// The sheet inside a card can skip layout offscreen. Watch the card itself so a fast scroll
+// gives cached pictures a head start without fetching any new ones.
+const savedPictures = new WeakMap();
+function cachedPicture(img) {
+  const e = img.dataset.pv && PV.get(img.dataset.pv);
+  return e?.url && e.v === img.dataset.v;
+}
+const pictureObserver = pvObserver && new IntersectionObserver((entries, observer) => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting || !target.isConnected) continue;
+    observer.unobserve(target);
+    const img = qs('img[data-pv]', target);
+    if (!img) continue;
+    const saved = savedPictures.get(img);
+    if (!cachedPicture(img)) pvObserver.observe(img);
+    else if (saved) img.replaceWith(saved);
+    else showPreview(img);
+  }
+}, { rootMargin: '1200px 0px' });
 function wirePreviews(root) {
-  for (const el of qsa(CARD_PAGE.draw ? 'img[data-pv]:not([src]), [data-live]' : 'img[data-pv]:not([src])', root)) pvObserver ? pvObserver.observe(el) : comeNear(el);
+  for (const el of qsa(CARD_PAGE.draw ? 'img[data-pv]:not([src]), [data-live]' : 'img[data-pv]:not([src])', root)) {
+    const card = cachedPicture(el) && el.closest('.card');
+    if (!pvObserver) comeNear(el);
+    else if (card) pictureObserver.observe(card);
+    else pvObserver.observe(el);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -159,7 +184,7 @@ function miniature(a) {
 }
 // The stored picture when there is one. A failed load falls back to the drawing (see pvFail).
 function pvInner(a) {
-  if (hasPicture(a)) return shotWrap(a, pvImg(a, 'shot'));
+  if (hasPicture(a)) return shotWrap(a, pvImg(a, 'shot', '', true));
   return miniature(a);
 }
 // The file page's header.
@@ -1503,9 +1528,21 @@ function renderLibrary() {
     html = `<div class="tbl-wrap" data-sec="files"><table class="tbl${r.name === 'room' ? ' tbl-room' : ''}" aria-describedby="filesKeys"><caption class="sr">Files</caption><thead><tr><th class="c-pick"><label class="pick" title="Select all"><input type="checkbox" data-pickall aria-label="Select all files shown"></label></th><th>Name</th><th class="c-who">Who can open it</th><th class="c-proj">Project</th><th class="c-upd">Changed</th><th class="act"><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}</tbody></table></div>`;
   }
   html += `<div data-more hidden aria-hidden="true"></div><div data-sec="empty" hidden></div>`;
+  const pictures = pictureObserver && PV.size ? qsa('img[data-pv]', box) : [];
   box.innerHTML = html;
   box.dataset.built = deskKey();
   applyFilter();
+  // Reuse decoded pictures on Back. Detach each one so it cannot keep the old grid alive.
+  for (const img of pictures) {
+    const old = savedPictures.get(img) || img;
+    if (!old.naturalWidth) continue;
+    const card = fileElements.get(old.dataset.pv);
+    const next = card && qs('img[data-pv]', card);
+    if (next && next.dataset.v === old.dataset.v && next.className === old.className) {
+      old.remove();
+      savedPictures.set(next, old);
+    }
+  }
   S.landed.clear();
 }
 // Keep the first window for clearing a search and the previous one for Backspace.
