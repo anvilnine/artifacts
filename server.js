@@ -34,7 +34,8 @@ import {
 } from './lib/auth.js';
 import { SOURCE_EXT, appBuildFiles, dropOrphanObjects, dropStaleObjects, isBinary, sourceKey } from './lib/artifact-files.js';
 import { createHtmlCache } from './lib/html-cache.js';
-import { artifactGzip, entityTag, notModified, responseEncoding } from './lib/artifact-response.js';
+import { createMdCache } from './lib/md-cache.js';
+import { artifactGzip, entityTag, gzipBytes, notModified, responseEncoding } from './lib/artifact-response.js';
 import {
   APP_MIME,
   DESKTOP_PLATFORMS,
@@ -847,34 +848,14 @@ async function serveAppFile(req, res, meta) {
 // Writers also drop their slug's entries so old renders do not occupy space until the cache fills.
 // Bounded by rendered bytes, not entry count, because the entries worth caching are the large ones.
 const MD_CACHE_MAX_BYTES = 48 * 1024 * 1024;
-const mdRenderCache = new Map();
-let mdCacheBytes = 0;
-
-// `name` is the slug, or the path of a pin. Neither can hold a '|', so dropMdRender can match on it.
-async function cachedRender(name, parts, source, build) {
-  const key = `${name}|${entityTag(parts, source)}`;
-  const hit = mdRenderCache.get(key);
-  if (hit !== undefined) {
-    mdRenderCache.delete(key); // re-insert so iteration order stays least-recent-first
-    mdRenderCache.set(key, hit);
-    return hit;
-  }
-  const html = await build();
-  const raced = mdRenderCache.get(key);
-  if (raced !== undefined) return raced;
-  mdRenderCache.set(key, html);
-  mdCacheBytes += html.length;
-  while (mdCacheBytes > MD_CACHE_MAX_BYTES && mdRenderCache.size > 1) {
-    const oldest = mdRenderCache.keys().next().value;
-    mdCacheBytes -= mdRenderCache.get(oldest).length;
-    mdRenderCache.delete(oldest);
-  }
-  return html;
-}
+const mdCache = createMdCache(MD_CACHE_MAX_BYTES);
+const dropMdRender = mdCache.drop;
 
 // `revision` is null on a pin, which gets no notice about newer drafts.
-const renderMd = (meta, source, revision, name = meta.slug, { md, branding } = config.current) =>
-  cachedRender(name, [publicMeta(meta), revision, md, branding], source, () => buildMdHtml(source.toString('utf8'), revision, meta, md, branding));
+function renderMd(meta, source, revision, name = meta.slug, { md, branding } = config.current) {
+  const key = `${name}|${entityTag([publicMeta(meta), revision, md, branding], source)}`;
+  return mdCache.render(key, () => buildMdHtml(source.toString('utf8'), revision, meta, md, branding));
+}
 
 const reactProgramHash = (revision, program) => entityTag(['react-program-v1', revision], program);
 
@@ -899,16 +880,6 @@ async function renderJsx(meta, source, revision = contentRevision(meta.type, sou
     page = { error: { message: err.message } };
   }
   return buildJsxHtml(page, meta.title || meta.slug).html;
-}
-
-// Any write to a slug (replace, rename, duplicate target, delete) invalidates its renders.
-function dropMdRender(slug) {
-  for (const key of mdRenderCache.keys()) {
-    if (key.slice(0, key.indexOf('|')) === slug) {
-      mdCacheBytes -= mdRenderCache.get(key).length;
-      mdRenderCache.delete(key);
-    }
-  }
 }
 
 const icon = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
@@ -3423,7 +3394,7 @@ function parseRange(header, size) {
 }
 
 // Abort on a read error after the headers go out so a truncated download cannot look complete.
-function pipeStream(req, res, stream, encoding) {
+function pipeStream(req, res, stream, encoding, onGzip) {
   const gzip = encoding ? artifactGzip() : null;
   function failed(err) {
     if (res.headersSent || res.destroyed) return res.destroy();
@@ -3446,6 +3417,7 @@ function pipeStream(req, res, stream, encoding) {
   });
   if (gzip) {
     gzip.on('error', failed);
+    onGzip?.(gzip);
     stream.pipe(gzip).pipe(res);
   } else {
     stream.pipe(res);
@@ -3464,12 +3436,10 @@ function setArtifactCache(res, meta, authenticated) {
   else res.set('Cache-Control', 'no-cache');
 }
 
-// `seen` hears the tag, so a caller can answer the same request again without building the body.
-function sendCachedBody(req, res, type, body, parts, seen) {
+function sendCachedBody(req, res, type, body, parts) {
   const bytes = Buffer.from(body);
   const encoding = responseEncoding(req, res, type, bytes.length);
   const tag = entityTag([type, encoding, parts], bytes);
-  seen?.({ size: bytes.length, encoding, tag });
   if (notModified(req, res, tag)) return;
   return sendBody(req, res, type, bytes, encoding);
 }
@@ -3507,6 +3477,35 @@ function pageParts(meta) {
 function sendArtifactPage(req, res, meta, html) {
   setArtifactCache(res, meta);
   sendCachedBody(req, res, PAGE_TYPE, html, pageParts(meta));
+}
+
+function sendMdPage(req, res, meta, page) {
+  if (artifactGated(meta) || page.size < 64 * 1024 || page.size > MD_CACHE_MAX_BYTES / 2) {
+    return sendArtifactPage(req, res, meta, page.html);
+  }
+  setArtifactCache(res, meta);
+  const encoding = responseEncoding(req, res, PAGE_TYPE, page.size);
+  const parts = [PAGE_TYPE, encoding, pageParts(meta)];
+  const variant = encoding ? 'gzipTag' : 'identityTag';
+  const key = entityTag(parts);
+  let bytes;
+  if (page[variant]?.key !== key) {
+    bytes = Buffer.from(page.html);
+    page[variant] = { key, tag: entityTag(parts, bytes) };
+  }
+  if (notModified(req, res, page[variant].tag)) return;
+  if (req.method === 'HEAD' || !encoding) {
+    if (req.method !== 'HEAD') bytes ??= Buffer.from(page.html);
+    return sendBody(req, res, PAGE_TYPE, bytes, encoding, page.size);
+  }
+  if (res.destroyed) return;
+  res.set('Content-Type', PAGE_TYPE).set('Content-Encoding', 'gzip');
+  if (page.gzip) {
+    res.write(page.gzip);
+    return res.end();
+  }
+  bytes ??= Buffer.from(page.html);
+  pipeStream(req, res, Readable.from(bytes), encoding, gzip => mdCache.capture(page, gzip));
 }
 
 async function frameRevision(meta) {
@@ -3683,6 +3682,19 @@ function pinGrant(token, typ, slug, id) {
 }
 const pinCookie = (req, slug, id) => readCookies(req, 'pin').map((value) => pinGrant(value, 'pin-cookie', slug, id)).find(Boolean);
 
+// Only the saved HTML and the fixed shim go through gzip. The frame can contain an answer token.
+function sendPinnedHtml(req, res, text) {
+  const bytes = Buffer.from(withStorageShim(text));
+  const encoding = responseEncoding(req, res, PAGE_TYPE, bytes.length);
+  if (!encoding || req.method === 'HEAD') return res.send(bytes);
+
+  // Keep Express's weak tag over the plain body across both encodings.
+  const tag = app.settings['etag fn'];
+  if (tag) res.set('ETag', tag(bytes));
+  if (req.fresh) return res.status(304).send();
+  return sendBody(req, res, PAGE_TYPE, bytes, encoding);
+}
+
 // _pins cannot be a slug. Keep the viewer on the artifact origin, outside all live gates.
 app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
   try {
@@ -3744,9 +3756,9 @@ app.get('/a/_pins/:slug/:id/:part?', async (req, res, next) => {
     if (!source) return notFound(res);
     const text = source.toString('utf8');
     switch (pin.type) {
-      case 'md': return res.send(withStorageShim(await renderMd(view, source, null, path)));
+      case 'md': return res.send(withStorageShim(renderMd(view, source, null, path).html));
       case 'bpmn': return res.send(buildBpmnHtml(view, text, null));
-      case 'html': return res.send(withStorageShim(text));
+      case 'html': return sendPinnedHtml(req, res, text);
       case 'jsx':
       case 'tsx': return res.send(withStorageShim(await renderJsx(view, source)));
       default: return notFound(res);
@@ -3980,7 +3992,7 @@ app.get('/a/:slug', zipSites.track, async (req, res) => {
   if (wanted && !buf) return res.set('Cache-Control', 'no-store').redirect(302, `/a/${slug}?raw=1`);
   if (meta.type === 'md') {
     if (!buf) return notFound(res);
-    return sendArtifactPage(req, res, meta, await renderMd(meta, buf, revision));
+    return sendMdPage(req, res, meta, renderMd(meta, buf, revision));
   }
   if (meta.type === 'bpmn') {
     if (!buf) return notFound(res);
@@ -4035,7 +4047,7 @@ app.get('/api/artifacts/:slug/page', requireSession, async (req, res, next) => {
     const { slug } = req.params;
     const meta = SLUG_RE.test(slug) ? await readMeta(slug) : null;
     const source = meta && meta.slug === slug && meta.type === 'md' ? await readSource(storage, meta) : null;
-    const page = source && source.length <= PAGE_MAX_BYTES ? await renderMd(meta, source, null) : '';
+    const page = source && source.length <= PAGE_MAX_BYTES ? renderMd(meta, source, null).html : '';
     if (!page || Buffer.byteLength(page) > PAGE_MAX_BYTES) throw new ApiError(404, 'no page to show for this file');
     res.type('text/plain').send(page);
   } catch (err) {
@@ -5366,6 +5378,61 @@ app.post('/api/artifacts/:slug/duplicate', requireAuth('publish'), async (req, r
 // tag is only ever compared with one for the same view. See storage/library.js for the version.
 const listTags = new Map();
 const LIST_TAGS = 64;
+// Share the JSON, tags and gzip for each view and version, including builds in progress.
+// Skip searches and evict filtered views first to keep the main dashboard list hot.
+// Count the key and allow 2 KiB per entry for promises, tags and other metadata.
+// The entry cap also bounds the number of views when most results are empty.
+const listAnswers = new Map();
+const answerKeys = new WeakMap();
+const LIST_ANSWERS = 64;
+const LIST_ANSWER_BYTES = 32 * 1024 * 1024;
+const LIST_ANSWER_COST = 2048;
+let listAnswerBytes = 0;
+
+function dropListAnswer(view) {
+  const answer = listAnswers.get(view);
+  if (!answer) return;
+  listAnswers.delete(view);
+  listAnswerBytes -= answer.bytes;
+}
+
+function holdListAnswer(view, answer, size) {
+  if (listAnswers.get(view) !== answer) return;
+  answer.bytes += size;
+  listAnswerBytes += size;
+  for (const plain of [false, true]) {
+    for (const [old, kept] of listAnswers) {
+      if (listAnswerBytes <= LIST_ANSWER_BYTES && listAnswers.size <= LIST_ANSWERS) return;
+      if (kept.plain === plain) dropListAnswer(old);
+    }
+  }
+}
+
+function listAnswer(view, version, opts, rows) {
+  // An unconditional read has no content version. Give its rows a key shared only by readers of
+  // that list. The answer keeps the key without keeping the records or replacing a conditional tag.
+  if (rows) {
+    if (!answerKeys.has(rows)) answerKeys.set(rows, version ?? Symbol());
+    version = answerKeys.get(rows);
+  }
+  const keep = version !== undefined && !opts.query;
+  const known = keep && listAnswers.get(view);
+  if (known && known.version === version) {
+    listAnswers.delete(view);
+    listAnswers.set(view, known);
+    return known;
+  }
+  const built = listArtifacts(opts, rows).then(({ items, more }) => ({ more, body: Buffer.from(JSON.stringify(items)) }));
+  const answer = { version, bytes: 0, tags: {}, built, plain: !opts.tag && !opts.project && !opts.limit };
+  if (!keep) return answer;
+  dropListAnswer(view);
+  listAnswers.set(view, answer);
+  holdListAnswer(view, answer, LIST_ANSWER_COST + 2 * view.length);
+  built.then(({ body }) => holdListAnswer(view, answer, body.length), () => {
+    if (listAnswers.get(view) === answer) dropListAnswer(view);
+  });
+  return answer;
+}
 
 app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
   try {
@@ -5398,7 +5465,9 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
     let version = storage.listVersion?.();
     let rows;
     if (version === undefined) {
-      rows = await library.records(req.arrivedAt);
+      // The dashboard's background refresh says so, and may share a list another request started.
+      rows = await library.records(req.arrivedAt, { refresh: req.get('X-Refresh') === '1' });
+      if (res.destroyed) return;
       if (req.get('If-None-Match')) version = library.version(rows);
     }
     const view = JSON.stringify(opts);
@@ -5408,17 +5477,37 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
       cacheAuthenticatedResponse(res);
       if (responseEncoding(req, res, type, known.size) === known.encoding && notModified(req, res, known.tag)) return;
     }
-    const { items, more } = await listArtifacts(opts, rows);
+    const answer = listAnswer(view, version, opts, rows);
+    const { more, body } = await answer.built;
+    if (res.destroyed) return;
     // Sent as false too, so a client can tell a full answer from a server that cannot search.
     if (opts.query || opts.limit) res.set('X-More-Matches', String(more));
     cacheAuthenticatedResponse(res);
-    sendCachedBody(req, res, type, JSON.stringify(items), ['artifact-list', more], (seen) => {
-      if (version === undefined) return;
+    const encoding = responseEncoding(req, res, type, body.length);
+    const etag = (answer.tags[encoding ?? ''] ??= entityTag([type, encoding, ['artifact-list', more]], body));
+    if (version !== undefined) {
       listTags.delete(view);
-      listTags.set(view, { version, more, ...seen });
+      listTags.set(view, { version, more, size: body.length, encoding, tag: etag });
       if (listTags.size > LIST_TAGS) listTags.delete(listTags.keys().next().value);
+    }
+    if (notModified(req, res, etag)) return;
+    // Stream searches and evicted answers so a disconnect stops compression.
+    if (!encoding || req.method === 'HEAD' || listAnswers.get(view) !== answer) {
+      return sendBody(req, res, type, body, encoding);
+    }
+    answer.gzip ??= gzipBytes(body).then((zipped) => {
+      holdListAnswer(view, answer, zipped.length);
+      return zipped;
+    }, (err) => {
+      answer.gzip = undefined; // the next request tries again
+      throw err;
     });
+    const zipped = await answer.gzip;
+    if (res.destroyed) return;
+    res.set('Content-Type', type).set('Content-Encoding', 'gzip').set('Content-Length', String(zipped.length)).end(zipped);
   } catch (err) {
+    // A client retrying a failed gzip response must not get a 304 for a body it never received.
+    if (!res.headersSent) res.removeHeader('ETag');
     next(err);
   }
 });
@@ -5428,11 +5517,18 @@ app.get('/api/artifacts', requireAuth('read'), async (req, res, next) => {
 // The rules and the writes live in lib/projects.js; this block only wires them up.
 // ---------------------------------------------------------------------------
 
+const parsedLists = new WeakMap();
 const registry = createProjectRegistry(storage);
 const projects = createProjects({
   registry,
   artifacts: listArtifactMetas,
-  listed: async (since) => listArtifactMetas({}, await library.records(since)),
+  // Parsed once per list, so requests that share a list share the parse too. Read only from here on.
+  listed: async (since, refresh) => {
+    const rows = await library.records(since, { refresh });
+    let metas = parsedLists.get(rows);
+    if (!metas) parsedLists.set(rows, (metas = listArtifactMetas({}, rows)));
+    return metas;
+  },
   // One artifact's project, moved inside its own write chain and re-read there, so a PATCH that
   // landed since the listing is kept. updatedAt is left alone: the content did not change, and a
   // folder rename should not reshuffle a list sorted by it.
@@ -5450,7 +5546,7 @@ let projectList;
 app.get('/api/projects', requireAuth('read'), async (req, res, next) => {
   try {
     const version = storage.listVersion?.();
-    if (version === undefined) return res.json(await projects.list(req.arrivedAt));
+    if (version === undefined) return res.json(await projects.list(req.arrivedAt, req.get('X-Refresh') === '1'));
     // The version covers both the registry and file records. Start the read after checking it,
     // so a list already in progress cannot put older data under a newer version.
     if (projectList?.version !== version) {
