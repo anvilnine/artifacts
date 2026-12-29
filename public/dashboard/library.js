@@ -930,6 +930,7 @@ function syncStop(slug) {
   let row = fileElements.get(stopSlug);
   // Further down than the list is drawn: the first file stands in, and Tab goes on to the stop (focusin).
   if (!row?.isConnected) row = fileElements.get(S.shown?.[0]);
+  if (!row?.isConnected && listWindows()) row = qs('#items tr[data-s]:not([inert])');
   // The chosen file's title, then its menu button: Tab goes from one to the other and on past the list.
   const now = [titleLink(row), row && qs('[data-file-menu]', row)];
   for (const el of qsa('#items :is([data-stop], [data-file-menu])[tabindex="0"]')) if (!now.includes(el)) el.tabIndex = -1;
@@ -1013,7 +1014,7 @@ $('items').addEventListener('keydown', (e) => {
     return toggleSelect(a.slug);
   }
   // The line of cards below has to be in the page to find the one under this.
-  if (e.key === 'ArrowDown' && (S.shown || []).indexOf(row.dataset.s) + 64 >= S.cap) growWindow(S.cap + WINDOW);
+  if (e.key === 'ArrowDown' && !listWindows() && (S.shown || []).indexOf(row.dataset.s) + 64 >= S.cap) growWindow(S.cap + WINDOW);
   const shown = S.shown || [], at = shown.indexOf(row.dataset.s);
   const list = S.view === 'list';
   const to = e.key === 'ArrowRight' ? shown[at + 1] : e.key === 'ArrowLeft' ? shown[at - 1]
@@ -1138,7 +1139,7 @@ const fileElements = new Map();
 let deskFiles = [];
 // Only the first matches are cards in the page, and more come as the person scrolls near the end:
 // every card costs the browser work on each change, and a big library is tens of thousands of them.
-// S.cap is how many are drawn; a place remembers it with its scroll position (shell.js).
+// S.cap counts the first stretch. A List tab also remembers stretches drawn after a jump.
 const WINDOW = 240;
 const moreObserver = 'IntersectionObserver' in window
   ? new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) growWindow(S.cap + WINDOW * 2); }, { rootMargin: '1200px 0px' })
@@ -1151,7 +1152,7 @@ function syncMore() {
   if (moreAt && moreAt !== more) moreObserver?.unobserve(moreAt);
   moreAt = more;
   if (!more) return;
-  more.hidden = (S.shown || []).length <= S.cap;
+  more.hidden = !!listWindows() || (S.shown || []).length <= S.cap;
   if (!moreObserver) { if (!more.hidden) growWindow(Infinity); return; }
   moreObserver.unobserve(more);
   if (!more.hidden) moreObserver.observe(more);
@@ -1164,7 +1165,7 @@ const markGone = (el) => { el.classList.add('gone'); el.setAttribute('inert', ''
 // are in the page only once the list is drawn to its end.
 function placeGone(files) {
   const shown = S.shown || [];
-  const end = shown.length <= S.cap;
+  const end = !!listWindows() || shown.length <= S.cap;
   for (const [slug, a] of heldGone) {
     if (shown.includes(slug)) continue;
     let el = fileElements.get(slug);
@@ -1181,12 +1182,37 @@ function placeGone(files) {
     files.append(el);
   }
 }
+function makeFiles(slugs) {
+  const made = [];
+  let html = '';
+  for (const slug of slugs) {
+    const a = !fileElements.has(slug) && (bySlug(slug) || heldGone.get(slug));
+    if (a) { html += listShown() ? rowHtml(a) : cardHtml(a); made.push(slug); }
+  }
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  [...template.content.children].forEach((el, i) => { fileElements.set(made[i], el); if (heldGone.has(made[i])) markGone(el); });
+  wirePreviews(template.content);
+  const add = document.createDocumentFragment();
+  for (const slug of slugs) {
+    const el = fileElements.get(slug);
+    if (el) { el.hidden = false; add.append(el); }
+  }
+  return add;
+}
 // Draws the matches after the cards in the page, up to `to`. The cards in the page are the first
 // matches in order; when some left since (mergeRows), the next ones fill their places.
 function growWindow(to) {
   const box = qs('#items');
   if (!S.loaded || !isDesk(S.route) || box.dataset.built !== deskKey()) return;
   const shown = S.shown || [];
+  if (listWindows()) {
+    // A refresh can remove files on either side of a gap.
+    syncGaps(qs('tbody', box));
+    syncSetSize();
+    syncStop();
+    return;
+  }
   S.cap = Math.max(S.cap, to);
   let from = 0;
   while (from < shown.length && fileElements.get(shown[from])?.isConnected) from++;
@@ -1194,22 +1220,9 @@ function growWindow(to) {
   // A card further on is in the page already: the order on screen is not this one, so draw it again.
   if (slugs.some((slug) => fileElements.get(slug)?.isConnected)) return applyFilter();
   if (slugs.length) {
-    const made = [];
-    let html = '';
-    for (const slug of slugs) {
-      const a = !fileElements.has(slug) && (bySlug(slug) || heldGone.get(slug));
-      if (a) { html += listShown() ? rowHtml(a) : cardHtml(a); made.push(slug); }
-    }
-    const template = document.createElement('template');
-    template.innerHTML = html;
-    [...template.content.children].forEach((el, i) => { fileElements.set(made[i], el); if (heldGone.has(made[i])) markGone(el); });
-    wirePreviews(template.content);
-    const add = document.createDocumentFragment();
-    for (const slug of slugs) {
-      const el = fileElements.get(slug);
-      if (el) { el.hidden = false; add.append(el); }
-    }
+    const add = makeFiles(slugs);
     qs(listShown() ? 'tbody' : 'ul[data-sec="files"]', box).append(add);
+    if (listTab()) pruneMissingRows(slugs);
   }
   placeGone(qs(listShown() ? 'tbody' : 'ul[data-sec="files"]', box));
   syncMore();
@@ -1217,10 +1230,106 @@ function growWindow(to) {
   // A card that comes back may still hold the Tab stop it had when it left the page.
   syncStop();
 }
+// After a long jump, leave the rows already on screen in place. Each gap draws only the
+// stretch near the viewport, even when the scrollbar lands halfway through it.
+const listTab = () => S.view === 'list' && S.route.name !== 'room' && S.tabs.get(locKey(S.route));
+const listWindows = () => listTab()?.windows;
+const gapObserver = moreObserver && new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting || !target.isConnected || !listWindows() || $('vLibrary').hidden) continue;
+    const rect = target.getBoundingClientRect();
+    if (rect.bottom < -1200 || rect.top > innerHeight + 1200) continue;
+    const from = +target.dataset.from, to = +target.dataset.to;
+    const height = rect.height / (to - from);
+    const at = Math.max(from, Math.min(to - 1, from + Math.floor(-rect.top / height)));
+    // Rows with a second line can be taller. Keep the row below the gap still as it fills
+    // from below, or hold the estimated place inside it on a scrollbar jump.
+    const below = rect.bottom < innerHeight && target.nextElementSibling;
+    const top = below ? below.getBoundingClientRect().top : rect.top + (at - from) * height;
+    const slug = S.shown[at];
+    fillGap(target, at);
+    const anchor = below || fileElements.get(slug);
+    if (anchor?.isConnected) scrollBy(0, anchor.getBoundingClientRect().top - top);
+    break;
+  }
+}, { rootMargin: '1200px 0px' });
+// Leave room to scroll in either direction. At an edge, spend the whole batch on one side.
+function listRange(from, to, at) {
+  const size = 96; // About three screens on either side, including the observer margin.
+  const start = Math.max(from, Math.min(at - size / 2, to - size));
+  return [start, Math.min(start + size, to)];
+}
+function fillGap(gap, at) {
+  const from = +gap.dataset.from, to = +gap.dataset.to;
+  const slugs = S.shown.slice(...listRange(from, to, at));
+  gap.before(makeFiles(slugs));
+  pruneMissingRows(slugs);
+  syncGaps(gap.parentElement);
+  syncSetSize();
+  syncStop();
+}
+// Canceling an edit after a conflict can refresh the files without redrawing the list.
+// Remove missing rows from the gaps so the observer won't keep asking for them.
+function pruneMissingRows(slugs) {
+  const missing = slugs.filter((slug) => !fileElements.has(slug)).length;
+  if (!missing) return;
+  if (!listWindows()) S.cap -= missing;
+  const live = new Set(S.items.map((a) => a.slug));
+  const keep = (slug) => live.has(slug) || heldGone.has(slug) || fileElements.get(slug)?.isConnected;
+  // Select all may have run against the old list. Its checkbox can only clear the rows left in it.
+  for (const slug of S.sel) if (!keep(slug)) S.sel.delete(slug);
+  S.shown = S.shown.filter(keep);
+  deskFiles = deskFiles.filter((a) => keep(a.slug));
+  syncBulk();
+}
+// Rebuild just the spacers. Moving a real row can drop focus or interrupt a drag.
+function syncGaps(files) {
+  gapObserver.disconnect();
+  for (const gap of qsa('[data-from]', files)) gap.remove();
+  const windows = listWindows();
+  windows.ranges = [];
+  const shown = S.shown;
+  for (let i = 0; i < shown.length;) {
+    const start = i;
+    while (i < shown.length && fileElements.get(shown[i])?.isConnected) i++;
+    if (i > start) windows.ranges.push([start, i]);
+    if (i === shown.length) break;
+    const from = i;
+    while (i < shown.length && !fileElements.get(shown[i])?.isConnected) i++;
+    const gap = document.createElement('tr');
+    gap.setAttribute('aria-hidden', 'true');
+    gap.dataset.from = from;
+    gap.dataset.to = i;
+    gap.style.height = (i - from) * windows.height + 'px';
+    files.insertBefore(gap, fileElements.get(shown[i]) || null);
+    gapObserver.observe(gap);
+  }
+  if (!files.querySelector('[data-from]')) {
+    S.cap = Math.max(S.cap, shown.length);
+    delete listTab().windows;
+  }
+  // A new trailing gap, like the files it will show, belongs before the removed rows.
+  placeGone(files);
+}
 // The card of a file the list shows, drawn first when the list has not come that far yet.
 function reach(slug) {
   const at = slug ? (S.shown || []).indexOf(slug) : -1;
-  if (at >= 0 && !fileElements.get(slug)?.isConnected) growWindow(at >= S.cap ? at + WINDOW : S.cap);
+  if (at >= 0 && !fileElements.get(slug)?.isConnected) {
+    const tab = listTab();
+    const files = tab && qs('#items tbody');
+    if (!listWindows() && gapObserver && files && at >= S.cap + WINDOW) {
+      const rows = qsa('tr[data-s]', files);
+      const height = rows.length && (rows.at(-1).getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top) / rows.length;
+      if (height > 0) {
+        tab.windows = { height };
+        syncMore();
+        syncGaps(files);
+      }
+    }
+    const gap = listWindows() && qsa('[data-from]', files).find((el) => +el.dataset.from <= at && at < +el.dataset.to);
+    if (gap) fillGap(gap, at);
+    else growWindow(at >= S.cap ? at + WINDOW : S.cap);
+  }
   return fileElements.get(slug);
 }
 // The page holds only the cards drawn: a screen reader is told how many files the list has in all.
@@ -1229,21 +1338,22 @@ function syncSetSize() {
   if (!files) return;
   const table = files.closest('table');
   const shown = S.shown || [];
-  const partial = shown.length > S.cap;
+  const windows = listWindows();
+  const partial = !!windows || shown.length > S.cap;
   if (!partial && !table?.hasAttribute('aria-rowcount') && !files.querySelector('[aria-posinset], [aria-rowindex]')) return;
   const set = (el, name, value) => (partial ? el.setAttribute(name, value) : el.removeAttribute(name));
   const rows = [...files.children].filter((el) => el.dataset.s);
-  // Each card by its place among the matches, all of them drawn from the first S.cap. A gone card
+  // Each card by its place among the matches, including rows beyond a gap. A gone card
   // is inert, out of what a screen reader hears, so it has no place and is not counted.
   let total = shown.length;
   const place = partial ? new Map() : null;
   if (partial) {
     for (const slug of heldGone.keys()) if (shown.includes(slug)) total--;
-    for (const slug of shown.slice(0, S.cap)) if (!heldGone.has(slug)) place.set(slug, place.size + 1);
+    for (const slug of windows ? shown : shown.slice(0, S.cap)) if (!heldGone.has(slug)) place.set(slug, place.size + 1);
   }
   const put = (el, name, value) => (value ? el.setAttribute(name, value) : el.removeAttribute(name));
   if (!table) return rows.forEach((li) => { const n = place?.get(li.dataset.s); put(li, 'aria-setsize', n && total); put(li, 'aria-posinset', n); });
-  const head = qsa('tr', table).filter((tr) => !tr.dataset.s && !tr.hidden);
+  const head = qsa('tr', table).filter((tr) => !tr.dataset.s && !tr.dataset.from && !tr.hidden);
   set(table, 'aria-rowcount', head.length + total);
   head.forEach((tr, i) => set(tr, 'aria-rowindex', i + 1));
   rows.forEach((tr) => { const n = place?.get(tr.dataset.s); put(tr, 'aria-rowindex', n && head.length + n); });
@@ -1254,12 +1364,16 @@ let keepDrawn = [];
 function onScreen() {
   const out = [];
   if (!scrollY || $('vLibrary').hidden) return out;
+  const windows = listWindows();
   for (const slug of S.shown || []) {
     const el = fileElements.get(slug);
-    if (!el?.isConnected) break;
+    if (!el?.isConnected) {
+      if (windows) continue;
+      break;
+    }
     const at = el.getBoundingClientRect();
     if (at.top >= innerHeight) break;
-    if (at.bottom > 0) out.push(slug);
+    if (at.bottom > 0) out.push([slug, at]);
   }
   return out;
 }
@@ -1336,6 +1450,7 @@ function renderLibrary() {
   const box = qs('#items');
   box.dataset.built = '';
   box.classList.toggle('dense', !listShown() && S.dense);
+  gapObserver?.disconnect();
   fileElements.clear();
   heldGone.clear();
   deskFiles = [];
@@ -1410,9 +1525,24 @@ function applyFilter() {
   // The first matches are drawn, more as the person scrolls (growWindow), and the ones that were on
   // screen. Every match counts, for the numbers, the selection and the keys.
   let cap = Math.max(S.cap || 0, WINDOW);
-  if (keepDrawn.length) { const keep = new Set(keepDrawn); shown.forEach((slug, i) => { if (keep.has(slug)) cap = Math.max(cap, i + 1 + WINDOW / 2); }); }
+  if (keepDrawn.length) {
+    const keep = new Map(keepDrawn);
+    const tab = listTab();
+    shown.forEach((slug, i) => {
+      if (!keep.has(slug)) return;
+      if (tab && gapObserver && i >= WINDOW * 2) {
+        tab.windows ??= { height: keep.get(slug).height, ranges: [] };
+        tab.windows.ranges.push(listRange(0, shown.length, i));
+      } else cap = Math.max(cap, i + 1 + WINDOW / 2);
+    });
+  }
   S.cap = cap;
   const drawn = new Set(shown.slice(0, S.cap));
+  for (const [from, to] of listWindows()?.ranges || []) {
+    for (const slug of shown.slice(from, to)) drawn.add(slug);
+  }
+  gapObserver?.disconnect();
+  for (const gap of qsa('[data-from]', files)) gap.remove();
   for (const a of order) {
     const on = drawn.has(a.slug);
     const el = fileElements.get(a.slug);
@@ -1434,7 +1564,8 @@ function applyFilter() {
     else files.insertBefore(el, at);
   }
   S.shown = shown;
-  placeGone(files);
+  if (listWindows()) syncGaps(files);
+  else placeGone(files);
   syncMore();
   syncWhich();
   syncStop();
@@ -1474,9 +1605,19 @@ function applyFilter() {
 // A filter change: in place when the desk on screen is the one for this place and view.
 function refilter() {
   keepDrawn = onScreen();
+  const windows = listWindows();
+  if (windows) delete listTab().windows;
   S.cap = WINDOW;
   if (S.loaded && qs('#items').dataset.built === deskKey()) applyFilter();
   else renderLibrary();
+  if (windows || listWindows()) {
+    for (const [slug, rect] of keepDrawn) {
+      const row = fileElements.get(slug);
+      if (!row?.isConnected) continue;
+      scrollBy(0, row.getBoundingClientRect().top - rect.top);
+      break;
+    }
+  }
   keepDrawn = [];
 }
 let searchTimer = null;
