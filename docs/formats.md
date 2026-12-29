@@ -61,7 +61,9 @@ it gets a viewer page at `/a/{slug}` that draws the process. Readers can drag to
 zoom. The buttons in the corner fit the diagram to the window, zoom in and out, and download it as
 SVG or as the `.bpmn` file itself. The SVG always comes out in the light theme, because it is
 usually headed for a document or a slide. The diagram follows the reader's theme, and the frame's
-Appearance control works on it the same way it does on Markdown.
+Appearance control works on it the same way it does on Markdown. Changing the theme keeps your
+zoom and position. It clears any selection and returns you to the main process if you opened a
+subprocess. Colours set in the file stay the same.
 
 The original XML stays at `/a/{slug}/source`, so the same file opens in Camunda Modeler, Signavio,
 Bizagi or anything else that reads BPMN 2.0.
@@ -379,6 +381,9 @@ Use `artifacts publish poster.png` from a terminal, or drop, choose or paste the
 | --- | --- |
 | `/a/{slug}` | the picture on its own page, whole at first. A tap or a press shows it at full size, and again shows it whole. On a phone two fingers zoom |
 | `/a/{slug}/file.png` | the picture itself, with the ending of its kind: `png`, `jpg`, `webp` or `gif`. `?download=1` sends it as an attachment |
+
+Once your browser knows the size of a large picture, you can zoom in on the parts you can see.
+The rest of the picture keeps loading.
 
 HEIC, the format of iPhone photos, is not a type here. When the browser of the dashboard can draw it, as Safari can, a HEIC photo
 that you drop, choose or paste is made a JPEG before it is sent, turned right and within the size limit, and the result says

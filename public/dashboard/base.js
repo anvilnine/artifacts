@@ -828,6 +828,7 @@ qsa('dialog').forEach((d) => {
     placeToasts();
     releaseBack();
     const back = opener.get(d);
+    opener.delete(d);
     if (back && back.isConnected && typeof back.focus === 'function') back.focus();
     d.dispatchEvent(new Event('closed'));
   });
