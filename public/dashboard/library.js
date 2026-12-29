@@ -1306,6 +1306,8 @@ function syncGaps(files) {
     S.cap = Math.max(S.cap, shown.length);
     delete listTab().windows;
   }
+  // A new trailing gap, like the files it will show, belongs before the removed rows.
+  placeGone(files);
 }
 // The card of a file the list shows, drawn first when the list has not come that far yet.
 function reach(slug) {
@@ -1320,7 +1322,6 @@ function reach(slug) {
         tab.windows = { height };
         syncMore();
         syncGaps(files);
-        placeGone(files);
       }
     }
     const gap = listWindows() && qsa('[data-from]', files).find((el) => +el.dataset.from <= at && at < +el.dataset.to);
@@ -1562,7 +1563,7 @@ function applyFilter() {
   }
   S.shown = shown;
   if (listWindows()) syncGaps(files);
-  placeGone(files);
+  else placeGone(files);
   syncMore();
   syncWhich();
   syncStop();

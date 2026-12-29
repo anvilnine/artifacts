@@ -62,3 +62,26 @@ test('a refresh can remove undrawn files while a List jump is waiting', async ()
   observer.trigger([{ target: gap, isIntersecting: true }]);
   assert.deepEqual(S.shown, ['first', 'held', 'last']);
 });
+
+test('a gap at the end of filtered results stays before rows marked as gone', async () => {
+  const library = await readFile(new URL('../public/dashboard/library.js', import.meta.url), 'utf8');
+  const functions = ['syncGaps', 'placeGone'].map((name) => new RegExp('function ' + name + '\\([^]*?\\n\\}').exec(library)[0]);
+  const kept = { isConnected: true }, gone = { isConnected: true };
+  const children = [kept, gone];
+  const files = {
+    insertBefore(row, next) { children.splice(next ? children.indexOf(next) : children.length, 0, row); },
+    append(row) { children.splice(children.indexOf(row), 1); children.push(row); },
+    querySelector: () => children.find((row) => row.dataset?.from),
+  };
+  const windows = { height: 60 };
+  const stubs = {
+    S: { shown: ['kept', 'later'], cap: 1 }, fileElements: new Map([['kept', kept], ['gone', gone]]),
+    listWindows: () => windows, heldGone: new Map([['gone', {}]]),
+    qsa: () => [], gapObserver: { disconnect() {}, observe() {} },
+    document: { createElement: () => ({ dataset: {}, style: {}, setAttribute() {} }) },
+  };
+  const sync = new Function(...Object.keys(stubs), functions.join('\n') + '\nreturn syncGaps;')(...Object.values(stubs));
+  sync(files);
+  assert.equal(children.at(-1), gone);
+  assert.equal(children[1].dataset.from, 1);
+});
