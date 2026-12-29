@@ -142,3 +142,36 @@ test('a full batch notices a slot freed during a name check and keeps unconfirme
   await drain(false);
   assert.deepEqual(sent, ['first', 'live', 'second', 'unconfirmed', 'new']);
 });
+
+test('only changed batch links refresh the summary, once for simultaneous changes', async () => {
+  const script = await readFile(new URL('../public/dashboard/start.js', import.meta.url), 'utf8');
+  const code = script.slice(script.indexOf('function fillRow('), script.indexOf('function saySeveral()'));
+  let draws = 0;
+  const reviews = [];
+  const blank = () => '';
+  const helpers = {
+    qs: () => null, shareUrlFor: (_, url) => url, lasting: async (file, url) => file.updated || url,
+    esc: blank, titleOf: blank, fileName: blank, liveWords: blank, needsKey: () => true,
+    canAsk: (a) => a.review, openWithKey: blank, saySeveral: () => draws++, REVIEW_WORDS: 'Review',
+    lookReviewEnds: (_, onChange) => reviews.push(onChange),
+  };
+  const fill = new Function(...Object.keys(helpers), `${code}; return fillRow;`)(...Object.values(helpers));
+  const add = (updated, isConnected = true, review = false) => {
+    const row = { dataset: {}, isConnected };
+    fill(row, { updated, review }, 'original', review);
+    return row;
+  };
+  const unchanged = [add(), add(), add('new', false)];
+  await new Promise(setImmediate);
+  assert.equal(draws, 0);
+  assert.equal(unchanged[0].dataset.url, 'original');
+  assert.equal(unchanged[2].dataset.url, 'new');
+  const changed = [add('first', true, true), add('second', true, true)];
+  await new Promise(setImmediate);
+  assert.equal(draws, 1);
+  assert.deepEqual(changed.map((row) => row.dataset.url), ['first', 'second']);
+  assert.equal(reviews.length, 2);
+  for (const changedDate of reviews) changedDate();
+  await new Promise(setImmediate);
+  assert.equal(draws, 2);
+});

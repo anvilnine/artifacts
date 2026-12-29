@@ -35,6 +35,7 @@ import {
 import { SOURCE_EXT, appBuildFiles, dropOrphanObjects, dropStaleObjects, isBinary, sourceKey } from './lib/artifact-files.js';
 import { createHtmlCache } from './lib/html-cache.js';
 import { createMdCache } from './lib/md-cache.js';
+import { createImageFrameRevision } from './lib/image-revision.js';
 import { artifactGzip, entityTag, gzipBytes, notModified, responseEncoding } from './lib/artifact-response.js';
 import {
   APP_MIME,
@@ -199,6 +200,7 @@ const storage = await createStorage();
 // As wide as any other list: all records at once, or 128 with limits, as in projectGrant.
 const library = createLibraryReader(storage, { width: () => (limits?.limited ? 128 : Infinity) });
 const htmlCache = createHtmlCache(storage);
+const imageFrameRevision = createImageFrameRevision(storage);
 const zipSites = createZipSites(storage);
 const readStart = createStartStore(storage);
 
@@ -3509,6 +3511,9 @@ function sendMdPage(req, res, meta, page) {
 }
 
 async function frameRevision(meta) {
+  if (storage.kind === 's3' && meta.type === 'image' && (meta.visibility === undefined || meta.visibility === 'public')) {
+    return imageFrameRevision(meta);
+  }
   const page = meta.type === 'html' && await htmlCache(meta.slug);
   if (page && !page.revision) await page.read();
   if (page?.revision) return page.revision;

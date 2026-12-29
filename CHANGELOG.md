@@ -4,8 +4,10 @@
 
 ### Changed
 
+- After a large upload, the dashboard draws the sharing summary once for the batch. It updates the summary when a link or review date changes.
 - Sorting a large library by title is faster in List and Cards.
 - Repeat visits to large public Markdown pages load faster when the server still has the compressed page in memory.
+- Repeat previews of public image links on S3 can load faster. When the original has the same strong ETag and size, the viewer frame skips downloading it again.
 - Dashboard QR codes can load faster on slow connections. The server compresses SVG images of 1 KiB or more when the browser accepts gzip.
 - HTML review links can load faster on slow connections. The server can compress pinned HTML pages of 1 KiB or more when the browser accepts gzip.
 - When your library reaches its file limit during a batch upload, the dashboard stops sending new files. You can still update existing files and retry the rest after making room.
@@ -25,6 +27,7 @@
 - Publishing several JSX or TSX revisions in a row is faster. The server reuses the React compiler for up to 200 pages and stops it after 30 seconds of inactivity. A new JSX or TSX publish whose syntax tree is nested more than 256 levels deep, parentheses included, returns a `react_compiler_limit` error, whatever pages the compiler handled before. Real pages stay far below that. Pages already stored, and their pins, open as before.
 - Switching between projects is faster when the sidebar lists thousands of projects.
 - In Chromium, **New file** opens faster when you paste or resume a draft with thousands of lines and no notifications are showing.
+- In List, pressing End reaches the last matching file faster in large libraries. The dashboard draws skipped rows as you scroll to them.
 
 ### Fixed
 
