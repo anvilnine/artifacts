@@ -1775,9 +1775,10 @@ function mergeRows(rows) {
   syncBulk();
   // Nothing on screen to keep still: the whole page can say what is true now.
   if (!S.items.length || (gone && !S.shown?.length) || onPage) return renderAll();
-  // A new answer moves its file to the front, unless someone is pointing at the files.
+  // Skip replacing rows that the new order will redraw. A button can lose focus when its row
+  // changes, so check again after the replacements before deciding to keep the old order.
+  if (desk && (!answered || held())) syncRows(changed);
   if (answered && desk && !held()) renderLibrary();
-  else if (desk) syncRows(changed);
   syncAnswers();
   renderStart();
 }
