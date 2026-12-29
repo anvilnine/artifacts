@@ -13,7 +13,7 @@
 {{PAGE_CSS}}
   :root {
     --bar-bg: var(--paper); --bar-fg: var(--ink); --bar-muted: var(--muted); --bar-border: var(--hair); --bar-hover: var(--hover);
-    /* The diagram's own colours, handed to the renderer rather than read from CSS. */
+    /* The viewer uses these defaults only where the file supplies no colour. */
     --shape-fill: #ffffff; --shape-stroke: #0c0b15; --shape-label: #0c0b15; --page-bg: #faf9fa;
     /* The colour of the bpmn.io mark. Its form, link and place stay as the viewer draws them. */
     --mark: #404040;
@@ -94,6 +94,7 @@
       var canvasEl = document.getElementById('canvas');
       var viewer = null;
       var drawnTheme = '';
+      var importing = false;
 
       // The diagram's file came with the page, so it can be taken even when nothing can draw it.
       function fail(message, retry) {
@@ -113,35 +114,51 @@
         return;
       }
 
-      function colours() {
-        var css = getComputedStyle(root);
-        var v = function (name) { return css.getPropertyValue(name).trim(); };
-        return {
-          defaultFillColor: v('--shape-fill'),
-          defaultStrokeColor: v('--shape-stroke'),
-          defaultLabelColor: v('--shape-label'),
-        };
-      }
       function themeNow() {
         var t = root.getAttribute('data-theme');
         return t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
       }
 
-      // The renderer takes its colours once, at construction, so a theme change builds a new
-      // viewer and puts the reader back at the same zoom and position.
       function draw() {
         var theme = themeNow();
         if (theme === drawnTheme) return;
         drawnTheme = theme;
-        var box = viewer ? viewer.get('canvas').viewbox() : null;
+        // The SVG picks up the latest colours even if the theme changes during import.
+        if (importing) return;
+
+        var canvas = viewer && viewer.get('canvas');
+        var box = canvas && canvas.viewbox();
+        // A fresh viewer clears selection and returns to the main process. Keep that
+        // behaviour, and apply the same viewbox rounding when we reuse the drawing.
+        if (canvas && canvas.getRootElements().length === 1 && !viewer.get('selection').get().length) {
+          canvas.viewbox(box);
+          return;
+        }
         if (viewer) viewer.destroy();
-        viewer = new BpmnJS({ container: canvasEl, bpmnRenderer: colours() });
+        viewer = new BpmnJS({
+          container: canvasEl,
+          bpmnRenderer: {
+            defaultFillColor: 'var(--shape-fill)',
+            defaultStrokeColor: 'var(--shape-stroke)',
+            defaultLabelColor: 'var(--shape-label)',
+          },
+        });
+        importing = true;
         viewer.importXML(xml).then(function () {
-          document.getElementById('loading').hidden = true;
           var canvas = viewer.get('canvas');
-          if (box) canvas.viewbox({ x: box.x, y: box.y, width: box.width, height: box.height });
+          if (box) canvas.viewbox(box);
           else canvas.zoom('fit-viewport', 'auto');
+          document.getElementById('loading').hidden = true;
+          if (root.hasAttribute('data-render-failed')) {
+            root.removeAttribute('data-render-failed');
+            document.getElementById('error').style.display = '';
+            document.getElementById('tools').style.display = '';
+          }
+          importing = false;
         }).catch(function (err) {
+          importing = false;
+          viewer.destroy();
+          viewer = null;
           fail('This diagram could not be drawn: ' + (err && err.message ? err.message : err));
         });
       }

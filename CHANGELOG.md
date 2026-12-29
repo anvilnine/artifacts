@@ -4,10 +4,22 @@
 
 ### Changed
 
+- After a large upload, the dashboard draws the sharing summary once for the batch. It updates the summary when a link or review date changes.
+- Back returns to the Library faster after you scroll through many preview images.
+- Sorting a large library by title is faster in List and Cards.
+- Repeat visits to large public Markdown pages load faster when the server still has the compressed page in memory.
+- Repeat previews of public image links on S3 can load faster. When the original has the same strong ETag and size, the viewer frame skips downloading it again.
+- Dashboard QR codes can load faster on slow connections. The server compresses SVG images of 1 KiB or more when the browser accepts gzip.
+- The library refreshes faster when answers arrive for many files at once, especially when you use the keyboard in List view.
+- The command palette shows results faster when a short `project:` filter matches many projects in a large library.
+- Trash opens faster and Find in Trash responds sooner in large libraries.
+- Returning to the dashboard is faster when many files have left a large library since you last viewed it.
+- Large BPMN diagrams switch between light and dark faster when nothing is selected and the diagram has one view. Changing the theme while a diagram opens no longer restarts the import.
 - Searching a large library in Cards is faster after a short scroll. When the top of the grid is in view, the dashboard skips distant matches unless Tab needs to return to one.
 - HTML review links can load faster on slow connections. The server can compress pinned HTML pages of 1 KiB or more when the browser accepts gzip.
 - When your library reaches its file limit during a batch upload, the dashboard stops sending new files. You can still update existing files and retry the rest after making room.
 - Large Markdown files publish faster and use less memory when the server can take the title from a short heading on the first line.
+- When you return to the Library tab, the dashboard checks for changes without downloading the file list again if it is unchanged.
 - Open dashboards share a file list when they refresh in the background every 30 seconds. A refresh can reuse a running or finished list that started less than 5 seconds ago, so it may miss a recent change made on disk or through another server. Changes made through this server show on the next refresh.
 - On SQLite, the dashboard refreshes faster when nothing has changed. It checks for writes instead of reading every file record twice.
 - `artifacts publish` checks for a file with the same name without downloading the whole library. This speeds up publishing over slow connections.
@@ -18,12 +30,19 @@
 - **See it on a large older version opens much sooner on a slow link.** When the dashboard cannot rebuild the whole version, it no longer downloads the current file first. It shows the same first 4 KB as before. A large HTML file's miniature no longer downloads a source over 1.5 MiB that it cannot draw. The dashboard asks the source download with `?preview=1` and gets an empty 204 answer above that size. Downloads without the flag, one-time download links, Trash and visitors get the file as before. If the file changes while See it is loading, it shows the first 4 KB instead of mixing in the new text.
 - Waiting in **Connect** for a tool's first file, and waiting for an automatic preview after a publish, no longer download your whole library every few seconds. Most checks read only the newest few files. On a slow line with a big library, the dashboard stays usable while it waits.
 - Dropping the same files again is faster. The dashboard can check several names without reloading the whole library for each file.
+- The dashboard uses less memory after repeated searches in a large library. Unfinished title edits stay in place when you change the search.
 - **Large libraries open faster.** The library, Trash, folders and first steps read a file's record again only when it changed, also when another server or process changed it. A refresh with nothing new is answered before the list is built. On S3 this needs a store whose listing and reads send the same strong ETag for a record. A store that sends none, or weak ones, reads every record on each list, as before.
 - Repeat visits to large HTML pages in the viewer load faster on local, git and S3 storage. The server can confirm that the browser has the current page without reading the whole file again.
 - Publishing several JSX or TSX revisions in a row is faster. The server reuses the React compiler for up to 200 pages and stops it after 30 seconds of inactivity. A new JSX or TSX publish whose syntax tree is nested more than 256 levels deep, parentheses included, returns a `react_compiler_limit` error, whatever pages the compiler handled before. Real pages stay far below that. Pages already stored, and their pins, open as before.
+- Switching between projects is faster when the sidebar lists thousands of projects.
+- In Chromium, **New file** opens faster when you paste or resume a draft with thousands of lines and no notifications are showing.
+- In List, pressing End reaches the last matching file faster in large libraries. The dashboard draws skipped rows as you scroll to them.
+- Typing in the Projects picker is faster when the next letter leaves the same projects in the same order.
 
 ### Fixed
 
+- After you close a file preview and switch projects, the dashboard releases the old file grid so your browser can reclaim its memory.
+- You can now tap a large picture to zoom in while it loads. Previously, the viewer could ignore the tap until the download finished.
 - With automatic previews on, **Draw one** and **Draw again** give your picture priority during a large upload. Requested pictures take turns with background previews. In a test with 200 HTML uploads, the last file's picture took under a second instead of about a minute.
 - Opening a large S3 library or checking Trash uses less memory. Each list now limits how many records it reads at once.
 - Typing in the Library search box no longer freezes the page in a big library. With 10,000 files one letter could take about 6 seconds.

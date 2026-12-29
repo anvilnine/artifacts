@@ -153,9 +153,12 @@ function showLive(box, signal, stopped) {
     if (liveDocs.size > 60) liveDocs.delete(liveDocs.keys().next().value);
   }
   return doc.then((html) => {
-    if (html === undefined) { liveDocs.delete(key); return stopped?.(); }
     // A failed load keeps the drawing and is asked again the next time the file is drawn.
-    if (html === null) { liveDocs.delete(key); return; }
+    if (html === undefined || html === null) {
+      if (liveDocs.get(key) === doc) liveDocs.delete(key);
+      if (html === undefined && stillDrawn(box)) stopped?.();
+      return;
+    }
     if (!stillDrawn(box) || qs('iframe', box)) return;
     const frame = safeFrame(html);
     frame.addEventListener('load', () => box.classList.add('lit'));

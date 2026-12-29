@@ -68,8 +68,9 @@ async function keepSmall(a, file) {
 const shotWrap = (a, img) => `<div class="shotwrap${a.type === 'image' ? ' whole' : ''}">${img}</div>`;
 // A JPEG is never clear. The other kinds can be, and then white lies behind the picture and nowhere else.
 const wholeClass = (a) => (a.type !== 'image' ? '' : a.image && a.image.kind === 'jpg' ? ' whole' : ' whole clear');
-function pvImg(a, cls, alt) {
-  const e = PV.get(a.slug);
+function pvImg(a, cls, alt, card = false) {
+  // On Back, keep large data URLs out of the grid until their cards come near.
+  const e = card && pvObserver ? null : PV.get(a.slug);
   const cached = e && e.v === pvVer(a) && e.url;
   // A picture is shown whole. A page is cut to the card from its top.
   return `<img class="${cls}${wholeClass(a)}" alt="${esc(alt || '')}" decoding="async" data-pv="${esc(a.slug)}" data-v="${esc(pvVer(a))}"${cached ? ` src="${cached}"` : ''}>`;
@@ -81,6 +82,7 @@ function showPreview(img, signal) {
     if (!img.isConnected) img.addEventListener('error', () => pvFail(img), { once: true });
     img.src = url;
   }, (err) => {
+    if (!stillDrawn(img)) return;
     if (err.name === 'AbortError') pvObserver?.observe(img); else pvFail(img);
   });
 }
@@ -135,8 +137,32 @@ function comeNear(el, signal) {
   const a = bySlug(el.dataset.live);
   return Promise.resolve(a && CARD_PAGE.draw?.(el, a, signal));
 }
+// The sheet inside a card can skip layout offscreen. Watch the card itself so a fast scroll
+// gives cached pictures a head start without fetching any new ones.
+const savedPictures = new WeakMap();
+function cachedPicture(img) {
+  const e = img.dataset.pv && PV.get(img.dataset.pv);
+  return e?.url && e.v === img.dataset.v;
+}
+const pictureObserver = pvObserver && new IntersectionObserver((entries, observer) => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting || !target.isConnected) continue;
+    observer.unobserve(target);
+    const img = qs('img[data-pv]', target);
+    if (!img) continue;
+    const saved = savedPictures.get(img);
+    if (!cachedPicture(img)) pvObserver.observe(img);
+    else if (saved) img.replaceWith(saved);
+    else showPreview(img);
+  }
+}, { rootMargin: '1200px 0px' });
 function wirePreviews(root) {
-  for (const el of qsa(CARD_PAGE.draw ? 'img[data-pv]:not([src]), [data-live]' : 'img[data-pv]:not([src])', root)) pvObserver ? pvObserver.observe(el) : comeNear(el);
+  for (const el of qsa(CARD_PAGE.draw ? 'img[data-pv]:not([src]), [data-live]' : 'img[data-pv]:not([src])', root)) {
+    const card = cachedPicture(el) && el.closest('.card');
+    if (!pvObserver) comeNear(el);
+    else if (card) pictureObserver.observe(card);
+    else pvObserver.observe(el);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -158,7 +184,7 @@ function miniature(a) {
 }
 // The stored picture when there is one. A failed load falls back to the drawing (see pvFail).
 function pvInner(a) {
-  if (hasPicture(a)) return shotWrap(a, pvImg(a, 'shot'));
+  if (hasPicture(a)) return shotWrap(a, pvImg(a, 'shot', '', true));
   return miniature(a);
 }
 // The file page's header.
@@ -291,20 +317,23 @@ const widens = (files, to) => (isShared(to) && files.some((a) => locks(a.visibil
 const folderIcon = (p) => (isShared(p) ? 'folder-shared' : 'folder');
 const projectName = (p) => pathLabel(p) + (isShared(p) ? ' (shared)' : '');
 
-// The last full list loadData took in, as sent, with its tag. A 304 says that list is still the
+// The last full list the dashboard took in, as sent, with its tag. A 304 says that list is still the
 // server's, so its text is read again into new rows, as if it had been sent once more.
 let lastList = null;
 let listGeneration = 0;
 // `quiet` leaves a failed read to the caller, which has its own words for it.
 async function loadData(quiet) {
-  const sent = lastList;
+  // Signing in again starts a new load in the same page.
+  const user = S.user;
+  const sent = S.loaded && lastList?.user === user ? lastList : null;
   const [list, projs, trash] = await Promise.all([
     api('GET', '/api/artifacts', undefined, { keep: true, headers: sent ? { 'If-None-Match': sent.tag } : {} }),
     S.projectsApi === false ? Promise.resolve(null) : api('GET', '/api/projects'),
     api('GET', '/api/trash'),
   ]);
+  if (user !== S.user && list.status !== 401) return false;
   if (list.status === 304 && sent) Object.assign(list, { ok: true, data: JSON.parse(sent.text) });
-  else if (list.status === 200) lastList = list.tag ? { tag: list.tag, text: list.text } : null;
+  else if (list.status === 200) lastList = list.tag && Array.isArray(list.data) ? { user, tag: list.tag, text: list.text } : null;
   if (!list.ok) {
     if (list.status === 401) return sessionLost();
     const why = list.status === 0 ? NO_CONNECTION : 'The server answered with an error. Nothing was changed.';
@@ -380,7 +409,11 @@ document.addEventListener('click', async (e) => {
 const SORTS = {
   updated: (a, b) => contentAt(b) - contentAt(a),
   created: (a, b) => ts(b.createdAt) - ts(a.createdAt),
-  title: (a, b) => titleOf(a).localeCompare(titleOf(b), undefined, { sensitivity: 'base', numeric: true }),
+  // Read the browser locale once per sort, in case it changed while the library was open.
+  get title() {
+    const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+    return (a, b) => collator.compare(titleOf(a), titleOf(b));
+  },
   type: (a, b) => a.type.localeCompare(b.type) || contentAt(b) - contentAt(a),
 };
 function resort() {
@@ -403,10 +436,9 @@ function trashSays(a) {
   if (left && (a.visibility === 'private' || a.pinsHeld)) return 'Undo brings back the links you sent too. ' + plural(left, 'minute') + ' left.';
   return a.visibility === 'private' ? 'Private links you sent before stay dead after a restore. You can copy a new one.' : '';
 }
-function trashRowHtml(a, i, rows) {
+function trashRowHtml(a, groups) {
   const says = trashSays(a);
-  // Against the other files here and in the library.
-  const which = whichOf(a, [...(rows || []), ...S.items]);
+  const which = whichOf(a, groups);
   const back = undoMinutes(a) ? 'Undo' : 'Restore';
   return `<li class="trash-row" data-at="${esc(trashKey(a))}"><div class="tr-what"><b dir="auto">${esc(titleOf(a))}</b>${which ? `<p class="which" dir="auto">${esc(which)}</p>` : ''}<p class="hint"><code>${esc(fileName(a))}</code><span>Will be deleted for good on ${esc(fmtDate(a.purgeAt, true))}</span></p>${says ? `<p class="hint tr-says">${esc(says)}</p>` : ''}</div>
     <div class="tr-acts"><button class="btn" type="button" data-download aria-label="Download ${esc(nameOf(a))}">${ic('download')}<span>Download</span></button><button class="btn" type="button" data-restore aria-label="${back} ${esc(nameOf(a))}">${ic('rotate')}<span>${back}</span></button><button class="btn btn-danger" type="button" data-purge aria-label="Delete ${esc(nameOf(a))} for good">${ic('trash')}<span>Delete for good</span></button></div></li>`;
@@ -442,7 +474,8 @@ async function loadTrash() {
   trashRows = r.data;
   const focused = document.activeElement?.closest('.trash-row')?.dataset.at;
   const which = ['data-download', 'data-restore', 'data-purge'].find((n) => document.activeElement?.hasAttribute(n));
-  box.innerHTML = r.data.length ? `<ul class="trash-list">${r.data.map(trashRowHtml).join('')}</ul>`
+  const groups = r.data.length && byTitle([...r.data, ...S.items]);
+  box.innerHTML = r.data.length ? `<ul class="trash-list">${r.data.map((a) => trashRowHtml(a, groups)).join('')}</ul>`
     : `<div class="empty-desk"><h2>Trash is empty</h2><p>A file you move here stays for 30 days, so you can have it back.</p><a class="btn" href="#library">${ic('back')}Back to the library</a></div>`;
   if (focused && which) qs(`.trash-row[data-at="${CSS.escape(focused)}"] [${which}]`, box)?.focus();
 }
@@ -926,6 +959,7 @@ function syncStop(slug) {
   let row = fileElements.get(stopSlug);
   // Further down than the list is drawn: the first file stands in, and Tab goes on to the stop (focusin).
   if (!row?.isConnected) row = fileElements.get(S.shown?.[0]);
+  if (!row?.isConnected && listWindows()) row = qs('#items tr[data-s]:not([inert])');
   // The chosen file's title, then its menu button: Tab goes from one to the other and on past the list.
   const now = [titleLink(row), row && qs('[data-file-menu]', row)];
   for (const el of qsa('#items :is([data-stop], [data-file-menu])[tabindex="0"]')) if (!now.includes(el)) el.tabIndex = -1;
@@ -1009,7 +1043,7 @@ $('items').addEventListener('keydown', (e) => {
     return toggleSelect(a.slug);
   }
   // The line of cards below has to be in the page to find the one under this.
-  if (e.key === 'ArrowDown' && (S.shown || []).indexOf(row.dataset.s) + 64 >= S.cap) growWindow(S.cap + WINDOW);
+  if (e.key === 'ArrowDown' && !listWindows() && (S.shown || []).indexOf(row.dataset.s) + 64 >= S.cap) growWindow(S.cap + WINDOW);
   const shown = S.shown || [], at = shown.indexOf(row.dataset.s);
   const list = S.view === 'list';
   const to = e.key === 'ArrowRight' ? shown[at + 1] : e.key === 'ArrowLeft' ? shown[at - 1]
@@ -1040,10 +1074,10 @@ function byTitle(list) {
   for (const f of list) { const key = titleKey(f); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(f); }
   return groups;
 }
-function whichOf(a, list) {
+function whichOf(a, groups) {
   // Worked out once for each drawing.
-  if (!list && !twins) { twins = byTitle(S.items); queueMicrotask(() => { twins = null; }); }
-  const group = (list ? byTitle(list) : twins).get(titleKey(a)) || [];
+  if (!groups && !twins) { twins = byTitle(S.items); queueMicrotask(() => { twins = null; }); }
+  const group = (groups || twins).get(titleKey(a)) || [];
   const others = group.filter((f) => f.slug !== a.slug);
   if (!others.length) return '';
   const parts = (f) => (f.project ? f.project.split('/') : []);
@@ -1059,13 +1093,18 @@ function whichOf(a, list) {
 const labelOf = (a) => { const which = whichOf(a); return titleOf(a) + (which ? ', ' + which : ''); };
 // Its line under the title. A screen reader hears it with the title's link instead.
 const whichHtml = (which) => (which ? `<p class="which" dir="auto" aria-hidden="true">${esc(which)}</p>` : '');
-// A file that got or lost a namesake is drawn again.
-function syncWhich() {
+// Draw changed files and any that gained or lost a namesake using the same title index.
+function syncRows(changed) {
   twins = null;
+  let replaced = false;
   for (const a of S.items) {
     const el = fileElements.get(a.slug);
-    if (el && el.dataset.which !== whichOf(a)) redraw(a);
+    if (el && (changed?.has(a) || el.dataset.which !== whichOf(a))) {
+      if (replaceRow(a, el)) replaced = true;
+    }
   }
+  // A filter can move the Tab stop even when no row changed.
+  if (!changed || replaced) syncStop();
 }
 // Picture, title, file name, then who can open it and when it changed. One mark at most.
 function cardHtml(a) {
@@ -1134,7 +1173,7 @@ const fileElements = new Map();
 let deskFiles = [];
 // Only the first matches are cards in the page, and more come as the person scrolls near the end:
 // every card costs the browser work on each change, and a big library is tens of thousands of them.
-// S.cap is how many are drawn; a place remembers it with its scroll position (shell.js).
+// S.cap counts the first stretch. A List tab also remembers stretches drawn after a jump.
 const WINDOW = 240;
 const moreObserver = 'IntersectionObserver' in window
   ? new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) growWindow(S.cap + WINDOW * 2); }, { rootMargin: '1200px 0px' })
@@ -1147,7 +1186,7 @@ function syncMore() {
   if (moreAt && moreAt !== more) moreObserver?.unobserve(moreAt);
   moreAt = more;
   if (!more) return;
-  more.hidden = (S.shown || []).length <= S.cap;
+  more.hidden = !!listWindows() || (S.shown || []).length <= S.cap;
   if (!moreObserver) { if (!more.hidden) growWindow(Infinity); return; }
   moreObserver.unobserve(more);
   if (!more.hidden) moreObserver.observe(more);
@@ -1160,7 +1199,7 @@ const markGone = (el) => { el.classList.add('gone'); el.setAttribute('inert', ''
 // are in the page only once the list is drawn to its end.
 function placeGone(files) {
   const shown = S.shown || [];
-  const end = shown.length <= S.cap;
+  const end = !!listWindows() || shown.length <= S.cap;
   for (const [slug, a] of heldGone) {
     if (shown.includes(slug)) continue;
     let el = fileElements.get(slug);
@@ -1177,12 +1216,37 @@ function placeGone(files) {
     files.append(el);
   }
 }
+function makeFiles(slugs) {
+  const made = [];
+  let html = '';
+  for (const slug of slugs) {
+    const a = !fileElements.has(slug) && (bySlug(slug) || heldGone.get(slug));
+    if (a) { html += listShown() ? rowHtml(a) : cardHtml(a); made.push(slug); }
+  }
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  [...template.content.children].forEach((el, i) => { fileElements.set(made[i], el); if (heldGone.has(made[i])) markGone(el); });
+  wirePreviews(template.content);
+  const add = document.createDocumentFragment();
+  for (const slug of slugs) {
+    const el = fileElements.get(slug);
+    if (el) { el.hidden = false; add.append(el); }
+  }
+  return add;
+}
 // Draws the matches after the cards in the page, up to `to`. The cards in the page are the first
 // matches in order; when some left since (mergeRows), the next ones fill their places.
 function growWindow(to) {
   const box = qs('#items');
   if (!S.loaded || !isDesk(S.route) || box.dataset.built !== deskKey()) return;
   const shown = S.shown || [];
+  if (listWindows()) {
+    // A refresh can remove files on either side of a gap.
+    syncGaps(qs('tbody', box));
+    syncSetSize();
+    syncStop();
+    return;
+  }
   S.cap = Math.max(S.cap, to);
   let from = 0;
   while (from < shown.length && fileElements.get(shown[from])?.isConnected) from++;
@@ -1190,22 +1254,9 @@ function growWindow(to) {
   // A card further on is in the page already: the order on screen is not this one, so draw it again.
   if (slugs.some((slug) => fileElements.get(slug)?.isConnected)) return applyFilter();
   if (slugs.length) {
-    const made = [];
-    let html = '';
-    for (const slug of slugs) {
-      const a = !fileElements.has(slug) && (bySlug(slug) || heldGone.get(slug));
-      if (a) { html += listShown() ? rowHtml(a) : cardHtml(a); made.push(slug); }
-    }
-    const template = document.createElement('template');
-    template.innerHTML = html;
-    [...template.content.children].forEach((el, i) => { fileElements.set(made[i], el); if (heldGone.has(made[i])) markGone(el); });
-    wirePreviews(template.content);
-    const add = document.createDocumentFragment();
-    for (const slug of slugs) {
-      const el = fileElements.get(slug);
-      if (el) { el.hidden = false; add.append(el); }
-    }
+    const add = makeFiles(slugs);
     qs(listShown() ? 'tbody' : 'ul[data-sec="files"]', box).append(add);
+    if (listTab()) pruneMissingRows(slugs);
   }
   placeGone(qs(listShown() ? 'tbody' : 'ul[data-sec="files"]', box));
   syncMore();
@@ -1213,10 +1264,106 @@ function growWindow(to) {
   // A card that comes back may still hold the Tab stop it had when it left the page.
   syncStop();
 }
+// After a long jump, leave the rows already on screen in place. Each gap draws only the
+// stretch near the viewport, even when the scrollbar lands halfway through it.
+const listTab = () => S.view === 'list' && S.route.name !== 'room' && S.tabs.get(locKey(S.route));
+const listWindows = () => listTab()?.windows;
+const gapObserver = moreObserver && new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting || !target.isConnected || !listWindows() || $('vLibrary').hidden) continue;
+    const rect = target.getBoundingClientRect();
+    if (rect.bottom < -1200 || rect.top > innerHeight + 1200) continue;
+    const from = +target.dataset.from, to = +target.dataset.to;
+    const height = rect.height / (to - from);
+    const at = Math.max(from, Math.min(to - 1, from + Math.floor(-rect.top / height)));
+    // Rows with a second line can be taller. Keep the row below the gap still as it fills
+    // from below, or hold the estimated place inside it on a scrollbar jump.
+    const below = rect.bottom < innerHeight && target.nextElementSibling;
+    const top = below ? below.getBoundingClientRect().top : rect.top + (at - from) * height;
+    const slug = S.shown[at];
+    fillGap(target, at);
+    const anchor = below || fileElements.get(slug);
+    if (anchor?.isConnected) scrollBy(0, anchor.getBoundingClientRect().top - top);
+    break;
+  }
+}, { rootMargin: '1200px 0px' });
+// Leave room to scroll in either direction. At an edge, spend the whole batch on one side.
+function listRange(from, to, at) {
+  const size = 96; // About three screens on either side, including the observer margin.
+  const start = Math.max(from, Math.min(at - size / 2, to - size));
+  return [start, Math.min(start + size, to)];
+}
+function fillGap(gap, at) {
+  const from = +gap.dataset.from, to = +gap.dataset.to;
+  const slugs = S.shown.slice(...listRange(from, to, at));
+  gap.before(makeFiles(slugs));
+  pruneMissingRows(slugs);
+  syncGaps(gap.parentElement);
+  syncSetSize();
+  syncStop();
+}
+// Canceling an edit after a conflict can refresh the files without redrawing the list.
+// Remove missing rows from the gaps so the observer won't keep asking for them.
+function pruneMissingRows(slugs) {
+  const missing = slugs.filter((slug) => !fileElements.has(slug)).length;
+  if (!missing) return;
+  if (!listWindows()) S.cap -= missing;
+  const live = new Set(S.items.map((a) => a.slug));
+  const keep = (slug) => live.has(slug) || heldGone.has(slug) || fileElements.get(slug)?.isConnected;
+  // Select all may have run against the old list. Its checkbox can only clear the rows left in it.
+  for (const slug of S.sel) if (!keep(slug)) S.sel.delete(slug);
+  S.shown = S.shown.filter(keep);
+  deskFiles = deskFiles.filter((a) => keep(a.slug));
+  syncBulk();
+}
+// Rebuild just the spacers. Moving a real row can drop focus or interrupt a drag.
+function syncGaps(files) {
+  gapObserver.disconnect();
+  for (const gap of qsa('[data-from]', files)) gap.remove();
+  const windows = listWindows();
+  windows.ranges = [];
+  const shown = S.shown;
+  for (let i = 0; i < shown.length;) {
+    const start = i;
+    while (i < shown.length && fileElements.get(shown[i])?.isConnected) i++;
+    if (i > start) windows.ranges.push([start, i]);
+    if (i === shown.length) break;
+    const from = i;
+    while (i < shown.length && !fileElements.get(shown[i])?.isConnected) i++;
+    const gap = document.createElement('tr');
+    gap.setAttribute('aria-hidden', 'true');
+    gap.dataset.from = from;
+    gap.dataset.to = i;
+    gap.style.height = (i - from) * windows.height + 'px';
+    files.insertBefore(gap, fileElements.get(shown[i]) || null);
+    gapObserver.observe(gap);
+  }
+  if (!files.querySelector('[data-from]')) {
+    S.cap = Math.max(S.cap, shown.length);
+    delete listTab().windows;
+  }
+  // A new trailing gap, like the files it will show, belongs before the removed rows.
+  placeGone(files);
+}
 // The card of a file the list shows, drawn first when the list has not come that far yet.
 function reach(slug) {
   const at = slug ? (S.shown || []).indexOf(slug) : -1;
-  if (at >= 0 && !fileElements.get(slug)?.isConnected) growWindow(at >= S.cap ? at + WINDOW : S.cap);
+  if (at >= 0 && !fileElements.get(slug)?.isConnected) {
+    const tab = listTab();
+    const files = tab && qs('#items tbody');
+    if (!listWindows() && gapObserver && files && at >= S.cap + WINDOW) {
+      const rows = qsa('tr[data-s]', files);
+      const height = rows.length && (rows.at(-1).getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top) / rows.length;
+      if (height > 0) {
+        tab.windows = { height };
+        syncMore();
+        syncGaps(files);
+      }
+    }
+    const gap = listWindows() && qsa('[data-from]', files).find((el) => +el.dataset.from <= at && at < +el.dataset.to);
+    if (gap) fillGap(gap, at);
+    else growWindow(at >= S.cap ? at + WINDOW : S.cap);
+  }
   return fileElements.get(slug);
 }
 // The page holds only the cards drawn: a screen reader is told how many files the list has in all.
@@ -1225,21 +1372,22 @@ function syncSetSize() {
   if (!files) return;
   const table = files.closest('table');
   const shown = S.shown || [];
-  const partial = shown.length > S.cap;
+  const windows = listWindows();
+  const partial = !!windows || shown.length > S.cap;
   if (!partial && !table?.hasAttribute('aria-rowcount') && !files.querySelector('[aria-posinset], [aria-rowindex]')) return;
   const set = (el, name, value) => (partial ? el.setAttribute(name, value) : el.removeAttribute(name));
   const rows = [...files.children].filter((el) => el.dataset.s);
-  // Each card by its place among the matches, all of them drawn from the first S.cap. A gone card
+  // Each card by its place among the matches, including rows beyond a gap. A gone card
   // is inert, out of what a screen reader hears, so it has no place and is not counted.
   let total = shown.length;
   const place = partial ? new Map() : null;
   if (partial) {
     for (const slug of heldGone.keys()) if (shown.includes(slug)) total--;
-    for (const slug of shown.slice(0, S.cap)) if (!heldGone.has(slug)) place.set(slug, place.size + 1);
+    for (const slug of windows ? shown : shown.slice(0, S.cap)) if (!heldGone.has(slug)) place.set(slug, place.size + 1);
   }
   const put = (el, name, value) => (value ? el.setAttribute(name, value) : el.removeAttribute(name));
   if (!table) return rows.forEach((li) => { const n = place?.get(li.dataset.s); put(li, 'aria-setsize', n && total); put(li, 'aria-posinset', n); });
-  const head = qsa('tr', table).filter((tr) => !tr.dataset.s && !tr.hidden);
+  const head = qsa('tr', table).filter((tr) => !tr.dataset.s && !tr.dataset.from && !tr.hidden);
   set(table, 'aria-rowcount', head.length + total);
   head.forEach((tr, i) => set(tr, 'aria-rowindex', i + 1));
   rows.forEach((tr) => { const n = place?.get(tr.dataset.s); put(tr, 'aria-rowindex', n && head.length + n); });
@@ -1250,15 +1398,19 @@ let keepDrawn = [];
 function onScreen() {
   const out = [];
   if (!scrollY || $('vLibrary').hidden) return out;
+  const windows = listWindows();
   // While the grid starts on screen, the first window already covers the viewport. Only the
   // visible Tab stop needs to stay drawn if a search moves it far down the results.
   const gridTopVisible = !listShown() && $('items').getBoundingClientRect().top >= 0;
   for (const slug of gridTopVisible ? [stopSlug] : S.shown || []) {
     const el = fileElements.get(slug);
-    if (!el?.isConnected) break;
+    if (!el?.isConnected) {
+      if (windows) continue;
+      break;
+    }
     const at = el.getBoundingClientRect();
     if (at.top >= innerHeight) break;
-    if (at.bottom > 0) out.push(slug);
+    if (at.bottom > 0) out.push([slug, at]);
   }
   return out;
 }
@@ -1335,6 +1487,7 @@ function renderLibrary() {
   const box = qs('#items');
   box.dataset.built = '';
   box.classList.toggle('dense', !listShown() && S.dense);
+  gapObserver?.disconnect();
   fileElements.clear();
   heldGone.clear();
   deskFiles = [];
@@ -1381,10 +1534,43 @@ function renderLibrary() {
     html = `<div class="tbl-wrap" data-sec="files"><table class="tbl${r.name === 'room' ? ' tbl-room' : ''}" aria-describedby="filesKeys"><caption class="sr">Files</caption><thead><tr><th class="c-pick"><label class="pick" title="Select all"><input type="checkbox" data-pickall aria-label="Select all files shown"></label></th><th>Name</th><th class="c-who">Who can open it</th><th class="c-proj">Project</th><th class="c-upd">Changed</th><th class="act"><span class="sr">Actions</span></th></tr></thead><tbody>${folders.map(folderRowHtml).join('')}</tbody></table></div>`;
   }
   html += `<div data-more hidden aria-hidden="true"></div><div data-sec="empty" hidden></div>`;
+  const pictures = pictureObserver && PV.size ? qsa('img[data-pv]', box) : [];
   box.innerHTML = html;
   box.dataset.built = deskKey();
   applyFilter();
+  // Reuse decoded pictures on Back. Detach each one so it cannot keep the old grid alive.
+  for (const img of pictures) {
+    const old = savedPictures.get(img) || img;
+    if (!old.naturalWidth) continue;
+    const card = fileElements.get(old.dataset.pv);
+    const next = card && qs('img[data-pv]', card);
+    if (next && next.dataset.v === old.dataset.v && next.className === old.className) {
+      old.remove();
+      savedPictures.set(next, old);
+    }
+  }
   S.landed.clear();
+}
+// Keep the first window for clearing a search and the previous one for Backspace.
+// A title can still be in progress on any number of cards outside those windows.
+function trimSearchCards(filtered) {
+  const keep = new Set();
+  if (filtered) {
+    for (const a of deskFiles) {
+      if (direct(a)) keep.add(a.slug);
+      if (keep.size === WINDOW) break;
+    }
+    for (const slug of S.shown?.slice(0, WINDOW) || []) keep.add(slug);
+  }
+  for (const [slug, row] of fileElements) {
+    if (row.isConnected || keep.has(slug) || qs('.inline-title', row)) continue;
+    fileElements.delete(slug);
+    for (const el of qsa('img[data-pv], [data-live]', row)) {
+      PREVIEWS.wanted.delete(el);
+      pvObserver?.unobserve(el);
+      liveSizer?.unobserve(el);
+    }
+  }
 }
 // Show what the search and filters let through, in place, and keep the selection to it: a bulk
 // action or a drag never reaches a file the person cannot see. A search puts exact names first.
@@ -1409,9 +1595,24 @@ function applyFilter() {
   // The first matches are drawn, more as the person scrolls (growWindow), and the ones that were on
   // screen. Every match counts, for the numbers, the selection and the keys.
   let cap = Math.max(S.cap || 0, WINDOW);
-  if (keepDrawn.length) { const keep = new Set(keepDrawn); shown.forEach((slug, i) => { if (keep.has(slug)) cap = Math.max(cap, i + 1 + WINDOW / 2); }); }
+  if (keepDrawn.length) {
+    const keep = new Map(keepDrawn);
+    const tab = listTab();
+    shown.forEach((slug, i) => {
+      if (!keep.has(slug)) return;
+      if (tab && gapObserver && i >= WINDOW * 2) {
+        tab.windows ??= { height: keep.get(slug).height, ranges: [] };
+        tab.windows.ranges.push(listRange(0, shown.length, i));
+      } else cap = Math.max(cap, i + 1 + WINDOW / 2);
+    });
+  }
   S.cap = cap;
   const drawn = new Set(shown.slice(0, S.cap));
+  for (const [from, to] of listWindows()?.ranges || []) {
+    for (const slug of shown.slice(from, to)) drawn.add(slug);
+  }
+  gapObserver?.disconnect();
+  for (const gap of qsa('[data-from]', files)) gap.remove();
   for (const a of order) {
     const on = drawn.has(a.slug);
     const el = fileElements.get(a.slug);
@@ -1432,11 +1633,12 @@ function applyFilter() {
     if (el === at) at = el.nextElementSibling;
     else files.insertBefore(el, at);
   }
+  if (fileElements.size > drawn.size) trimSearchCards(filt);
   S.shown = shown;
-  placeGone(files);
+  if (listWindows()) syncGaps(files);
+  else placeGone(files);
   syncMore();
-  syncWhich();
-  syncStop();
+  syncRows();
   const folders = r.name === 'project' && !filt ? childrenOf(r.path) : [];
   const showSec = (n, on) => { const el = qs(`[data-sec="${n}"]`, box); if (el) el.hidden = !on; };
   qsa('tr[data-fold]', box).forEach((tr) => { tr.hidden = !folders.length; });
@@ -1473,9 +1675,19 @@ function applyFilter() {
 // A filter change: in place when the desk on screen is the one for this place and view.
 function refilter() {
   keepDrawn = onScreen();
+  const windows = listWindows();
+  if (windows) delete listTab().windows;
   S.cap = WINDOW;
   if (S.loaded && qs('#items').dataset.built === deskKey()) applyFilter();
   else renderLibrary();
+  if (windows || listWindows()) {
+    for (const [slug, rect] of keepDrawn) {
+      const row = fileElements.get(slug);
+      if (!row?.isConnected) continue;
+      scrollBy(0, row.getBoundingClientRect().top - rect.top);
+      break;
+    }
+  }
   keepDrawn = [];
 }
 let searchTimer = null;
@@ -1553,14 +1765,19 @@ async function lookAgain(asked) {
   if (!S.cfg) loadConfig().then(() => { if (S.cfg) renderAll(); });
   if (!asked && (Date.now() - FRESH.at < 5000 || changeQueue || qs('dialog[open]') || !$('menu').hidden || qs('.inline-title'))) return;
   FRESH.busy = true;
-  const generation = listGeneration;
-  let res = null, rows = null, registry = null;
+  const generation = listGeneration, user = S.user;
+  const sent = lastList?.user === user ? lastList : null;
+  let res = null, rows = null, registry = null, text;
   try {
-    // 'no-cache' asks every time; an unchanged list costs a 304. X-Refresh lets the server answer every
-    // open dashboard from one list made in the last few seconds; a retry the person asked for skips it.
+    // X-Refresh lets open dashboards share a recent list. A manual retry asks for a fresh one.
     const headers = asked ? csrfHeader() : { ...csrfHeader(), 'X-Refresh': '1' };
-    res = await fetch('/api/artifacts', { headers, credentials: 'same-origin', cache: 'no-cache' });
-    if (res.ok) rows = await res.json();
+    const listHeaders = sent ? { ...headers, 'If-None-Match': sent.tag } : headers;
+    res = await fetch('/api/artifacts', { headers: listHeaders, credentials: 'same-origin', cache: 'no-store' });
+    if (res.status === 304 && sent) rows = JSON.parse(sent.text);
+    else if (res.ok) {
+      text = await res.text();
+      rows = JSON.parse(text);
+    }
     if (rows && S.projectsApi) {
       const p = await fetch('/api/projects', { headers, credentials: 'same-origin', cache: 'no-cache' });
       if (p.ok) registry = await p.json();
@@ -1569,7 +1786,7 @@ async function lookAgain(asked) {
   FRESH.busy = false;
   if (res && res.status === 401) return sessionLost();
   // Returning to a file tab also loads the list directly. Keep that newer list and its project access.
-  if (generation !== listGeneration) return;
+  if (user !== S.user || generation !== listGeneration || !S.loaded || document.body.dataset.state !== 'app') return;
   if (!Array.isArray(rows)) {
     return offline((res ? 'The server did not answer.' : 'No connection.') + ' These are the files as of ' + new Date(FRESH.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.');
   }
@@ -1577,12 +1794,17 @@ async function lookAgain(asked) {
   offline('');
   // Something the person did meanwhile is newer than this answer.
   if (changeQueue) return;
+  if (res.status === 200) {
+    const tag = res.headers.get('ETag');
+    lastList = tag ? { user, tag, text } : null;
+  }
   if (Array.isArray(registry)) takeRegistry(registry);
   mergeRows(rows);
 }
 function mergeRows(rows) {
   const incoming = new Map(rows.filter((a) => a && a.slug && !S.pendingDeletes.has(a.slug)).map((a) => [a.slug, a]));
   const desk = isDesk(S.route) && $('items').dataset.built === deskKey();
+  const changed = new Set();
   let gone = 0, answered = false, onPage = false;
   for (const a of S.items) {
     const next = incoming.get(a.slug);
@@ -1593,23 +1815,36 @@ function mergeRows(rows) {
     if (S.route.name === 'file' && S.route.slug === a.slug) onPage = true;
     for (const key of Object.keys(a)) if (!(key in next)) delete a[key];
     Object.assign(a, next);
-    if (desk) redraw(a);
+    if (desk && fileElements.has(a.slug)) changed.add(a);
   }
+  if (desk) twins = null;
   if (gone) {
+    // A newly disabled button can lose focus. Update the surviving rows before deciding
+    // whether to hold the removed ones under the pointer or keyboard.
+    if (changed.size) {
+      for (const a of changed) replaceRow(a, fileElements.get(a.slug));
+      changed.clear();
+      syncStop();
+    }
     const here = new Set(rows.map((a) => a.slug));
     const under_ = held();
-    // Only a file the list showed stays as gone: one a search left out is not in the page to keep.
-    const wasShown = new Set(S.shown || []);
+    const keepShown = new Set(S.shown || []);
     for (const a of S.items.filter((x) => !here.has(x.slug))) {
       const el = fileElements.get(a.slug);
       S.sel.delete(a.slug);
-      // Further down than the list is drawn: it is drawn as gone when the list comes to it, or leaves the matches.
-      if (!el) { if (under_ && wasShown.has(a.slug)) heldGone.set(a.slug, a); else if (S.shown) S.shown = S.shown.filter((s) => s !== a.slug); continue; }
-      // Under the pointer the card stays, and says so. It leaves at the next redraw.
-      if (under_) { markGone(el); if (wasShown.has(a.slug)) heldGone.set(a.slug, a); }
-      else { el.remove(); fileElements.delete(a.slug); S.shown = S.shown.filter((s) => s !== a.slug); }
+      if (under_) {
+        if (el) markGone(el);
+        // Keep a place even below the drawn cards, but only for files that matched the filter.
+        if (keepShown.has(a.slug)) heldGone.set(a.slug, a);
+      } else {
+        if (el) { el.remove(); fileElements.delete(a.slug); }
+        keepShown.delete(a.slug);
+      }
     }
+    // Filter once, keeping the order and any placeholders from an earlier refresh.
+    if (S.shown && keepShown.size < S.shown.length) S.shown = S.shown.filter((s) => keepShown.has(s));
     S.items = S.items.filter((a) => here.has(a.slug));
+    twins = null;
     deskFiles = deskFiles.filter((a) => here.has(a.slug));
     // The next matches take the places of the cards that left.
     growWindow(S.cap);
@@ -1617,7 +1852,6 @@ function mergeRows(rows) {
   // An empty library has nothing to keep still: its first files show at once.
   if (!S.items.length && incoming.size) return firstArrivals([...incoming.values()]);
   FRESH.waiting = incoming;
-  if (desk) syncWhich();
   deriveProjects();
   renderTree();
   syncViews();
@@ -1628,7 +1862,9 @@ function mergeRows(rows) {
   syncBulk();
   // Nothing on screen to keep still: the whole page can say what is true now.
   if (!S.items.length || (gone && !S.shown?.length) || onPage) return renderAll();
-  // A new answer moves its file to the front, unless someone is pointing at the files.
+  // Skip replacing rows that the new order will redraw. A button can lose focus when its row
+  // changes, so check again after the replacements before deciding to keep the old order.
+  if (desk && (!answered || held())) syncRows(changed);
   if (answered && desk && !held()) renderLibrary();
   syncAnswers();
   renderStart();
@@ -1636,7 +1872,10 @@ function mergeRows(rows) {
 function redraw(a) {
   twins = null;
   const el = fileElements.get(a.slug);
-  if (!el || qs('.inline-title', el)) return;
+  if (el && replaceRow(a, el)) syncStop();
+}
+function replaceRow(a, el) {
+  if (qs('.inline-title', el)) return false;
   const t = document.createElement('template');
   t.innerHTML = listShown() ? rowHtml(a) : cardHtml(a);
   const next = t.content.firstElementChild;
@@ -1647,8 +1886,8 @@ function redraw(a) {
   wirePreviews(t.content);
   el.replaceWith(next);
   fileElements.set(a.slug, next);
-  syncStop();
   if (focus) (mark ? qs(`[${mark}="${CSS.escape(focus.getAttribute(mark))}"]`, next) : qs('.ttl, .t a', next))?.focus({ preventScroll: true });
+  return true;
 }
 // A new file shows as a button until it is asked for, so nothing jumps.
 function syncArrivals() {
@@ -1986,7 +2225,8 @@ async function renameProject(from, to, opts) {
     if (!(await changeMany(list, { patch: (a) => ({ project: to + a.project.slice(from.length) }), doing: 'Renaming the project' }))) return false;
     for (const p of [...S.localFolders]) if (under(p, from)) { S.localFolders.delete(p); S.localFolders.add(to + p.slice(from.length)); }
   }
-  for (const p of [...S.expanded]) if (under(p, from)) { S.expanded.delete(p); S.expanded.add(to + p.slice(from.length)); }
+  // A new set tells the sidebar to rebuild on navigation while the refresh is pending.
+  S.expanded = new Set([...S.expanded].map((p) => under(p, from) ? to + p.slice(from.length) : p));
   await loadData();
   moveTabs(from, to);
   saveExpanded();

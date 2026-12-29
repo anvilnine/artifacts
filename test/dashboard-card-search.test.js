@@ -9,9 +9,9 @@ test('near the top of Cards only the visible Tab stop can extend the search wind
   const box = (top) => ({ isConnected: true, getBoundingClientRect: () => ({ top, bottom: top + 220 }) });
   const fileElements = new Map(shown.map((slug, i) => [slug, box(i * 220)]));
   const retained = (top, stopSlug, list = false) => {
-    const scope = { S: { shown }, fileElements, stopSlug, listShown: () => list, scrollY: 80, innerHeight: 400,
+    const scope = { S: { shown }, fileElements, stopSlug, listShown: () => list, listWindows: () => list, scrollY: 80, innerHeight: 400,
       $: (id) => id === 'items' ? box(top) : { hidden: false } };
-    return new Function(...Object.keys(scope), code + '; return onScreen()')(...Object.values(scope));
+    return new Function(...Object.keys(scope), code + '; return onScreen().map(([slug]) => slug)')(...Object.values(scope));
   };
 
   assert.deepEqual(retained(0, 'second'), ['second']);
