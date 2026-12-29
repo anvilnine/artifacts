@@ -308,6 +308,8 @@ async function loadData(quiet, stillCurrent) {
   if (user !== S.user || (stillCurrent && !stillCurrent())) return false;
   // A newer successful read already supplied the list. A failed one leaves this answer useful.
   if (request < appliedRequest) return true;
+  // A later tab refresh knows the current access, but did not finish this full read.
+  if (request < FRESH.rowsRequest) return false;
   if (list.status === 304 && sent) Object.assign(list, { ok: true, data: JSON.parse(sent.text) });
   if (!list.ok) {
     if (list.status === 401) return sessionLost();

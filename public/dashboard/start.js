@@ -654,7 +654,8 @@ async function finishRun() {
     const confirmed = known && listed ? listed >= known : FRESH.rowsRequest > job.listAtUpload;
     // A replacement keeps the original title and end date unless the owner changed them.
     const previous = job.replaced && live?.createdAt && live.createdAt === job.spec.sent?.replacing?.createdAt ? live : null;
-    const fields = job.spec.fields;
+    // A ZIP can be live even when the separate request to save its settings failed.
+    const fields = job.spec.kind === 'zip' && job.warn ? null : job.spec.fields;
     const a = live && confirmed ? live : job.result || {
       slug: job.slug, type: job.spec.type, visibility: job.visibility || fields?.visibility,
       title: (job.spec.explicit?.title && fields?.title) || previous?.title || fields?.title,
