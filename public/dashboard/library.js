@@ -1222,6 +1222,7 @@ function growWindow(to) {
   if (slugs.length) {
     const add = makeFiles(slugs);
     qs(listShown() ? 'tbody' : 'ul[data-sec="files"]', box).append(add);
+    if (listTab()) pruneMissingRows(slugs);
   }
   placeGone(qs(listShown() ? 'tbody' : 'ul[data-sec="files"]', box));
   syncMore();
@@ -1262,18 +1263,22 @@ function fillGap(gap, at) {
   const from = +gap.dataset.from, to = +gap.dataset.to;
   const slugs = S.shown.slice(...listRange(from, to, at));
   gap.before(makeFiles(slugs));
-  // Canceling an edit after a conflict can refresh the files without redrawing the list.
-  // Remove missing rows from the gaps so the observer won't keep asking for them.
-  if (slugs.some((slug) => !fileElements.has(slug))) {
-    const live = new Set(S.items.map((a) => a.slug));
-    const keep = (slug) => live.has(slug) || heldGone.has(slug) || fileElements.get(slug)?.isConnected;
-    S.shown = S.shown.filter(keep);
-    deskFiles = deskFiles.filter((a) => keep(a.slug));
-    syncBulk();
-  }
+  pruneMissingRows(slugs);
   syncGaps(gap.parentElement);
   syncSetSize();
   syncStop();
+}
+// Canceling an edit after a conflict can refresh the files without redrawing the list.
+// Remove missing rows from the gaps so the observer won't keep asking for them.
+function pruneMissingRows(slugs) {
+  const missing = slugs.filter((slug) => !fileElements.has(slug)).length;
+  if (!missing) return;
+  if (!listWindows()) S.cap -= missing;
+  const live = new Set(S.items.map((a) => a.slug));
+  const keep = (slug) => live.has(slug) || heldGone.has(slug) || fileElements.get(slug)?.isConnected;
+  S.shown = S.shown.filter(keep);
+  deskFiles = deskFiles.filter((a) => keep(a.slug));
+  syncBulk();
 }
 // Rebuild just the spacers. Moving a real row can drop focus or interrupt a drag.
 function syncGaps(files) {
@@ -1309,11 +1314,14 @@ function reach(slug) {
     const tab = listTab();
     const files = tab && qs('#items tbody');
     if (!listWindows() && gapObserver && files && at >= S.cap + WINDOW) {
-      const first = fileElements.get(S.shown[0]), last = fileElements.get(S.shown[S.cap - 1]);
-      tab.windows = { height: (last.getBoundingClientRect().bottom - first.getBoundingClientRect().top) / S.cap };
-      syncMore();
-      syncGaps(files);
-      placeGone(files);
+      const rows = qsa('tr[data-s]', files);
+      const height = rows.length && (rows.at(-1).getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top) / rows.length;
+      if (height > 0) {
+        tab.windows = { height };
+        syncMore();
+        syncGaps(files);
+        placeGone(files);
+      }
     }
     const gap = listWindows() && qsa('[data-from]', files).find((el) => +el.dataset.from <= at && at < +el.dataset.to);
     if (gap) fillGap(gap, at);
