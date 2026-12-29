@@ -1060,11 +1060,13 @@ const confirmDlg = (title, body, okText, danger) => ask({ title, body, okText, d
 // Menus (account, project actions): a list of buttons, arrow keys move, Esc returns focus.
 // ---------------------------------------------------------------------------------------------
 let menuOpener = null;
+let menuOpenerExpanded = null;
 function openMenu(anchor, items, label) {
   const m = $('menu');
   if (!m.hidden && menuOpener === anchor) { closeMenu(); return; }
   closeMenu();
   menuOpener = anchor;
+  menuOpenerExpanded = anchor.getAttribute('aria-expanded');
   m.setAttribute('aria-label', label || 'Actions');
   m.innerHTML = '';
   for (const it of items) {
@@ -1108,7 +1110,9 @@ function closeMenu(keepFocus) {
   m.hidden = true;
   releaseBack();
   if (menuOpener) {
-    menuOpener.setAttribute('aria-expanded', 'false');
+    // A link that opened a context menu has no expansion state of its own.
+    if (menuOpenerExpanded === null) menuOpener.removeAttribute('aria-expanded');
+    else menuOpener.setAttribute('aria-expanded', menuOpenerExpanded);
     if (!keepFocus) menuOpener.focus();
   }
   menuOpener = null;
