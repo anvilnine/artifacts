@@ -7,6 +7,7 @@
 - After a large upload, the dashboard draws the sharing summary once for the batch. It updates the summary when a link or review date changes.
 - Sorting a large library by title is faster in List and Cards.
 - Repeat visits to large public Markdown pages load faster when the server still has the compressed page in memory.
+- Repeat previews of public image links on S3 can load faster. When the original has the same strong ETag and size, the viewer frame skips downloading it again.
 - HTML review links can load faster on slow connections. The server can compress pinned HTML pages of 1 KiB or more when the browser accepts gzip.
 - When your library reaches its file limit during a batch upload, the dashboard stops sending new files. You can still update existing files and retry the rest after making room.
 - Large Markdown files publish faster and use less memory when the server can take the title from a short heading on the first line.
