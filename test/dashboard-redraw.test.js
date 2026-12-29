@@ -14,7 +14,9 @@ function desk(items, held) {
   const noop = () => {};
   const stubs = {
     S, FRESH: {}, fileElements, held: () => held, isDesk: () => true, deskKey: () => 'answers',
-    $: () => ({ dataset: { built: 'answers' } }), qs: (_, el) => el?.editing,
+    $: () => ({ dataset: { built: 'answers' } }),
+    qs: (selector, el) => selector === '#items .inline-title'
+      ? [...fileElements.values()].find((item) => item.editing) : el?.editing,
     document: { createElement: () => ({ content: { firstElementChild: row() } }) },
     titleOf: (a) => a.title, unreadOf: (a) => a.unread, listShown: () => true,
     rowHtml: (a) => calls.push(a.slug), wirePreviews: noop, syncStop: () => calls.push('tab'),
@@ -46,4 +48,13 @@ test('a new answer that reorders the library skips replacements of the old rows'
   merge([{ ...files[0], title: 'Final' }, { ...files[1], unread: 1 }]);
   assert.deepEqual(calls, ['library']);
   assert.equal(files[0].title, 'Final');
+});
+
+test('an unfocused editor does not keep a stale title after new answers reorder the list', () => {
+  const files = [{ slug: 'a', title: 'Draft', updatedAt: 'v1' }, { slug: 'b', title: 'Report' }];
+  const { calls, fileElements, merge } = desk(files, false);
+  fileElements.get('a').editing = true;
+  merge([{ ...files[0], title: 'Renamed elsewhere', updatedAt: 'v2' }, { ...files[1], unread: 1 }]);
+  assert.deepEqual(calls, ['library']);
+  assert.equal(files[0].title, 'Renamed elsewhere');
 });
