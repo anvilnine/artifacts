@@ -1399,7 +1399,10 @@ function onScreen() {
   const out = [];
   if (!scrollY || $('vLibrary').hidden) return out;
   const windows = listWindows();
-  for (const slug of S.shown || []) {
+  // While the grid starts on screen, the first window already covers the viewport. Only the
+  // visible Tab stop needs to stay drawn if a search moves it far down the results.
+  const gridTopVisible = !listShown() && $('items').getBoundingClientRect().top >= 0;
+  for (const slug of gridTopVisible ? [stopSlug] : S.shown || []) {
     const el = fileElements.get(slug);
     if (!el?.isConnected) {
       if (windows) continue;
