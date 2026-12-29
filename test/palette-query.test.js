@@ -24,6 +24,22 @@ test('filters narrow by key and a project never takes in its namesake', () => {
   assert.deepEqual(find('is:ended'), find('is:expired'));
 });
 
+test('project filters match whole paths under each root and keep file order', () => {
+  const projects = ['West/Café', 'East/Café', 'East/Caféteria'];
+  const items = [
+    { slug: 'deep', project: 'East/Café/Print/Proofs' },
+    { slug: 'longer', project: 'East/Caféteria' },
+    { slug: 'unfiled' },
+    { slug: 'other', project: 'North/Café' },
+    { slug: 'direct', project: 'West/Café' },
+    { slug: 'child', project: 'East/Café/Web' },
+  ];
+  const matches = (text) => findFiles(items, parseQuery(text, { ...o, projects })).named.map((a) => a.slug);
+  assert.deepEqual(matches('project:"  CAFE\u0301  "'), ['deep', 'direct', 'child']);
+  assert.deepEqual(matches('project:caf'), ['deep', 'longer', 'direct', 'child']);
+  assert.deepEqual(matches('project:"East / Café"'), ['deep', 'child']);
+});
+
 // Clients have such names, and a sign must not cut the filter in two.
 test('a project named like a client is found by its name', () => {
   const names = ["O'Brien", 'Smith & Sons', 'Smith, Jones (UK)', 'A+B'];
