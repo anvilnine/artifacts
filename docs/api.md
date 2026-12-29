@@ -639,6 +639,9 @@ that this build refuses is logged once at boot and ignored, so a typo in an env 
 the server from starting. In a hand-edited `config.json` the same rule applies per field: a value
 that fails validation falls back to the env var, then to the empty default.
 
+With `HOSTED=1` and all five fields blank, the Dropkiln mark on shared file and review pages
+opens [dropkiln.com](https://dropkiln.com/) in a new tab. The browser leaves out the page address.
+
 Where each field lands:
 
 | Surface | What branding reaches it |

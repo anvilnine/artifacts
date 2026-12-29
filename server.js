@@ -763,7 +763,7 @@ function buildAppHtml(meta, req) {
     platform: guessPlatform(req.get('user-agent') || ''),
     mark: buildMark(meta),
   });
-  return fillShell(APP_SHELL, { ...slots, ...appBrandSlots(config.current.branding), SOCIAL: pageSocial(meta) });
+  return fillShell(APP_SHELL, { ...slots, ...appBrandSlots(config.current.branding, HOSTED), SOCIAL: pageSocial(meta) });
 }
 
 // The files under an app build's slug: the build itself, and for an ipa the manifest iOS reads
@@ -935,7 +935,7 @@ const pinAbout = (pin) => `<div class="menu-note">${INFO_ICON}<p><strong>Saved c
 // The line that says what a reader of a pinned copy is looking at, and the page it leaves behind
 // when the link ends.
 function pinRow(pin, answers) {
-  const { SENDER, FOOTER } = notFoundBrandSlots(config.current.branding);
+  const { SENDER, FOOTER } = notFoundBrandSlots(config.current.branding, HOSTED);
   // Without the reader's zone only the hour in UTC is true; the page puts the reader's own in its place.
   const by = `${new Date(pin.expiresAt).toLocaleString('en-US', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })} UTC`;
   return fillShell(PIN_NOTICE, {
@@ -968,7 +968,7 @@ function buildFrameHtml(meta, rawUrl, revision, { pin, fileUrl, answerToken } = 
     DRAFT_NOTICE: !pin && revision ? draftNotice('') : '',
     FIXED: pin ? `\n${pinRow(pin, !!answerToken)}` : '',
     ANSWER: answerToken ? fillShell(PIN_FEEDBACK, { TOKEN: escapeHtml(answerToken), TITLE: escapeHtml(meta.title || meta.slug), KILN: KILN_SVG, KILN_CSS }) : '',
-    ...frameBrandSlots(branding),
+    ...frameBrandSlots(branding, HOSTED),
     CONTROLS_CSS,
     TITLE: escapeHtml(meta.title || meta.slug),
     SOCIAL: pageSocial(meta),
@@ -993,7 +993,7 @@ function buildFrameHtml(meta, rawUrl, revision, { pin, fileUrl, answerToken } = 
 function buildPromptHtml(meta) {
   const { branding } = config.current;
   return fillShell(PASSWORD_SHELL, {
-    ...passwordBrandSlots(branding),
+    ...passwordBrandSlots(branding, HOSTED),
     // A preview of a locked link names the sender and never the file.
     SOCIAL: pageSocial({
       title: 'Enter the password',
@@ -1011,8 +1011,8 @@ function buildNotFoundHtml() {
 
 // The 404 card and the 410 card are the same card with different words, so an operator's logo,
 // accent and footer reach both and there is one set of styles to keep in step.
-function buildStatusHtml(copy) {
-  return fillShell(NOT_FOUND_SHELL, { ...notFoundBrandSlots(config.current.branding), ...copy });
+function buildStatusHtml(copy, hosted) {
+  return fillShell(NOT_FOUND_SHELL, { ...notFoundBrandSlots(config.current.branding, hosted), ...copy });
 }
 
 // Older publish routes could store a title the viewer cannot render.
@@ -1104,7 +1104,7 @@ function sendStatusCard(res, status, copy, headers = {}) {
     // on it. Without this, one visitor's card could be handed to the next caller's fetch().
     Vary: 'Accept',
     ...headers,
-  }).type('html').send(buildStatusHtml(copy));
+  }).type('html').send(buildStatusHtml(copy, HOSTED && res.req.originalUrl.startsWith('/a/')));
 }
 
 // The one-line body for everything that is not a browser navigation. Same hardening as the card:

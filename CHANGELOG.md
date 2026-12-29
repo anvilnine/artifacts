@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- On hosted pages with no custom branding, the Dropkiln mark opens dropkiln.com in a new tab without sharing the file address.
+
 ## 1.11.0
 
 Pictures are a format of their own, agents publish from disk, and a client's yes comes first. Read "Before you upgrade" first.
