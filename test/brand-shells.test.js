@@ -4,13 +4,29 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   accentRoles,
+  appBrandSlots,
   frameBrandSlots,
   jsxBrandSlots,
+  notFoundBrandSlots,
   passwordBrandSlots,
 } from '../lib/branding.js';
 
 const NONE = { productName: '', logoUrl: '', faviconUrl: '', accentColor: '', footerText: '' };
 const brand = (over) => ({ ...NONE, ...over });
+
+test('only the hosted default mark can link out, without sending the private page address', () => {
+  const marks = (b, hosted) => [
+    frameBrandSlots(b, hosted).BRAND, passwordBrandSlots(b, hosted).SENDER,
+    notFoundBrandSlots(b, hosted).SENDER, appBrandSlots(b, hosted).PUBLISHER,
+  ];
+  const custom = brand({ footerText: 'Studio' });
+  assert.deepEqual(marks(custom, true), marks(custom, false));
+  for (const mark of marks(NONE, false)) assert.doesNotMatch(mark, /href=/i);
+  for (const mark of marks(NONE, true)) {
+    assert.match(mark, /href="https:\/\/dropkiln\.com\/"/);
+    assert.match(mark, /referrerpolicy="no-referrer"/i);
+  }
+});
 
 // A label hardcoded to one color is invisible on some perfectly valid accent.
 test('the main button picks a label that reads on the accent', () => {
