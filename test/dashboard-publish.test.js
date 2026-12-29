@@ -380,42 +380,58 @@ test('a replacement keeps the original title and link expiry only for the file i
   }
 });
 
-test('a ZIP replacement shows only saved settings when the following library read fails', async () => {
+// The ZIP upload and its settings are separate requests. A list read between them
+// knows the new content, but it cannot know yet whether the settings will stick.
+async function replaceZip(visibility, fields, savedAs) {
   const code = /async function replaceInstead\([^]*?\n\}\n/.exec(publish)[0];
+  const createdAt = '2025-01-01T12:00:00Z', updatedAt = '2026-01-02T12:00:00Z';
+  const site = { slug: 'a', type: 'zip', visibility, createdAt, title: 'Original', expiresAt: '2026-02-01T12:00:00Z',
+    contentUpdatedAt: 'first', updatedAt: '2026-01-01T12:00:00Z' };
+  const spec = { type: 'zip', kind: 'zip', fields, explicit: { title: !!fields.title }, update: { slug: 'a', createdAt, was: 'first' } };
+  const jobs = [{ spec, el: { insertAdjacentHTML() {} } }, { state: 'err', spec: {} }];
+  const t = delayedList(jobs);
+  t.S.items = [site];
+  const helpers = {
+    bySlug: () => site, canFollow: () => true, loadData: async () => true, untouched: () => true,
+    sending(s, slug, sent) { s.sent = sent; return {}; },
+    goesRaw: () => true, isBinary: () => false, queryOf: () => new URLSearchParams(), heard: r => r,
+    upload: async () => ({ ok: true, data: { slug: 'a', visibility, updatedAt, url: visibility === 'private' ? 'a?k=old' : 'a' } }),
+    api: async (method, path, patch) => {
+      assert.deepEqual([method, path, patch], ['PATCH', '/api/artifacts/a', fields]);
+      if (!savedAs) return { ok: false, status: 429 };
+      t.S.items = [{ ...site, visibility: savedAs, updatedAt: savedAs === visibility ? updatedAt : '2026-01-02T13:00:00Z' }];
+      return { ok: true, data: { visibility: savedAs, url: savedAs === 'private' ? 'a?k=new' : 'a', updatedAt: '2026-01-03T12:00:00Z' } };
+    },
+    errText: () => 'Busy',
+  };
+  const replace = new Function(...Object.keys(helpers), code + '; return replaceInstead;')(...Object.values(helpers));
+  const reply = await replace(spec, 'a');
+  assert.equal(!!reply.warn, !savedAs);
+  t.arrived(jobs[0], reply);
+  t.S.failed = true;
+  t.release();
+  await t.finishRun();
+  return { site, result: jobs[0].result, rows: t.rows };
+}
+
+test('a ZIP replacement shows only saved settings when the following library read fails', async () => {
+  const fields = { title: 'Requested', expiresAt: '2026-04-02T12:00:00Z' };
   for (const visibility of ['private', 'public']) {
     for (const saved of [false, true]) {
-      const createdAt = '2025-01-01T12:00:00Z', updatedAt = '2026-01-02T12:00:00Z';
-      const site = { slug: 'a', type: 'zip', visibility, createdAt, title: 'Original', expiresAt: '2026-02-01T12:00:00Z',
-        contentUpdatedAt: 'first', updatedAt: '2026-01-01T12:00:00Z' };
-      const fields = { title: 'Requested', expiresAt: '2026-04-02T12:00:00Z' };
-      const spec = { type: 'zip', kind: 'zip', fields, explicit: { title: true }, update: { slug: 'a', createdAt, was: 'first' } };
-      const jobs = [{ spec, el: { insertAdjacentHTML() {} } }, { state: 'err', spec: {} }];
-      const t = delayedList(jobs);
-      t.S.items = [site];
-      const helpers = {
-        bySlug: () => site, canFollow: () => true, loadData: async () => true, untouched: () => true,
-        sending(s, slug, sent) { s.sent = sent; return {}; },
-        goesRaw: () => true, isBinary: () => false, queryOf: () => new URLSearchParams(), heard: r => r,
-        upload: async () => ({ ok: true, data: { slug: 'a', visibility, updatedAt, url: 'a' } }),
-        api: async (method, path, patch) => {
-          assert.deepEqual([method, path, patch], ['PATCH', '/api/artifacts/a', fields]);
-          return saved ? { ok: true, data: { visibility, url: 'a', updatedAt: '2026-01-03T12:00:00Z' } } : { ok: false, status: 429 };
-        },
-        errText: () => 'Busy',
-      };
-      const replace = new Function(...Object.keys(helpers), code + '; return replaceInstead;')(...Object.values(helpers));
-      const reply = await replace(spec, 'a');
-      assert.equal(!!reply.warn, !saved);
-      // A read between the ZIP and its settings sees the new content with the old title.
-      if (saved) site.updatedAt = updatedAt;
-      t.arrived(jobs[0], reply);
-      t.S.failed = true;
-      t.release();
-      await t.finishRun();
-      const a = jobs[0].result;
+      const { site, result: a } = await replaceZip(visibility, fields, saved && visibility);
       assert.deepEqual([a.title, a.expiresAt], saved ? [fields.title, fields.expiresAt] : [site.title, site.expiresAt], visibility);
     }
   }
+});
+
+test('saving ZIP tags also confirms a concurrent access change and its share link', async () => {
+  const fields = { tags: ['report'] };
+  const locked = await replaceZip('private', fields, 'password');
+  assert.deepEqual(locked.rows, [['password', 'a']]);
+  const shared = await replaceZip('password', fields, 'private');
+  assert.deepEqual(shared.rows, [['private', 'a?k=new']]);
+  const open = await replaceZip('private', fields, 'public');
+  assert.deepEqual(open.rows, [['public', 'a']]);
 });
 
 test('an older full read cannot undo the password warning from a newer tab refresh', async () => {
