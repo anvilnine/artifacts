@@ -382,6 +382,9 @@ Use `artifacts publish poster.png` from a terminal, or drop, choose or paste the
 | `/a/{slug}` | the picture on its own page, whole at first. A tap or a press shows it at full size, and again shows it whole. On a phone two fingers zoom |
 | `/a/{slug}/file.png` | the picture itself, with the ending of its kind: `png`, `jpg`, `webp` or `gif`. `?download=1` sends it as an attachment |
 
+Once your browser knows the size of a large picture, you can zoom in on the parts you can see.
+The rest of the picture keeps loading.
+
 HEIC, the format of iPhone photos, is not a type here. When the browser of the dashboard can draw it, as Safari can, a HEIC photo
 that you drop, choose or paste is made a JPEG before it is sent, turned right and within the size limit, and the result says
 `Saved as a JPEG.` The JPEG carries no location. In other browsers, and in the API, CLI and MCP, save it as a JPEG yourself.
