@@ -364,6 +364,22 @@ test('reusing an address does not inherit the title, type or expiry of a waiting
   assert.deepEqual(jobs[0].result, { slug: 'a', type: 'md', title: 'New report', visibility: 'private' });
 });
 
+test('a replacement keeps the original title and link expiry only for the file it replaced', async () => {
+  for (const same of [true, false]) {
+    const createdAt = '2025-01-01T12:00:00Z', expiresAt = '2026-04-01T00:00:00Z';
+    const spec = { type: 'md', fields: { title: 'Provisional' }, sent: { replacing: { createdAt } } };
+    const jobs = [{ spec }, { state: 'err', spec: {} }];
+    const t = delayedList(jobs);
+    t.S.items = [{ slug: 'a', type: 'md', title: 'Original', visibility: 'private', createdAt: same ? createdAt : '2025-02-01T12:00:00Z', expiresAt, updatedAt: '2026-01-01T12:00:00Z' }];
+    t.arrived(jobs[0], { replaced: true, data: { slug: 'a', visibility: 'private', url: 'a?k=key', updatedAt: '2026-01-02T12:00:00Z' } });
+    t.S.failed = true;
+    t.release();
+    await t.finishRun();
+    assert.equal(jobs[0].result.title, same ? 'Original' : 'Provisional');
+    assert.equal(jobs[0].result.expiresAt, same ? expiresAt : undefined);
+  }
+});
+
 test('a successful independent refresh clears the need to read after a later failed batch', async () => {
   const t = delayedList(['a', 'b'].map((slug) => ({ state: 'done', slug, spec: {}, visibility: 'public' })));
   t.S.failed = true;

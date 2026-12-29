@@ -652,9 +652,13 @@ async function finishRun() {
     const live = bySlug(job.slug) || FRESH.waiting.get(job.slug);
     const known = ts(job.result?.updatedAt) || ts(job.updatedAt), listed = ts(live?.updatedAt);
     const confirmed = known && listed ? listed >= known : FRESH.rowsRequest > job.listAtUpload;
+    // A replacement keeps the original title and end date unless the owner changed them.
+    const previous = job.replaced && live?.createdAt && live.createdAt === job.spec.sent?.replacing?.createdAt ? live : null;
+    const fields = job.spec.fields;
     const a = live && confirmed ? live : job.result || {
-      slug: job.slug, type: job.spec.type, title: job.spec.fields?.title,
-      visibility: job.visibility || job.spec.fields?.visibility,
+      slug: job.slug, type: job.spec.type, visibility: job.visibility || fields?.visibility,
+      title: (job.spec.explicit?.title && fields?.title) || previous?.title || fields?.title,
+      ...(previous && { expiresAt: fields?.expiresAt || previous.expiresAt }),
     };
     // Canceling another upload can leave one file to announce, even if its row was already drawn.
     job.result = a;
