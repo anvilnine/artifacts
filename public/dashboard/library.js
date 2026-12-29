@@ -1744,6 +1744,13 @@ function mergeRows(rows) {
   }
   if (desk) twins = null;
   if (gone) {
+    // A newly disabled button can lose focus. Update the surviving rows before deciding
+    // whether to hold the removed ones under the pointer or keyboard.
+    if (changed.size) {
+      for (const a of changed) replaceRow(a, fileElements.get(a.slug));
+      changed.clear();
+      syncStop();
+    }
     const here = new Set(rows.map((a) => a.slug));
     const under_ = held();
     // Only a file the list showed stays as gone: one a search left out is not in the page to keep.
@@ -1758,6 +1765,7 @@ function mergeRows(rows) {
       else { el.remove(); fileElements.delete(a.slug); S.shown = S.shown.filter((s) => s !== a.slug); }
     }
     S.items = S.items.filter((a) => here.has(a.slug));
+    twins = null;
     deskFiles = deskFiles.filter((a) => here.has(a.slug));
     // The next matches take the places of the cards that left.
     growWindow(S.cap);
