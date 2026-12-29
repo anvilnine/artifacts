@@ -535,7 +535,16 @@ function projectRow(path) {
   const n = S.projects.get(path)?.descendants;
   return { key: 'project:' + path, kind: 'project', label: pathLabel(path), icon: folderIcon(path), meta: (isShared(path) ? 'Shared, ' : '') + (n ? count(n, 'file') : 'Empty'), run: () => visit(projHash(path)), actions: () => projectView(path) };
 }
-const trashRow = (a, i, rows) => { const which = whichOf(a, [...(rows || []), ...S.items]); return { key: 'trash:' + a.slug, kind: 'trash', label: titleOf(a), which: !!which, sub: [which, which.endsWith(fileName(a)) ? '' : fileName(a)].filter(Boolean).join(' ·\u00a0'), icon: 'trash', meta: 'Will be deleted ' + fmtDate(a.purgeAt), stay: true, deeper: true, run: () => push(trashedView(a)), actions: () => trashedView(a) }; };
+function trashRow(a, groups) {
+  const which = whichOf(a, groups);
+  return { key: 'trash:' + a.slug, kind: 'trash', label: titleOf(a), which: !!which, sub: [which, which.endsWith(fileName(a)) ? '' : fileName(a)].filter(Boolean).join(' ·\u00a0'), icon: 'trash', meta: 'Will be deleted ' + fmtDate(a.purgeAt), stay: true, deeper: true, run: () => push(trashedView(a)), actions: () => trashedView(a) };
+}
+function trashOptions(matches) {
+  if (!matches.length) return [];
+  // Even a match below the limit can change a label. One extra row tells draw there are more.
+  const groups = byTitle([...matches, ...S.items]);
+  return matches.slice(0, MAX_ROWS + 1).map((a) => trashRow(a, groups));
+}
 const keyState = (k) => (k.broken ? 'Broken' : k.disabled ? 'Turned off' : k.expiresAt && Date.parse(k.expiresAt) <= Date.now() ? 'Ended' : '');
 function keyRow(k) {
   return { key: 'key:' + k.id, kind: 'key', label: k.name, sub: [k.prefix && k.prefix + '…', keyWords(k)].filter(Boolean).join(' ·\u00a0'), icon: 'key', meta: [keyState(k), usedWords(k.lastUsedAt)].filter(Boolean), stay: true, deeper: true, run: () => push(keyView(k)), actions: () => keyView(k) };
@@ -654,7 +663,7 @@ function rootRows(text, words) {
   if (!query.explicit.length && !query.problems.length && fold.length > 1) {
     const keys = lazy('keys', keyList), trash = lazy('trash', trashList);
     sections.push({ title: 'Keys', items: keys.rows.map(keyRow).filter((r) => has(words, r.label, r.sub)).slice(0, 5) });
-    sections.push({ title: 'In Trash', items: searchArtifacts(trash.rows, text).slice(0, 5).map(trashRow) });
+    sections.push({ title: 'In Trash', items: trashOptions(searchArtifacts(trash.rows, text).slice(0, 5)) });
     waiting = !keys.done || !trash.done;
     const unread = ['keys', 'trash'].filter((n) => asked.get(n).error);
     if (unread.length) sections.push({ title: '', items: [{ key: 'reread', label: 'Search ' + unread.map((n) => (n === 'keys' ? 'keys' : 'Trash')).join(' and ') + ' again', sub: 'It could not be read just now.', icon: 'refresh', stay: true, offer: true, run: () => { unread.forEach((n) => asked.delete(n)); draw(); } }] });
@@ -1109,7 +1118,7 @@ async function restore(a, v, c) {
 function trashView() {
   return {
     name: 'trash', title: 'Trash', placeholder: 'Search deleted files', load: trashList, empty: 'Trash is empty. A file you move there stays for 30 days.',
-    rows(text) { const all = this.data?.rows || []; return [{ title: '', items: (text.trim() ? searchArtifacts(all, text) : all).map(trashRow) }]; },
+    rows(text) { const all = this.data?.rows || []; return [{ title: '', items: trashOptions(text.trim() ? searchArtifacts(all, text) : all) }]; },
   };
 }
 function trashedView(a) {
