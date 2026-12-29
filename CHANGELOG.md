@@ -4,6 +4,7 @@
 
 ### Changed
 
+- After a large upload, the dashboard draws the sharing summary once for the batch. It updates the summary when a link or review date changes.
 - Sorting a large library by title is faster in List and Cards.
 - Repeat visits to large public Markdown pages load faster when the server still has the compressed page in memory.
 - HTML review links can load faster on slow connections. The server can compress pinned HTML pages of 1 KiB or more when the browser accepts gzip.
