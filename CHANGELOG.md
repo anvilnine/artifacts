@@ -13,6 +13,7 @@
 - The command palette shows results faster when a short `project:` filter matches many projects in a large library.
 - Trash opens faster and Find in Trash responds sooner in large libraries.
 - Returning to the dashboard is faster when many files have left a large library since you last viewed it.
+- Large BPMN diagrams switch between light and dark faster when nothing is selected and the diagram has one view. Changing the theme while a diagram opens no longer restarts the import.
 - HTML review links can load faster on slow connections. The server can compress pinned HTML pages of 1 KiB or more when the browser accepts gzip.
 - When your library reaches its file limit during a batch upload, the dashboard stops sending new files. You can still update existing files and retry the rest after making room.
 - Large Markdown files publish faster and use less memory when the server can take the title from a short heading on the first line.
