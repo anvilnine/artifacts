@@ -165,12 +165,14 @@ Limits: 5 requests per address and 60 per server in five minutes, 5 wrong codes 
 
 Off by default. Set `MCP_OAUTH=1` and restart, and an MCP client that supports OAuth needs only the address of your server. You sign in on your own dashboard and allow it there. No other service takes part, and the server calls nobody.
 
+In **Connect**, pick your tool and choose **Sign in without a key** if the terminal setup is shown first.
+
 | Client | What to do |
 |---|---|
 | Claude Code | `claude mcp add --transport http --scope user dropkiln https://artifacts.example.com/mcp`, then `claude mcp login dropkiln` |
 | Codex | `codex mcp add dropkiln --url https://artifacts.example.com/mcp`. The sign-in opens by itself |
 | Hermes Agent | `hermes mcp add dropkiln --url https://artifacts.example.com/mcp --auth oauth` |
-| T3 Code | Add the server in **Settings**, **Tools**, with `t3-code` as the ID of the **OAuth client** and no secret |
+| T3 Code | Add the HTTP server in **Settings**, **Tools**, with `t3-code` as the ID of the **OAuth client** and no secret. Start a new thread and choose **Sign in** when asked |
 
 Claude Code 2.1.358 and Codex CLI 0.180.0 were tested: sign-in, renewals and publishing. Hermes Agent and T3 Code were not tested, their steps come from their own guides. Any other client uses a key.
 
