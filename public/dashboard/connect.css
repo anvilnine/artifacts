@@ -65,7 +65,9 @@
 .con-try-s { font: var(--t-strong); overflow-wrap: anywhere; }
 
 /* the way between the command and the key: quiet, and its words on the same edge as the rest */
-#conByHand, #conOneCommand button { margin-inline-start: calc(-1 * var(--s3)); }
+#conByHand, #conOneCommand > :first-child, #conSignInFromRun, #signInWays > :first-child,
+#conRunFromKey[hidden] + #conSignInFromKey, #conRunFromSignIn[hidden] + button { margin-inline-start: calc(-1 * var(--s3)); }
+#conSignInFromRun:not([hidden]) + #conByHand { margin-inline-start: 0; }
 
 /* what happens after the command */
 .con-next { display: grid; gap: var(--s2); margin: 0; padding: 0; list-style: none; counter-reset: next; }

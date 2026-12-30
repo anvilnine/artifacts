@@ -2,6 +2,8 @@
 // of the security review: each is about 7 MB of one thing a walk could trip over.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
 import zlib from 'node:zlib';
 
 import { IMAGE_MAX_BYTES, prepareImage } from '../lib/image.js';
@@ -9,7 +11,7 @@ import { exif, exifSegment, gif, jpeg, jpegSegment, png, pngChunk, riff, webp, X
 
 const ROOM = IMAGE_MAX_BYTES - 400;
 const fill = (unit, room = ROOM) => Buffer.alloc(room - (room % unit.length), Buffer.from(unit, 'latin1'));
-const cat = (...parts) => Buffer.concat(parts.map((p) => Buffer.from(p, 'latin1')));
+const cat = (...parts) => Buffer.concat(parts.map((p) => typeof p === 'string' ? Buffer.from(p, 'latin1') : p));
 const le32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
 
 const SOF = jpegSegment(0xc0, Buffer.from('0800100010010111', 'hex'));
@@ -64,7 +66,6 @@ const heavy = {
   'png one huge eXIf': () => pngOf(pngChunk('eXIf', directories(ROOM - 100))),
   'png eight large eXIf': () => pngOf(cat(...Array.from({ length: 8 }, () => pngChunk('eXIf', directories(850000))))),
   'png packed text in small pieces': () => pngOf(fill(chunk('zTXt', cat('a\0\0', zlib.deflateSync('x')).toString('latin1')).toString('latin1'))),
-  'png packed text that unpacks to a gigabyte': () => pngOf(chunk('zTXt', cat('a\0\0', zlib.deflateSync(Buffer.alloc(1 << 28), { level: 9 })).toString('latin1'))),
   'png raw profile of spaces': () => pngOf(chunk('tEXt', `Raw profile type exif\0${' '.repeat(ROOM - 200)}`)),
   'png raw profile of digits': () => pngOf(chunk('tEXt', `Raw profile type exif\0a ${'1'.repeat(ROOM - 200)}`)),
   'png text of gps': () => pngOf(chunk('tEXt', `a\0${fill('gps', ROOM - 100)}`)),
@@ -74,12 +75,31 @@ const heavy = {
   'gif comment of gps': () => gifOf(cat('\x21\xfe', fill(`\xff${'gps'.repeat(85)}`), '\0')),
 };
 
+test('PNG stops inflating a 256 MiB text chunk before it fills memory', async () => {
+  const before = process.resourceUsage().maxRSS;
+  const block = Buffer.alloc(1024 * 1024);
+  const packed = await buffer(Readable.from(Array(256).fill(block)).pipe(zlib.createDeflate({ level: 1 })));
+  const file = pngOf(pngChunk('zTXt', cat('a\0\0', packed)));
+  const began = performance.now();
+  const made = prepareImage(file);
+  const grew = (process.resourceUsage().maxRSS - before) / 1024;
+  assert.ok(performance.now() - began < 1500);
+  assert.ok(grew < 128, `memory grew by ${Math.round(grew)} MiB`);
+  assert.deepEqual(made.bytes, png());
+});
+
+test('PNG drops a single text chunk one byte over the 4 MiB unpacking limit', () => {
+  const packed = zlib.deflateSync(Buffer.alloc(4 * 1024 * 1024 + 1, 97));
+  const file = pngOf(pngChunk('zTXt', cat('a\0\0', packed)));
+  assert.deepEqual(prepareImage(file).bytes, png());
+});
+
 // The bounds are 300 ms and 150 MB beside the file. The test allows five times that, for a slow runner.
 test('no file of 7 MB holds the server for long or takes much memory', () => {
   const before = process.resourceUsage().maxRSS;
   for (const [name, make] of Object.entries({ ...flood, ...heavy })) {
     const file = make();
-    assert.ok(file.length <= IMAGE_MAX_BYTES && file.length > ROOM / 2 || name.includes('gigabyte'), `${name} is the size it says: ${file.length}`);
+    assert.ok(file.length <= IMAGE_MAX_BYTES && file.length > ROOM / 2, `${name} is the size it says: ${file.length}`);
     const began = performance.now();
     let refused = false;
     try {

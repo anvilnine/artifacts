@@ -87,6 +87,19 @@ test('off, nothing answers and an MCP client is not told to sign in', async (t) 
   const refused = await mcp();
   assert.deepEqual([refused.status, refused.headers.get('www-authenticate')], [401, null]);
   assert.equal((await srv.api('GET', '/api/keys')).status, 200);
+  const config = await fetch(`${srv.base}/api/config`, { headers: who });
+  assert.equal(config.status, 200);
+  assert.equal((await config.json()).agentSignIn, false);
+});
+
+test('config offers sign-in for MCP clients to the owner session only', async (t) => {
+  const { srv, login } = await setup(t);
+  const config = await fetch(`${srv.base}/api/config`, { headers: await login() });
+  assert.equal(config.status, 200);
+  assert.equal((await config.json()).agentSignIn, true);
+  const asKey = await srv.api('GET', '/api/config');
+  assert.equal(asKey.status, 200);
+  assert.equal(Object.hasOwn(await asKey.json(), 'agentSignIn'), false);
 });
 
 // The client of the MCP SDK does every step a real client does, from the address alone.

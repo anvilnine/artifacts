@@ -3,6 +3,7 @@
 //   node scripts/preview.mjs                      # about 40 files, stays up until Ctrl+C
 //   node scripts/preview.mjs --state empty|one|many
 //   node scripts/preview.mjs --shots <folder>     # screenshot every view, dialog and visitor page
+//   node scripts/preview.mjs --shots <folder> --only <text> # match names, ignoring case. Repeat or use commas.
 //   node scripts/preview.mjs --shots <folder> --all-widths   # also at 820x1180 and 1920x1080
 //
 // Data goes under .tmp/ and is deleted on exit. --shots needs Chrome, or the Chromium that
@@ -49,7 +50,7 @@ export const freePort = () => new Promise((resolve, reject) => {
 });
 
 // `watch` restarts the server when a page or stylesheet changes, so a reload shows the edit.
-export async function startServer({ dataDir, port, admin = true, watch = false }) {
+export async function startServer({ dataDir, port, admin = true, watch = false, onStart }) {
   const base = `http://localhost:${port}`;
   const flags = watch ? ['--watch-path=public', '--watch-path=shells', '--watch-preserve-output'] : [];
   const child = spawn(process.execPath, [...flags, 'server.js'], {
@@ -74,9 +75,11 @@ export async function startServer({ dataDir, port, admin = true, watch = false }
     child.once('exit', resolve);
     child.kill();
   });
+  const server = { base, child, stop };
+  onStart?.(server);
   const deadline = Date.now() + 15_000;
   for (;;) {
-    if (child.exitCode !== null) throw new Error(`server exited early:\n${output}`);
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`server exited early:\n${output}`);
     try {
       if ((await fetch(`${base}/healthz`)).ok) break;
     } catch {}
@@ -86,7 +89,7 @@ export async function startServer({ dataDir, port, admin = true, watch = false }
     }
     await new Promise((r) => setTimeout(r, 100));
   }
-  return { base, child, stop };
+  return server;
 }
 
 // ---------------------------------------------------------------------------
@@ -621,17 +624,60 @@ async function settle(p) {
   return { fullPage: !over };
 }
 
-// Takes every shot into `out`, and returns the sideways overflows and console errors it saw.
+const shotLabel = (name, viewport, theme) => `${name}.${viewport.name}.${theme}`;
+
+function planShots({ state, setup, allWidths, only }) {
+  const filters = [].concat(only ?? []).flatMap((text) => text.split(','))
+    .map((text) => text.trim().toLowerCase()).filter(Boolean);
+  if (only && !filters.length) throw new Error('--only filter is empty. Supply at least one name fragment.');
+  const inState = (states) => !states || states.includes(state);
+  const guests = [
+    ['sign-in', hash('')],
+    ['sign-in-wrong-password', on('', async (p) => {
+      await p.fill('#lockUser', USER);
+      await p.fill('#lockPass', 'not the password');
+      await p.click('#lockSubmit');
+      await p.waitForSelector('#lockError:not(:empty)');
+    })],
+    ...VISITOR.filter(([, , states]) => inState(states ?? ['many']))
+      .map(([name, url, , agent]) => [name, typeof url === 'function' ? address(url) : hash(url.slice(1)), agent]),
+  ];
+  const viewports = allWidths ? [...VIEWPORTS, ...MORE_VIEWPORTS] : VIEWPORTS;
+  const available = [];
+  let matched = 0;
+  const pairs = viewports.flatMap((viewport) => THEMES.map((theme) => {
+    const matches = (name) => {
+      const label = shotLabel(name, viewport, theme);
+      available.push(label);
+      if (only && !filters.some((text) => label.toLowerCase().includes(text))) return false;
+      matched++;
+      return true;
+    };
+    return {
+      viewport,
+      theme,
+      guests: guests.filter(([name]) => matches(name)),
+      firstRun: setup && matches('first-run-setup'),
+      dashboard: DASHBOARD.filter(([name, , states, size]) =>
+        inState(states) && (!size || (size === 'phone') === viewport.phone) && matches(name)),
+      changes: state === 'many' ? CHANGES.filter(([name]) => matches(name)) : [],
+    };
+  }));
+  return { pairs, available, matched };
+}
+
+// Takes the selected shots into `out`, and returns the sideways overflows and console errors it saw.
 // `now` pins the clock the pages read, so two runs over the same data give the same pictures.
-export async function shoot({ base, out, state, setupBase, now, only, allWidths }) {
+export async function shoot({
+  base, out, state, setupBase, now, only, allWidths,
+  pairs = planShots({ state, setup: Boolean(setupBase), allWidths, only }).pairs,
+}) {
   await mkdir(out, { recursive: true });
   const browser = await launch();
   const problems = [];
   const failed = [];
   let count = 0;
   try {
-    const viewports = allWidths ? [...VIEWPORTS, ...MORE_VIEWPORTS] : VIEWPORTS;
-    const pairs = viewports.flatMap((viewport) => THEMES.map((theme) => [viewport, theme]));
     const open = async (viewport, theme, origin, extra = {}) => {
       const context = await browser.newContext({
         viewport: { width: viewport.width, height: viewport.height },
@@ -664,8 +710,7 @@ export async function shoot({ base, out, state, setupBase, now, only, allWidths 
       return session;
     };
     const take = async ({ context, origin, viewport, theme }, name, go) => {
-      const label = `${name}.${viewport.name}.${theme}`;
-      if (only && !label.includes(only)) return;
+      const label = shotLabel(name, viewport, theme);
       const p = await context.newPage();
       p.base = origin;
       p.phone = viewport.phone;
@@ -702,44 +747,35 @@ export async function shoot({ base, out, state, setupBase, now, only, allWidths 
       await p.close();
       await p.done?.();
     };
-    const wanted = (states) => !states || states.includes(state);
-
     // The size and theme pairs run side by side: these shots only read the data.
-    await Promise.all(pairs.map(async ([viewport, theme]) => {
-      const stranger = await open(viewport, theme, base);
-      await take(stranger, 'sign-in', hash(''));
-      await take(stranger, 'sign-in-wrong-password', on('', async (p) => {
-        await p.fill('#lockUser', USER);
-        await p.fill('#lockPass', 'not the password');
-        await p.click('#lockSubmit');
-        await p.waitForSelector('#lockError:not(:empty)');
-      }));
-      for (const [name, url, states, agent] of VISITOR) {
-        if (!wanted(states ?? ['many'])) continue;
-        const session = agent ? await open(viewport, theme, base, { userAgent: agent }) : stranger;
-        await take(session, name, typeof url === 'function' ? address(url) : hash(url.slice(1)));
+    await Promise.all(pairs.map(async ({ viewport, theme, guests, firstRun, dashboard }) => {
+      let stranger;
+      for (const [name, go, agent] of guests) {
+        const session = agent
+          ? await open(viewport, theme, base, { userAgent: agent })
+          : (stranger ??= await open(viewport, theme, base));
+        await take(session, name, go);
         if (agent) await session.context.close();
       }
-      await stranger.context.close();
+      await stranger?.context.close();
 
-      if (setupBase) {
+      if (firstRun) {
         const first = await open(viewport, theme, setupBase);
         await take(first, 'first-run-setup', hash(''));
         await first.context.close();
       }
 
-      const session = await owner(viewport, theme);
-      for (const [name, go, states, size] of DASHBOARD) {
-        if (wanted(states) && (!size || (size === 'phone') === viewport.phone)) await take(session, name, go);
-      }
-      await session.context.close();
-    }));
-    if (wanted(['many'])) {
-      for (const [viewport, theme] of pairs) {
+      if (dashboard.length) {
         const session = await owner(viewport, theme);
-        for (const [name, go] of CHANGES) await take(session, name, go);
+        for (const [name, go] of dashboard) await take(session, name, go);
         await session.context.close();
       }
+    }));
+    for (const { viewport, theme, changes } of pairs) {
+      if (!changes.length) continue;
+      const session = await owner(viewport, theme);
+      for (const [name, go] of changes) await take(session, name, go);
+      await session.context.close();
     }
   } finally {
     await browser.close();
@@ -752,29 +788,57 @@ export async function shoot({ base, out, state, setupBase, now, only, allWidths 
 // ---------------------------------------------------------------------------
 
 async function main() {
-  const { values } = parseArgs({ options: { state: { type: 'string', default: 'many' }, shots: { type: 'string' }, 'all-widths': { type: 'boolean' } } });
+  const { values } = parseArgs({ options: {
+    state: { type: 'string', default: 'many' },
+    shots: { type: 'string' },
+    only: { type: 'string', multiple: true },
+    'all-widths': { type: 'boolean' },
+  } });
   if (!STATES.includes(values.state)) throw new Error(`--state is one of ${STATES.join(', ')}`);
+  if (values.only && !values.shots) throw new Error('--only requires --shots');
+  const plan = values.shots ? planShots({ state: values.state, setup: true, allWidths: values['all-widths'], only: values.only }) : null;
+  if (values.only) {
+    if (!plan.matched) {
+      console.error(`No screenshots matched --only. Available names:\n${plan.available.join('\n')}`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`Matched ${plan.matched} of ${plan.available.length} screenshots.`);
+  }
   await mkdir(path.join(ROOT, '.tmp'), { recursive: true });
   const dataDir = await mkdtemp(path.join(ROOT, '.tmp', 'preview-'));
   const servers = [];
-  const cleanUp = async () => {
+  let cleaningUp;
+  const cleanUp = () => cleaningUp ??= (async () => {
     await Promise.all(servers.map((s) => s.stop()));
     await rm(dataDir, { recursive: true, force: true });
-  };
+  })();
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => cleanUp().then(() => process.exit(0)));
+  const start = async (options) => {
+    const port = await freePort();
+    if (cleaningUp) throw new Error('Preview is stopping');
+    return startServer({ ...options, port, onStart: (server) => servers.push(server) });
+  };
   try {
-    const server = await startServer({ dataDir: path.join(dataDir, 'data'), port: await freePort(), watch: !values.shots });
-    servers.push(server);
-    await seed(server.base, values.state);
-    if (!values.shots) {
+    let server;
+    if (!plan || plan.pairs.some(({ guests, dashboard, changes }) => guests.length || dashboard.length || changes.length)) {
+      server = await start({
+        dataDir: path.join(dataDir, 'data'),
+        watch: !plan,
+      });
+      await seed(server.base, values.state);
+    }
+    if (!plan) {
       console.log(`Dashboard  ${server.base}\nSign in    ${USER} / ${PASSWORD}\nAPI key    ${KEY}\n`);
       console.log(`Password-protected files use the password ${PASSWORD}.\nEdits under public/ and shells/ restart the server: reload the browser. Ctrl+C stops and deletes the data.`);
       return;
     }
-    const setup = await startServer({ dataDir: path.join(dataDir, 'setup'), port: await freePort(), admin: false });
-    servers.push(setup);
+    let setup;
+    if (plan.pairs.some(({ firstRun }) => firstRun)) {
+      setup = await start({ dataDir: path.join(dataDir, 'setup'), admin: false });
+    }
     const out = path.resolve(values.shots);
-    const { count, problems, failed } = await shoot({ base: server.base, setupBase: setup.base, out, state: values.state, allWidths: values['all-widths'] });
+    const { count, problems, failed } = await shoot({ base: server?.base, setupBase: setup?.base, out, pairs: plan.pairs });
     console.log(problems.length ? `\nSideways overflow and console errors (${problems.length}):\n${problems.join('\n')}` : '\nNo sideways overflow and no console errors.');
     if (failed.length) console.log(`\nShots that could not be taken (${failed.length}):\n${failed.join('\n')}`);
     console.log(`\n${count} screenshots in ${out}`);
